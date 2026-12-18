@@ -73,6 +73,8 @@ impl Connection {
             Provider::Gitlab => format!("{web_url}/api/v4"),
             Provider::Jira => format!("{web_url}/rest/api/2"),
             Provider::Linear => "https://api.linear.app/graphql".into(),
+            // The organization's address, such as `https://dev.azure.com/contoso`.
+            Provider::AzureDevops => web_url.clone(),
         });
         Connection {
             provider,
@@ -85,7 +87,11 @@ impl Connection {
 
     /// A request template for the provider's API, authenticated.
     pub fn api(&self) -> PendingRequest {
-        let request = client::base_url(&self.api_url).accept_json().timeout(30.seconds());
+        let mut request = client::base_url(&self.api_url).accept_json().timeout(30.seconds());
+        if self.provider == Provider::AzureDevops {
+            // Every call names the API version Tollgate was written against.
+            request = request.query([("api-version", "7.1")]);
+        }
         let Some(token) = &self.token else { return request };
         match self.provider {
             Provider::Github => request
@@ -98,6 +104,8 @@ impl Connection {
                 None => request.token(token),
             },
             Provider::Linear => request.header("authorization", token.as_str()),
+            // A personal access token, as Basic credentials with an empty user name.
+            Provider::AzureDevops => request.basic_auth("", token),
         }
     }
 
@@ -106,6 +114,7 @@ impl Connection {
         let token = self.token.as_ref()?;
         let user = match self.provider {
             Provider::Github => "x-access-token",
+            Provider::AzureDevops => "",
             _ => "oauth2",
         };
         Some(format!("Basic {}", STANDARD.encode(format!("{user}:{token}"))))
@@ -119,6 +128,7 @@ impl Provider {
             Provider::Gitlab => "GitLab",
             Provider::Jira => "Jira",
             Provider::Linear => "Linear",
+            Provider::AzureDevops => "Azure DevOps",
         }
     }
 
@@ -128,6 +138,7 @@ impl Provider {
             Provider::Gitlab => "https://gitlab.com",
             Provider::Jira => "https://jira.invalid",
             Provider::Linear => "https://linear.app",
+            Provider::AzureDevops => "https://dev.azure.com",
         }
     }
 }
@@ -139,6 +150,7 @@ impl CodeHost {
             CodeHost::Local => None,
             CodeHost::Github => Some(Provider::Github),
             CodeHost::Gitlab => Some(Provider::Gitlab),
+            CodeHost::AzureDevops => Some(Provider::AzureDevops),
         }
     }
 }

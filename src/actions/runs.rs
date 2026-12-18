@@ -631,9 +631,11 @@ async fn review(run: &AgentRun) -> laravel::Result<Review> {
         .flat_map(|changes| changes.iter().map(|c| c.path.clone()))
         .collect();
     let sealed = RunDirs::of(run.id).sealed;
-    let locations = match project.code_host {
-        CodeHost::Gitlab => tollgate_core::codeowners::GITLAB_LOCATIONS,
-        _ => tollgate_core::codeowners::GITHUB_LOCATIONS,
+    // Azure Repos has no CODEOWNERS: its required-reviewer policies show in the branch rules.
+    let locations: Vec<&'static str> = match project.code_host {
+        CodeHost::Gitlab => tollgate_core::codeowners::GITLAB_LOCATIONS.to_vec(),
+        CodeHost::AzureDevops => Vec::new(),
+        _ => tollgate_core::codeowners::GITHUB_LOCATIONS.to_vec(),
     };
     let found = task::spawn_blocking(move || -> laravel::Result<_> {
         Ok(tollgate_core::codeowners::CodeOwners::find(&sealed, &locations))

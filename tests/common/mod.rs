@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+pub mod azure_devops;
 pub mod gateway;
 pub mod github;
 pub mod gitlab;

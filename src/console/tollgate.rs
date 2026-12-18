@@ -69,11 +69,12 @@ pub async fn project(
     /// A name for the project, unique in the organization.
     name: String,
     /// The path to a local Git repository, or the repository on the code host:
-    /// `owner/name` on GitHub, `group/project` (subgroups allowed) on GitLab.
+    /// `owner/name` on GitHub, `group/project` (subgroups allowed) on GitLab, and
+    /// `project/repository` on Azure DevOps.
     #[arg(long)]
     repo: String,
-    /// Where the repository lives: local, github or gitlab. The organization needs the
-    /// matching integration before runs can start.
+    /// Where the repository lives: local, github, gitlab or azure-devops. The
+    /// organization needs the matching integration before runs can start.
     #[arg(long, default_value = "local")]
     host: String,
     /// The container image agents and checks run in, pinned by digest.
@@ -111,17 +112,21 @@ pub async fn project(
         "local" => CodeHost::Local,
         "github" => CodeHost::Github,
         "gitlab" => CodeHost::Gitlab,
+        "azure-devops" => CodeHost::AzureDevops,
         _ => {
-            console.error(format!("Unknown host `{host}`: use local, github or gitlab."));
+            console.error(format!(
+                "Unknown host `{host}`: use local, github, gitlab or azure-devops."
+            ));
             return Ok(2);
         }
     };
     let repo = match code_host {
         CodeHost::Local => std::fs::canonicalize(&repo)?.display().to_string(),
-        _ if hosted_repository(&repo, code_host == CodeHost::Github) => repo,
+        _ if hosted_repository(&repo, code_host) => repo,
         _ => {
             console.error(format!(
-                "`{repo}` is not a repository path: use owner/name on GitHub, group/project on GitLab."
+                "`{repo}` is not a repository path: use owner/name on GitHub, group/project on GitLab, \
+                 project/repository on Azure DevOps."
             ));
             return Ok(2);
         }
@@ -146,21 +151,23 @@ pub async fn project(
 
 /// A repository path on a code host. It becomes part of the fetch URL, so each segment
 /// is plain: letters, digits, `.`, `_` and `-`, never `.` or `..` alone.
-fn hosted_repository(repo: &str, github: bool) -> bool {
+fn hosted_repository(repo: &str, host: CodeHost) -> bool {
     let segments: Vec<&str> = repo.split('/').collect();
+    // Azure DevOps project and repository names may have spaces.
+    let spaces = host == CodeHost::AzureDevops;
     let plain = |segment: &&str| {
         !segment.is_empty()
             && *segment != "."
             && *segment != ".."
             && !segment.starts_with('-')
+            && segment.trim() == *segment
             && segment
                 .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') || (spaces && c == ' '))
     };
-    let count_ok = if github {
-        segments.len() == 2
-    } else {
-        segments.len() >= 2
+    let count_ok = match host {
+        CodeHost::Gitlab => segments.len() >= 2,
+        _ => segments.len() == 2,
     };
     count_ok && segments.iter().all(plain)
 }
@@ -319,11 +326,16 @@ fn parse_mode(mode: &str) -> Option<RunMode> {
 #[cfg(test)]
 mod tests {
     use super::hosted_repository;
+    use crate::models::CodeHost;
 
     #[test]
     fn hosted_repositories_are_plain_paths() {
-        assert!(hosted_repository("acme/api", true));
-        assert!(hosted_repository("acme/platform/api", false));
+        assert!(hosted_repository("acme/api", CodeHost::Github));
+        assert!(hosted_repository("acme/platform/api", CodeHost::Gitlab));
+        assert!(hosted_repository("Fabrikam Fiber/web app", CodeHost::AzureDevops));
+        for bad in ["Fabrikam/a/b", "Fabrikam/ web", "Fabrikam/../web", "Fabrikam"] {
+            assert!(!hosted_repository(bad, CodeHost::AzureDevops), "{bad}");
+        }
         for bad in [
             "acme",
             "acme/platform/api",
@@ -334,8 +346,8 @@ mod tests {
             "acme//api",
             "/acme/api",
         ] {
-            assert!(!hosted_repository(bad, true), "{bad}");
+            assert!(!hosted_repository(bad, CodeHost::Github), "{bad}");
         }
-        assert!(!hosted_repository("group/../x", false));
+        assert!(!hosted_repository("group/../x", CodeHost::Gitlab));
     }
 }

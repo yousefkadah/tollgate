@@ -53,6 +53,7 @@ pub enum CodeHost {
     Local,
     Github,
     Gitlab,
+    AzureDevops,
 }
 
 #[factory(Project)]
