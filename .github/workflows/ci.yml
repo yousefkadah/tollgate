@@ -79,6 +79,27 @@ jobs:
             - name: Test
               run: cargo test --workspace
 
+    sqlite:
+        name: Rust on SQLite
+        runs-on: ubuntu-latest
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+            DATABASE_URL: sqlite://${{ github.workspace }}/target/tollgate-test.sqlite?mode=rwc
+            TOLLGATE_REQUIRE_DOCKER: '1'
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: dtolnay/rust-toolchain@stable
+
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  cache-on-failure: true
+
+            - name: Test
+              run: cargo test -p tollgate
+
     frontend:
         name: Frontend
         runs-on: ubuntu-latest

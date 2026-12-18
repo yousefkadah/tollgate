@@ -1,0 +1,20 @@
+{
+    "name": "Payments",
+    "summary": "For code that moves money or touches card data. Agents never change ledger, settlement or PCI-scoped code, keys or schema migrations, and never see restricted data.",
+    "rules": {
+        "protected": [
+            ".github/**",
+            "**/CODEOWNERS",
+            "**/migrations/**",
+            "**/ledger/**",
+            "**/settlement/**",
+            "**/pci/**",
+            "**/secrets/**",
+            "**/*.pem",
+            "**/*.key"
+        ],
+        "max_changed_files": 20,
+        "data_class": "confidential",
+        "requester_may_approve": false
+    }
+}

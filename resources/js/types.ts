@@ -181,6 +181,13 @@ export interface RuleSet {
     name: string;
 }
 
+export interface RulePack {
+    slug: string;
+    name: string;
+    summary: string;
+    rules: Record<string, unknown>;
+}
+
 export interface RuleVersion {
     id: number;
     rule_set_id: number;

@@ -2,8 +2,9 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    integrations, metrics, model_routes, organization_budgets, rule_sets, rule_version_approvals, rule_version_replays,
-    rule_versions, run_approvals, run_evidence, runs, sessions, single_sign_on,
+    integrations, metrics, model_routes, organization_budgets, organization_rule_packs, rule_sets,
+    rule_version_approvals, rule_version_replays, rule_versions, run_approvals, run_evidence, runs, sessions,
+    single_sign_on,
 };
 use crate::http::middleware::require_browser_session;
 
@@ -44,6 +45,10 @@ pub fn routes(route: &mut Router) {
             route.post("/routes", model_routes::store);
             route.delete("/routes/{model_route}", model_routes::destroy);
             route.put("/organizations/{organization}/budget", organization_budgets::update);
+            route.post(
+                "/organizations/{organization}/rule-packs",
+                organization_rule_packs::store,
+            );
         });
 
     route.fallback(async || laravel::abort(404));

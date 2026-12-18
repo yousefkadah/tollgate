@@ -73,6 +73,10 @@ impl OrganizationPolicy {
     pub async fn view_metrics(user: &User, organization: &Organization) -> laravel::Result<Access> {
         access(user, organization.id, Role::reads_metrics).await
     }
+
+    pub async fn propose_rules(user: &User, organization: &Organization) -> laravel::Result<Access> {
+        access(user, organization.id, Role::proposes_rules).await
+    }
 }
 
 #[model]

@@ -174,11 +174,18 @@ Still open, needing outside parties: a check that JFrog Evidence ingests a state
 
 ### M8 Hardening and first release
 
-- [ ] Fuzz `glob::Pattern`, `normalize_path` and the manifest scanner
-- [ ] Third-party review of the threat model; security disclosure process tested
-- [ ] Signed releases with SLSA provenance; Tollgate's own PRs go through Tollgate
-- [ ] Ten-minute quickstart: one binary plus SQLite runs a ticket locally and shows an agent blocked from editing a protected test
-- [ ] Rule packs: payments, healthcare, infrastructure, open-source maintainers
+- [x] Fuzz `glob::Pattern`, `normalize_path` and the manifest scanner: coverage-guided libFuzzer targets, nightly in CI, and a dependency-free randomized test in the core's own suite
+- [ ] Third-party review of the threat model; security disclosure process tested. Needs outside parties: a reviewer, and a test report through GitHub's private vulnerability reporting, which must be switched on first. The disclosure process is written down in `SECURITY.md`.
+- [ ] Signed releases with SLSA provenance; Tollgate's own PRs go through Tollgate. Partly: the release workflow builds, attests and drafts a release from a version tag, but has not run yet. Reviewing Tollgate's own pull requests needs a hosted deployment with the GitHub App installed.
+- [x] Ten-minute quickstart: one binary plus SQLite runs a ticket locally and shows an agent blocked from editing a protected test
+- [x] Rule packs: payments, healthcare, infrastructure, open-source maintainers
+
+Acceptance tests:
+
+- [x] Thousands of generated hostile paths, patterns and file trees never break the invariants, and the test catches a normalizer that lets `..` through and a scanner that follows symlinks (`crates/tollgate-core/tests/random_inputs.rs`). The three fuzz targets ran a minute each locally without a finding.
+- [x] The quickstart stops an agent that edits the protected test, leaves the fix waiting for approval, can run again, and refuses production (`tests/quickstart.rs`). It also ran by hand from a release-shaped folder on SQLite.
+- [x] The whole application suite passes on SQLite as well as Postgres (CI)
+- [x] Each rule pack only adds restrictions, and only once a second admin approves it; only people who propose rules can add one, once (`tests/rule_packs.rs`)
 
 ## After V1
 

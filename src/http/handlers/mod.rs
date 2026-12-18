@@ -5,6 +5,7 @@ pub mod integrations;
 pub mod metrics;
 pub mod model_routes;
 pub mod organization_budgets;
+pub mod organization_rule_packs;
 pub mod rule_sets;
 pub mod rule_version_approvals;
 pub mod rule_version_replays;

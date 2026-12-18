@@ -57,11 +57,14 @@ pub struct Tollgate {
 }
 
 impl Tollgate {
+    /// Always absolute: sandboxes mount paths beneath it, and a release binary's storage
+    /// path is relative to where it runs.
     pub fn work_dir(&self) -> PathBuf {
-        match self.work_dir.as_deref().map(str::trim) {
+        let dir = match self.work_dir.as_deref().map(str::trim) {
             Some(dir) if !dir.is_empty() => PathBuf::from(dir),
             _ => laravel::config().app.storage_path("tollgate"),
-        }
+        };
+        std::path::absolute(&dir).unwrap_or(dir)
     }
 }
 

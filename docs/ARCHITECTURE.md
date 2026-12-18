@@ -17,7 +17,7 @@ flowchart TB
         UI[Rules console and approvals, browser session only]
         API[API, bearer tokens: submit and read only]
         WF[Run workflow]
-        DB[(Postgres: rules, runs, chained events, approvals)]
+        DB[(Postgres or SQLite: rules, runs, chained events, approvals)]
     end
     subgraph Worker
         CORE[tollgate-core]

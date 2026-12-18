@@ -1,0 +1,23 @@
+{
+    "name": "Open-source maintainers",
+    "summary": "For public repositories. Agents never change workflows that run with the repository's secrets, dependency lock files and registry settings, licenses or the security policy, and only handle public data.",
+    "rules": {
+        "protected": [
+            ".github/**",
+            "**/CODEOWNERS",
+            "LICENSE*",
+            "LICENSES/**",
+            "NOTICE",
+            "SECURITY.md",
+            "**/*.lock",
+            "**/package-lock.json",
+            "**/pnpm-lock.yaml",
+            "**/go.sum",
+            "**/.npmrc",
+            "**/.cargo/config.toml"
+        ],
+        "max_changed_files": 25,
+        "data_class": "public",
+        "requester_may_approve": false
+    }
+}

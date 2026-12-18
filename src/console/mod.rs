@@ -1,3 +1,4 @@
+mod quickstart;
 mod tollgate;
 
 use laravel::schedule::{self, Schedule};

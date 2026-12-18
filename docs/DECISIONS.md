@@ -148,3 +148,37 @@ Git runs with the caller's `GIT_*` variables removed, replace objects and fsmoni
 - **Metrics come from Tollgate's own records only.** Time to merge, escaped defects, gate accuracy and bypasses need data from code hosts or incident tools. The metrics page lists them as not measured rather than showing a number that means something else.
 - **Who sees metrics:** chief engineers, rule approvers and auditors, since metrics name reviewers and show spend.
 
+## 0017 Fuzzing stays outside the trust core's dependencies
+
+**Decided:** December 2026.
+
+- **Two layers.** `crates/tollgate-core/tests/random_inputs.rs` generates hostile paths, patterns and file trees with a small seeded generator and checks invariants, not examples. It has no dependencies and runs on stable with every test run. `TOLLGATE_FUZZ_SEED` and `TOLLGATE_FUZZ_ITERATIONS` replay or widen it.
+- **Coverage-guided targets** for `normalize_path`, `Pattern` and `Manifest::scan` live in `crates/tollgate-core/fuzz`, a crate of its own with its own workspace. It depends on `libfuzzer-sys` and `arbitrary`; `tollgate-core` itself still has none. CI runs each target for ten minutes nightly and one minute on pull requests that touch the core.
+- **Names the scanner could misread are refused, not guessed at:** a file name with a backslash fails the scan, and both layers check that it does.
+
+## 0018 SQLite for trying Tollgate out; Postgres for production
+
+**Decided:** December 2026.
+
+- **Both drivers are built in,** chosen by the `DATABASE_URL` scheme. The schema builder, the one raw condition in budgets and every test work on both, and CI runs the whole application suite on each.
+- **`.env.example` defaults to SQLite and the `sync` queue,** so the quickstart needs one binary, Docker and Git. Production should use Postgres and a queue worker: SQLite takes one writer at a time.
+- **The quickstart is a command, `tollgate:quickstart`,** not a separate demo build. It refuses to run in production, because it creates people with a known password.
+- **The work directory is always absolute.** A release binary's storage path is relative to where it runs, and the sandbox only mounts absolute paths. The quickstart found this.
+
+## 0019 Rule packs are rule sets of their own
+
+**Decided:** December 2026.
+
+- Adding a pack proposes it as a new organization rule set, under the usual rule: nothing changes until a second admin approves it.
+- Rule sets only add restrictions, so a pack can never loosen an organization's rules or drop its checks. Merging a pack into an existing document would have needed a merge that a reviewer must trust.
+- Packs set protected paths, a file limit, a data class ceiling and no self-approval. None adds checks, since a pack can't know a repository's test command.
+- Packs ship in the binary from `resources/rule-packs/`, and a test adds and approves each one.
+
+## 0020 Releases carry signed build provenance
+
+**Decided:** December 2026.
+
+- A version tag builds Linux (x86-64 and Arm) and macOS (Arm) archives, then attests their SLSA build provenance with `actions/attest`, signed through Sigstore, and opens a draft release. A maintainer publishes the draft: no release goes out unreviewed.
+- Actions in the release workflow are pinned to commits, and the build jobs have read-only permissions. Only the final job can write releases and attestations.
+- Users check a download with `gh attestation verify`, as `SECURITY.md` describes.
+
