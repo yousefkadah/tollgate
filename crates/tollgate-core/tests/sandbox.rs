@@ -147,7 +147,7 @@ fn a_docker_run_past_its_timeout_is_killed_and_removed() {
         "container {} is still there, with the work tree mounted",
         outcome.id
     );
-    std::fs::remove_dir_all(work.path()).unwrap();
+    tollgate_core::tree::remove_tree(work.path()).unwrap();
 }
 
 #[cfg(unix)]
@@ -266,4 +266,59 @@ fn the_local_sandbox_needs_to_be_chosen_explicitly() {
     let sandbox = local();
     assert!(!sandbox.isolated());
     assert!(DockerSandbox::new().isolated());
+}
+
+#[test]
+fn an_egress_network_reaches_only_the_gateway() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    if !docker_ready() {
+        return;
+    }
+    let listener = TcpListener::bind("0.0.0.0:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten().take(4) {
+            let mut stream = stream;
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request);
+            let _ = stream.write_all(b"HTTP/1.0 200 OK\r\nContent-Length: 10\r\n\r\ngateway-ok");
+        }
+    });
+
+    let docker = DockerSandbox::new();
+    let image = Image::pinned(TEST_IMAGE).unwrap();
+    let egress = docker.egress_network(&image, "host.docker.internal", port).unwrap();
+    let name = egress.name().to_string();
+    let work = work_tree();
+    let run = |script: &str| {
+        let mut spec = sh(&work, script);
+        spec.network = egress.network();
+        docker.run(&spec).unwrap()
+    };
+
+    let through_relay = run("wget -qO- -T 10 http://tollgate-gateway:8080/");
+    assert!(through_relay.succeeded(), "{}", text(&through_relay.stderr));
+    assert_eq!(text(&through_relay.stdout), "gateway-ok");
+
+    let direct = run("wget -qO- -T 3 http://1.1.1.1/");
+    assert!(!direct.succeeded(), "the internet is reachable");
+    let host = run(&format!("wget -qO- -T 3 http://host.docker.internal:{port}/"));
+    assert!(!host.succeeded(), "the host is reachable without the relay");
+    // BusyBox prints a `Name:` line only for an answer; the resolver's own address is
+    // printed either way.
+    let dns = run("nslookup example.com");
+    assert!(
+        !text(&dns.stdout).contains("Name:"),
+        "external names resolve: {}",
+        text(&dns.stdout)
+    );
+
+    drop(egress);
+    let gone = std::process::Command::new("docker")
+        .args(["network", "inspect", &name])
+        .output()
+        .unwrap();
+    assert!(!gone.status.success(), "the network is removed");
 }

@@ -1,0 +1,25 @@
+use laravel::inertia::{self, Page, props};
+use laravel::prelude::*;
+use serde_json::json;
+
+use crate::actions::metrics;
+use crate::models::{Membership, Organization, OrganizationPolicy, User};
+
+#[laravel::query]
+pub struct Window {
+    #[validate(between(1, 365))]
+    days: Option<i64>,
+}
+
+pub async fn index(Authenticated(user): Authenticated<User>, Query(window): Query<Window>) -> laravel::Result<Page> {
+    let days = window.days.unwrap_or(30);
+    let mut organizations = Vec::new();
+    for membership in Membership::of(&user).await? {
+        let organization = Organization::find_or_fail(membership.organization_id).await?;
+        if user.can(OrganizationPolicy::view_metrics, &organization).await? {
+            let metrics = metrics::for_organization(&organization, days).await?;
+            organizations.push(json!({ "organization": organization, "metrics": metrics }));
+        }
+    }
+    Ok(inertia::render("Metrics/Index", props! { organizations, days }))
+}

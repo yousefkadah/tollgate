@@ -17,13 +17,13 @@ flowchart TB
         UI[Rules console and approvals, browser session only]
         API[API, bearer tokens: submit and read only]
         WF[Run workflow]
-        DB[(Postgres: rules, runs, chained events, approvals)]
+        DB[(Postgres or SQLite: rules, runs, chained events, approvals)]
     end
     subgraph Worker
         CORE[tollgate-core]
         SB1[Agent sandbox]
         SB2[Verification sandbox, no network]
-        PX[Model egress proxy]
+        PX[Relay to the model gateway]
     end
     CE --> UI
     ENG --> UI
@@ -36,6 +36,8 @@ flowchart TB
     CORE --> SB1
     CORE --> SB2
     SB1 --> PX
+    PX --> API
+    API --> MP[Model provider]
     WF --> HOST
 ```
 
@@ -43,12 +45,12 @@ flowchart TB
 
 | Component | Where | Responsibility |
 | --- | --- | --- |
-| Trust core | `crates/tollgate-core` | Paths and patterns, scope rules, manifests and diffs, scope checks, candidate and approval binding, hash-chained journal, sealing, sandbox drivers (Docker; local for development). Later: agent adapters, verification. No third-party crates. |
+| Trust core | `crates/tollgate-core` | Paths and patterns, scope rules, manifests and diffs, scope checks, candidate and approval binding, hash-chained journal, sealing, sandbox drivers (Docker; local for development), exact patches and independent verification. Later: agent adapters. No third-party crates. |
 | Control plane | repo root (`src/`, `resources/js/`) | Organizations and roles, rule versions, projects, runs, approvals, API tokens, integrations, the run workflow, the console UI (Inertia + React) |
 | Worker | Same binary today (queue workers); separate machines in V2 | Executes workflow steps that touch source code and sandboxes |
 | Agent sandbox | Docker in V1; gVisor, Kata or E2B in V2 | Runs Claude Code, Codex, Gemini CLI or any ACP agent with only the access the rules allow |
 | Verification sandbox | Same drivers, always without network | Reruns the base branch's checks on the patched sealed tree |
-| Egress proxy | Worker | Lets the agent reach only its routed model provider; logs every request |
+| Model gateway | Control plane | Lets the agent reach only its routed model, with a per-run token in place of the provider key; meters and logs every request. A relay on the run's own Docker network is the agent's only way to it (decision 0014) |
 
 ## Run lifecycle
 

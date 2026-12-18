@@ -9,9 +9,15 @@
 //! - [`tree`]: content manifests of a source tree and the changes between two of them.
 //! - [`seal`]: the exact source an agent starts from: one commit plus named uncommitted paths.
 //! - [`sandbox`]: running an agent under the rules, in Docker or (for development) locally.
+//! - [`patch`]: the exact patch, built from manifests rather than the agent's `.git`.
+//! - [`verify`]: required checks rerun on the patched seal in a fresh, offline sandbox.
 //! - [`scope`]: checks a set of changes against the effective scope rules.
 //! - [`candidate`]: binds an approval to the exact sealed source, diff, checks and rules.
+//! - [`routing`]: the cheapest model route the rules allow, and what a run may spend.
+//! - [`ticket`]: the ticket text an agent reads, with hidden parts removed and reported.
+//! - [`codeowners`]: who owns each changed path, read from the sealed base revision.
 //! - [`journal`]: a hash-chained, tamper-evident log of run events.
+//! - [`evidence`]: the exact bytes signed in a delivered change's in-toto statement.
 //!
 //! The control plane (the Laravel Rust app at the repo root) calls into this crate; the
 //! crate never calls back out. It runs only `git` and `docker` as external programs.
@@ -19,14 +25,21 @@
 //! (`task::spawn_blocking` in the app).
 
 pub mod candidate;
+pub mod codeowners;
 pub mod error;
+pub mod evidence;
+mod git;
 pub mod glob;
 pub mod hash;
 pub mod journal;
+pub mod patch;
+pub mod routing;
 pub mod rules;
 pub mod sandbox;
 pub mod scope;
 pub mod seal;
+pub mod ticket;
 pub mod tree;
+pub mod verify;
 
 pub use error::{Error, Result};

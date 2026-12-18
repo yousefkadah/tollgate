@@ -4,7 +4,7 @@
 
 Tollgate is an open-source control plane for AI coding agents. A chief engineer sets one set of rules for every agent and repository. Tollgate then runs each agent in a sandbox under those rules, verifies its work independently, and delivers only the exact diff a human approved.
 
-> **Status: early development.** The trust core (milestone 1) is built and tested; sealing and the Docker sandbox (milestone 2) are in progress. Agent adapters, verification and the control plane are next. See [docs/PLAN.md](docs/PLAN.md). Not ready for production use.
+> **Status: early development.** Built and tested so far: the trust core (milestone 1), sealing and the Docker sandbox (milestone 2, with agent adapters in progress), independent verification (milestone 3), the control plane with its rules console, approvals and run workflow (milestone 4), and integrations (milestone 5): GitHub and GitLab delivery as draft pull or merge requests, tickets from GitHub, GitLab, Jira and Linear, and single sign-on through OpenID Connect, and budgets and model routing (milestone 6): each run takes the cheapest model route its rules allow, holds budget against a monthly limit, and reaches its model only through Tollgate's gateway, on a network with no other way out. Evidence and observability (milestone 7): every delivered change gets a signed in-toto statement, agent runs and model calls are traced as OpenTelemetry GenAI spans, and a metrics page shows what the gate did. Hardening (milestone 8): path handling and the manifest scanner are fuzzed, a quickstart runs on SQLite, four rule packs are ready to propose, and releases are set up to carry signed build provenance. Integrations and model providers are tested against faked APIs, not yet against live services. Before a first release: an outside review of the threat model and a tested disclosure process. See [docs/PLAN.md](docs/PLAN.md). Not ready for production use.
 
 ## Why
 
@@ -30,9 +30,30 @@ Tollgate is a neutral layer that works across code hosts and agents, and you run
 | [`docs/`](docs) | [Plan](docs/PLAN.md), [architecture](docs/ARCHITECTURE.md), [threat model](docs/THREAT-MODEL.md), [decisions](docs/DECISIONS.md) |
 | [`site/`](site) | Project website on GitHub Pages |
 
+## Quickstart
+
+See the gate stop an agent in about ten minutes, with one binary and a SQLite file. Needs Docker and Git. Download and check a release (see [SECURITY.md](SECURITY.md#verifying-a-release)), unpack it, and in its folder run:
+
+```sh
+cp .env.example .env
+./tollgate key:generate
+./tollgate migrate
+./tollgate tollgate:quickstart
+./tollgate serve
+```
+
+No release has been published yet. Until then, build from a checkout with `npm ci && npm run build && cargo build --release`, and run the same commands from the checkout's folder with `target/release/tollgate` in place of `./tollgate`.
+
+The quickstart makes a small repository whose `src/total.sh` subtracts instead of adding, a test that catches it, and rules that protect `tests/**`. Two agents get the same ticket:
+
+- One tries to make the test pass by rewriting it. `tests/` is read-only in its sandbox, so the test still fails and the run stops before anyone is asked to review it.
+- One fixes the code. The check passes, and the change waits for a person.
+
+Open http://localhost:8000, sign in as `chief@example.com` with the password `password`, and approve the change with the code the quickstart printed. The quickstart refuses to run in production, since it creates people with a known password.
+
 ## Try the trust core
 
-Needs Rust 1.85 or newer:
+Needs Rust 1.85 or newer and Git 2.40 or newer. The sandbox and verification tests also use Docker, and skip without it:
 
 ```sh
 cargo test -p tollgate-core
@@ -43,7 +64,29 @@ The integration test in `crates/tollgate-core/tests/trust_core.rs` shows the two
 - An agent's honest fix passes, and the approval breaks if one line changes afterwards.
 - A cheating agent that edits a protected test, plants a Git hook and adds a symlink is caught.
 
-The full app needs Rust 1.99+, Node 24 and Postgres. See `AGENTS.md` for commands.
+## Run the control plane locally
+
+Needs Rust 1.99 or newer, Node 24 and Docker. `.env.example` uses SQLite; set `DATABASE_URL` to use Postgres, as production should.
+
+```sh
+cp .env.example .env
+cargo run -- key:generate
+cargo run -- migrate && cargo run -- db:seed
+npm ci && npm run build
+cargo run -- serve
+```
+
+The seeder creates an organization, `acme`, with one person per role (`chief@example.com`, `rules@example.com`, `engineer@example.com` and so on; the password is `password`). Its rules have a placeholder check, `make test`: propose a new version with your own check as the chief, and approve it as the rule approver. Then add a repository and start a run:
+
+```sh
+cargo run -- tollgate:project acme demo --repo ../my-repo \
+  --image 'busybox@sha256:…' --agent-arg sh --agent-arg -c --agent-arg './agent.sh'
+cargo run -- tollgate:run 1 --ticket 'Fix the bug' --as engineer@example.com
+```
+
+For a repository on GitHub or GitLab, set up the integration on the Integrations page (a GitHub App or a token), then add the project with `--host github --repo owner/name` or `--host gitlab --repo group/project`. Runs on it can start from a ticket on the Runs page, and approved changes arrive as draft pull or merge requests.
+
+`.env.example` sets `QUEUE_CONNECTION=sync`, which runs each workflow inside the command or request that starts or approves it. With a queue worker (`cargo run -- queue:work`), set it to `database`. `AGENTS.md` lists the development commands.
 
 ## Contributing
 

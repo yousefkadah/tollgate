@@ -1,0 +1,315 @@
+use laravel::model::{create, update};
+use laravel::time::ToSpan;
+use serde::Serialize;
+use tollgate_core::hash::Digest;
+use tollgate_core::rules::{DataClass, EffectiveScope, ScopeRules};
+use tollgate_core::scope;
+use tollgate_core::tree::Change;
+use tollgate_core::verify::{self, Checks, RequiredCheck};
+
+use crate::models::{
+    AgentRun, Organization, Project, Role, RuleDocument, RuleLevel, RuleSet, RuleStatus, RuleVersion, User,
+};
+
+/// The rules in force for one run, combined across every level by the trust core.
+pub struct Rules {
+    pub scope: EffectiveScope,
+    pub checks: Checks,
+    /// Agents every level allows. `None` when no level restricts agents.
+    pub agents: Option<Vec<String>>,
+    /// Models every level allows. `None` when no level restricts models.
+    pub models: Option<Vec<String>>,
+    /// The most sensitive code runs may handle: the strictest level's limit.
+    pub max_data_class: Option<DataClass>,
+    pub requester_may_approve: bool,
+    pub budget_cents: Option<u64>,
+    /// What the candidate binds: scope rules and checks.
+    pub fingerprint: Digest,
+}
+
+impl Rules {
+    pub fn allows_agent(&self, agent: &str) -> bool {
+        self.agents
+            .as_ref()
+            .is_none_or(|agents| agents.iter().any(|a| a == agent))
+    }
+}
+
+/// Combines rule versions, most general first. Fails if a version was edited after it
+/// was proposed, or if the levels contradict each other.
+pub fn combine(levels: &[(RuleSet, RuleVersion)]) -> laravel::Result<Rules> {
+    let mut documents = Vec::new();
+    for (set, version) in levels {
+        if !version.is_intact() {
+            return Err(laravel::abort_with(
+                409,
+                format!("Rule version {} was changed after it was proposed.", version.id),
+            ));
+        }
+        documents.push((set.label(), &version.document));
+    }
+    combine_documents(&documents)
+}
+
+fn combine_documents(levels: &[(String, &RuleDocument)]) -> laravel::Result<Rules> {
+    let mut scopes = Vec::new();
+    let mut checks = Vec::new();
+    let mut agents: Option<Vec<String>> = None;
+    let mut models: Option<Vec<String>> = None;
+    let mut max_data_class: Option<DataClass> = None;
+    let mut requester_may_approve = None;
+    let mut budget_cents: Option<u64> = None;
+
+    for (label, document) in levels {
+        scopes.push(scope_rules(label, document)?);
+        checks.push((label.clone(), required_checks(document)?));
+
+        if !document.agents.is_empty() {
+            agents = Some(match agents {
+                None => document.agents.clone(),
+                Some(allowed) => allowed.into_iter().filter(|a| document.agents.contains(a)).collect(),
+            });
+        }
+        if !document.models.is_empty() {
+            models = Some(match models {
+                None => document.models.clone(),
+                Some(allowed) => allowed.into_iter().filter(|m| document.models.contains(m)).collect(),
+            });
+        }
+        if let Some(class) = document.data_class.as_deref().and_then(DataClass::parse) {
+            max_data_class = Some(max_data_class.map_or(class, |current| current.min(class)));
+        }
+        if let Some(allowed) = document.requester_may_approve {
+            requester_may_approve = Some(requester_may_approve.unwrap_or(true) && allowed);
+        }
+        if let Some(limit) = document.budget_cents {
+            budget_cents = Some(budget_cents.map_or(limit, |current| current.min(limit)));
+        }
+    }
+
+    let scope = EffectiveScope::resolve(&scopes).map_err(invalid_rules)?;
+    let labelled: Vec<(&str, Vec<RequiredCheck>)> = checks.iter().map(|(l, c)| (l.as_str(), c.clone())).collect();
+    let checks = Checks::resolve(&labelled).map_err(invalid_rules)?;
+    let fingerprint = verify::rules_fingerprint(&scope, &checks);
+
+    Ok(Rules {
+        scope,
+        checks,
+        agents,
+        models,
+        max_data_class,
+        requester_may_approve: requester_may_approve.unwrap_or(false),
+        budget_cents,
+        fingerprint,
+    })
+}
+
+/// The active rule versions for a project: organization, then team, then repository.
+pub async fn in_force(project: &Project) -> laravel::Result<Vec<(RuleSet, RuleVersion)>> {
+    versions_for(project, RuleStatus::Active).await
+}
+
+/// Versions running in shadow mode for a project.
+pub async fn in_shadow(project: &Project) -> laravel::Result<Vec<(RuleSet, RuleVersion)>> {
+    versions_for(project, RuleStatus::Shadow).await
+}
+
+/// The rules a run started with, rebuilt from the versions it recorded.
+pub async fn for_run(run: &AgentRun) -> laravel::Result<Rules> {
+    let mut levels = Vec::new();
+    for id in run.rule_version_ids.iter() {
+        let version = RuleVersion::find_or_fail(*id).await?;
+        let set = RuleSet::find_or_fail(version.rule_set_id).await?;
+        levels.push((set, version));
+    }
+    combine(&levels)
+}
+
+/// Proposes a new version of a rule set. It changes nothing until a second admin approves it.
+pub async fn propose(set: &RuleSet, user: &User, document: RuleDocument, shadow: bool) -> laravel::Result<RuleVersion> {
+    combine_documents(&[(set.label(), &document)])?;
+
+    let number = RuleVersion::query()
+        .filter(RuleVersion::rule_set_id.eq(set.id))
+        .max(RuleVersion::number)
+        .await?
+        .unwrap_or(0)
+        + 1;
+    let fingerprint = document.fingerprint();
+
+    create!(RuleVersion {
+        rule_set_id: set.id,
+        number,
+        document,
+        fingerprint,
+        status: RuleStatus::Pending,
+        shadow,
+        proposed_by_id: user.id,
+    })
+    .await
+}
+
+/// Activates a pending version, live or in shadow mode, retiring the one it replaces.
+/// Callers authorize first; this refuses an approval by the proposer regardless.
+pub async fn activate(mut version: RuleVersion, approver: &User) -> laravel::Result<RuleVersion> {
+    if version.status != RuleStatus::Pending {
+        return Err(laravel::abort_with(409, "Only a pending rule version can be approved."));
+    }
+    if version.proposed_by_id == approver.id {
+        return Err(laravel::abort_with(403, "A second admin must approve a rule version."));
+    }
+
+    let status = if version.shadow {
+        RuleStatus::Shadow
+    } else {
+        RuleStatus::Active
+    };
+    let replaced = RuleVersion::query()
+        .filter(RuleVersion::rule_set_id.eq(version.rule_set_id))
+        .filter(RuleVersion::status.eq(status));
+    update!(replaced {
+        status: RuleStatus::Retired
+    })
+    .await?;
+
+    update!(version {
+        status,
+        approved_by_id: approver.id,
+        activated_at: laravel::now(),
+    })
+    .await?;
+
+    Ok(version)
+}
+
+/// What a draft rule would have decided for one recent run.
+#[derive(Debug, Serialize)]
+pub struct Replay {
+    pub run_id: u64,
+    pub ticket: String,
+    pub passed_then: bool,
+    pub passes_now: bool,
+    pub violations: Vec<String>,
+}
+
+/// Replays `version` against the scope of every run in the last 30 days that it would
+/// apply to, alongside the other levels each run used.
+pub async fn replay(version: &RuleVersion) -> laravel::Result<Vec<Replay>> {
+    let set = RuleSet::find_or_fail(version.rule_set_id).await?;
+    let since = laravel::now() - 30.days();
+    let runs = AgentRun::query()
+        .filter(AgentRun::created_at.ge(since))
+        .filter(AgentRun::changes.is_not_null())
+        .latest(AgentRun::created_at)
+        .limit(500)
+        .get()
+        .await?;
+
+    let mut replays = Vec::new();
+    for run in runs {
+        let project = Project::find_or_fail(run.project_id).await?;
+        if !applies_to(&set, &project) {
+            continue;
+        }
+
+        let mut levels = Vec::new();
+        for id in run.rule_version_ids.iter() {
+            let other = RuleVersion::find_or_fail(*id).await?;
+            if other.rule_set_id != set.id {
+                levels.push((RuleSet::find_or_fail(other.rule_set_id).await?, other));
+            }
+        }
+        levels.push((set.clone(), version.clone()));
+        levels.sort_by_key(|(set, _)| set.level);
+
+        let rules = combine(&levels)?;
+        let changes = stored_changes(&run)?;
+        let report = scope::check(&rules.scope, &changes);
+
+        replays.push(Replay {
+            run_id: run.id,
+            ticket: run.ticket.clone(),
+            passed_then: run.violations.as_ref().is_none_or(|v| v.is_empty()),
+            passes_now: report.passed(),
+            violations: report.violations.iter().map(ToString::to_string).collect(),
+        });
+    }
+
+    Ok(replays)
+}
+
+/// The role `user` holds in the rule set's organization, if any.
+pub async fn role_in(set: &RuleSet, user: &User) -> laravel::Result<Option<Role>> {
+    Organization::find_or_fail(set.organization_id)
+        .await?
+        .role_of(user)
+        .await
+}
+
+pub fn stored_changes(run: &AgentRun) -> laravel::Result<Vec<Change>> {
+    let Some(stored) = &run.changes else {
+        return Ok(Vec::new());
+    };
+    Ok(stored.iter().map(Change::try_from).collect::<Result<_, _>>()?)
+}
+
+async fn versions_for(project: &Project, status: RuleStatus) -> laravel::Result<Vec<(RuleSet, RuleVersion)>> {
+    let sets = RuleSet::query()
+        .filter(RuleSet::organization_id.eq(project.organization_id))
+        .get()
+        .await?;
+
+    let mut levels = Vec::new();
+    for set in sets.into_iter().filter(|set| applies_to(set, project)) {
+        let version = RuleVersion::query()
+            .filter(RuleVersion::rule_set_id.eq(set.id))
+            .filter(RuleVersion::status.eq(status))
+            .first()
+            .await?;
+        if let Some(version) = version {
+            levels.push((set, version));
+        }
+    }
+    levels.sort_by_key(|(set, version)| (set.level, version.id));
+    Ok(levels)
+}
+
+fn applies_to(set: &RuleSet, project: &Project) -> bool {
+    if set.organization_id != project.organization_id {
+        return false;
+    }
+    match set.level {
+        RuleLevel::Org => true,
+        RuleLevel::Team => set.team.is_some() && set.team == project.team,
+        RuleLevel::Repo => set.project_id == Some(project.id),
+    }
+}
+
+fn scope_rules(label: &str, document: &RuleDocument) -> laravel::Result<ScopeRules> {
+    if let Some(class) = &document.data_class
+        && DataClass::parse(class).is_none()
+    {
+        return Err(laravel::abort_with(422, format!("{class:?} is not a data class.")));
+    }
+    let writable: Option<Vec<&str>> = document
+        .writable
+        .as_ref()
+        .map(|w| w.iter().map(String::as_str).collect());
+    let protected: Vec<&str> = document.protected.iter().map(String::as_str).collect();
+    ScopeRules::new(label, writable.as_deref(), &protected, document.max_changed_files).map_err(invalid_rules)
+}
+
+fn required_checks(document: &RuleDocument) -> laravel::Result<Vec<RequiredCheck>> {
+    document
+        .checks
+        .iter()
+        .map(|check| {
+            let command: Vec<&str> = check.command.iter().map(String::as_str).collect();
+            RequiredCheck::new(&check.name, &command).map_err(invalid_rules)
+        })
+        .collect()
+}
+
+fn invalid_rules(error: tollgate_core::Error) -> laravel::Error {
+    laravel::abort_with(422, format!("These rules are not valid: {error}"))
+}

@@ -1,0 +1,184 @@
+use laravel::auth::{Access, policy};
+use laravel::db::Json;
+use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+use laravel::workflow::RunId;
+use serde::{Deserialize, Serialize};
+
+use crate::integrations::{DeliveryRecord, Review, TicketSource};
+use crate::models::organization::access;
+use crate::models::{Project, Role, RouteConsidered, User};
+use crate::support::artifacts::{StoredChange, StoredReport};
+
+/// One agent run, from ticket to delivered change. Not `Run`: that name belongs to the
+/// workflow API.
+#[model]
+pub struct AgentRun {
+    pub id: u64,
+    pub project_id: u64,
+    pub requested_by_id: u64,
+    pub ticket: String,
+    pub mode: RunMode,
+    pub status: RunStatus,
+    /// The rule versions in force when the run started, most general first.
+    pub rule_version_ids: Json<Vec<u64>>,
+    pub agent: String,
+    pub route: Option<String>,
+    pub base_ref: String,
+    pub base_commit: Option<String>,
+    pub seal_hash: Option<String>,
+    pub changes: Option<Json<Vec<StoredChange>>>,
+    pub violations: Option<Json<Vec<String>>>,
+    #[serde(skip)]
+    pub patch: Option<Vec<u8>>,
+    pub patch_hash: Option<String>,
+    pub patch_tree: Option<String>,
+    pub report: Option<Json<StoredReport>>,
+    pub report_hash: Option<String>,
+    pub rules_fingerprint: Option<String>,
+    pub candidate_hash: Option<String>,
+    pub findings: Option<String>,
+    pub failure: Option<String>,
+    #[default]
+    pub budget_reserved_cents: i64,
+    #[default]
+    pub budget_spent_cents: i64,
+    pub workflow_run_id: Option<RunId>,
+    /// The ticket the run was started from, if it came from a tracker.
+    pub ticket_source: Option<Json<TicketSource>>,
+    /// Code owners and branch rules, read before approval.
+    pub review: Option<Json<Review>>,
+    /// Where the approved change went on the code host.
+    pub delivery: Option<Json<DeliveryRecord>>,
+    /// Every model route and why it was or wasn't chosen.
+    pub routing: Option<Json<Vec<RouteConsidered>>>,
+    /// The budget month the reservation came from.
+    pub budget_month: Option<String>,
+    /// The SHA-256 of the token the agent uses at the model gateway, while it runs.
+    #[serde(skip)]
+    pub gateway_token_hash: Option<String>,
+    /// When the reservation was settled against what the agent spent.
+    pub settled_at: Option<Timestamp>,
+    /// The signed in-toto statement for a delivered change.
+    pub evidence: Option<Json<crate::actions::evidence::Envelope>>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[belongs_to]
+    pub project: BelongsTo<Project>,
+    #[belongs_to]
+    pub requested_by: BelongsTo<User>,
+}
+
+impl AgentRun {
+    /// The patch as text for review. Binary hunks are already base85 in a Git patch.
+    pub fn patch_text(&self) -> Option<String> {
+        self.patch
+            .as_deref()
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum RunMode {
+    Analyze,
+    Assist,
+    Build,
+}
+
+impl RunMode {
+    pub fn core(self) -> tollgate_core::rules::Mode {
+        match self {
+            RunMode::Analyze => tollgate_core::rules::Mode::Analyze,
+            RunMode::Assist => tollgate_core::rules::Mode::Assist,
+            RunMode::Build => tollgate_core::rules::Mode::Build,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum RunStatus {
+    Queued,
+    Running,
+    /// The change broke a scope rule.
+    Rejected,
+    /// The agent or a required check failed, or Tollgate refused a step.
+    Failed,
+    /// An analyze or assist run finished.
+    Completed,
+    AwaitingApproval,
+    Approved,
+    Delivered,
+    /// Delivery found the stored artifacts no longer match the approval.
+    Blocked,
+}
+
+/// One entry in a run's hash-chained journal.
+#[model]
+pub struct RunEvent {
+    pub id: u64,
+    pub agent_run_id: u64,
+    pub seq: i64,
+    pub kind: String,
+    pub payload: String,
+    pub prev_hash: String,
+    pub hash: String,
+    pub created_at: Option<Timestamp>,
+}
+
+/// A human approval, bound to one candidate hash.
+#[model]
+pub struct Approval {
+    pub id: u64,
+    pub agent_run_id: u64,
+    pub approver_id: u64,
+    pub candidate_hash: String,
+    pub created_at: Option<Timestamp>,
+
+    #[belongs_to]
+    pub approver: BelongsTo<User>,
+}
+
+pub struct AgentRunPolicy;
+
+#[policy]
+impl AgentRunPolicy {
+    pub async fn view(user: &User, run: &AgentRun) -> laravel::Result<Access> {
+        access(
+            user,
+            Project::find_or_fail(run.project_id).await?.organization_id,
+            |_| true,
+        )
+        .await
+    }
+
+    pub async fn approve(user: &User, run: &AgentRun) -> laravel::Result<Access> {
+        access(
+            user,
+            Project::find_or_fail(run.project_id).await?.organization_id,
+            Role::approves_changes,
+        )
+        .await
+    }
+}
+
+#[factory(AgentRun)]
+pub struct AgentRunFactory;
+
+impl AgentRunFactory {
+    fn definition(fake: &mut Faker) -> impl IntoCreate<AgentRun> {
+        create!(AgentRun {
+            project: Project::factory(),
+            requested_by: User::factory(),
+            ticket: fake.sentence(),
+            mode: RunMode::Build,
+            status: RunStatus::Queued,
+            rule_version_ids: Vec::<u64>::new(),
+            agent: "command",
+            base_ref: "main",
+        })
+    }
+}

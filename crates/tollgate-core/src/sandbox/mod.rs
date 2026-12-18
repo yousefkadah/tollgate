@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-pub use docker::DockerSandbox;
+pub use docker::{DockerSandbox, EgressNetwork, GATEWAY_HOST, GATEWAY_PORT};
 pub use local::LocalSandbox;
 
 use crate::glob::normalize_path;
@@ -542,7 +542,7 @@ mod tests {
 
     impl Drop for Scratch {
         fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
+            let _ = crate::tree::remove_tree(&self.0);
         }
     }
 

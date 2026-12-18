@@ -1,0 +1,23 @@
+{
+    "name": "Infrastructure",
+    "summary": "For infrastructure as code. Agents never change production environments, identity and access, state or lock files, or credentials, and keep each change small.",
+    "rules": {
+        "protected": [
+            ".github/**",
+            "**/CODEOWNERS",
+            "**/prod/**",
+            "**/production/**",
+            "**/iam/**",
+            "**/*.tfstate",
+            "**/*.tfstate.*",
+            "**/.terraform.lock.hcl",
+            "**/kubeconfig*",
+            "**/secrets/**",
+            "**/*.pem",
+            "**/*.key"
+        ],
+        "max_changed_files": 10,
+        "data_class": "internal",
+        "requester_may_approve": false
+    }
+}

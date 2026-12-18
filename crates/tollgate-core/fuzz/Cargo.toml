@@ -1,0 +1,42 @@
+# Coverage-guided fuzz targets for the trust core, run with cargo-fuzz on nightly
+# (`.github/workflows/fuzz.yml`). A separate crate, so tollgate-core itself keeps no
+# dependencies; see decision 0017.
+[package]
+name = "tollgate-core-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+arbitrary = { version = "1.5", features = ["derive"] }
+libfuzzer-sys = "0.4.13"
+tollgate-core = { path = ".." }
+
+# Not part of the main workspace.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "normalize_path"
+path = "fuzz_targets/normalize_path.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pattern"
+path = "fuzz_targets/pattern.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "manifest_scan"
+path = "fuzz_targets/manifest_scan.rs"
+test = false
+doc = false
+bench = false

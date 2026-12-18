@@ -1,0 +1,39 @@
+# Evidence
+
+Tollgate issues one statement for each delivered change. It is an [in-toto Statement v1](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md) in a [DSSE envelope](https://github.com/secure-systems-lab/dsse/blob/master/envelope.md), signed with the deployment's Ed25519 key. Tools that take in-toto evidence, JFrog Evidence among them, accept it as it is. No published predicate type for AI agent work fit (December 2026), so the predicate below is Tollgate's own. Decision 0015 explains the choices.
+
+## Getting and checking it
+
+- Download it from the run's page, or `GET /api/runs/{id}/evidence` with a token that may read runs.
+- The public key is at `GET /api/evidence/key`: `keyid` is the SHA-256 of the raw public key, in hex.
+- `laravel tollgate:verify-evidence [run]` checks each statement's signature, then checks that it says what Tollgate recorded: the patch (down to the delivered patch file's bytes), the seal, the rules, the verification report, the approved candidate, and the journal event it was issued after.
+- `laravel tollgate:evidence-key` makes a key. Without one, statements are issued unsigned and the run page says so.
+
+The signature covers DSSE's pre-authentication encoding of `application/vnd.in-toto+json` and the payload bytes, as defined in `crates/tollgate-core/src/evidence.rs`.
+
+## v1
+
+`predicateType`: `https://github.com/yousefkadah/tollgate/blob/main/docs/EVIDENCE.md#v1`
+
+`subject`:
+
+- `run-{id}.patch` with `sha256`: the approved patch, by the SHA-256 of its bytes. The same bytes Tollgate published.
+- On a code host, the draft's URL with `gitCommit`: the commit Tollgate created.
+
+`predicate`:
+
+| Field | What it holds |
+| --- | --- |
+| `run` | `id`, `url`, `mode`, `requestedBy` (`id`, `name`), `startedAt` |
+| `task` | `sha256` of the ticket text the agent read; `source` (`provider`, `reference`, `url`, `digest`) when it came from a tracker |
+| `agent` | `name`, the sandbox `image` (pinned by digest) and its `command` |
+| `model` | `route`, `provider`, `model` and `spentCents`, or `null` when the run had no route |
+| `rules` | `fingerprint` of the rules in force and the rule `versions` |
+| `seal` | `repository`, base `commit` and the sealed `tree` hash |
+| `verification` | `report` hash, `sandbox`, `isolated`, and each check's `name` and `passed` |
+| `candidate` | The candidate hash the human approved |
+| `approval` | `by` (`id`, `name`) and `at` |
+| `delivery` | Where the change went: `provider`, `branch`, `commit`, `url`, `number`, or `null` for a local project |
+| `journal` | The hash of the run's journal event the statement was issued after. The next event, `evidence.issued`, records the statement's SHA-256, so the journal and the statement point at each other |
+
+Fields are added, never renamed or repurposed, within v1.

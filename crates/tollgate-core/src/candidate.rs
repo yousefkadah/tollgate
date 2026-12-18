@@ -7,6 +7,9 @@
 //! rules differs, [`Approval::check`] fails and nothing is delivered.
 
 use crate::hash::{Digest, FieldHasher};
+use crate::patch::Patch;
+use crate::seal::Seal;
+use crate::verify::Report;
 use crate::{Error, Result};
 
 /// Everything an approver signs off on.
@@ -29,6 +32,45 @@ pub struct Candidate {
 }
 
 impl Candidate {
+    /// Builds the candidate for a verified patch.
+    ///
+    /// Refuses unless verification passed, ran in an isolated sandbox, and covered this
+    /// exact seal, patch and resulting tree. `rules` is the run's rule fingerprint (see
+    /// `verify::rules_fingerprint`).
+    pub fn assemble(
+        seal: &Seal,
+        patch: &Patch,
+        report: &Report,
+        rules: Digest,
+        agent: &str,
+        requested_by: &str,
+    ) -> Result<Candidate> {
+        if !report.passed() {
+            return Err(Error::NotVerified {
+                reason: "verification did not pass",
+            });
+        }
+        if !report.isolated {
+            return Err(Error::NotVerified {
+                reason: "verification did not run in an isolated sandbox",
+            });
+        }
+        if report.seal != seal.tree_hash() || report.patch != patch.digest() || report.tree != patch.tree() {
+            return Err(Error::NotVerified {
+                reason: "the verification report is for a different seal or patch",
+            });
+        }
+        Ok(Candidate {
+            base_commit: seal.base_commit.clone(),
+            seal: seal.tree_hash(),
+            patch: patch.digest(),
+            verification: report.hash(),
+            rules,
+            agent: agent.to_string(),
+            requested_by: requested_by.to_string(),
+        })
+    }
+
     /// The hash every approval is bound to.
     pub fn hash(&self) -> Digest {
         let mut hasher = FieldHasher::new("tollgate.candidate.v1");
@@ -61,6 +103,21 @@ pub struct ApprovalPolicy {
     pub requester_may_approve: bool,
 }
 
+impl ApprovalPolicy {
+    /// Whether `approver` may approve a change requested by `requested_by` and made by
+    /// `agent`, before any code is typed. [`Approval::grant`] applies the same check.
+    pub fn permits(&self, approver: &str, requested_by: &str, agent: &str) -> Result<()> {
+        let approver = approver.trim();
+        if approver.is_empty() || approver == agent.trim() {
+            return Err(Error::SelfApproval);
+        }
+        if approver == requested_by.trim() && !self.requester_may_approve {
+            return Err(Error::SelfApproval);
+        }
+        Ok(())
+    }
+}
+
 /// A human approval bound to one candidate hash.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Approval {
@@ -81,13 +138,8 @@ impl Approval {
         approved_at: u64,
         policy: ApprovalPolicy,
     ) -> Result<Approval> {
+        policy.permits(approver, &candidate.requested_by, &candidate.agent)?;
         let approver = approver.trim();
-        if approver.is_empty() || approver == candidate.agent {
-            return Err(Error::SelfApproval);
-        }
-        if approver == candidate.requested_by && !policy.requester_may_approve {
-            return Err(Error::SelfApproval);
-        }
         if normalize_code(typed_code) != normalize_code(&candidate.confirmation_code()) {
             return Err(Error::ConfirmationMismatch);
         }
@@ -185,5 +237,16 @@ mod tests {
             Approval::grant(&c, "user:42", &code, 1, ApprovalPolicy::default()),
             Err(Error::SelfApproval)
         ));
+    }
+
+    #[test]
+    fn permits_answers_before_a_code_is_typed() {
+        let c = candidate();
+        let strict = ApprovalPolicy::default();
+        assert!(strict.permits("user:7", &c.requested_by, &c.agent).is_ok());
+        assert!(strict.permits(" user:42 ", &c.requested_by, &c.agent).is_err());
+        assert!(OPEN.permits("user:42", &c.requested_by, &c.agent).is_ok());
+        assert!(OPEN.permits("agent:claude-code", &c.requested_by, &c.agent).is_err());
+        assert!(OPEN.permits("", &c.requested_by, &c.agent).is_err());
     }
 }

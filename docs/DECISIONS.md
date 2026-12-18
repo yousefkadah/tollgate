@@ -56,3 +56,129 @@ Git runs with the caller's `GIT_*` variables removed, replace objects and fsmoni
 - **Mount syntax:** `--mount` values are CSV, so every field is quoted. A path containing a comma can't add mount options.
 - **Also always on:** `--init`, `--log-driver none` (agent output stays off the daemon's disk), no swap, `noexec` on `/tmp`, and `docker rm --force` after every run, so no work tree stays mounted after a kill.
 - **Tests:** they use `busybox` pinned by digest. Without Docker they skip, so contributors can run the suite anywhere; CI sets `TOLLGATE_REQUIRE_DOCKER=1` so a missing Docker fails the build instead.
+
+## 0008 Exact patches and fail-closed verification
+
+**Decided:** December 2026.
+
+- **The patch comes from manifests.** Tollgate copies the seal into a throwaway repository, overlays exactly the changes the scope check passed, and runs `git diff --binary`. It refuses if the work tree changed after inspection, or if any change is a symlink or touches `.git` in any letter case.
+- **The throwaway repository ignores the code's own Git settings.** Its git directory sits outside the tree. It has no system or global config, no hooks, and no excludes. Attributes are read from the empty tree (`--attr-source`, which needs Git 2.40+), so a repository's `.gitattributes` can't convert line endings or mark text as binary. `git add --force` keeps files `.gitignore` would hide. Applying a patch happens outside any repository.
+- **A patch carries the tree hash it must produce.** Applying it anywhere fails unless the result has exactly that hash.
+- **Verification fails closed.** It refuses to run with no required checks. Each check runs in a new sandbox with no network on a fresh copy of the seal with the patch applied. A candidate can be built only from a report that passed, ran in an isolated sandbox, and covers the exact seal, patch and resulting tree. The local driver can't produce an approvable change.
+- **Checks combine like scope rules.** Lower levels can add checks but not remove them. Two levels that give the same check name different commands are refused rather than resolved. The candidate's rule fingerprint covers both scope rules and checks.
+
+## 0009 Who can do what in the control plane
+
+**Decided:** December 2026.
+
+- **Roles are per organization.** Chief engineers propose rules and manage integrations. Chief engineers and rule approvers approve rule versions. Chief engineers and engineers start runs and approve changes. Viewers and auditors only read. People outside an organization get 404, not 403, for its runs and rules.
+- **API tokens are for machines.** A token has the `runs:submit` scope, the `runs:read` scope or both, and nothing else exists to grant. Tokens are shown once and stored as SHA-256 hashes. Every browser route refuses any request that carries an `Authorization` header, so a token can't reach an approval, a rule or an integration even if a route is added carelessly later.
+- **A rule version needs two people.** The proposer can't approve their own version: the policy refuses it, and a database check constraint refuses it again. Versions are never edited. Each carries the fingerprint of its document, and a run refuses any version whose document no longer matches.
+- **The requester can't approve their own change** unless some rule level allows it and none forbids it.
+- **Every run has its own hash-chained journal.** Each append verifies the stored chain first, so an edited or deleted event stops the run from recording anything else. `tollgate:verify-journal` checks every run and exits 1 on a broken chain.
+- **Integration tokens are encrypted at rest** (`Encrypted<String>`) and never serialized: pages and the API only say whether one is stored.
+
+## 0010 One durable workflow per run, bound to one candidate
+
+**Decided:** December 2026.
+
+- **Each stage is a workflow step:** seal, agent, inspect, verify, candidate, then a wait for approval, then deliver. Blocking core work runs in `task::spawn_blocking`. The agent step runs at most once, so a retry never re-runs, or re-bills, an agent.
+- **Approval is bound to the candidate twice.** The workflow waits on a token that names the candidate hash, so an approval can only resume the run waiting for that exact change. The approve handler rebuilds the candidate from the stored seal, patch, report and rules before granting it, and delivery rebuilds it again and checks the grant. A mismatch blocks the run instead of delivering.
+- **Run files are temporary.** Sealed sources and work trees live under `TOLLGATE_WORK_DIR` and are removed when a run ends. Removal retries for about a second, because Docker Desktop briefly refuses to unlink a bind-mount point right after a container exits.
+- **Until M5, only local repositories run,** and delivery writes the exact approved patch to `deliveries/<run>.patch`.
+
+## 0011 Delivery through the code host's API, checked by blob ID
+
+**Decided:** December 2026.
+
+- **Tollgate never pushes Git history the agent produced.** It applies the approved patch to a fresh copy of the seal and writes those files through the host's API as one new commit on `tollgate/run-<id>`, whose parent is the sealed base commit.
+- **The host's answer is checked before anyone can see the branch.** Tollgate computes the Git blob ID of every approved file. On GitHub it checks each stored blob, then compares the new commit with its base: the changed paths must be exactly the approved ones, deletions exactly where approved, and every blob ID equal. Only then does it create the branch and open a draft pull request. GitLab creates the branch with the commit, so a commit that fails the check is deleted. A failed delivery fails the run; it is not retried, so a half-finished delivery never repeats.
+- **The host's own rules stay the final gate.** Tollgate opens drafts, sets a `tollgate` commit status, and shows code owners (from the CODEOWNERS file in the sealed base) and branch rules on the approval page. It never merges.
+- **Fetching uses one shallow fetch of one commit** into a bare repository inside the run directory, removed after sealing. The token goes to Git as an `http.extraHeader` through environment configuration, never on the command line or in a URL. Git runs with no system or global config, no credential helpers, no hooks and no prompts, and only the protocols in `TOLLGATE_GIT_PROTOCOLS` (HTTPS by default).
+- **A GitHub App stores its private key as the integration secret.** For each use Tollgate signs a JWT valid for nine minutes and exchanges it for an installation token. RS256 signing comes from `aws-lc-rs`, which the app already depended on through `rustls`. The trust core still has no dependencies.
+- **Errors from code hosts report the status code, never the body,** because bodies can echo request data.
+
+## 0012 Tickets: what the agent reads and what the human sees
+
+**Decided:** December 2026.
+
+- **Hidden text is removed and shown.** `tollgate_core::ticket::inspect` strips HTML comments, Markdown comment lines, Unicode tag characters (decoded so the human can read them) and invisible characters. The agent reads only the visible text. The person starting the run sees each hidden part and must confirm they read it.
+- **What was previewed is what runs.** The start page carries a digest of the ticket. Starting the run fetches the ticket again and refuses if it changed.
+- **Machines can't vouch for tickets.** The API accepts a ticket reference, but refuses any ticket or text with hidden parts, since no person has looked at it.
+- **Only members start runs.** No webhook, issue label or comment starts a run. The ticket's author is shown and journaled, but grants nothing.
+- **Trackers are told, not trusted.** Tollgate comments the run link on the ticket when the run starts and when it is delivered. A tracker that is down never fails a run; the journal records the miss.
+
+## 0013 Single sign-on through OpenID Connect
+
+**Decided:** December 2026.
+
+- **One identity provider per deployment, for one organization,** configured through environment variables. OpenID Connect only. SAML is not built.
+- **Roles come from groups at every sign-in.** `TOLLGATE_SSO_ROLES` maps groups to roles, most privileged first. Someone removed from a group loses the role at their next sign-in. Someone in no mapped group loses their membership and can't sign in.
+- **Linking is narrow.** A new identity links to an existing account by email only if the provider says the address is verified, the account is not already linked to another identity, and the account belongs to no other organization. An identity provider decides which addresses it calls verified, so it must not be able to sign in to accounts outside the organization it speaks for.
+
+## 0014 Model traffic goes through Tollgate, and runs hold budget
+
+**Decided:** December 2026.
+
+- **The gateway is part of the control plane,** at `/api/gateway`, not a separate proxy. An agent gets a token for its run alone: random, stored only as a hash, accepted only while the run's agent runs, and revoked when the run settles. Provider keys never enter a sandbox. A route names where its key is read from (`env:NAME`); keys are never stored in the database.
+- **Egress is closed by a network, not by trust.** Each Docker run gets its own internal network. Its only other member is a relay container (BusyBox `tcpsvd` and `nc`, pinned by digest, no capabilities, read-only) that pipes TCP to Tollgate's gateway port and can reach nothing else. The agent has no DNS outside the network and no route out. The local sandbox has no egress control and is reported as not isolated.
+- **The gateway forwards narrowly.** Only `POST` to the route's model endpoints (Anthropic: `/v1/messages` and `/v1/messages/count_tokens`; OpenAI: `/v1/chat/completions` and `/v1/responses`), and only for the route's model. Every request is logged, forwarded or refused.
+- **Responses are read whole before they are returned,** so a dropped connection can't skip the accounting. The cost is latency: an agent sees a streamed answer arrive all at once.
+- **Routing is the core's decision.** The cheapest route the rules allow wins, priced on a fixed estimate (`TOLLGATE_ROUTE_ESTIMATE_*`); every other route records why it was passed over.
+- **Budgets are monthly per organization, in UTC.** A run holds its rules' per-run budget, or `TOLLGATE_RUN_RESERVATION_CENTS`, through one conditional `UPDATE`, and database checks refuse negative amounts. A run settles once, when its agent stops or the run ends, whichever is first: it is charged what the gateway metered, or its whole hold if any usage is unknown, including a call still in flight or an answer that was lost.
+- **Known limit:** the gateway checks spend before each call, not during one, so a run can spend past its hold by what its calls in flight cost when it crossed the line. Settlement records that true spend.
+
+## 0015 Evidence is an in-toto statement in a DSSE envelope
+
+**Decided:** December 2026.
+
+- **Format:** an in-toto Statement v1 in a DSSE envelope, signed with Ed25519. The plan named JFrog's Agentic Process Evidence and the TODO Group's AI-BOM. Neither published a predicate type for agent work that we could find, and JFrog Evidence takes any in-toto statement with a custom predicate type. So the envelope and statement follow the standards and the predicate is Tollgate's own, documented in `docs/EVIDENCE.md` and only ever extended within v1.
+- **The subject is the patch's bytes,** by plain SHA-256, so anyone can check the delivered patch file without Tollgate. On a code host the delivered commit is a second subject.
+- **The core defines what is signed and what must match.** DSSE's pre-authentication encoding and the comparison of a statement's claims with the run's record live in `tollgate-core`. The app builds the JSON and signs with aws-lc-rs, because the core has no dependencies and so no cryptography beyond SHA-256.
+- **The statement and the journal point at each other:** the statement names the journal event it was issued after, and the next event records the statement's digest.
+- **One key per deployment,** from `TOLLGATE_EVIDENCE_KEY`. It is never stored or printed after `tollgate:evidence-key` makes it. Its public half is served openly. Without a key, statements are still issued, unsigned, and the run page says so: a delivered change is never held back for want of evidence.
+
+## 0016 Telemetry follows the GenAI conventions; metrics name what they can't measure
+
+**Decided:** December 2026.
+
+- **Spans:** `invoke_agent {agent}` for an agent's run, with the tokens it used; `chat {model}` for each call the gateway forwards; `execute_tool {check}` for each verification check, which Tollgate runs itself (`gen_ai.tool.type` `function`). What an agent does inside its sandbox is invisible to Tollgate and is not traced.
+- **Version:** the conventions are still in development (`semantic-conventions-genai` v0.1.0). Every span carries `tollgate.semconv.schema_url`, so a consumer knows which version it reads.
+- **Agents can't choose trace IDs:** the application no longer continues `traceparent` headers from incoming requests, because the gateway's callers are agents.
+- **Metrics come from Tollgate's own records only.** Time to merge, escaped defects, gate accuracy and bypasses need data from code hosts or incident tools. The metrics page lists them as not measured rather than showing a number that means something else.
+- **Who sees metrics:** chief engineers, rule approvers and auditors, since metrics name reviewers and show spend.
+
+## 0017 Fuzzing stays outside the trust core's dependencies
+
+**Decided:** December 2026.
+
+- **Two layers.** `crates/tollgate-core/tests/random_inputs.rs` generates hostile paths, patterns and file trees with a small seeded generator and checks invariants, not examples. It has no dependencies and runs on stable with every test run. `TOLLGATE_FUZZ_SEED` and `TOLLGATE_FUZZ_ITERATIONS` replay or widen it.
+- **Coverage-guided targets** for `normalize_path`, `Pattern` and `Manifest::scan` live in `crates/tollgate-core/fuzz`, a crate of its own with its own workspace. It depends on `libfuzzer-sys` and `arbitrary`; `tollgate-core` itself still has none. CI runs each target for ten minutes nightly and one minute on pull requests that touch the core.
+- **Names the scanner could misread are refused, not guessed at:** a file name with a backslash fails the scan, and both layers check that it does.
+
+## 0018 SQLite for trying Tollgate out; Postgres for production
+
+**Decided:** December 2026.
+
+- **Both drivers are built in,** chosen by the `DATABASE_URL` scheme. The schema builder, the one raw condition in budgets and every test work on both, and CI runs the whole application suite on each.
+- **`.env.example` defaults to SQLite and the `sync` queue,** so the quickstart needs one binary, Docker and Git. Production should use Postgres and a queue worker: SQLite takes one writer at a time.
+- **The quickstart is a command, `tollgate:quickstart`,** not a separate demo build. It refuses to run in production, because it creates people with a known password.
+- **The work directory is always absolute.** A release binary's storage path is relative to where it runs, and the sandbox only mounts absolute paths. The quickstart found this.
+
+## 0019 Rule packs are rule sets of their own
+
+**Decided:** December 2026.
+
+- Adding a pack proposes it as a new organization rule set, under the usual rule: nothing changes until a second admin approves it.
+- Rule sets only add restrictions, so a pack can never loosen an organization's rules or drop its checks. Merging a pack into an existing document would have needed a merge that a reviewer must trust.
+- Packs set protected paths, a file limit, a data class ceiling and no self-approval. None adds checks, since a pack can't know a repository's test command.
+- Packs ship in the binary from `resources/rule-packs/`, and a test adds and approves each one.
+
+## 0020 Releases carry signed build provenance
+
+**Decided:** December 2026.
+
+- A version tag builds Linux (x86-64 and Arm) and macOS (Arm) archives, then attests their SLSA build provenance with `actions/attest`, signed through Sigstore, and opens a draft release. A maintainer publishes the draft: no release goes out unreviewed.
+- Actions in the release workflow are pinned to commits, and the build jobs have read-only permissions. Only the final job can write releases and attestations.
+- Users check a download with `gh attestation verify`, as `SECURITY.md` describes.
+

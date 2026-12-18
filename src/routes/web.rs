@@ -1,9 +1,55 @@
+use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
-use crate::http::handlers::welcome;
+use crate::http::handlers::{
+    integrations, metrics, model_routes, organization_budgets, organization_rule_packs, rule_sets,
+    rule_version_approvals, rule_version_replays, rule_versions, run_approvals, run_evidence, runs, sessions,
+    single_sign_on,
+};
+use crate::http::middleware::require_browser_session;
 
 pub fn routes(route: &mut Router) {
-    route.get("/", welcome::show);
+    route.middleware(RedirectIfAuthenticated).group(|route| {
+        route.get("/login", sessions::create);
+        route.post("/login", sessions::store);
+        route.get("/auth/sso/redirect", single_sign_on::redirect);
+        route.get("/auth/sso/callback", single_sign_on::callback);
+    });
+
+    route
+        .middleware(require_browser_session)
+        .middleware(Authenticate)
+        .group(|route| {
+            route.post("/logout", sessions::destroy);
+
+            route.redirect("/", "/runs");
+            route.get("/runs", runs::index);
+            route.get("/runs/create", runs::create);
+            route.post("/runs", runs::store);
+            route.get("/runs/{agent_run}", runs::show);
+            route.post("/runs/{agent_run}/approval", run_approvals::store);
+            route.get("/runs/{agent_run}/evidence", run_evidence::show);
+
+            route.get("/rule-sets", rule_sets::index);
+            route.get("/rule-sets/{rule_set}", rule_sets::show);
+            route.get("/rule-sets/{rule_set}/versions/create", rule_versions::create);
+            route.post("/rule-sets/{rule_set}/versions", rule_versions::store);
+            route.get("/rule-versions/{rule_version}", rule_versions::show);
+            route.post("/rule-versions/{rule_version}/approval", rule_version_approvals::store);
+            route.get("/rule-versions/{rule_version}/replay", rule_version_replays::show);
+
+            route.get("/integrations", integrations::index);
+            route.post("/integrations", integrations::store);
+            route.get("/metrics", metrics::index);
+            route.get("/routes", model_routes::index);
+            route.post("/routes", model_routes::store);
+            route.delete("/routes/{model_route}", model_routes::destroy);
+            route.put("/organizations/{organization}/budget", organization_budgets::update);
+            route.post(
+                "/organizations/{organization}/rule-packs",
+                organization_rule_packs::store,
+            );
+        });
 
     route.fallback(async || laravel::abort(404));
 }

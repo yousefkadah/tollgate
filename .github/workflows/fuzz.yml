@@ -1,0 +1,44 @@
+name: Fuzz
+
+on:
+    schedule:
+        - cron: '17 3 * * *'
+    workflow_dispatch:
+    pull_request:
+        paths:
+            - 'crates/tollgate-core/**'
+
+permissions:
+    contents: read
+
+jobs:
+    fuzz:
+        name: Fuzz ${{ matrix.target }}
+        runs-on: ubuntu-latest
+        strategy:
+            fail-fast: false
+            matrix:
+                target: [normalize_path, pattern, manifest_scan]
+        env:
+            # Ten minutes a target each night, one on pull requests.
+            SECONDS_PER_TARGET: ${{ github.event_name == 'pull_request' && 60 || 600 }}
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+
+            - uses: dtolnay/rust-toolchain@nightly
+
+            - name: Install cargo-fuzz
+              run: cargo install cargo-fuzz --version 0.13.2 --locked
+
+            - name: Fuzz
+              working-directory: crates/tollgate-core
+              run: cargo fuzz run ${{ matrix.target }} -- -max_total_time=$SECONDS_PER_TARGET
+
+            - name: Keep the failing input
+              if: failure()
+              uses: actions/upload-artifact@v7
+              with:
+                  name: fuzz-${{ matrix.target }}
+                  path: crates/tollgate-core/fuzz/artifacts

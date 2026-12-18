@@ -80,17 +80,17 @@ Acceptance tests (`crates/tollgate-core/tests/sandbox.rs` and `seal.rs`; Docker 
 
 ### M3 Independent verification and the candidate
 
-- [ ] Produce the patch from manifests, not from the agent's `.git`: copy changed files onto a fresh copy of the sealed tree, then `git diff --binary` in a throwaway repo
-- [ ] Verification runs in a **fresh** sandbox with no network: apply the patch to the sealed tree, then run the base branch's required checks (tests, lint, security and secret scans) configured by the org rules
-- [ ] Verification report: each command, exit code, duration and the hashes of its output; the report hash feeds the candidate
-- [ ] Analyze mode produces a findings report and no patch; assist mode stops after verification
+- [x] Produce the patch from manifests, not from the agent's `.git`: copy changed files onto a fresh copy of the sealed tree, then `git diff --binary` in a throwaway repo (`patch`; DECISIONS.md, 0008)
+- [x] Verification runs in a **fresh** sandbox with no network: apply the patch to the sealed tree, then run the base branch's required checks (tests, lint, security and secret scans) configured by the org rules (`verify::run`, `verify::Checks`)
+- [x] Verification report: each command, exit code, duration and the hashes of its output; the report hash feeds the candidate (`verify::Report`, `Candidate::assemble`)
+- [x] Analyze mode produces a findings report and no patch; assist mode stops after verification (`Mode::verifies`, `Mode::delivers`, read-only analyze runs, `verify::Findings`; the run workflow in M4 follows them)
 
-Acceptance tests:
+Acceptance tests (`crates/tollgate-core/tests/verification.rs`):
 
-- [ ] The cheating-agent scenario from `crates/tollgate-core/tests/trust_core.rs` is rejected end to end, with real Docker
-- [ ] Changing one byte of the patch after verification changes the candidate hash
+- [x] The cheating-agent scenario from `crates/tollgate-core/tests/trust_core.rs` is rejected end to end, with real Docker
+- [x] Changing one byte of the patch after verification changes the candidate hash
 
-### M4 Control plane (Laravel Rust app)
+### M4 Control plane (Laravel Rust app) (done)
 
 Read the bundled framework docs first (see AGENTS.md). Data model:
 
@@ -106,49 +106,86 @@ Read the bundled framework docs first (see AGENTS.md). Data model:
 | ApiToken | user or service, hashed token, scopes, last used |
 | Integration | organization, provider, settings, token stored as `Encrypted<String>` |
 
-- [ ] Run lifecycle as a durable workflow: one step per stage, blocking core calls inside `task::spawn_blocking`, the agent step with `.tries(1)` so retries never re-bill, then `run.wait_for` an approval token; the approve handler calls `workflow::resume`
-- [ ] Two ways in: API tokens through a `RequestGuard` can submit runs and read status only. Rules, approvals and integrations need a browser session.
-- [ ] Approval page shows the diff, verification results, cost, rule version and the confirmation code to type
-- [ ] Delivery recomputes the candidate from stored artifacts and refuses on mismatch
-- [ ] Rules console: edit, diff and approve rule versions; shadow mode; replay a draft rule against the last 30 days of runs
-- [ ] Console commands: `tollgate:run`, `tollgate:token`, `tollgate:verify-journal`
+- [x] Run lifecycle as a durable workflow: one step per stage, blocking core calls inside `task::spawn_blocking`, the agent step with `.tries(1)` so retries never re-bill, then `run.wait_for` an approval token; the approve handler calls `workflow::resume` (`RunAgent` in `src/workflows`, stages in `src/actions/runs.rs`; the approval token names the candidate, so it can only resume the run waiting for that exact change)
+- [x] Two ways in: API tokens through a `RequestGuard` can submit runs and read status only. Rules, approvals and integrations need a browser session. (Tokens carry `runs:submit` and `runs:read` scopes; every browser route refuses any request with an `Authorization` header.)
+- [x] Approval page shows the diff, verification results, cost, rule version and the confirmation code to type
+- [x] Delivery recomputes the candidate from stored artifacts and refuses on mismatch (the run is marked blocked). Until M5, delivery writes the exact patch, applied to a fresh copy of the seal, to the work directory; only local repositories can be run.
+- [x] Rules console: edit, diff and approve rule versions; shadow mode; replay a draft rule against the last 30 days of runs. Review routing waits for M5, which reads CODEOWNERS and branch rules.
+- [x] Console commands: `tollgate:run`, `tollgate:token`, `tollgate:verify-journal`, plus `tollgate:project` to add a local repository
 
 Acceptance tests (feature tests):
 
-- [ ] An API token cannot approve, change rules or read integration tokens
-- [ ] A wrong confirmation code is rejected; a correct one resumes the workflow
-- [ ] Editing a stored run event makes `tollgate:verify-journal` fail
-- [ ] A rule version cannot activate without a second admin
+- [x] An API token cannot approve, change rules or read integration tokens (`tests/api_tokens.rs`)
+- [x] A wrong confirmation code is rejected; a correct one resumes the workflow (`tests/approvals.rs`, which also tampers with a patch after approval and checks delivery refuses it)
+- [x] Editing a stored run event makes `tollgate:verify-journal` fail (`tests/journal.rs`)
+- [x] A rule version cannot activate without a second admin (`tests/rules.rs`; a database check constraint backs the policy)
+- [x] End to end in Docker: an honest run is verified, approved and delivered; a cheating agent can't touch the protected test and fails verification; writes outside the writable paths are rejected; analyze runs change nothing (`tests/runs.rs`)
 
-### M5 Integrations
+### M5 Integrations (done)
 
-- [ ] GitHub App: fetch the exact revision, open draft PRs, write status checks, read CODEOWNERS and branch rules (GitHub Cloud and Enterprise Server)
-- [ ] GitLab: the same for merge requests (SaaS and self-managed)
-- [ ] Jira (Cloud and Data Center), GitHub Issues, GitLab Issues, Linear: import a ticket and its acceptance criteria; post the run link back
-- [ ] Only trusted requesters can start runs; outside contributors' issues never trigger a run on their own; hidden text (HTML comments, zero-width characters) is shown to the human who starts the run
-- [ ] SSO (OIDC or SAML) with roles mapped from identity-provider groups
+- [x] GitHub, through a GitHub App or a token: fetch the exact revision, open draft PRs, write status checks, read CODEOWNERS and branch rules (GitHub Cloud and Enterprise Server, through the integration's `url` and `api_url`). Delivery writes the approved files through the API as one commit and checks the host's comparison and every blob ID against the approved change before it creates the branch (`src/integrations/code_host.rs`).
+- [x] GitLab: the same for merge requests (SaaS and self-managed). GitLab creates the branch with the commit, so a commit that fails the check is deleted.
+- [x] Jira (Cloud with an email and API token, Data Center with a personal access token), GitHub Issues, GitLab Issues, Linear: import a ticket and its acceptance criteria; post the run link back when the run starts and when it is delivered (`src/integrations/tickets.rs`)
+- [x] Only trusted requesters can start runs; outside contributors' issues never trigger a run on their own; hidden text (HTML comments, zero-width characters) is shown to the human who starts the run. Runs start only from the console or an API token belonging to someone who may start runs; nothing starts a run from a webhook. Hidden text is removed before the agent reads the ticket (`tollgate_core::ticket`), the person starting the run must confirm they read it, and the API refuses tickets that contain any.
+- [x] SSO with roles mapped from identity-provider groups: OpenID Connect, with the role recomputed at every sign-in. SAML is not built; most identity providers that speak SAML also speak OpenID Connect.
+
+Acceptance tests (feature tests, against faked code-host and tracker APIs):
+
+- [x] A GitHub run seals the commit the host names, shows code owners and branch rules, and delivers a draft PR built from exactly the approved bytes; GitHub App sign-in uses a short-lived installation token (`tests/code_hosts.rs`)
+- [x] Delivery stops before any branch exists if the host stores other bytes or reports a file no one approved; GitLab removes a commit that fails the check (`tests/code_hosts.rs`)
+- [x] By default Git fetches over HTTPS only (`tests/code_hosts.rs`)
+- [x] Hidden ticket text is shown, removed from what the agent reads, and must be acknowledged; a ticket edited after preview is refused; the API refuses hidden text (`tests/tickets.rs`)
+- [x] Groups decide roles at every sign-in; an identity provider can't take over an account in another organization (`tests/single_sign_on.rs`)
+
+Still open, needing outside parties: a check against live GitHub, GitLab, Jira and Linear accounts, and a GitHub App registration for the project.
 
 ### M6 Budgets, routing and closed egress
 
-- [ ] Model routes per org: provider, model, prices, highest data class allowed, credential reference
-- [ ] Routing picks the cheapest eligible route and records why others were rejected
-- [ ] Budget reservation with one conditional SQL `UPDATE` so concurrent runs cannot overspend; settle from reported token usage, or charge the full reservation if usage is missing
-- [ ] Egress closed by default; model traffic through a Tollgate-controlled proxy that allows only the routed provider and logs every request
+- [x] Model routes per org: provider, model, prices, highest data class allowed, credential reference (`env:NAME`; keys are never stored)
+- [x] Routing picks the cheapest eligible route and records why others were rejected
+- [x] Budget reservation with one conditional SQL `UPDATE` so concurrent runs cannot overspend; settle from reported token usage, or charge the full reservation if usage is missing
+- [x] Egress closed by default; model traffic through a Tollgate-controlled proxy that allows only the routed provider and logs every request
+
+Acceptance tests:
+
+- [x] The cheapest route the rules allow is chosen, and each other route records why it was passed over (`tests/model_routes.rs`, `routing` unit tests in the core)
+- [x] A run no route or budget allows, or on code more sensitive than the rules allow, is refused before it starts (`tests/model_routes.rs`)
+- [x] Concurrent reservations never pass the monthly limit, and the database refuses a negative hold (`tests/model_routes.rs`)
+- [x] Settlement charges what the gateway metered, or the whole hold when any usage is unknown, once (`tests/model_routes.rs`)
+- [x] The gateway forwards only the run's model and endpoints, with the route's key and never the run's token, and stops at the hold; streamed usage is metered (`tests/model_routes.rs`)
+- [x] A Docker agent reaches its model only through the gateway, and nothing else (`tests/model_routes.rs`, `crates/tollgate-core/tests/sandbox.rs`)
+
+Still open, needing outside parties: a run against live Anthropic and OpenAI accounts. Providers don't issue per-run keys, so the run's gateway token stands in for one.
 
 ### M7 Evidence, observability and rollout safety
 
-- [ ] One signed in-toto statement per approved change: task, agent and model versions, rule fingerprint, seal hash, patch hash, verification results, approver. Follow emerging formats (JFrog Agentic Process Evidence, TODO Group AI-BOM) rather than inventing one.
-- [ ] OpenTelemetry GenAI spans (`invoke_agent`, `execute_tool`) with the semantic-conventions version recorded
-- [ ] Metrics from the research doc: time to merge, review load, escaped defects, gate accuracy, integrity blocks, cost per accepted change, bypasses
-- [ ] Shadow mode reports and replay testing for rules
+- [x] One signed in-toto statement per approved change: task, agent and model versions, rule fingerprint, seal hash, patch hash, verification results, approver. An in-toto v1 statement in a DSSE envelope, which JFrog Evidence and other in-toto tools accept; no published agent predicate fit, so the predicate is documented in [EVIDENCE.md](EVIDENCE.md).
+- [x] OpenTelemetry GenAI spans (`invoke_agent`, `execute_tool`, and `chat` for each model call) with the semantic-conventions version recorded on every span
+- [x] Metrics from the research doc: review load, integrity blocks, cost per accepted change, time to delivery and review wait. Time to merge, escaped defects, gate accuracy and bypasses need code-host or incident data; the page names them instead of guessing.
+- [x] Shadow mode reports and replay testing for rules (replay since M4)
+
+Acceptance tests:
+
+- [x] A delivered change gets a signed statement that says what happened; a statement edited after signing, signed by another key, or no longer matching its run fails the check; without a key it is issued unsigned and says so (`tests/evidence.rs`, `evidence` unit tests in the core)
+- [x] An agent run and each check are traced as GenAI spans, failures with `error.type`; each model call through the gateway is a `chat` span with its usage (`tests/telemetry.rs`)
+- [x] Metrics count what the gate did, only for roles allowed to see them; a shadow rule version reports what it would have stopped (`tests/metrics.rs`)
+
+Still open, needing outside parties: a check that JFrog Evidence ingests a statement, and the metrics that need code-host merge times or incident data.
 
 ### M8 Hardening and first release
 
-- [ ] Fuzz `glob::Pattern`, `normalize_path` and the manifest scanner
-- [ ] Third-party review of the threat model; security disclosure process tested
-- [ ] Signed releases with SLSA provenance; Tollgate's own PRs go through Tollgate
-- [ ] Ten-minute quickstart: one binary plus SQLite runs a ticket locally and shows an agent blocked from editing a protected test
-- [ ] Rule packs: payments, healthcare, infrastructure, open-source maintainers
+- [x] Fuzz `glob::Pattern`, `normalize_path` and the manifest scanner: coverage-guided libFuzzer targets, nightly in CI, and a dependency-free randomized test in the core's own suite
+- [ ] Third-party review of the threat model; security disclosure process tested. Needs outside parties: a reviewer, and a test report through GitHub's private vulnerability reporting, which must be switched on first. The disclosure process is written down in `SECURITY.md`.
+- [ ] Signed releases with SLSA provenance; Tollgate's own PRs go through Tollgate. Partly: the release workflow builds, attests and drafts a release from a version tag, but has not run yet. Reviewing Tollgate's own pull requests needs a hosted deployment with the GitHub App installed.
+- [x] Ten-minute quickstart: one binary plus SQLite runs a ticket locally and shows an agent blocked from editing a protected test
+- [x] Rule packs: payments, healthcare, infrastructure, open-source maintainers
+
+Acceptance tests:
+
+- [x] Thousands of generated hostile paths, patterns and file trees never break the invariants, and the test catches a normalizer that lets `..` through and a scanner that follows symlinks (`crates/tollgate-core/tests/random_inputs.rs`). The three fuzz targets ran a minute each locally without a finding.
+- [x] The quickstart stops an agent that edits the protected test, leaves the fix waiting for approval, can run again, and refuses production (`tests/quickstart.rs`). It also ran by hand from a release-shaped folder on SQLite.
+- [x] The whole application suite passes on SQLite as well as Postgres (CI)
+- [x] Each rule pack only adds restrictions, and only once a second admin approves it; only people who propose rules can add one, once (`tests/rule_packs.rs`)
 
 ## After V1
 
