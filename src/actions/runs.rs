@@ -100,9 +100,6 @@ pub async fn submit(project: &Project, requester: &User, new: NewRun) -> laravel
             ),
         ));
     };
-    if let Some(reason) = agent.unavailable() {
-        return Err(laravel::abort_with(422, reason));
-    }
     if agent == Agent::Acp && project.agent_command.is_empty() {
         return Err(laravel::abort_with(
             422,

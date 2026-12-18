@@ -2,8 +2,9 @@
 //!
 //! An agent calls it with its run's token instead of a provider key. The gateway forwards
 //! the request to the run's route, with the route's real key, only for that route's model
-//! and its model endpoints, and only while the run has budget left. It meters each
-//! response and logs every request, forwarded or refused. Responses are read in full,
+//! and its model endpoints, never with a tool that runs at the provider (the trust core
+//! decides, in `tollgate_core::gateway`), and only while the run has budget left. It
+//! meters each response and logs every request, forwarded or refused. Responses are read in full,
 //! metered and recorded before they are returned, so a dropped connection can't skip
 //! the accounting.
 
@@ -11,6 +12,7 @@ use laravel::http::client;
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde_json::{Value, json};
+use tollgate_core::gateway::{self, Refusal};
 use tollgate_core::hash::sha256;
 use tollgate_core::routing::{self, Usage};
 use tracing::Instrument;
@@ -55,36 +57,35 @@ pub async fn forward(Params(path): Params<String>, request: Request) -> laravel:
         .await;
     };
 
-    if request.method().as_str() != "POST" || !route.provider.allows_path(&path) {
-        return refuse(
-            &run,
-            &request,
-            &path,
-            None,
-            StatusCode::FORBIDDEN,
-            "Only the route's model endpoints are reachable.",
-        )
-        .await;
-    }
-    let Some(mut body) = request
+    let content = request
         .content()
-        .and_then(|content| serde_json::from_slice::<Value>(content.as_ref()).ok())
-    else {
-        return refuse(
-            &run,
-            &request,
-            &path,
-            None,
-            StatusCode::BAD_REQUEST,
-            "The request body is not JSON.",
-        )
-        .await;
+        .map(|content| content.as_ref().to_vec())
+        .unwrap_or_default();
+    let call = gateway::check(
+        route.provider.api(),
+        request.method().as_str(),
+        &path,
+        request.uri().query(),
+        &content,
+        &route.model,
+    );
+    let call = match call {
+        Ok(call) => call,
+        Err(refusal) => {
+            let (status, model) = match &refusal {
+                Refusal::NotJson => (StatusCode::BAD_REQUEST, None),
+                Refusal::OtherModel { asked, .. } => (StatusCode::FORBIDDEN, asked.clone()),
+                Refusal::UnusableModel { .. } => (StatusCode::SERVICE_UNAVAILABLE, None),
+                _ => (StatusCode::FORBIDDEN, None),
+            };
+            return refuse(&run, &request, &path, model, status, &refusal.to_string()).await;
+        }
     };
-    let model = body["model"].as_str().map(String::from);
-    if model.as_deref() != Some(route.model.as_str()) {
-        let message = format!("This run may only use {}.", route.model);
-        return refuse(&run, &request, &path, model, StatusCode::FORBIDDEN, &message).await;
-    }
+    let Ok(mut body) = serde_json::from_slice::<Value>(&content) else {
+        let message = Refusal::NotJson.to_string();
+        return refuse(&run, &request, &path, None, StatusCode::BAD_REQUEST, &message).await;
+    };
+    let model = Some(call.model.clone());
 
     let reserved = u64::try_from(run.budget_reserved_cents).unwrap_or_default();
     match budgets::spent_cents(run.id).await? {
@@ -134,6 +135,7 @@ pub async fn forward(Params(path): Params<String>, request: Request) -> laravel:
             upstream
         }
         ModelProvider::Openai => upstream.token(&key),
+        ModelProvider::Google => upstream.header("x-goog-api-key", key.as_str()),
     };
     let server = route
         .base_url
@@ -144,7 +146,7 @@ pub async fn forward(Params(path): Params<String>, request: Request) -> laravel:
         .to_string();
     let span = telemetry::chat(run.id, route.provider.as_str(), &route.model, &server);
     let response = match upstream
-        .post(&path)
+        .post(&call.upstream)
         .json(&body)
         .into_future()
         .instrument(span.clone())
@@ -170,7 +172,7 @@ pub async fn forward(Params(path): Params<String>, request: Request) -> laravel:
         .to_string();
 
     // Providers don't bill failed requests, and counting tokens is free.
-    let usage = if !response.successful() || path.ends_with("/count_tokens") {
+    let usage = if !response.successful() || !call.billed {
         Some(Usage::default())
     } else {
         usage_of(response.bytes(), content_type.starts_with("text/event-stream"))
@@ -199,13 +201,17 @@ pub async fn forward(Params(path): Params<String>, request: Request) -> laravel:
         .into_response())
 }
 
-/// The run token, as Anthropic's (`x-api-key`) or OpenAI's (`Authorization`) clients send it.
+/// The run token, as Anthropic's (`x-api-key`), Google's (`x-goog-api-key`) or OpenAI's
+/// (`Authorization`) clients send it.
 fn token_of(request: &Request) -> Option<String> {
-    let token = request.header("x-api-key").or_else(|| {
-        request
-            .header("authorization")
-            .and_then(|value| value.strip_prefix("Bearer "))
-    })?;
+    let token = request
+        .header("x-api-key")
+        .or_else(|| request.header("x-goog-api-key"))
+        .or_else(|| {
+            request
+                .header("authorization")
+                .and_then(|value| value.strip_prefix("Bearer "))
+        })?;
     let token = token.trim();
     token.starts_with("tgw_").then(|| token.to_string())
 }
@@ -246,7 +252,8 @@ fn error(status: StatusCode, kind: &str, message: &str) -> Response {
 
 /// The tokens a response reports, from a JSON body or every event of a stream. Counts
 /// can appear in several events (Anthropic sends input tokens first and a running
-/// output count after), so the largest of each wins. `None` if no usage is reported.
+/// output count after; Google repeats running totals in each chunk), so the largest of
+/// each wins. `None` if no usage is reported.
 pub fn usage_of(body: &[u8], stream: bool) -> Option<Usage> {
     let documents: Vec<Value> = if stream {
         String::from_utf8_lossy(body)
@@ -255,7 +262,12 @@ pub fn usage_of(body: &[u8], stream: bool) -> Option<Usage> {
             .filter_map(|data| serde_json::from_str(data.trim()).ok())
             .collect()
     } else {
-        serde_json::from_slice(body).ok().into_iter().collect()
+        // Google streams a JSON array of chunks when it is not asked for events.
+        match serde_json::from_slice(body) {
+            Ok(Value::Array(chunks)) => chunks,
+            Ok(document) => vec![document],
+            Err(_) => Vec::new(),
+        }
     };
     let mut found = false;
     let mut usage = Usage::default();
@@ -264,16 +276,24 @@ pub fn usage_of(body: &[u8], stream: bool) -> Option<Usage> {
             &document["usage"],
             &document["message"]["usage"],
             &document["response"]["usage"],
+            &document["usageMetadata"],
         ] {
             if !candidate.is_object() {
                 continue;
             }
             let count = |key: &str| candidate[key].as_u64().unwrap_or(0);
+            // Google's prompt count already includes its cached tokens, and thinking is
+            // billed as output.
             let input = count("input_tokens")
                 + count("cache_creation_input_tokens")
                 + count("cache_read_input_tokens")
-                + count("prompt_tokens");
-            let output = count("output_tokens") + count("completion_tokens");
+                + count("prompt_tokens")
+                + count("promptTokenCount")
+                + count("toolUsePromptTokenCount");
+            let output = count("output_tokens")
+                + count("completion_tokens")
+                + count("candidatesTokenCount")
+                + count("thoughtsTokenCount");
             found = true;
             usage.input_tokens = usage.input_tokens.max(input);
             usage.output_tokens = usage.output_tokens.max(output);
@@ -299,6 +319,13 @@ mod tests {
         let openai = b"data: {\"choices\":[]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}\n\ndata: [DONE]\n\n";
         let usage = usage_of(openai, true).unwrap();
         assert_eq!((usage.input_tokens, usage.output_tokens), (10, 5));
+
+        let google = br#"{"candidates":[],"usageMetadata":{"promptTokenCount":900,"cachedContentTokenCount":400,"toolUsePromptTokenCount":100,"candidatesTokenCount":40,"thoughtsTokenCount":60,"totalTokenCount":1100}}"#;
+        let usage = usage_of(google, false).unwrap();
+        assert_eq!((usage.input_tokens, usage.output_tokens), (1000, 100));
+        let chunks = br#"[{"usageMetadata":{"promptTokenCount":50}},{"usageMetadata":{"promptTokenCount":50,"candidatesTokenCount":7}}]"#;
+        let usage = usage_of(chunks, false).unwrap();
+        assert_eq!((usage.input_tokens, usage.output_tokens), (50, 7));
 
         assert_eq!(usage_of(br#"{"id":"x"}"#, false), None);
         assert_eq!(usage_of(b"not json", false), None);

@@ -80,12 +80,12 @@ Acceptance tests (`crates/tollgate-core/tests/sandbox.rs` and `seal.rs`; Docker 
 - [x] The sealed tree hash is identical across two seals of the same commit
 - [x] An ACP agent runs a prompt turn over stdio inside the sandbox with only the routed key; one that breaks the protocol, never answers or refuses is stopped and reported (`tests/agents.rs`)
 - [x] Each headless CLI gets its prompt on stdin and only its own key, and its output is read back (`tests/agents.rs`, with fake CLIs; argv and parsing as unit tests)
-- [x] In the app, Claude Code and Codex runs get the ticket on stdin, hold only the run's gateway token and reach their model through the gateway; an ACP agent's answer is an analyze run's findings; a CLI's error fails the run with its reason; an agent Tollgate can't run, or a CLI with no route to its vendor, is refused before anything is reserved (app `tests/agents.rs`)
+- [x] In the app, Claude Code, Codex and Gemini CLI runs get the ticket on stdin, hold only the run's gateway token and reach their model through the gateway; an ACP agent's answer is an analyze run's findings; a CLI's error fails the run with its reason; an agent Tollgate can't run, or a CLI with no route to its vendor, is refused before anything is reserved (app `tests/agents.rs`)
 
 Follow-ups:
 
 - [ ] Pinned agent images for Claude Code, Codex CLI and Gemini CLI, and a smoke test that runs each real CLI against a stub model endpoint through the gateway. Today the flags rest on the docs and fake CLIs.
-- [ ] Gemini CLI in the app: the gateway needs Google's API (model in the path, `x-goog-api-key`, `usageMetadata`), and Gemini CLI accepts a plain-HTTP base URL only on a loopback address, so the sandbox needs to reach the gateway over HTTPS or through a local relay.
+- [x] Gemini CLI in the app: the gateway serves Google's Gemini API (model in the path, `x-goog-api-key`, `usageMetadata`), and current Gemini CLI accepts a plain-HTTP base URL (DECISIONS.md, 0026)
 - [x] Redact the routed key from agent output before it is stored or shown: the agent can print it (THREAT-MODEL.md, T2). The app keeps only hashes of an agent's output, plus its answer and its error, with the run's token removed from both
 - [ ] ACP: report usage once the protocol carries billed tokens (`usage_update` gives context size only); pass the routed model when session model selection is stable
 
@@ -156,6 +156,7 @@ Still open, needing outside parties: a check against live GitHub, GitLab, Jira a
 - [x] Routing picks the cheapest eligible route and records why others were rejected
 - [x] Budget reservation with one conditional SQL `UPDATE` so concurrent runs cannot overspend; settle from reported token usage, or charge the full reservation if usage is missing
 - [x] Egress closed by default; model traffic through a Tollgate-controlled proxy that allows only the routed provider and logs every request
+- [x] The gateway forwards only tools the agent runs itself: provider-side web search, URL fetching, code execution and remote MCP servers are refused, by an allow-list in the trust core (`gateway`; DECISIONS.md, 0025)
 
 Acceptance tests:
 
@@ -164,9 +165,10 @@ Acceptance tests:
 - [x] Concurrent reservations never pass the monthly limit, and the database refuses a negative hold (`tests/model_routes.rs`)
 - [x] Settlement charges what the gateway metered, or the whole hold when any usage is unknown, once (`tests/model_routes.rs`)
 - [x] The gateway forwards only the run's model and endpoints, with the route's key and never the run's token, and stops at the hold; streamed usage is metered (`tests/model_routes.rs`)
+- [x] A call declaring a tool that runs at the provider is refused and logged, never forwarded; a Google call reaches the run's model with the real key and is metered (`tests/model_routes.rs`, `gateway` unit tests in the core)
 - [x] A Docker agent reaches its model only through the gateway, and nothing else (`tests/model_routes.rs`, `crates/tollgate-core/tests/sandbox.rs`)
 
-Still open, needing outside parties: a run against live Anthropic and OpenAI accounts. Providers don't issue per-run keys, so the run's gateway token stands in for one.
+Still open, needing outside parties: a run against live Anthropic, OpenAI and Google accounts. Providers don't issue per-run keys, so the run's gateway token stands in for one.
 
 ### M7 Evidence, observability and rollout safety (done)
 

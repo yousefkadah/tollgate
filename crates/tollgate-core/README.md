@@ -14,6 +14,7 @@ The dependency-free trust core of [Tollgate](../../README.md). Everything that d
 | `seal` | The exact source an agent starts from: one commit's tree from Git objects, plus only the uncommitted paths a person named |
 | `sandbox` | `RunSpec` and the `Sandbox` trait; a hardened Docker driver and a development-only local driver; fixed stdin input or a live conversation over stdio |
 | `agent` | Claude Code, Codex CLI and Gemini CLI in headless mode, and a minimal Agent Client Protocol client; exactly one model key per agent |
+| `gateway` | Which model calls the gateway may forward: the provider's model endpoints, the run's model, and no tool that runs at the provider |
 | `patch` | The exact patch, built from manifests in a throwaway repository that ignores the code's own Git settings |
 | `verify` | Required checks combined across levels and rerun on the patched seal in a fresh, offline sandbox; the verification report |
 

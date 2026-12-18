@@ -182,6 +182,7 @@ export default function Create({ projects, preview, ticket, agentText, previewEr
                                     <option value="command">The project's own command</option>
                                     <option value="claude-code">Claude Code (Anthropic route)</option>
                                     <option value="codex">Codex CLI (OpenAI route)</option>
+                                    <option value="gemini">Gemini CLI (Google route)</option>
                                     <option value="acp">ACP agent (the project's command)</option>
                                 </select>
                             </div>

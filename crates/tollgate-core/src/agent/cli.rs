@@ -39,7 +39,16 @@
 //! <https://learn.chatgpt.com/docs/config-file/config-reference> and `-c key=value` in
 //! <https://learn.chatgpt.com/docs/developer-commands?surface=cli>;
 //! `GOOGLE_GEMINI_BASE_URL` in `packages/core/src/core/contentGenerator.ts` of the
-//! Gemini CLI repository, which accepts plain HTTP only to a loopback address.
+//! Gemini CLI repository. Its documentation still says the URL must use HTTPS unless it
+//! is a loopback address, but the check was removed in April 2026 (pull request 26234,
+//! "Allow non-https proxy urls to support container environments").
+//!
+//! Codex's web search is a tool that runs at OpenAI, which the gateway refuses
+//! ([`crate::gateway`]), and Codex declares it in every request unless the `web_search`
+//! setting is `"disabled"` (`codex-rs/core/src/tools/hosted_spec.rs`). With
+//! `danger-full-access` it would otherwise be live search, so the command turns it off.
+//! Claude Code and Gemini CLI declare provider-side search only in a call of its own
+//! when the model asks to search, so only that call is refused.
 
 use super::{Report, Usage, give_key, report};
 use crate::json::{self, Value};
@@ -144,6 +153,8 @@ impl Cli {
                 "danger-full-access",
                 "--skip-git-repo-check",
                 "--ephemeral",
+                "-c",
+                "web_search=\"disabled\"",
             ],
             // `--skip-trust` trusts the workspace for this session; in an untrusted
             // folder Gemini CLI downgrades `yolo` to prompting, and nobody can answer.
@@ -510,7 +521,7 @@ mod tests {
             (
                 Cli::Codex,
                 "codex exec --json --sandbox danger-full-access --skip-git-repo-check --ephemeral \
-                 --model claude-opus-5-5",
+                 -c web_search=\"disabled\" --model claude-opus-5-5",
                 &["-"][..],
             ),
             (

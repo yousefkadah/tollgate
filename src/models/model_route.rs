@@ -3,6 +3,7 @@ use laravel::model::{BelongsTo, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
+use tollgate_core::gateway::Api;
 use tollgate_core::routing::Route;
 use tollgate_core::rules::DataClass;
 
@@ -70,21 +71,20 @@ impl ModelRoute {
 pub enum ModelProvider {
     Anthropic,
     Openai,
+    Google,
 }
 
 impl ModelProvider {
     pub fn as_str(self) -> &'static str {
-        match self {
-            ModelProvider::Anthropic => "anthropic",
-            ModelProvider::Openai => "openai",
-        }
+        self.api().as_str()
     }
 
-    /// The paths an agent may call, relative to the route's base URL.
-    pub fn allows_path(self, path: &str) -> bool {
+    /// The API the trust core checks this route's calls against.
+    pub fn api(self) -> Api {
         match self {
-            ModelProvider::Anthropic => matches!(path, "/v1/messages" | "/v1/messages/count_tokens"),
-            ModelProvider::Openai => matches!(path, "/v1/chat/completions" | "/v1/responses"),
+            ModelProvider::Anthropic => Api::Anthropic,
+            ModelProvider::Openai => Api::Openai,
+            ModelProvider::Google => Api::Google,
         }
     }
 }
