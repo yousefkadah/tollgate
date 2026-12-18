@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+pub mod gateway;
 pub mod github;
 pub mod gitlab;
 pub mod spans;

@@ -4,11 +4,12 @@
 //! second line of defense: protected paths are also mounted read-only in the sandbox,
 //! but a misconfigured or escaped sandbox must still not produce an acceptable change.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::path::Path;
 
-use crate::glob::normalize_path;
+use crate::glob::{fold_path, normalize_path};
 use crate::rules::{Denial, EffectiveScope, Mode};
 use crate::sandbox::protected_paths;
 use crate::tree::{Change, ChangeKind, EntryKind, Manifest};
@@ -55,6 +56,14 @@ pub enum Violation {
         /// The changed path.
         path: String,
     },
+    /// A new path names the same file as another the way macOS and Windows compare names
+    /// by default ([`fold_path`]). On such a checkout one would overwrite the other.
+    SameName {
+        /// The new path.
+        path: String,
+        /// The path it clashes with.
+        other: String,
+    },
 }
 
 impl fmt::Display for Violation {
@@ -72,6 +81,9 @@ impl fmt::Display for Violation {
                 write!(f, "{changed} files changed; the limit is {limit}")
             }
             Violation::ReadOnlyRun { path } => write!(f, "{path} changed, but analyze runs change nothing"),
+            Violation::SameName { path, other } => {
+                write!(f, "{path} names the same file as {other} on macOS and Windows")
+            }
         }
     }
 }
@@ -135,12 +147,51 @@ pub struct Inspection {
     pub report: ScopeReport,
 }
 
+/// Every new path in `changes` that names the same file as another path of `after`, the
+/// tree with the changes made, compared the way macOS and Windows compare names
+/// ([`fold_path`]). A directory counts by its name too, so `Docs/new.md` clashes with an
+/// existing `docs/`. Changing or deleting a path adds no clash, so only new paths are
+/// checked, and clashes already in the repository don't block other changes.
+pub fn same_names(after: &Manifest, changes: &[Change]) -> Vec<Violation> {
+    let mut names: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+    for (path, _) in after.iter() {
+        for prefix in prefixes(path) {
+            names.entry(fold_path(prefix)).or_default().insert(prefix);
+        }
+    }
+    changes
+        .iter()
+        .filter(|change| change.kind == ChangeKind::Added)
+        .filter_map(|change| {
+            let other = prefixes(&change.path).find_map(|prefix| {
+                let same = names.get(&fold_path(prefix))?;
+                same.iter()
+                    .find(|other| **other != prefix)
+                    .map(|other| other.to_string())
+            })?;
+            Some(Violation::SameName {
+                path: change.path.clone(),
+                other,
+            })
+        })
+        .collect()
+}
+
+/// `a`, `a/b` and `a/b/c` for `a/b/c`.
+fn prefixes(path: &str) -> impl Iterator<Item = &str> {
+    path.match_indices('/')
+        .map(|(end, _)| &path[..end])
+        .chain(std::iter::once(path))
+}
+
 /// Diffs the work tree against the sealed manifest and checks the changes for a run in
 /// `mode`. Nothing the agent wrote to `.git` or elsewhere is trusted: the changes come
 /// from the manifests alone. In an analyze run every change is a violation.
 pub fn inspect(mode: Mode, scope: &EffectiveScope, sealed: &Manifest, work_tree: &Path) -> Result<Inspection> {
-    let changes = sealed.diff(&Manifest::scan(work_tree)?);
+    let after = Manifest::scan(work_tree)?;
+    let changes = sealed.diff(&after);
     let mut report = check(scope, &changes);
+    report.violations.extend(same_names(&after, &changes));
     if !mode.writes() {
         report
             .violations
@@ -243,6 +294,98 @@ mod tests {
             path: "Cargo.toml".into(),
             level: "repo".into()
         }));
+    }
+
+    // THREAT-MODEL.md, T8: on a macOS or Windows checkout these overwrite the protected
+    // file, so they are protected too.
+    #[test]
+    fn protected_paths_hold_whatever_the_letter_case() {
+        for path in [
+            "src/Auth/login.rs",
+            "SRC/AUTH/login.rs",
+            "src/auth./login.rs",
+            "src/auth /login.rs",
+            "src/auth/login.rs::$DATA",
+            ".Git/hooks/pre-commit",
+            ".TOLLGATE/rules.json",
+        ] {
+            let report = check(&scope(None), &[change(path, ChangeKind::Added, false)]);
+            assert!(
+                report
+                    .violations
+                    .iter()
+                    .any(|v| matches!(v, Violation::Protected { .. })),
+                "{path}: {:?}",
+                report.violations
+            );
+        }
+        // Writable paths stay exact: case never makes more writable.
+        let report = check(&scope(None), &[change("SRC/lib.rs", ChangeKind::Added, false)]);
+        assert_eq!(
+            report.violations,
+            [Violation::NotWritable {
+                path: "SRC/lib.rs".into(),
+                level: "repo".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_new_path_may_not_name_the_same_file_as_another() {
+        let mut after = Manifest::new();
+        let file = change("x", ChangeKind::Added, false).after.unwrap();
+        for path in [
+            "README.md",
+            "readme.MD",
+            "docs/guide.md",
+            "Docs/new.md",
+            "src/new.rs",
+            "notes.",
+            "keep/a",
+            "KEEP/b",
+        ] {
+            after.insert(path, file).unwrap();
+        }
+        let changes = [
+            change("readme.MD", ChangeKind::Added, false),
+            change("Docs/new.md", ChangeKind::Added, false),
+            change("src/new.rs", ChangeKind::Added, false),
+            change("notes.", ChangeKind::Added, false),
+            change("README.md", ChangeKind::Modified, false),
+            change("keep/a", ChangeKind::Modified, false),
+        ];
+        assert_eq!(
+            same_names(&after, &changes),
+            [
+                Violation::SameName {
+                    path: "readme.MD".into(),
+                    other: "README.md".into()
+                },
+                Violation::SameName {
+                    path: "Docs/new.md".into(),
+                    other: "docs".into()
+                },
+            ]
+        );
+        assert_eq!(
+            Violation::SameName {
+                path: "Docs/new.md".into(),
+                other: "docs".into()
+            }
+            .to_string(),
+            "Docs/new.md names the same file as docs on macOS and Windows"
+        );
+
+        let mut after = Manifest::new();
+        after.insert("notes", file).unwrap();
+        after.insert("notes.", file).unwrap();
+        assert_eq!(
+            same_names(&after, &[change("notes.", ChangeKind::Added, false)]),
+            [Violation::SameName {
+                path: "notes.".into(),
+                other: "notes".into()
+            }]
+        );
     }
 
     #[test]

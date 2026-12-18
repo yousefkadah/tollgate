@@ -27,9 +27,14 @@ pub fn current_month() -> String {
 }
 
 /// Chooses the cheapest route the rules allow for a run on `project` and reserves its
-/// budget. `Ok(None)` when the organization has no routes: the agent then runs with no
-/// network at all.
-pub async fn route_and_reserve(project: &Project, rules: &Rules) -> laravel::Result<Option<Reservation>> {
+/// budget. `provider` is the one provider the agent can call, if it is tied to one.
+/// `Ok(None)` when the organization has no routes and the agent needs none: it then runs
+/// with no network at all.
+pub async fn route_and_reserve(
+    project: &Project,
+    rules: &Rules,
+    provider: Option<&str>,
+) -> laravel::Result<Option<Reservation>> {
     // A project whose class can't be read is treated as the most sensitive.
     let data_class = DataClass::parse(&project.data_class).unwrap_or(DataClass::Restricted);
     if !data_class.within(rules.max_data_class) {
@@ -46,7 +51,13 @@ pub async fn route_and_reserve(project: &Project, rules: &Rules) -> laravel::Res
         .get()
         .await?;
     if routes.is_empty() {
-        return Ok(None);
+        return match provider {
+            Some(provider) => Err(laravel::abort_with(
+                422,
+                format!("This agent calls {provider} models, and the organization has no model route."),
+            )),
+            None => Ok(None),
+        };
     }
 
     let config = laravel::config().section::<Tollgate>().clone();
@@ -61,6 +72,7 @@ pub async fn route_and_reserve(project: &Project, rules: &Rules) -> laravel::Res
                 output_tokens: config.route_estimate_output_tokens,
             },
             budget_cents: rules.budget_cents,
+            provider,
         },
     );
     let considered: Vec<RouteConsidered> = decision

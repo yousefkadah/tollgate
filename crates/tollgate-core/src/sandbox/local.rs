@@ -9,7 +9,7 @@
 use std::env;
 use std::process::{Child, Command};
 
-use super::{Outcome, RunSpec, Sandbox, supervise};
+use super::{Conversation, Input, Outcome, RunSpec, Sandbox, check_conversation, supervise};
 use crate::{Error, Result};
 
 /// Runs agents on the host with no isolation. For development only.
@@ -44,7 +44,22 @@ impl Sandbox for LocalSandbox {
         false
     }
 
+    fn workdir(&self, spec: &RunSpec) -> String {
+        spec.work_tree.to_string_lossy().into_owned()
+    }
+
     fn run(&self, spec: &RunSpec) -> Result<Outcome> {
+        self.launch(spec, Input::Text(&spec.input))
+    }
+
+    fn converse(&self, spec: &RunSpec, conversation: &mut dyn Conversation) -> Result<Outcome> {
+        check_conversation(spec)?;
+        self.launch(spec, Input::Conversation(conversation))
+    }
+}
+
+impl LocalSandbox {
+    fn launch(&self, spec: &RunSpec, input: Input<'_>) -> Result<Outcome> {
         spec.validate()?;
         eprintln!(
             "tollgate: WARNING: the local sandbox runs the agent on this machine with no isolation. \
@@ -69,7 +84,7 @@ impl Sandbox for LocalSandbox {
             command.process_group(0);
         }
 
-        supervise(command, &spec.command[0], spec.timeout, kill_group)
+        supervise(command, &spec.command[0], spec.timeout, input, kill_group)
     }
 }
 

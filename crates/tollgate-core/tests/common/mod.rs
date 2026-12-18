@@ -36,7 +36,9 @@ impl TempDir {
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        let _ = tollgate_core::tree::remove_tree(&self.0);
+        if let Err(error) = tollgate_core::tree::remove_tree(&self.0) {
+            eprintln!("could not remove {}: {error}", self.0.display());
+        }
     }
 }
 

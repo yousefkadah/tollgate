@@ -5,7 +5,8 @@
 //! read-only root filesystem with a small `/tmp`, process, memory and CPU limits, an
 //! init process that reaps children, no container logs on the daemon's disk, and a
 //! non-root user: the owner of the work tree, so the agent can write where it is
-//! allowed to and nowhere else.
+//! allowed to and nowhere else. Standard input stays attached (`--interactive`) only for
+//! runs that have input or a conversation.
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -13,7 +14,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::{Network, Outcome, RunSpec, Sandbox, WORKDIR, supervise};
+use super::{Conversation, Input, Network, Outcome, RunSpec, Sandbox, WORKDIR, check_conversation, supervise};
 use crate::{Error, Result};
 
 /// Runs agents in Docker containers.
@@ -52,6 +53,36 @@ impl DockerSandbox {
             }
         }
         command
+    }
+
+    fn launch(&self, spec: &RunSpec, input: Input<'_>) -> Result<Outcome> {
+        spec.validate()?;
+        let user = owner(&spec.work_tree)?;
+        let name = container_name();
+
+        let mut command = self.client();
+        // Secret values go through the client's environment, named in `--env NAME`, so
+        // they never appear on a command line.
+        for (key, secret) in &spec.secrets {
+            command.env(key, secret.expose());
+        }
+        command.args(args(spec, &name, user, input.interactive()));
+
+        let outcome = supervise(command, "docker run", spec.timeout, input, |_| {
+            let _ = self
+                .client()
+                .args(["kill", &name])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        });
+        // `--rm` already removes the container; this makes sure of it even after a kill
+        // or a lost client, so no work tree stays mounted.
+        self.remove(&name);
+        let mut outcome = outcome?;
+        outcome.id = name;
+        Ok(outcome)
     }
 
     fn remove(&self, name: &str) {
@@ -227,39 +258,22 @@ impl Sandbox for DockerSandbox {
         true
     }
 
+    fn workdir(&self, _spec: &RunSpec) -> String {
+        WORKDIR.to_string()
+    }
+
     fn run(&self, spec: &RunSpec) -> Result<Outcome> {
-        spec.validate()?;
-        let user = owner(&spec.work_tree)?;
-        let name = container_name();
+        self.launch(spec, Input::Text(&spec.input))
+    }
 
-        let mut command = self.client();
-        // Secret values go through the client's environment, named in `--env NAME`, so
-        // they never appear on a command line.
-        for (key, secret) in &spec.secrets {
-            command.env(key, secret.expose());
-        }
-        command.args(args(spec, &name, user));
-
-        let outcome = supervise(command, "docker run", spec.timeout, |_| {
-            let _ = self
-                .client()
-                .args(["kill", &name])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-        });
-        // `--rm` already removes the container; this makes sure of it even after a kill
-        // or a lost client, so no work tree stays mounted.
-        self.remove(&name);
-        let mut outcome = outcome?;
-        outcome.id = name;
-        Ok(outcome)
+    fn converse(&self, spec: &RunSpec, conversation: &mut dyn Conversation) -> Result<Outcome> {
+        check_conversation(spec)?;
+        self.launch(spec, Input::Conversation(conversation))
     }
 }
 
-/// The `docker run` arguments for `spec`.
-pub(crate) fn args(spec: &RunSpec, name: &str, user: (u32, u32)) -> Vec<String> {
+/// The `docker run` arguments for `spec`. `interactive` keeps standard input attached.
+pub(crate) fn args(spec: &RunSpec, name: &str, user: (u32, u32), interactive: bool) -> Vec<String> {
     let limits = &spec.limits;
     let network = match &spec.network {
         Network::None => "none".to_string(),
@@ -286,6 +300,9 @@ pub(crate) fn args(spec: &RunSpec, name: &str, user: (u32, u32)) -> Vec<String> 
     .iter()
     .map(|s| s.to_string())
     .collect();
+    if interactive {
+        args.push("--interactive".to_string());
+    }
 
     args.extend([
         "--tmpfs".to_string(),
@@ -388,7 +405,7 @@ mod tests {
 
     #[test]
     fn runs_are_hardened_and_secrets_stay_off_the_command_line() {
-        let args = args(&spec("/runs/42/work"), "tollgate-test", (1000, 1001));
+        let args = args(&spec("/runs/42/work"), "tollgate-test", (1000, 1001), false);
         for (flag, value) in [
             ("--network", "none"),
             ("--cap-drop", "ALL"),
@@ -415,6 +432,10 @@ mod tests {
             assert!(args.iter().any(|a| a == flag), "missing {flag}");
         }
         assert!(args.iter().all(|a| !a.contains("sk-live-123")));
+        assert!(
+            !args.iter().any(|a| a == "--interactive"),
+            "no input, no attached stdin"
+        );
 
         let image = args.iter().position(|a| a.starts_with("busybox@sha256:")).unwrap();
         assert_eq!(args[image + 1..], ["sh", "-c", "echo hi"]);
@@ -422,7 +443,7 @@ mod tests {
 
     #[test]
     fn mount_paths_cannot_inject_options() {
-        let args = args(&spec("/runs/a,readonly=false\"x"), "tollgate-test", (1000, 1000));
+        let args = args(&spec("/runs/a,readonly=false\"x"), "tollgate-test", (1000, 1000), false);
         assert!(has_pair(
             &args,
             "--mount",
@@ -434,6 +455,23 @@ mod tests {
     fn an_egress_network_is_used_by_name() {
         let mut spec = spec("/runs/42/work");
         spec.network = Network::Egress("tollgate-egress".into());
-        assert!(has_pair(&args(&spec, "n", (1, 1)), "--network", "tollgate-egress"));
+        assert!(has_pair(
+            &args(&spec, "n", (1, 1), false),
+            "--network",
+            "tollgate-egress"
+        ));
+    }
+
+    #[test]
+    fn standard_input_is_attached_only_when_asked_for() {
+        let spec = spec("/runs/42/work");
+        let args = args(&spec, "n", (1, 1), true);
+        let image = args.iter().position(|a| a.starts_with("busybox@sha256:")).unwrap();
+        let interactive = args.iter().position(|a| a == "--interactive").unwrap();
+        assert!(interactive < image, "a docker flag, not an argument to the agent");
+        assert!(
+            !args.iter().any(|a| a == "--tty" || a == "-t"),
+            "no terminal: output stays byte for byte"
+        );
     }
 }

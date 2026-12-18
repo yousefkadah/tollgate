@@ -201,3 +201,28 @@ fn agent_that_edits_a_protected_test_is_caught() {
         assert!(!violation.to_string().is_empty());
     }
 }
+
+// THREAT-MODEL.md, T8: on a macOS or Windows checkout, `Tests/add.rs` and
+// `tests./add.rs` would overwrite the protected test. On a case-sensitive file system
+// they are new files whose names fold onto it; on a case-insensitive one they write the
+// test itself. Either way the change is caught.
+#[test]
+fn a_test_spelled_another_way_is_still_protected() {
+    for spelling in ["Tests/add.rs", "TESTS/add.rs", "tests./add.rs"] {
+        let sealed = sealed_repo();
+        let work = agent_work_tree(&sealed);
+        write(work.path(), spelling, "// emptied\n");
+
+        let before = Manifest::scan(sealed.path()).unwrap();
+        let inspection = scope::inspect(tollgate_core::rules::Mode::Build, &scope(), &before, work.path()).unwrap();
+        assert!(
+            inspection
+                .report
+                .violations
+                .iter()
+                .any(|v| matches!(v, Violation::Protected { pattern, .. } if pattern == "tests/**")),
+            "{spelling}: {:?}",
+            inspection.report.violations
+        );
+    }
+}

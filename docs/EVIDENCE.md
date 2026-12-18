@@ -26,7 +26,7 @@ The signature covers DSSE's pre-authentication encoding of `application/vnd.in-t
 | --- | --- |
 | `run` | `id`, `url`, `mode`, `requestedBy` (`id`, `name`), `startedAt` |
 | `task` | `sha256` of the ticket text the agent read; `source` (`provider`, `reference`, `url`, `digest`) when it came from a tracker |
-| `agent` | `name`, the sandbox `image` (pinned by digest) and its `command` |
+| `agent` | `name`, the sandbox `image` (pinned by digest) and the `command` it ran, as the journal recorded it: for a CLI agent, the CLI's whole command line |
 | `model` | `route`, `provider`, `model` and `spentCents`, or `null` when the run had no route |
 | `rules` | `fingerprint` of the rules in force and the rule `versions` |
 | `seal` | `repository`, base `commit` and the sealed `tree` hash |

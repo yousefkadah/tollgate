@@ -69,11 +69,19 @@ pub struct Need<'a> {
     pub estimate: Usage,
     /// The most one run may spend, in cents, if the rules set a limit.
     pub budget_cents: Option<u64>,
+    /// The one provider the agent can call, for agents tied to their vendor's API;
+    /// `None` when any provider will do.
+    pub provider: Option<&'a str>,
 }
 
 /// Why a route was not chosen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Passed {
+    /// The agent can't call the route's provider.
+    OtherProvider {
+        /// The provider the agent calls.
+        agent_calls: String,
+    },
     /// The rules do not allow the route's model.
     ModelNotAllowed,
     /// The project's code is more sensitive than the route may see.
@@ -93,6 +101,7 @@ pub enum Passed {
 impl fmt::Display for Passed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Passed::OtherProvider { agent_calls } => write!(f, "the agent calls only {agent_calls} models"),
             Passed::ModelNotAllowed => f.write_str("the rules do not allow this model"),
             Passed::DataClassTooSensitive { route_allows } => {
                 write!(
@@ -133,7 +142,11 @@ pub fn choose(routes: &[Route], need: &Need<'_>) -> Decision {
         .iter()
         .map(|route| {
             let estimate_cents = route.cost_cents(need.estimate);
-            let passed = if need
+            let passed = if let Some(agent_calls) = need.provider.filter(|provider| *provider != route.provider) {
+                Some(Passed::OtherProvider {
+                    agent_calls: agent_calls.to_string(),
+                })
+            } else if need
                 .models
                 .is_some_and(|models| !models.iter().any(|m| m == &route.model))
             {
@@ -240,6 +253,7 @@ mod tests {
                 models: Some(&models),
                 estimate: usage(1_000_000, 100_000),
                 budget_cents: Some(1_000),
+                provider: None,
             },
         );
         assert_eq!(decision.chosen.as_deref(), Some("mid"));
@@ -266,6 +280,34 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_tied_to_one_provider_gets_only_its_routes() {
+        let mut openai = route("gpt", "gpt-5.5", 1_000_000, 4_000_000, DataClass::Restricted);
+        openai.provider = "openai".into();
+        let routes = [
+            openai,
+            route("sonnet", "sonnet", 3_000_000, 15_000_000, DataClass::Restricted),
+        ];
+        let need = |provider| Need {
+            data_class: DataClass::Internal,
+            models: None,
+            estimate: usage(1_000_000, 0),
+            budget_cents: None,
+            provider,
+        };
+
+        let decision = choose(&routes, &need(Some("anthropic")));
+        assert_eq!(decision.chosen.as_deref(), Some("sonnet"));
+        let other = Passed::OtherProvider {
+            agent_calls: "anthropic".into(),
+        };
+        assert_eq!(decision.considered[0].passed, Some(other.clone()));
+        assert_eq!(other.to_string(), "the agent calls only anthropic models");
+
+        assert_eq!(choose(&routes, &need(None)).chosen.as_deref(), Some("gpt"));
+        assert_eq!(choose(&routes, &need(Some("google"))).chosen, None);
+    }
+
+    #[test]
     fn no_eligible_route_chooses_nothing() {
         let routes = [route("eu", "sonnet", 3_000_000, 15_000_000, DataClass::Internal)];
         let decision = choose(
@@ -275,6 +317,7 @@ mod tests {
                 models: None,
                 estimate: Usage::default(),
                 budget_cents: None,
+                provider: None,
             },
         );
         assert_eq!(decision.chosen, None);
@@ -285,7 +328,8 @@ mod tests {
                     data_class: DataClass::Public,
                     models: None,
                     estimate: Usage::default(),
-                    budget_cents: None
+                    budget_cents: None,
+                    provider: None,
                 }
             )
             .chosen

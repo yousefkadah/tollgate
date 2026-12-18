@@ -1,3 +1,4 @@
+pub mod agents;
 pub mod budgets;
 pub mod evidence;
 pub mod journal;

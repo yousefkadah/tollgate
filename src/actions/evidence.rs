@@ -191,7 +191,7 @@ async fn statement(run: &AgentRun, approval: &Approval) -> laravel::Result<Value
                     "digest": source.0.digest,
                 })),
             },
-            "agent": { "name": run.agent, "image": project.image, "command": project.agent_command.0 },
+            "agent": { "name": run.agent, "image": project.image, "command": agent_command(run, &project).await? },
             "model": route.map(|route| json!({
                 "route": route.name,
                 "provider": route.provider,
@@ -218,6 +218,21 @@ async fn statement(run: &AgentRun, approval: &Approval) -> laravel::Result<Value
             "journal": head,
         },
     }))
+}
+
+/// The command the agent ran, as the journal recorded it when the agent finished. Runs
+/// from before it was recorded fall back to the project's command.
+async fn agent_command(run: &AgentRun, project: &Project) -> laravel::Result<Value> {
+    let finished = RunEvent::query()
+        .filter(RunEvent::agent_run_id.eq(run.id) & RunEvent::kind.eq("agent.finished"))
+        .order_by(RunEvent::seq.desc())
+        .first()
+        .await?;
+    let recorded = finished
+        .and_then(|event| serde_json::from_str::<Value>(&event.payload).ok())
+        .map(|payload| payload["command"].clone())
+        .filter(Value::is_array);
+    Ok(recorded.unwrap_or_else(|| json!(project.agent_command.0)))
 }
 
 async fn journal_head(run_id: u64) -> laravel::Result<String> {

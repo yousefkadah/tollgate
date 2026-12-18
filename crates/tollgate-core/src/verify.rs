@@ -200,6 +200,7 @@ fn exit_text(exit: Exit) -> String {
         Exit::Code(code) => format!("code:{code}"),
         Exit::Signal => "signal".to_string(),
         Exit::TimedOut => "timed-out".to_string(),
+        Exit::Stopped => "stopped".to_string(),
     }
 }
 

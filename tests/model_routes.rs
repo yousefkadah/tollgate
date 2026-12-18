@@ -1,10 +1,7 @@
 mod common;
 
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
 use std::path::Path;
 use std::process::Command;
-use std::sync::Mutex;
 
 use app::actions::runs::{self, NewRun};
 use app::actions::{budgets, tokens};
@@ -17,6 +14,7 @@ use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use tollgate_core::hash::sha256;
 
+use common::gateway::{answer_one, docker_app};
 use common::{Scratch, active_rules, demo_repo, docker_ready, member, org_rules, project};
 
 const TOKEN: &str = "tgw_the_runs_own_token";
@@ -27,51 +25,6 @@ fn local_app() -> Application {
         .with_env("TOLLGATE_WORK_DIR", common::unique_dir("work").display().to_string())
         .with_env("TOLLGATE_SANDBOX", "local")
         .create()
-}
-
-static GATEWAY: Mutex<Option<TcpListener>> = Mutex::new(None);
-
-/// Agents run in Docker, and the gateway port is a listener the test answers itself: the
-/// test application serves no real HTTP, so this stands in for it on the host.
-fn docker_app() -> Application {
-    let listener = TcpListener::bind("0.0.0.0:0").expect("a free port");
-    let port = listener.local_addr().unwrap().port();
-    *GATEWAY.lock().unwrap() = Some(listener);
-    app::testing::configure()
-        .with_env("TOLLGATE_WORK_DIR", common::unique_dir("work").display().to_string())
-        .with_env("TOLLGATE_GATEWAY_PORT", port.to_string())
-        .create()
-}
-
-/// Answers one HTTP request with a model reply and returns what was asked.
-fn answer_one(listener: TcpListener) -> std::thread::JoinHandle<String> {
-    std::thread::spawn(move || {
-        let (stream, _) = listener.accept().expect("the agent calls the gateway");
-        let mut reader = BufReader::new(stream);
-        let mut head = String::new();
-        let mut length = 0;
-        loop {
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                length = value.trim().parse().unwrap();
-            }
-            head.push_str(&line);
-            if line == "\r\n" || line.is_empty() {
-                break;
-            }
-        }
-        let mut body = vec![0; length];
-        reader.read_exact(&mut body).unwrap();
-        let reply = r#"{"id":"msg_from_the_gateway"}"#;
-        write!(
-            reader.get_mut(),
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
-            reply.len()
-        )
-        .unwrap();
-        head + &String::from_utf8_lossy(&body)
-    })
 }
 
 /// A route priced in dollars per million tokens. Any variable the test process has can
@@ -646,8 +599,7 @@ async fn an_agent_reaches_its_model_only_through_the_gateway(_app: Application) 
     if !docker_ready() {
         return Ok(());
     }
-    let listener = GATEWAY.lock().unwrap().take().unwrap();
-    let asked = answer_one(listener);
+    let asked = answer_one(r#"{"id":"msg_from_the_gateway"}"#);
     let mut scratch = Scratch::new();
     let organization = Organization::factory().create().await?;
     let engineer = member(&organization, Role::Engineer).await?;
