@@ -17,6 +17,10 @@ pub struct Rules {
     pub checks: Checks,
     /// Agents every level allows. `None` when no level restricts agents.
     pub agents: Option<Vec<String>>,
+    /// Models every level allows. `None` when no level restricts models.
+    pub models: Option<Vec<String>>,
+    /// The most sensitive code runs may handle: the strictest level's limit.
+    pub max_data_class: Option<DataClass>,
     pub requester_may_approve: bool,
     pub budget_cents: Option<u64>,
     /// What the candidate binds: scope rules and checks.
@@ -51,6 +55,8 @@ fn combine_documents(levels: &[(String, &RuleDocument)]) -> laravel::Result<Rule
     let mut scopes = Vec::new();
     let mut checks = Vec::new();
     let mut agents: Option<Vec<String>> = None;
+    let mut models: Option<Vec<String>> = None;
+    let mut max_data_class: Option<DataClass> = None;
     let mut requester_may_approve = None;
     let mut budget_cents: Option<u64> = None;
 
@@ -63,6 +69,15 @@ fn combine_documents(levels: &[(String, &RuleDocument)]) -> laravel::Result<Rule
                 None => document.agents.clone(),
                 Some(allowed) => allowed.into_iter().filter(|a| document.agents.contains(a)).collect(),
             });
+        }
+        if !document.models.is_empty() {
+            models = Some(match models {
+                None => document.models.clone(),
+                Some(allowed) => allowed.into_iter().filter(|m| document.models.contains(m)).collect(),
+            });
+        }
+        if let Some(class) = document.data_class.as_deref().and_then(DataClass::parse) {
+            max_data_class = Some(max_data_class.map_or(class, |current| current.min(class)));
         }
         if let Some(allowed) = document.requester_may_approve {
             requester_may_approve = Some(requester_may_approve.unwrap_or(true) && allowed);
@@ -81,6 +96,8 @@ fn combine_documents(levels: &[(String, &RuleDocument)]) -> laravel::Result<Rule
         scope,
         checks,
         agents,
+        models,
+        max_data_class,
         requester_may_approve: requester_may_approve.unwrap_or(false),
         budget_cents,
         fingerprint,

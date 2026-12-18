@@ -1,5 +1,8 @@
 pub mod api;
+pub mod gateway;
 pub mod integrations;
+pub mod model_routes;
+pub mod organization_budgets;
 pub mod rule_sets;
 pub mod rule_version_approvals;
 pub mod rule_version_replays;

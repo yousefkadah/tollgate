@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::integrations::{DeliveryRecord, Review, TicketSource};
 use crate::models::organization::access;
-use crate::models::{Project, Role, User};
+use crate::models::{Project, Role, RouteConsidered, User};
 use crate::support::artifacts::{StoredChange, StoredReport};
 
 /// One agent run, from ticket to delivered change. Not `Run`: that name belongs to the
@@ -51,6 +51,15 @@ pub struct AgentRun {
     pub review: Option<Json<Review>>,
     /// Where the approved change went on the code host.
     pub delivery: Option<Json<DeliveryRecord>>,
+    /// Every model route and why it was or wasn't chosen.
+    pub routing: Option<Json<Vec<RouteConsidered>>>,
+    /// The budget month the reservation came from.
+    pub budget_month: Option<String>,
+    /// The SHA-256 of the token the agent uses at the model gateway, while it runs.
+    #[serde(skip)]
+    pub gateway_token_hash: Option<String>,
+    /// When the reservation was settled against what the agent spent.
+    pub settled_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

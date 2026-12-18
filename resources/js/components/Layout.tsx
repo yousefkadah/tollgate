@@ -6,6 +6,7 @@ import type { SharedProps } from '../types';
 const nav = [
     { href: '/runs', label: 'Runs' },
     { href: '/rule-sets', label: 'Rules' },
+    { href: '/routes', label: 'Models' },
     { href: '/integrations', label: 'Integrations' },
 ];
 

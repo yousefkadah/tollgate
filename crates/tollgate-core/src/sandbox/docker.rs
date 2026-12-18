@@ -65,6 +65,159 @@ impl DockerSandbox {
     }
 }
 
+/// The name an agent on an [`EgressNetwork`] uses to reach the model gateway.
+pub const GATEWAY_HOST: &str = "tollgate-gateway";
+/// The port the gateway relay listens on.
+pub const GATEWAY_PORT: u16 = 8080;
+
+/// A Docker network for one run whose only way out is a relay to Tollgate's model
+/// gateway.
+///
+/// The network is internal: no route to the internet, the host or other networks, and
+/// Docker's DNS on it answers only for its own containers. The relay is a separate,
+/// locked-down container on this network and on Docker's bridge. It forwards every
+/// connection to one fixed address, the gateway, where Tollgate checks the run's token,
+/// forwards only to the routed model provider and meters spend. Nothing the agent sends
+/// can change where the relay connects. Dropping the value removes the relay and the
+/// network.
+#[derive(Debug)]
+pub struct EgressNetwork {
+    sandbox: DockerSandbox,
+    name: String,
+    relay: String,
+}
+
+impl EgressNetwork {
+    /// The network to name in [`Network::Egress`].
+    pub fn network(&self) -> Network {
+        Network::Egress(self.name.clone())
+    }
+
+    /// The network's name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+impl Drop for EgressNetwork {
+    fn drop(&mut self) {
+        self.sandbox.remove(&self.relay);
+        let _ = self
+            .sandbox
+            .client()
+            .args(["network", "rm", &self.name])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+impl DockerSandbox {
+    /// Creates an [`EgressNetwork`] whose relay, running `relay_image` (which needs
+    /// BusyBox's `tcpsvd` and `nc`), forwards to `gateway_host:gateway_port`. Use
+    /// `host.docker.internal` to reach a gateway on the Docker host.
+    pub fn egress_network(
+        &self,
+        relay_image: &super::Image,
+        gateway_host: &str,
+        gateway_port: u16,
+    ) -> Result<EgressNetwork> {
+        let plain_host = gateway_host.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
+            && gateway_host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b));
+        if !plain_host || gateway_port == 0 {
+            return Err(Error::InvalidRunSpec {
+                reason: format!("{gateway_host:?}:{gateway_port} is not a gateway address"),
+            });
+        }
+        let base = container_name();
+        let network = EgressNetwork {
+            sandbox: self.clone(),
+            name: format!("{base}-net"),
+            relay: format!("{base}-relay"),
+        };
+        let port = gateway_port.to_string();
+        let listen = GATEWAY_PORT.to_string();
+
+        // From here on, dropping `network` on an early return removes whatever exists.
+        self.docker(&[
+            "network",
+            "create",
+            "--internal",
+            "--label",
+            "tollgate=egress",
+            &network.name,
+        ])?;
+        self.docker(&[
+            "run",
+            "--detach",
+            "--name",
+            &network.relay,
+            "--network",
+            "bridge",
+            "--add-host",
+            "host.docker.internal:host-gateway",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--read-only",
+            "--user",
+            "65534:65534",
+            "--memory",
+            "64m",
+            "--pids-limit",
+            "128",
+            "--cpus",
+            "0.5",
+            "--log-driver",
+            "none",
+            "--label",
+            "tollgate=relay",
+            relay_image.as_str(),
+            "tcpsvd",
+            "-c",
+            "64",
+            "0.0.0.0",
+            &listen,
+            "nc",
+            gateway_host,
+            &port,
+        ])?;
+        self.docker(&[
+            "network",
+            "connect",
+            "--alias",
+            GATEWAY_HOST,
+            &network.name,
+            &network.relay,
+        ])?;
+        Ok(network)
+    }
+
+    fn docker(&self, args: &[&str]) -> Result<()> {
+        let command = format!("docker {}", args.first().copied().unwrap_or_default());
+        let output = self
+            .client()
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| Error::Command {
+                command: command.clone(),
+                message: error.to_string(),
+            })?;
+        if output.status.success() {
+            return Ok(());
+        }
+        Err(Error::Command {
+            command,
+            message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        })
+    }
+}
+
 impl Sandbox for DockerSandbox {
     fn name(&self) -> &'static str {
         "docker"

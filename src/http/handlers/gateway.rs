@@ -1,0 +1,283 @@
+//! The model gateway: the only place an agent's model traffic can reach.
+//!
+//! An agent calls it with its run's token instead of a provider key. The gateway forwards
+//! the request to the run's route, with the route's real key, only for that route's model
+//! and its model endpoints, and only while the run has budget left. It meters each
+//! response and logs every request, forwarded or refused. Responses are read in full,
+//! metered and recorded before they are returned, so a dropped connection can't skip
+//! the accounting.
+
+use laravel::http::client;
+use laravel::model::{create, update};
+use laravel::prelude::*;
+use serde_json::{Value, json};
+use tollgate_core::hash::sha256;
+use tollgate_core::routing::{self, Usage};
+
+use crate::actions::budgets;
+use crate::models::{AgentRun, GatewayRequest, ModelProvider, ModelRoute, Project, RunStatus};
+
+pub async fn forward(Params(path): Params<String>, request: Request) -> laravel::Result<Response> {
+    let path = format!("/{}", path.trim_start_matches('/'));
+    let Some(token) = token_of(&request) else {
+        return Ok(error(
+            StatusCode::UNAUTHORIZED,
+            "authentication_error",
+            "No Tollgate run token.",
+        ));
+    };
+    let hash = sha256(token.as_bytes()).to_hex();
+    let run = AgentRun::first_where(AgentRun::gateway_token_hash.eq(&hash) & AgentRun::settled_at.is_null()).await?;
+    let Some(run) = run.filter(|run| run.status == RunStatus::Running) else {
+        return Ok(error(
+            StatusCode::UNAUTHORIZED,
+            "authentication_error",
+            "This run token is not valid now.",
+        ));
+    };
+    let project = Project::find_or_fail(run.project_id).await?;
+    let route_name = run.route.clone().unwrap_or_default();
+    let Some(route) = ModelRoute::first_where(
+        ModelRoute::organization_id.eq(project.organization_id) & ModelRoute::name.eq(&route_name),
+    )
+    .await?
+    else {
+        return refuse(
+            &run,
+            &request,
+            &path,
+            None,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The run's route no longer exists.",
+        )
+        .await;
+    };
+
+    if request.method().as_str() != "POST" || !route.provider.allows_path(&path) {
+        return refuse(
+            &run,
+            &request,
+            &path,
+            None,
+            StatusCode::FORBIDDEN,
+            "Only the route's model endpoints are reachable.",
+        )
+        .await;
+    }
+    let Some(mut body) = request
+        .content()
+        .and_then(|content| serde_json::from_slice::<Value>(content.as_ref()).ok())
+    else {
+        return refuse(
+            &run,
+            &request,
+            &path,
+            None,
+            StatusCode::BAD_REQUEST,
+            "The request body is not JSON.",
+        )
+        .await;
+    };
+    let model = body["model"].as_str().map(String::from);
+    if model.as_deref() != Some(route.model.as_str()) {
+        let message = format!("This run may only use {}.", route.model);
+        return refuse(&run, &request, &path, model, StatusCode::FORBIDDEN, &message).await;
+    }
+
+    let reserved = u64::try_from(run.budget_reserved_cents).unwrap_or_default();
+    match budgets::spent_cents(run.id).await? {
+        None => {
+            let message = "The usage of an earlier request is unknown, so the run's budget can't be tracked.";
+            return refuse(&run, &request, &path, model, StatusCode::PAYMENT_REQUIRED, message).await;
+        }
+        Some(spent) if !routing::may_forward(spent, reserved) => {
+            let message = format!("The run has spent its {reserved}¢ budget.");
+            return refuse(&run, &request, &path, model, StatusCode::PAYMENT_REQUIRED, &message).await;
+        }
+        Some(_) => {}
+    }
+    let Some(key) = route.api_key() else {
+        let message = format!(
+            "The route's credential, {}, is not set on this server.",
+            route.credential
+        );
+        return refuse(&run, &request, &path, model, StatusCode::SERVICE_UNAVAILABLE, &message).await;
+    };
+    // Without this, OpenAI leaves usage out of streamed chat completions.
+    if route.provider == ModelProvider::Openai && path == "/v1/chat/completions" && body["stream"] == json!(true) {
+        body["stream_options"]["include_usage"] = json!(true);
+    }
+
+    let mut logged = create!(GatewayRequest {
+        agent_run_id: run.id,
+        method: "POST",
+        path: &path,
+        model: model.clone(),
+        status: GatewayRequest::IN_FLIGHT,
+    })
+    .await?;
+
+    let mut upstream = client::base_url(route.base_url.trim_end_matches('/'))
+        .timeout(600.seconds())
+        .header("content-type", "application/json");
+    upstream = match route.provider {
+        ModelProvider::Anthropic => {
+            let version = request.header("anthropic-version").unwrap_or("2023-06-01").to_string();
+            let mut upstream = upstream
+                .header("x-api-key", key.as_str())
+                .header("anthropic-version", version.as_str());
+            if let Some(beta) = request.header("anthropic-beta") {
+                upstream = upstream.header("anthropic-beta", beta);
+            }
+            upstream
+        }
+        ModelProvider::Openai => upstream.token(&key),
+    };
+    let response = match upstream.post(&path).json(&body).await {
+        Ok(response) => response,
+        Err(_) => {
+            // The provider may have billed a request whose answer was lost: its usage
+            // is unknown, so the run can't spend more and settles at its whole hold.
+            update!(logged { status: 502 }).await?;
+            return Ok(error(
+                StatusCode::BAD_GATEWAY,
+                "api_error",
+                "The model provider could not be reached.",
+            ));
+        }
+    };
+    let status = response.status();
+    let content_type = response
+        .header("content-type")
+        .unwrap_or("application/json")
+        .to_string();
+
+    // Providers don't bill failed requests, and counting tokens is free.
+    let usage = if !response.successful() || path.ends_with("/count_tokens") {
+        Some(Usage::default())
+    } else {
+        usage_of(response.bytes(), content_type.starts_with("text/event-stream"))
+    };
+    let cost = usage.map(|usage| route.core().cost_cents(usage));
+    let as_i64 = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
+    update!(logged {
+        status: i32::from(status.as_u16()),
+        input_tokens: usage.map(|u| as_i64(u.input_tokens)),
+        output_tokens: usage.map(|u| as_i64(u.output_tokens)),
+        cost_cents: cost.map(as_i64),
+    })
+    .await?;
+
+    Ok(response
+        .bytes()
+        .to_vec()
+        .with_status(status)
+        .with_header("content-type", content_type.as_str())
+        .into_response())
+}
+
+/// The run token, as Anthropic's (`x-api-key`) or OpenAI's (`Authorization`) clients send it.
+fn token_of(request: &Request) -> Option<String> {
+    let token = request.header("x-api-key").or_else(|| {
+        request
+            .header("authorization")
+            .and_then(|value| value.strip_prefix("Bearer "))
+    })?;
+    let token = token.trim();
+    token.starts_with("tgw_").then(|| token.to_string())
+}
+
+async fn refuse(
+    run: &AgentRun,
+    request: &Request,
+    path: &str,
+    model: Option<String>,
+    status: StatusCode,
+    message: &str,
+) -> laravel::Result<Response> {
+    let method: String = request.method().as_str().chars().take(8).collect();
+    let path: String = path.chars().take(255).collect();
+    create!(GatewayRequest {
+        agent_run_id: run.id,
+        method,
+        path,
+        model,
+        status: i32::from(status.as_u16()),
+        refused: message,
+    })
+    .await?;
+    let kind = match status {
+        StatusCode::FORBIDDEN => "permission_error",
+        StatusCode::PAYMENT_REQUIRED => "budget_exhausted",
+        StatusCode::BAD_REQUEST => "invalid_request_error",
+        _ => "api_error",
+    };
+    Ok(error(status, kind, message))
+}
+
+fn error(status: StatusCode, kind: &str, message: &str) -> Response {
+    Json(json!({ "type": "error", "error": { "type": kind, "message": message } }))
+        .with_status(status)
+        .into_response()
+}
+
+/// The tokens a response reports, from a JSON body or every event of a stream. Counts
+/// can appear in several events (Anthropic sends input tokens first and a running
+/// output count after), so the largest of each wins. `None` if no usage is reported.
+pub fn usage_of(body: &[u8], stream: bool) -> Option<Usage> {
+    let documents: Vec<Value> = if stream {
+        String::from_utf8_lossy(body)
+            .lines()
+            .filter_map(|line| line.strip_prefix("data:"))
+            .filter_map(|data| serde_json::from_str(data.trim()).ok())
+            .collect()
+    } else {
+        serde_json::from_slice(body).ok().into_iter().collect()
+    };
+    let mut found = false;
+    let mut usage = Usage::default();
+    for document in &documents {
+        for candidate in [
+            &document["usage"],
+            &document["message"]["usage"],
+            &document["response"]["usage"],
+        ] {
+            if !candidate.is_object() {
+                continue;
+            }
+            let count = |key: &str| candidate[key].as_u64().unwrap_or(0);
+            let input = count("input_tokens")
+                + count("cache_creation_input_tokens")
+                + count("cache_read_input_tokens")
+                + count("prompt_tokens");
+            let output = count("output_tokens") + count("completion_tokens");
+            found = true;
+            usage.input_tokens = usage.input_tokens.max(input);
+            usage.output_tokens = usage.output_tokens.max(output);
+        }
+    }
+    found.then_some(usage)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::usage_of;
+
+    #[test]
+    fn usage_is_read_from_bodies_and_streams() {
+        let anthropic = br#"{"id":"msg","usage":{"input_tokens":100,"cache_read_input_tokens":50,"output_tokens":20}}"#;
+        let usage = usage_of(anthropic, false).unwrap();
+        assert_eq!((usage.input_tokens, usage.output_tokens), (150, 20));
+
+        let stream = b"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1200,\"output_tokens\":1}}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":340}}\n\n";
+        let usage = usage_of(stream, true).unwrap();
+        assert_eq!((usage.input_tokens, usage.output_tokens), (1200, 340));
+
+        let openai = b"data: {\"choices\":[]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}\n\ndata: [DONE]\n\n";
+        let usage = usage_of(openai, true).unwrap();
+        assert_eq!((usage.input_tokens, usage.output_tokens), (10, 5));
+
+        assert_eq!(usage_of(br#"{"id":"x"}"#, false), None);
+        assert_eq!(usage_of(b"not json", false), None);
+    }
+}

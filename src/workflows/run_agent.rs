@@ -17,28 +17,31 @@ impl RunAgent {
     async fn handle(self, run: &Run) -> laravel::Result<()> {
         let id = self.agent_run_id;
 
-        run.step("seal", runs::seal(id)).await?;
+        // Each step is boxed so this future stays small: approval resumes it on the
+        // request's own stack.
+        run.step("seal", Box::pin(runs::seal(id))).await?;
 
         // Agents are billed per call, so a failed attempt is never retried...
-        if !run.step("agent", runs::run_agent(id)).tries(1).await? {
+        if !run.step("agent", Box::pin(runs::run_agent(id))).tries(1).await? {
             return Ok(());
         }
 
-        if !run.step("inspect", runs::inspect(id)).await? || self.mode == RunMode::Analyze {
+        if !run.step("inspect", Box::pin(runs::inspect(id))).await? || self.mode == RunMode::Analyze {
             return Ok(());
         }
 
-        if !run.step("verify", runs::verify(id)).await? {
+        if !run.step("verify", Box::pin(runs::verify(id))).await? {
             return Ok(());
         }
 
         if self.mode == RunMode::Assist {
-            return run.step("complete", runs::complete(id)).await;
+            return run.step("complete", Box::pin(runs::complete(id))).await;
         }
 
-        let candidate = run.step("candidate", runs::propose_candidate(id)).await?;
+        let candidate = run.step("candidate", Box::pin(runs::propose_candidate(id))).await?;
         let granted = run.wait_for(runs::approval_token(id, &candidate)).await?;
-        run.step("deliver", runs::deliver(id, granted.approval_id)).await?;
+        run.step("deliver", Box::pin(runs::deliver(id, granted.approval_id)))
+            .await?;
 
         Ok(())
     }

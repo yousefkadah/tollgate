@@ -23,7 +23,7 @@ flowchart TB
         CORE[tollgate-core]
         SB1[Agent sandbox]
         SB2[Verification sandbox, no network]
-        PX[Model egress proxy]
+        PX[Relay to the model gateway]
     end
     CE --> UI
     ENG --> UI
@@ -36,6 +36,8 @@ flowchart TB
     CORE --> SB1
     CORE --> SB2
     SB1 --> PX
+    PX --> API
+    API --> MP[Model provider]
     WF --> HOST
 ```
 
@@ -48,7 +50,7 @@ flowchart TB
 | Worker | Same binary today (queue workers); separate machines in V2 | Executes workflow steps that touch source code and sandboxes |
 | Agent sandbox | Docker in V1; gVisor, Kata or E2B in V2 | Runs Claude Code, Codex, Gemini CLI or any ACP agent with only the access the rules allow |
 | Verification sandbox | Same drivers, always without network | Reruns the base branch's checks on the patched sealed tree |
-| Egress proxy | Worker | Lets the agent reach only its routed model provider; logs every request |
+| Model gateway | Control plane | Lets the agent reach only its routed model, with a per-run token in place of the provider key; meters and logs every request. A relay on the run's own Docker network is the agent's only way to it (decision 0014) |
 
 ## Run lifecycle
 

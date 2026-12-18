@@ -11,6 +11,8 @@ pub struct Organization {
     pub id: u64,
     pub name: String,
     pub slug: String,
+    /// The most the organization's runs may spend on models in a month, in cents.
+    pub monthly_budget_cents: Option<i64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

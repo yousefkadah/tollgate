@@ -141,10 +141,21 @@ Still open, needing outside parties: a check against live GitHub, GitLab, Jira a
 
 ### M6 Budgets, routing and closed egress
 
-- [ ] Model routes per org: provider, model, prices, highest data class allowed, credential reference
-- [ ] Routing picks the cheapest eligible route and records why others were rejected
-- [ ] Budget reservation with one conditional SQL `UPDATE` so concurrent runs cannot overspend; settle from reported token usage, or charge the full reservation if usage is missing
-- [ ] Egress closed by default; model traffic through a Tollgate-controlled proxy that allows only the routed provider and logs every request
+- [x] Model routes per org: provider, model, prices, highest data class allowed, credential reference (`env:NAME`; keys are never stored)
+- [x] Routing picks the cheapest eligible route and records why others were rejected
+- [x] Budget reservation with one conditional SQL `UPDATE` so concurrent runs cannot overspend; settle from reported token usage, or charge the full reservation if usage is missing
+- [x] Egress closed by default; model traffic through a Tollgate-controlled proxy that allows only the routed provider and logs every request
+
+Acceptance tests:
+
+- [x] The cheapest route the rules allow is chosen, and each other route records why it was passed over (`tests/model_routes.rs`, `routing` unit tests in the core)
+- [x] A run no route or budget allows, or on code more sensitive than the rules allow, is refused before it starts (`tests/model_routes.rs`)
+- [x] Concurrent reservations never pass the monthly limit, and the database refuses a negative hold (`tests/model_routes.rs`)
+- [x] Settlement charges what the gateway metered, or the whole hold when any usage is unknown, once (`tests/model_routes.rs`)
+- [x] The gateway forwards only the run's model and endpoints, with the route's key and never the run's token, and stops at the hold; streamed usage is metered (`tests/model_routes.rs`)
+- [x] A Docker agent reaches its model only through the gateway, and nothing else (`tests/model_routes.rs`, `crates/tollgate-core/tests/sandbox.rs`)
+
+Still open, needing outside parties: a run against live Anthropic and OpenAI accounts. Providers don't issue per-run keys, so the run's gateway token stands in for one.
 
 ### M7 Evidence, observability and rollout safety
 

@@ -2,7 +2,7 @@ import { Form, Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 import Layout, { Badge, Hash, Section } from '../../components/Layout';
-import type { AgentRun, Project, Review, RunEvent } from '../../types';
+import type { AgentRun, GatewayRequest, Project, Review, RunEvent } from '../../types';
 import { HiddenText } from './Create';
 
 interface RuleRef {
@@ -30,9 +30,21 @@ interface Props {
     patch: string | null;
     code: string | null;
     canApprove: boolean;
+    gateway: GatewayRequest[];
 }
 
-export default function Show({ run, project, requester, events, approvals, rules, patch, code, canApprove }: Props) {
+export default function Show({
+    run,
+    project,
+    requester,
+    events,
+    approvals,
+    rules,
+    patch,
+    code,
+    canApprove,
+    gateway,
+}: Props) {
     return (
         <Layout title={`Run #${run.id}`}>
             <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
@@ -176,6 +188,8 @@ export default function Show({ run, project, requester, events, approvals, rules
                     <Diff patch={patch} />
                 </Section>
             )}
+
+            {run.routing && <ModelSection run={run} gateway={gateway} />}
 
             {run.review && <ReviewSection review={run.review} />}
 
@@ -359,6 +373,41 @@ function ReviewSection({ review }: { review: Review }) {
                             </span>
                         )}
                     </p>
+                )}
+            </div>
+        </Section>
+    );
+}
+
+function ModelSection({ run, gateway }: { run: AgentRun; gateway: GatewayRequest[] }) {
+    const refused = gateway.filter((request) => request.refused);
+    return (
+        <Section title="Model">
+            <div className="rounded-lg border border-rule bg-white p-4 text-sm">
+                <p>
+                    Routed to <strong>{run.route}</strong>.{' '}
+                    {run.settled_at
+                        ? `Charged $${(run.budget_spent_cents / 100).toFixed(2)} of the $${(run.budget_reserved_cents / 100).toFixed(2)} reserved.`
+                        : `$${(run.budget_reserved_cents / 100).toFixed(2)} reserved.`}{' '}
+                    {gateway.length} request{gateway.length === 1 ? '' : 's'} through the gateway
+                    {refused.length > 0 && <span className="text-stop">, {refused.length} refused</span>}.
+                </p>
+                <ul className="mt-2 space-y-0.5 text-xs text-muted">
+                    {(run.routing ?? []).map((considered) => (
+                        <li key={considered.route}>
+                            <span className={considered.passed ? '' : 'font-medium text-sign'}>{considered.route}</span>{' '}
+                            · estimate ${(considered.estimate_cents / 100).toFixed(2)} · {considered.passed ?? 'chosen'}
+                        </li>
+                    ))}
+                </ul>
+                {refused.length > 0 && (
+                    <ul className="mt-2 border-t border-rule pt-2 font-mono text-xs text-stop">
+                        {refused.map((request) => (
+                            <li key={request.id}>
+                                {request.method} {request.path}: {request.refused}
+                            </li>
+                        ))}
+                    </ul>
                 )}
             </div>
         </Section>

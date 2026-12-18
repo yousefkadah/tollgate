@@ -111,7 +111,37 @@ export interface AgentRun {
     ticket_source: TicketSource | null;
     review: Review | null;
     delivery: Delivery | null;
+    route: string | null;
+    routing: { route: string; estimate_cents: number; passed: string | null }[] | null;
+    budget_month: string | null;
+    settled_at: string | null;
     created_at: string;
+}
+
+export interface GatewayRequest {
+    id: number;
+    method: string;
+    path: string;
+    model: string | null;
+    status: number;
+    input_tokens: number | null;
+    output_tokens: number | null;
+    cost_cents: number | null;
+    refused: string | null;
+    created_at: string;
+}
+
+export interface ModelRoute {
+    id: number;
+    organization_id: number;
+    name: string;
+    provider: 'anthropic' | 'openai';
+    model: string;
+    base_url: string;
+    input_price: number;
+    output_price: number;
+    max_data_class: string;
+    credential: string;
 }
 
 export interface Project {
@@ -155,4 +185,11 @@ export interface RuleVersion {
     approved_by_id: number | null;
     activated_at: string | null;
     created_at: string;
+}
+
+export interface Organization {
+    id: number;
+    name: string;
+    slug: string;
+    monthly_budget_cents: number | null;
 }

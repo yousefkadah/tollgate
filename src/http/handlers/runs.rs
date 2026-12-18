@@ -7,8 +7,8 @@ use serde_json::json;
 use crate::actions::runs::{self as stages, NewRun};
 use crate::integrations::{Connection, TicketSource, tickets};
 use crate::models::{
-    AgentRun, AgentRunPolicy, Approval, Membership, Project, ProjectPolicy, Provider, RuleSet, RuleVersion, RunEvent,
-    RunMode, RunStatus, User,
+    AgentRun, AgentRunPolicy, Approval, GatewayRequest, Membership, Project, ProjectPolicy, Provider, RuleSet,
+    RuleVersion, RunEvent, RunMode, RunStatus, User,
 };
 
 /// Which tracker ticket to preview on the start-run page.
@@ -186,6 +186,12 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
         && user.can(AgentRunPolicy::approve, &agent_run).await?
         && stages::may_approve(&agent_run, &user).await?;
     let patch = agent_run.patch_text();
+    let gateway = GatewayRequest::query()
+        .filter(GatewayRequest::agent_run_id.eq(agent_run.id))
+        .order_by(GatewayRequest::id.asc())
+        .limit(200)
+        .get()
+        .await?;
 
     Ok(inertia::render(
         "Runs/Show",
@@ -199,6 +205,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             patch,
             code,
             canApprove => can_approve,
+            gateway,
         },
     ))
 }

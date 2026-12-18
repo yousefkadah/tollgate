@@ -13,6 +13,7 @@
 //! - [`verify`]: required checks rerun on the patched seal in a fresh, offline sandbox.
 //! - [`scope`]: checks a set of changes against the effective scope rules.
 //! - [`candidate`]: binds an approval to the exact sealed source, diff, checks and rules.
+//! - [`routing`]: the cheapest model route the rules allow, and what a run may spend.
 //! - [`ticket`]: the ticket text an agent reads, with hidden parts removed and reported.
 //! - [`codeowners`]: who owns each changed path, read from the sealed base revision.
 //! - [`journal`]: a hash-chained, tamper-evident log of run events.
@@ -30,6 +31,7 @@ pub mod glob;
 pub mod hash;
 pub mod journal;
 pub mod patch;
+pub mod routing;
 pub mod rules;
 pub mod sandbox;
 pub mod scope;

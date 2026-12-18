@@ -16,18 +16,20 @@ use serde_json::json;
 use tollgate_core::candidate::{Approval as Grant, ApprovalPolicy, Candidate};
 use tollgate_core::hash::sha256;
 use tollgate_core::patch::Patch;
-use tollgate_core::sandbox::{DockerSandbox, Exit, Image, LocalSandbox, Outcome, RunSpec, Sandbox};
+use tollgate_core::sandbox::{
+    DockerSandbox, Exit, GATEWAY_HOST, GATEWAY_PORT, Image, LocalSandbox, Outcome, RunSpec, Sandbox, Secret,
+};
 use tollgate_core::scope;
 use tollgate_core::seal::Seal;
 use tollgate_core::tree::Manifest;
 use tollgate_core::verify::{self, Findings, Report};
 
-use crate::actions::{journal, rules};
+use crate::actions::{budgets, journal, rules};
 use crate::config::tollgate::Tollgate;
 use crate::integrations::code_host::{self, Proposal};
 use crate::integrations::repository::fetch_commit;
 use crate::integrations::{BranchRules, Connection, OwnedPath, Review, TicketSource, tickets};
-use crate::models::{AgentRun, Approval, CodeHost, Project, RunMode, RunStatus, User};
+use crate::models::{AgentRun, Approval, CodeHost, ModelProvider, ModelRoute, Project, RunMode, RunStatus, User};
 use crate::support::artifacts::{StoredChange, StoredReport, digest};
 use crate::workflows::RunAgent;
 
@@ -102,7 +104,8 @@ pub async fn submit(project: &Project, requester: &User, new: NewRun) -> laravel
 
     let rule_version_ids: Vec<u64> = levels.iter().map(|(_, version)| version.id).collect();
     let base_ref = new.base_ref.unwrap_or_else(|| project.default_branch.clone());
-    let mut run = create!(AgentRun {
+    let reservation = budgets::route_and_reserve(project, &rules).await?;
+    let created = create!(AgentRun {
         project_id: project.id,
         requested_by_id: requester.id,
         ticket: new.ticket,
@@ -112,8 +115,23 @@ pub async fn submit(project: &Project, requester: &User, new: NewRun) -> laravel
         agent: new.agent,
         base_ref,
         ticket_source: new.ticket_source.map(laravel::db::Json),
+        route: reservation.as_ref().map(|r| r.route.clone()),
+        budget_reserved_cents: reservation
+            .as_ref()
+            .map_or(0, |r| i64::try_from(r.cents).unwrap_or(i64::MAX)),
+        budget_month: reservation.as_ref().map(|r| r.month.clone()),
+        routing: reservation.as_ref().map(|r| laravel::db::Json(r.considered.clone())),
     })
-    .await?;
+    .await;
+    let mut run = match created {
+        Ok(run) => run,
+        Err(error) => {
+            if let Some(reservation) = &reservation {
+                budgets::release(project.organization_id, &reservation.month, reservation.cents).await?;
+            }
+            return Err(error);
+        }
+    };
 
     let ticket = run
         .ticket_source
@@ -130,6 +148,8 @@ pub async fn submit(project: &Project, requester: &User, new: NewRun) -> laravel
             "rule_versions": run.rule_version_ids.0,
             "rules": rules.fingerprint.to_hex(),
             "ticket": ticket,
+            "route": run.route,
+            "reserved_cents": run.budget_reserved_cents,
         }),
     )
     .await?;
@@ -220,12 +240,32 @@ pub async fn run_agent(run_id: u64) -> laravel::Result<bool> {
     spec.env.insert("TOLLGATE_TICKET".into(), run.ticket.clone());
     spec.env.insert("TOLLGATE_MODE".into(), mode.as_str().into());
     spec.timeout = Duration::from_secs(settings().agent_timeout_seconds);
+    let routed = match run.route.clone() {
+        Some(route) => Some(open_gateway(&mut run, &project, &route, &mut spec).await?),
+        None => None,
+    };
 
     let sandbox = sandbox()?;
-    let (outcome, name, isolated) = task::spawn_blocking(move || -> laravel::Result<(Outcome, &str, bool)> {
+    let docker = settings().sandbox == "docker";
+    let relay = settings().relay_image.clone();
+    let (gateway_host, gateway_port) = (settings().gateway_host.clone(), settings().gateway_port);
+    let ran = task::spawn_blocking(move || -> laravel::Result<(Outcome, &str, bool)> {
+        // The network lives exactly as long as the agent's container.
+        let _egress = match (routed.is_some(), docker) {
+            (true, true) => {
+                let egress =
+                    DockerSandbox::new().egress_network(&Image::pinned(&relay)?, &gateway_host, gateway_port)?;
+                spec.network = egress.network();
+                Some(egress)
+            }
+            _ => None,
+        };
         Ok((sandbox.run(&spec)?, sandbox.name(), sandbox.isolated()))
     })
-    .await??;
+    .await?;
+    // Whatever happened, the agent can't spend any more.
+    budgets::settle(&run).await?;
+    let (outcome, name, isolated) = ran?;
 
     journal::record(
         &run,
@@ -261,6 +301,58 @@ pub async fn run_agent(run_id: u64) -> laravel::Result<bool> {
         return Ok(false);
     }
     Ok(true)
+}
+
+/// Gives the agent a token for the model gateway and points its tools there. The token
+/// works only while this run's agent runs, and only for the run's route; the real
+/// provider key stays with the gateway.
+async fn open_gateway(
+    run: &mut AgentRun,
+    project: &Project,
+    route_name: &str,
+    spec: &mut RunSpec,
+) -> laravel::Result<ModelRoute> {
+    let route = ModelRoute::first_where(
+        ModelRoute::organization_id.eq(project.organization_id) & ModelRoute::name.eq(route_name),
+    )
+    .await?
+    .ok_or_else(|| laravel::Error::msg(format!("the model route {route_name:?} no longer exists")))?;
+    let token = format!("tgw_{}", laravel::str::random(40));
+    update!(run {
+        gateway_token_hash: sha256(token.as_bytes()).to_hex()
+    })
+    .await?;
+
+    let base = if settings().sandbox == "docker" {
+        format!("http://{GATEWAY_HOST}:{GATEWAY_PORT}/api/gateway")
+    } else {
+        format!("http://127.0.0.1:{}/api/gateway", settings().gateway_port)
+    };
+    spec.env.insert("TOLLGATE_GATEWAY_URL".into(), base.clone());
+    spec.env.insert("TOLLGATE_MODEL".into(), route.model.clone());
+    spec.secrets
+        .insert("TOLLGATE_GATEWAY_TOKEN".into(), Secret::new(token.clone()));
+    match route.provider {
+        ModelProvider::Anthropic => {
+            spec.env.insert("ANTHROPIC_BASE_URL".into(), base);
+            spec.env.insert("ANTHROPIC_MODEL".into(), route.model.clone());
+            spec.env
+                .insert("ANTHROPIC_SMALL_FAST_MODEL".into(), route.model.clone());
+            spec.secrets.insert("ANTHROPIC_API_KEY".into(), Secret::new(token));
+        }
+        ModelProvider::Openai => {
+            spec.env.insert("OPENAI_BASE_URL".into(), format!("{base}/v1"));
+            spec.env.insert("OPENAI_MODEL".into(), route.model.clone());
+            spec.secrets.insert("OPENAI_API_KEY".into(), Secret::new(token));
+        }
+    }
+    journal::record(
+        run,
+        "gateway.opened",
+        json!({ "route": route.name, "model": route.model }),
+    )
+    .await?;
+    Ok(route)
 }
 
 /// Restores a fresh copy of the seal for the agent to work in.
@@ -827,6 +919,7 @@ async fn end(run: &mut AgentRun, status: RunStatus, failure: &str) -> laravel::R
     })
     .await?;
     journal::record(run, "run.ended", json!({ "status": status, "reason": failure })).await?;
+    budgets::settle(run).await?;
     cleanup(run.id);
     Ok(())
 }

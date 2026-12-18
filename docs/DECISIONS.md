@@ -116,3 +116,15 @@ Git runs with the caller's `GIT_*` variables removed, replace objects and fsmoni
 - **Roles come from groups at every sign-in.** `TOLLGATE_SSO_ROLES` maps groups to roles, most privileged first. Someone removed from a group loses the role at their next sign-in. Someone in no mapped group loses their membership and can't sign in.
 - **Linking is narrow.** A new identity links to an existing account by email only if the provider says the address is verified, the account is not already linked to another identity, and the account belongs to no other organization. An identity provider decides which addresses it calls verified, so it must not be able to sign in to accounts outside the organization it speaks for.
 
+## 0014 Model traffic goes through Tollgate, and runs hold budget
+
+**Decided:** December 2026.
+
+- **The gateway is part of the control plane,** at `/api/gateway`, not a separate proxy. An agent gets a token for its run alone: random, stored only as a hash, accepted only while the run's agent runs, and revoked when the run settles. Provider keys never enter a sandbox. A route names where its key is read from (`env:NAME`); keys are never stored in the database.
+- **Egress is closed by a network, not by trust.** Each Docker run gets its own internal network. Its only other member is a relay container (BusyBox `tcpsvd` and `nc`, pinned by digest, no capabilities, read-only) that pipes TCP to Tollgate's gateway port and can reach nothing else. The agent has no DNS outside the network and no route out. The local sandbox has no egress control and is reported as not isolated.
+- **The gateway forwards narrowly.** Only `POST` to the route's model endpoints (Anthropic: `/v1/messages` and `/v1/messages/count_tokens`; OpenAI: `/v1/chat/completions` and `/v1/responses`), and only for the route's model. Every request is logged, forwarded or refused.
+- **Responses are read whole before they are returned,** so a dropped connection can't skip the accounting. The cost is latency: an agent sees a streamed answer arrive all at once.
+- **Routing is the core's decision.** The cheapest route the rules allow wins, priced on a fixed estimate (`TOLLGATE_ROUTE_ESTIMATE_*`); every other route records why it was passed over.
+- **Budgets are monthly per organization, in UTC.** A run holds its rules' per-run budget, or `TOLLGATE_RUN_RESERVATION_CENTS`, through one conditional `UPDATE`, and database checks refuse negative amounts. A run settles once, when its agent stops or the run ends, whichever is first: it is charged what the gateway metered, or its whole hold if any usage is unknown, including a call still in flight or an answer that was lost.
+- **Known limit:** the gateway checks spend before each call, not during one, so a run can spend past its hold by what its calls in flight cost when it crossed the line. Settlement records that true spend.
+

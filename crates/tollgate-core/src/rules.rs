@@ -57,6 +57,11 @@ impl DataClass {
             _ => None,
         }
     }
+
+    /// Whether code of this class may be handled under a limit; no limit allows any class.
+    pub fn within(self, limit: Option<DataClass>) -> bool {
+        limit.is_none_or(|limit| self <= limit)
+    }
 }
 
 impl fmt::Display for DataClass {
@@ -292,6 +297,14 @@ mod tests {
 
     fn repo() -> ScopeRules {
         ScopeRules::new("repo:api", Some(&["src/**", "docs/**"]), &["tests/**"], Some(20)).unwrap()
+    }
+
+    #[test]
+    fn data_classes_are_checked_against_a_limit() {
+        assert!(DataClass::Restricted.within(None));
+        assert!(DataClass::Internal.within(Some(DataClass::Internal)));
+        assert!(DataClass::Public.within(Some(DataClass::Internal)));
+        assert!(!DataClass::Confidential.within(Some(DataClass::Internal)));
     }
 
     #[test]
