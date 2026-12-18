@@ -67,7 +67,7 @@ impl Seal {
                 dir: dest.to_path_buf(),
             }),
             Err(error) => {
-                let _ = fs::remove_dir_all(dest);
+                let _ = tree::remove_tree(dest);
                 Err(error)
             }
         }
@@ -84,7 +84,7 @@ impl Seal {
     pub fn restore(&self, dest: &Path) -> Result<()> {
         let copy = tree::copy_tree(&self.dir, dest)?;
         if copy.tree_hash() != self.tree_hash() {
-            let _ = fs::remove_dir_all(dest);
+            let _ = tree::remove_tree(dest);
             return Err(Error::TreeMismatch {
                 what: "sealed tree",
                 expected: self.tree_hash().to_hex(),

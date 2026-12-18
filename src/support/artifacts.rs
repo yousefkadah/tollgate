@@ -1,0 +1,273 @@
+//! How run artifacts from the trust core are stored. The core has no serialization of
+//! its own, so these types mirror its values field for field and convert both ways:
+//! delivery rebuilds the candidate from them, and any lossy step would break that.
+
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tollgate_core::hash::Digest;
+use tollgate_core::sandbox::Exit;
+use tollgate_core::tree::{Change, ChangeKind, Entry, EntryKind};
+use tollgate_core::verify::{CheckResult, Report};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredChange {
+    pub path: String,
+    pub kind: StoredChangeKind,
+    pub before: Option<StoredEntry>,
+    pub after: Option<StoredEntry>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StoredChangeKind {
+    Added,
+    Modified,
+    Deleted,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredEntry {
+    /// `file`, `exec` or `link`.
+    pub kind: String,
+    pub digest: String,
+    pub size: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredReport {
+    pub seal: String,
+    pub patch: String,
+    pub tree: String,
+    pub image: String,
+    pub sandbox: String,
+    pub isolated: bool,
+    pub checks: Vec<StoredCheck>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredCheck {
+    pub name: String,
+    pub command: Vec<String>,
+    /// `code:N`, `signal` or `timed_out`.
+    pub exit: String,
+    pub duration_ms: u64,
+    pub stdout: String,
+    pub stderr: String,
+    pub truncated: bool,
+    pub passed: bool,
+}
+
+/// A stored artifact that no longer converts back to the value it came from.
+#[derive(Debug, thiserror::Error)]
+#[error("stored {0} is malformed")]
+pub struct Malformed(pub &'static str);
+
+impl From<&Change> for StoredChange {
+    fn from(change: &Change) -> Self {
+        StoredChange {
+            path: change.path.clone(),
+            kind: match change.kind {
+                ChangeKind::Added => StoredChangeKind::Added,
+                ChangeKind::Modified => StoredChangeKind::Modified,
+                ChangeKind::Deleted => StoredChangeKind::Deleted,
+            },
+            before: change.before.as_ref().map(StoredEntry::from),
+            after: change.after.as_ref().map(StoredEntry::from),
+        }
+    }
+}
+
+impl TryFrom<&StoredChange> for Change {
+    type Error = Malformed;
+
+    fn try_from(stored: &StoredChange) -> Result<Self, Malformed> {
+        Ok(Change {
+            path: stored.path.clone(),
+            kind: match stored.kind {
+                StoredChangeKind::Added => ChangeKind::Added,
+                StoredChangeKind::Modified => ChangeKind::Modified,
+                StoredChangeKind::Deleted => ChangeKind::Deleted,
+            },
+            before: stored.before.as_ref().map(Entry::try_from).transpose()?,
+            after: stored.after.as_ref().map(Entry::try_from).transpose()?,
+        })
+    }
+}
+
+impl From<&Entry> for StoredEntry {
+    fn from(entry: &Entry) -> Self {
+        let kind = match entry.kind {
+            EntryKind::File { executable: false } => "file",
+            EntryKind::File { executable: true } => "exec",
+            EntryKind::Symlink => "link",
+        };
+        StoredEntry {
+            kind: kind.to_string(),
+            digest: entry.digest.to_hex(),
+            size: entry.size,
+        }
+    }
+}
+
+impl TryFrom<&StoredEntry> for Entry {
+    type Error = Malformed;
+
+    fn try_from(stored: &StoredEntry) -> Result<Self, Malformed> {
+        let kind = match stored.kind.as_str() {
+            "file" => EntryKind::File { executable: false },
+            "exec" => EntryKind::File { executable: true },
+            "link" => EntryKind::Symlink,
+            _ => return Err(Malformed("entry kind")),
+        };
+        Ok(Entry {
+            kind,
+            digest: digest(&stored.digest, "entry digest")?,
+            size: stored.size,
+        })
+    }
+}
+
+impl From<&Report> for StoredReport {
+    fn from(report: &Report) -> Self {
+        StoredReport {
+            seal: report.seal.to_hex(),
+            patch: report.patch.to_hex(),
+            tree: report.tree.to_hex(),
+            image: report.image.clone(),
+            sandbox: report.sandbox.clone(),
+            isolated: report.isolated,
+            checks: report.checks.iter().map(StoredCheck::from).collect(),
+        }
+    }
+}
+
+impl TryFrom<&StoredReport> for Report {
+    type Error = Malformed;
+
+    fn try_from(stored: &StoredReport) -> Result<Self, Malformed> {
+        Ok(Report {
+            seal: digest(&stored.seal, "report seal")?,
+            patch: digest(&stored.patch, "report patch")?,
+            tree: digest(&stored.tree, "report tree")?,
+            image: stored.image.clone(),
+            sandbox: stored.sandbox.clone(),
+            isolated: stored.isolated,
+            checks: stored
+                .checks
+                .iter()
+                .map(CheckResult::try_from)
+                .collect::<Result<_, _>>()?,
+        })
+    }
+}
+
+impl From<&CheckResult> for StoredCheck {
+    fn from(check: &CheckResult) -> Self {
+        StoredCheck {
+            name: check.name.clone(),
+            command: check.command.clone(),
+            exit: match check.exit {
+                Exit::Code(code) => format!("code:{code}"),
+                Exit::Signal => "signal".to_string(),
+                Exit::TimedOut => "timed_out".to_string(),
+            },
+            duration_ms: u64::try_from(check.duration.as_millis()).unwrap_or(u64::MAX),
+            stdout: check.stdout.to_hex(),
+            stderr: check.stderr.to_hex(),
+            truncated: check.truncated,
+            passed: check.passed(),
+        }
+    }
+}
+
+impl TryFrom<&StoredCheck> for CheckResult {
+    type Error = Malformed;
+
+    fn try_from(stored: &StoredCheck) -> Result<Self, Malformed> {
+        let exit = match stored.exit.as_str() {
+            "signal" => Exit::Signal,
+            "timed_out" => Exit::TimedOut,
+            other => Exit::Code(
+                other
+                    .strip_prefix("code:")
+                    .and_then(|code| code.parse().ok())
+                    .ok_or(Malformed("check exit"))?,
+            ),
+        };
+        Ok(CheckResult {
+            name: stored.name.clone(),
+            command: stored.command.clone(),
+            exit,
+            duration: Duration::from_millis(stored.duration_ms),
+            stdout: digest(&stored.stdout, "check output digest")?,
+            stderr: digest(&stored.stderr, "check output digest")?,
+            truncated: stored.truncated,
+        })
+    }
+}
+
+pub fn digest(hex: &str, what: &'static str) -> Result<Digest, Malformed> {
+    Digest::from_hex(hex).ok_or(Malformed(what))
+}
+
+#[cfg(test)]
+mod tests {
+    use tollgate_core::hash::sha256;
+
+    use super::*;
+
+    #[test]
+    fn reports_survive_storage_with_the_same_hash() {
+        let report = Report {
+            seal: sha256(b"seal"),
+            patch: sha256(b"patch"),
+            tree: sha256(b"tree"),
+            image: "busybox@sha256:00".into(),
+            sandbox: "docker".into(),
+            isolated: true,
+            checks: vec![
+                CheckResult {
+                    name: "tests".into(),
+                    command: vec!["sh".into(), "-c".into(), "true".into()],
+                    exit: Exit::Code(-1),
+                    duration: Duration::from_millis(1234),
+                    stdout: sha256(b"out"),
+                    stderr: sha256(b"err"),
+                    truncated: true,
+                },
+                CheckResult {
+                    name: "lint".into(),
+                    command: vec!["lint".into()],
+                    exit: Exit::TimedOut,
+                    duration: Duration::from_millis(1),
+                    stdout: sha256(b""),
+                    stderr: sha256(b""),
+                    truncated: false,
+                },
+            ],
+        };
+        let json = serde_json::to_string(&StoredReport::from(&report)).unwrap();
+        let stored: StoredReport = serde_json::from_str(&json).unwrap();
+        assert_eq!(Report::try_from(&stored).unwrap().hash(), report.hash());
+    }
+
+    #[test]
+    fn changes_survive_storage() {
+        let change = Change {
+            path: "src/lib.rs".into(),
+            kind: ChangeKind::Modified,
+            before: Some(Entry {
+                kind: EntryKind::File { executable: false },
+                digest: sha256(b"a"),
+                size: 1,
+            }),
+            after: Some(Entry {
+                kind: EntryKind::File { executable: true },
+                digest: sha256(b"b"),
+                size: 2,
+            }),
+        };
+        assert_eq!(Change::try_from(&StoredChange::from(&change)).unwrap(), change);
+    }
+}

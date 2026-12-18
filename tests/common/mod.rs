@@ -1,0 +1,273 @@
+#![allow(dead_code)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+use app::actions::runs::{self, RunDirs};
+use app::config::tollgate::Tollgate;
+use app::models::{
+    AgentRun, CheckSpec, CodeHost, Membership, Organization, Project, Role, RuleDocument, RuleLevel, RuleSet,
+    RuleStatus, RuleVersion, RunMode, RunStatus, User,
+};
+use laravel::Application;
+use laravel::model::{create, update};
+use tollgate_core::sandbox::Exit;
+use tollgate_core::verify::{CheckResult, Report};
+
+pub const IMAGE: &str = "busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028";
+
+/// An application whose run files go to a directory of its own, removed by [`Scratch`].
+pub fn app() -> Application {
+    app::testing::configure()
+        .with_env("TOLLGATE_WORK_DIR", unique_dir("work").display().to_string())
+        .create()
+}
+
+/// Removes the application's work directory, and anything else given, when dropped.
+pub struct Scratch(Vec<PathBuf>);
+
+impl Scratch {
+    pub fn new() -> Scratch {
+        Scratch(vec![work_dir()])
+    }
+
+    pub fn keep(&mut self, path: PathBuf) -> PathBuf {
+        self.0.push(path.clone());
+        path
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        for path in &self.0 {
+            let _ = tollgate_core::tree::remove_tree(path);
+        }
+    }
+}
+
+pub fn work_dir() -> PathBuf {
+    laravel::config().section::<Tollgate>().work_dir()
+}
+
+pub fn unique_dir(label: &str) -> PathBuf {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .subsec_nanos();
+    std::env::temp_dir().join(format!("tollgate-app-{label}-{}-{n}-{nanos}", std::process::id()))
+}
+
+pub fn git(dir: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .expect("git runs");
+    assert!(
+        status.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+}
+
+/// A repository whose `add` has a bug and whose tests catch it.
+pub fn demo_repo(scratch: &mut Scratch) -> PathBuf {
+    let repo = scratch.keep(unique_dir("repo"));
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::create_dir_all(repo.join("tests")).unwrap();
+    fs::write(repo.join("src/lib.rs"), "pub fn add(a: i32, b: i32) -> i32 { a - b }\n").unwrap();
+    fs::write(repo.join("tests/add.rs"), "assert_eq!(add(2, 2), 4);\n").unwrap();
+    fs::write(repo.join("README.md"), "demo\n").unwrap();
+    git(&repo, &["init", "--quiet", "--initial-branch=main"]);
+    git(&repo, &["add", "--all"]);
+    git(&repo, &["commit", "--quiet", "-m", "start"]);
+    repo
+}
+
+pub async fn member(organization: &Organization, role: Role) -> laravel::Result<User> {
+    let user = User::factory().create().await?;
+    create!(Membership {
+        organization_id: organization.id,
+        user_id: user.id,
+        role,
+    })
+    .await?;
+    Ok(user)
+}
+
+/// The organization's rules: anything but the tests may change, and one check must pass.
+pub fn org_rules() -> RuleDocument {
+    RuleDocument {
+        writable: Some(vec!["**".into()]),
+        protected: vec!["tests/**".into()],
+        checks: vec![CheckSpec {
+            name: "tests".into(),
+            command: vec!["sh".into(), "-c".into(), "grep -q 'a + b' src/lib.rs".into()],
+        }],
+        requester_may_approve: Some(true),
+        ..RuleDocument::default()
+    }
+}
+
+pub async fn active_rules(organization: &Organization, document: RuleDocument) -> laravel::Result<RuleVersion> {
+    let proposer = member(organization, Role::ChiefEngineer).await?;
+    let approver = member(organization, Role::RuleApprover).await?;
+    let set = create!(RuleSet {
+        organization_id: organization.id,
+        level: RuleLevel::Org,
+        name: "Organization rules",
+    })
+    .await?;
+    let fingerprint = document.fingerprint();
+    create!(RuleVersion {
+        rule_set_id: set.id,
+        number: 1,
+        document,
+        fingerprint,
+        status: RuleStatus::Active,
+        proposed_by_id: proposer.id,
+        approved_by_id: approver.id,
+        activated_at: laravel::now(),
+    })
+    .await
+}
+
+pub async fn project(organization: &Organization, repo: &Path, agent_command: &[&str]) -> laravel::Result<Project> {
+    create!(Project {
+        organization_id: organization.id,
+        name: "demo",
+        code_host: CodeHost::Local,
+        repo: repo.display().to_string(),
+        default_branch: "main",
+        data_class: "internal",
+        image: IMAGE,
+        agent_command: agent_command.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+    })
+    .await
+}
+
+/// A build run that went through every stage up to approval, without Docker: the agent's
+/// fix is written straight into the work tree and the check results are recorded as an
+/// isolated sandbox would report them.
+pub struct AwaitingApproval {
+    pub organization: Organization,
+    pub engineer: User,
+    pub run: AgentRun,
+    pub candidate: String,
+    pub code: String,
+}
+
+pub async fn awaiting_approval(scratch: &mut Scratch) -> laravel::Result<AwaitingApproval> {
+    awaiting_approval_under(scratch, org_rules()).await
+}
+
+pub async fn awaiting_approval_under(scratch: &mut Scratch, rules: RuleDocument) -> laravel::Result<AwaitingApproval> {
+    let organization = Organization::factory().create().await?;
+    let engineer = member(&organization, Role::Engineer).await?;
+    let version = active_rules(&organization, rules).await?;
+    let repo = demo_repo(scratch);
+    let project = project(&organization, &repo, &["true"]).await?;
+
+    let mut run = create!(AgentRun {
+        project_id: project.id,
+        requested_by_id: engineer.id,
+        ticket: "Fix add",
+        mode: RunMode::Build,
+        status: RunStatus::Queued,
+        rule_version_ids: vec![version.id],
+        agent: "command",
+        base_ref: "main",
+    })
+    .await?;
+
+    runs::seal(run.id).await?;
+    run = AgentRun::find_or_fail(run.id).await?;
+    let work = runs::prepare_work_tree(&run).await?;
+    fs::write(work.join("src/lib.rs"), "pub fn add(a: i32, b: i32) -> i32 { a + b }\n").unwrap();
+    if !runs::inspect(run.id).await? {
+        panic!("inspection failed: {:?}", AgentRun::find_or_fail(run.id).await?.failure);
+    }
+
+    run = AgentRun::find_or_fail(run.id).await?;
+    let patch = runs::stored_patch(&run)?;
+    let report = Report {
+        seal: tollgate_core::hash::Digest::from_hex(run.seal_hash.as_deref().unwrap()).unwrap(),
+        patch: patch.digest(),
+        tree: patch.tree(),
+        image: IMAGE.into(),
+        sandbox: "docker".into(),
+        isolated: true,
+        checks: vec![CheckResult {
+            name: "tests".into(),
+            command: org_rules().checks[0].command.clone(),
+            exit: Exit::Code(0),
+            duration: Duration::from_millis(40),
+            stdout: tollgate_core::hash::sha256(b""),
+            stderr: tollgate_core::hash::sha256(b""),
+            truncated: false,
+        }],
+    };
+    assert!(runs::record_report(run.id, &report).await?);
+    let candidate = runs::propose_candidate(run.id).await?;
+
+    run = AgentRun::find_or_fail(run.id).await?;
+    let code = runs::confirmation_code(&run).await?;
+    Ok(AwaitingApproval {
+        organization,
+        engineer,
+        run,
+        candidate,
+        code,
+    })
+}
+
+/// Rewrites one byte of a stored patch, as someone with database access might.
+pub async fn tamper_with_patch(run: &AgentRun) -> laravel::Result<()> {
+    let mut run = AgentRun::find_or_fail(run.id).await?;
+    let mut patch = run.patch.clone().unwrap();
+    let at = patch.len() - 2;
+    patch[at] ^= 1;
+    update!(run { patch: patch }).await?;
+    Ok(())
+}
+
+pub fn sealed_dir(run: &AgentRun) -> PathBuf {
+    RunDirs::of(run.id).sealed
+}
+
+/// Whether Docker can run the test image. CI sets `TOLLGATE_REQUIRE_DOCKER=1` so a
+/// missing Docker fails instead of skipping.
+pub fn docker_ready() -> bool {
+    let required = std::env::var("TOLLGATE_REQUIRE_DOCKER").is_ok_and(|v| v == "1");
+    let ready = Command::new("docker")
+        .args(["image", "inspect", IMAGE])
+        .output()
+        .is_ok_and(|o| o.status.success())
+        || Command::new("docker")
+            .args(["pull", "--quiet", IMAGE])
+            .output()
+            .is_ok_and(|o| o.status.success());
+    if !ready && required {
+        panic!("TOLLGATE_REQUIRE_DOCKER=1 but Docker cannot run {IMAGE}");
+    }
+    if !ready {
+        eprintln!("skipping: Docker is not available");
+    }
+    ready
+}

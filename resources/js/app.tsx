@@ -3,8 +3,9 @@ import { createInertiaApp, router } from '@inertiajs/react';
 
 void createInertiaApp({
     serverHead: true,
+    title: (title) => (title ? `${title} · Tollgate` : 'Tollgate'),
     progress: {
-        color: '#F53003',
+        color: '#F2B705',
     },
 });
 

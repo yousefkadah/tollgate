@@ -1,0 +1,207 @@
+use laravel::auth::{Access, policy};
+use laravel::db;
+use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
+use tollgate_core::hash::FieldHasher;
+
+use crate::models::organization::access;
+use crate::models::{Membership, Organization, Role, User};
+
+/// Rules declared at one level: the whole organization, a team, or one repository.
+#[model]
+pub struct RuleSet {
+    pub id: u64,
+    pub organization_id: u64,
+    pub level: RuleLevel,
+    pub team: Option<String>,
+    pub project_id: Option<u64>,
+    pub name: String,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[belongs_to]
+    pub organization: BelongsTo<Organization>,
+}
+
+impl RuleSet {
+    /// The label the core reports violations under, such as `org` or `repo:api`.
+    pub fn label(&self) -> String {
+        match self.level {
+            RuleLevel::Org => "org".to_string(),
+            RuleLevel::Team => format!("team:{}", self.team.as_deref().unwrap_or(&self.name)),
+            RuleLevel::Repo => format!("repo:{}", self.name),
+        }
+    }
+}
+
+pub struct RuleSetPolicy;
+
+#[policy]
+impl RuleSetPolicy {
+    pub async fn view(user: &User, set: &RuleSet) -> laravel::Result<Access> {
+        access(user, set.organization_id, |_| true).await
+    }
+
+    pub async fn propose(user: &User, set: &RuleSet) -> laravel::Result<Access> {
+        access(user, set.organization_id, Role::proposes_rules).await
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleLevel {
+    Org,
+    Team,
+    Repo,
+}
+
+/// One immutable version of a rule set. Only its status changes after it is proposed.
+#[model]
+pub struct RuleVersion {
+    pub id: u64,
+    pub rule_set_id: u64,
+    pub number: i32,
+    pub document: RuleDocument,
+    pub fingerprint: String,
+    pub status: RuleStatus,
+    #[default]
+    pub shadow: bool,
+    pub proposed_by_id: u64,
+    pub approved_by_id: Option<u64>,
+    pub activated_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[belongs_to]
+    pub rule_set: BelongsTo<RuleSet>,
+    #[belongs_to]
+    pub proposed_by: BelongsTo<User>,
+    #[belongs_to]
+    pub approved_by: BelongsTo<Option<User>>,
+}
+
+impl RuleVersion {
+    /// Whether the stored document still matches the fingerprint taken when it was proposed.
+    pub fn is_intact(&self) -> bool {
+        self.document.fingerprint() == self.fingerprint
+    }
+}
+
+pub struct RuleVersionPolicy;
+
+#[policy]
+impl RuleVersionPolicy {
+    pub async fn view(user: &User, version: &RuleVersion) -> laravel::Result<Access> {
+        let set = RuleSet::find_or_fail(version.rule_set_id).await?;
+        access(user, set.organization_id, |_| true).await
+    }
+
+    /// Someone other than the proposer, holding a rule-approving role.
+    pub async fn approve(user: &User, version: &RuleVersion) -> laravel::Result<Access> {
+        let set = RuleSet::find_or_fail(version.rule_set_id).await?;
+        Ok(match Membership::role_of(set.organization_id, user.id).await? {
+            None => Access::deny_as_not_found(),
+            Some(_) if version.proposed_by_id == user.id => {
+                Access::deny("A second admin must approve a rule version you proposed.")
+            }
+            Some(role) if role.approves_rules() => Access::allow(),
+            Some(_) => Access::deny("Your role does not allow this."),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleStatus {
+    /// Proposed and waiting for a second admin.
+    Pending,
+    /// In force.
+    Active,
+    /// Evaluated on every run and reported, but not enforced.
+    Shadow,
+    /// Replaced by a later version.
+    Retired,
+}
+
+/// What a rule version says. Every level is combined by the trust core, where a lower
+/// level can only add restrictions.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, db::Json)]
+#[serde(deny_unknown_fields)]
+pub struct RuleDocument {
+    /// Paths agents may change. Absent means this level adds no restriction.
+    #[serde(default)]
+    pub writable: Option<Vec<String>>,
+    /// Paths agents may never change.
+    #[serde(default)]
+    pub protected: Vec<String>,
+    #[serde(default)]
+    pub max_changed_files: Option<u32>,
+    /// Checks that must pass on the patched code.
+    #[serde(default)]
+    pub checks: Vec<CheckSpec>,
+    /// Agents allowed to run. Empty means this level adds no restriction.
+    #[serde(default)]
+    pub agents: Vec<String>,
+    /// Models allowed. Empty means this level adds no restriction.
+    #[serde(default)]
+    pub models: Vec<String>,
+    /// The most sensitive data class runs may handle.
+    #[serde(default)]
+    pub data_class: Option<String>,
+    /// Spending limit per run, in cents.
+    #[serde(default)]
+    pub budget_cents: Option<u64>,
+    /// Whether the person who started a run may approve its change. Any level saying
+    /// no wins, and saying nothing anywhere means no.
+    #[serde(default)]
+    pub requester_may_approve: Option<bool>,
+}
+
+impl RuleDocument {
+    pub fn fingerprint(&self) -> String {
+        let canonical = serde_json::to_string(self).expect("rule documents always serialize");
+        let mut hasher = FieldHasher::new("tollgate.rule-version.v1");
+        hasher.text(&canonical);
+        hasher.finish().to_hex()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckSpec {
+    pub name: String,
+    pub command: Vec<String>,
+}
+
+#[factory(RuleSet)]
+pub struct RuleSetFactory;
+
+impl RuleSetFactory {
+    fn definition(_fake: &mut Faker) -> impl IntoCreate<RuleSet> {
+        create!(RuleSet {
+            organization: Organization::factory(),
+            level: RuleLevel::Org,
+            name: "Organization rules",
+        })
+    }
+}
+
+#[factory(RuleVersion)]
+pub struct RuleVersionFactory;
+
+impl RuleVersionFactory {
+    fn definition(_fake: &mut Faker) -> impl IntoCreate<RuleVersion> {
+        let document = RuleDocument::default();
+        let fingerprint = document.fingerprint();
+        create!(RuleVersion {
+            rule_set: RuleSet::factory(),
+            number: 1,
+            document,
+            fingerprint,
+            status: RuleStatus::Pending,
+            proposed_by: User::factory(),
+        })
+    }
+}

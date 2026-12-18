@@ -147,7 +147,7 @@ fn a_docker_run_past_its_timeout_is_killed_and_removed() {
         "container {} is still there, with the work tree mounted",
         outcome.id
     );
-    std::fs::remove_dir_all(work.path()).unwrap();
+    tollgate_core::tree::remove_tree(work.path()).unwrap();
 }
 
 #[cfg(unix)]

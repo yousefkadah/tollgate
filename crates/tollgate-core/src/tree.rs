@@ -9,8 +9,10 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Duration;
 
 use crate::glob::normalize_path;
 use crate::hash::{Digest, FieldHasher, Sha256, sha256};
@@ -222,6 +224,30 @@ impl Manifest {
     }
 }
 
+/// Removes a directory tree, succeeding if it is already gone.
+///
+/// Right after a container exits, some file-sharing layers (Docker Desktop's among them)
+/// briefly refuse to unlink a bind-mount point or report entries that vanish mid-walk, so
+/// a failed attempt is retried for about a second before the error is returned. Work trees
+/// hold source code, so they are not left behind lightly.
+pub fn remove_tree(path: &Path) -> io::Result<()> {
+    let mut delay = Duration::from_millis(10);
+    for _ in 0..7 {
+        match fs::remove_dir_all(path) {
+            Ok(()) => return Ok(()),
+            Err(_) if fs::symlink_metadata(path).is_err() => return Ok(()),
+            Err(_) => {
+                thread::sleep(delay);
+                delay *= 2;
+            }
+        }
+    }
+    match fs::remove_dir_all(path) {
+        Err(error) if fs::symlink_metadata(path).is_ok() => Err(error),
+        _ => Ok(()),
+    }
+}
+
 /// Copies every file and symlink under `from` into `to`, which must not exist yet,
 /// without following symlinks, and returns the manifest of the copy. If copying fails,
 /// `to` is removed.
@@ -229,7 +255,7 @@ pub fn copy_tree(from: &Path, to: &Path) -> Result<Manifest> {
     fs::create_dir(to).map_err(|e| Error::io(to.display().to_string(), e))?;
     let copied = copy_entries(from, to).and_then(|()| Manifest::scan(to));
     if copied.is_err() {
-        let _ = fs::remove_dir_all(to);
+        let _ = remove_tree(to);
     }
     copied
 }

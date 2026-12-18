@@ -4,7 +4,7 @@
 
 Tollgate is an open-source control plane for AI coding agents. A chief engineer sets one set of rules for every agent and repository. Tollgate then runs each agent in a sandbox under those rules, verifies its work independently, and delivers only the exact diff a human approved.
 
-> **Status: early development.** Built and tested so far: the trust core (milestone 1), sealing and the Docker sandbox (milestone 2, with agent adapters in progress), and independent verification (milestone 3). The control plane is next. See [docs/PLAN.md](docs/PLAN.md). Not ready for production use.
+> **Status: early development.** Built and tested so far: the trust core (milestone 1), sealing and the Docker sandbox (milestone 2, with agent adapters in progress), independent verification (milestone 3), and the control plane with its rules console, approvals and run workflow for local repositories (milestone 4). Code-host and ticket integrations are next. See [docs/PLAN.md](docs/PLAN.md). Not ready for production use.
 
 ## Why
 
@@ -43,7 +43,27 @@ The integration test in `crates/tollgate-core/tests/trust_core.rs` shows the two
 - An agent's honest fix passes, and the approval breaks if one line changes afterwards.
 - A cheating agent that edits a protected test, plants a Git hook and adds a symlink is caught.
 
-The full app needs Rust 1.99+, Node 24 and Postgres. See `AGENTS.md` for commands.
+## Run the control plane locally
+
+Needs Rust 1.99 or newer, Node 24, Postgres and Docker.
+
+```sh
+cp .env.example .env          # set DATABASE_URL, then:
+cargo run -- key:generate
+cargo run -- migrate && cargo run -- db:seed
+npm ci && npm run build
+cargo run -- serve
+```
+
+The seeder creates an organization, `acme`, with one person per role (`chief@example.com`, `rules@example.com`, `engineer@example.com` and so on; the password is `password`). Its rules have a placeholder check, `make test`: propose a new version with your own check as the chief, and approve it as the rule approver. Then add a repository and start a run:
+
+```sh
+cargo run -- tollgate:project acme demo --repo ../my-repo \
+  --image 'busybox@sha256:…' --agent-arg sh --agent-arg -c --agent-arg './agent.sh'
+cargo run -- tollgate:run 1 --ticket 'Fix the bug' --as engineer@example.com
+```
+
+Without a queue worker (`cargo run -- queue:work`), set `QUEUE_CONNECTION=sync` to run the whole workflow inside the command. The run then waits for approval in the console. `AGENTS.md` lists the development commands.
 
 ## Contributing
 

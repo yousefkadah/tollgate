@@ -66,3 +66,23 @@ Git runs with the caller's `GIT_*` variables removed, replace objects and fsmoni
 - **A patch carries the tree hash it must produce.** Applying it anywhere fails unless the result has exactly that hash.
 - **Verification fails closed.** It refuses to run with no required checks. Each check runs in a new sandbox with no network on a fresh copy of the seal with the patch applied. A candidate can be built only from a report that passed, ran in an isolated sandbox, and covers the exact seal, patch and resulting tree. The local driver can't produce an approvable change.
 - **Checks combine like scope rules.** Lower levels can add checks but not remove them. Two levels that give the same check name different commands are refused rather than resolved. The candidate's rule fingerprint covers both scope rules and checks.
+
+## 0009 Who can do what in the control plane
+
+**Decided:** December 2026.
+
+- **Roles are per organization.** Chief engineers propose rules and manage integrations. Chief engineers and rule approvers approve rule versions. Chief engineers and engineers start runs and approve changes. Viewers and auditors only read. People outside an organization get 404, not 403, for its runs and rules.
+- **API tokens are for machines.** A token has the `runs:submit` scope, the `runs:read` scope or both, and nothing else exists to grant. Tokens are shown once and stored as SHA-256 hashes. Every browser route refuses any request that carries an `Authorization` header, so a token can't reach an approval, a rule or an integration even if a route is added carelessly later.
+- **A rule version needs two people.** The proposer can't approve their own version: the policy refuses it, and a database check constraint refuses it again. Versions are never edited. Each carries the fingerprint of its document, and a run refuses any version whose document no longer matches.
+- **The requester can't approve their own change** unless some rule level allows it and none forbids it.
+- **Every run has its own hash-chained journal.** Each append verifies the stored chain first, so an edited or deleted event stops the run from recording anything else. `tollgate:verify-journal` checks every run and exits 1 on a broken chain.
+- **Integration tokens are encrypted at rest** (`Encrypted<String>`) and never serialized: pages and the API only say whether one is stored.
+
+## 0010 One durable workflow per run, bound to one candidate
+
+**Decided:** December 2026.
+
+- **Each stage is a workflow step:** seal, agent, inspect, verify, candidate, then a wait for approval, then deliver. Blocking core work runs in `task::spawn_blocking`. The agent step runs at most once, so a retry never re-runs, or re-bills, an agent.
+- **Approval is bound to the candidate twice.** The workflow waits on a token that names the candidate hash, so an approval can only resume the run waiting for that exact change. The approve handler rebuilds the candidate from the stored seal, patch, report and rules before granting it, and delivery rebuilds it again and checks the grant. A mismatch blocks the run instead of delivering.
+- **Run files are temporary.** Sealed sources and work trees live under `TOLLGATE_WORK_DIR` and are removed when a run ends. Removal retries for about a second, because Docker Desktop briefly refuses to unlink a bind-mount point right after a container exits.
+- **Until M5, only local repositories run,** and delivery writes the exact approved patch to `deliveries/<run>.patch`.

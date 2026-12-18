@@ -103,6 +103,21 @@ pub struct ApprovalPolicy {
     pub requester_may_approve: bool,
 }
 
+impl ApprovalPolicy {
+    /// Whether `approver` may approve a change requested by `requested_by` and made by
+    /// `agent`, before any code is typed. [`Approval::grant`] applies the same check.
+    pub fn permits(&self, approver: &str, requested_by: &str, agent: &str) -> Result<()> {
+        let approver = approver.trim();
+        if approver.is_empty() || approver == agent.trim() {
+            return Err(Error::SelfApproval);
+        }
+        if approver == requested_by.trim() && !self.requester_may_approve {
+            return Err(Error::SelfApproval);
+        }
+        Ok(())
+    }
+}
+
 /// A human approval bound to one candidate hash.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Approval {
@@ -123,13 +138,8 @@ impl Approval {
         approved_at: u64,
         policy: ApprovalPolicy,
     ) -> Result<Approval> {
+        policy.permits(approver, &candidate.requested_by, &candidate.agent)?;
         let approver = approver.trim();
-        if approver.is_empty() || approver == candidate.agent {
-            return Err(Error::SelfApproval);
-        }
-        if approver == candidate.requested_by && !policy.requester_may_approve {
-            return Err(Error::SelfApproval);
-        }
         if normalize_code(typed_code) != normalize_code(&candidate.confirmation_code()) {
             return Err(Error::ConfirmationMismatch);
         }
@@ -227,5 +237,16 @@ mod tests {
             Approval::grant(&c, "user:42", &code, 1, ApprovalPolicy::default()),
             Err(Error::SelfApproval)
         ));
+    }
+
+    #[test]
+    fn permits_answers_before_a_code_is_typed() {
+        let c = candidate();
+        let strict = ApprovalPolicy::default();
+        assert!(strict.permits("user:7", &c.requested_by, &c.agent).is_ok());
+        assert!(strict.permits(" user:42 ", &c.requested_by, &c.agent).is_err());
+        assert!(OPEN.permits("user:42", &c.requested_by, &c.agent).is_ok());
+        assert!(OPEN.permits("agent:claude-code", &c.requested_by, &c.agent).is_err());
+        assert!(OPEN.permits("", &c.requested_by, &c.agent).is_err());
     }
 }

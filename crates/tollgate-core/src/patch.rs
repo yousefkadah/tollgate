@@ -16,7 +16,7 @@ use crate::git;
 use crate::hash::{Digest, sha256};
 use crate::scope::Inspection;
 use crate::seal::Seal;
-use crate::tree::{ChangeKind, EntryKind, Manifest, copy_file, place, refuse_git_dir};
+use crate::tree::{self, ChangeKind, EntryKind, Manifest, copy_file, place, refuse_git_dir};
 use crate::{Error, Result};
 
 /// A patch against a seal, with the tree hash applying it must give.
@@ -76,7 +76,7 @@ impl Patch {
 
         fs::create_dir(scratch).map_err(|e| Error::io(scratch.display().to_string(), e))?;
         let built = diff(seal, work_tree, inspection, scratch, &expected);
-        let _ = fs::remove_dir_all(scratch);
+        let _ = tree::remove_tree(scratch);
         Ok(Patch {
             bytes: built?,
             tree: expected.tree_hash(),
@@ -110,7 +110,7 @@ impl Patch {
         seal.restore(dest)?;
         let applied = self.apply_restored(dest);
         if applied.is_err() {
-            let _ = fs::remove_dir_all(dest);
+            let _ = tree::remove_tree(dest);
         }
         applied
     }

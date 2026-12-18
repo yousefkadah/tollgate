@@ -90,7 +90,7 @@ Acceptance tests (`crates/tollgate-core/tests/verification.rs`):
 - [x] The cheating-agent scenario from `crates/tollgate-core/tests/trust_core.rs` is rejected end to end, with real Docker
 - [x] Changing one byte of the patch after verification changes the candidate hash
 
-### M4 Control plane (Laravel Rust app)
+### M4 Control plane (Laravel Rust app) (done)
 
 Read the bundled framework docs first (see AGENTS.md). Data model:
 
@@ -106,19 +106,20 @@ Read the bundled framework docs first (see AGENTS.md). Data model:
 | ApiToken | user or service, hashed token, scopes, last used |
 | Integration | organization, provider, settings, token stored as `Encrypted<String>` |
 
-- [ ] Run lifecycle as a durable workflow: one step per stage, blocking core calls inside `task::spawn_blocking`, the agent step with `.tries(1)` so retries never re-bill, then `run.wait_for` an approval token; the approve handler calls `workflow::resume`
-- [ ] Two ways in: API tokens through a `RequestGuard` can submit runs and read status only. Rules, approvals and integrations need a browser session.
-- [ ] Approval page shows the diff, verification results, cost, rule version and the confirmation code to type
-- [ ] Delivery recomputes the candidate from stored artifacts and refuses on mismatch
-- [ ] Rules console: edit, diff and approve rule versions; shadow mode; replay a draft rule against the last 30 days of runs
-- [ ] Console commands: `tollgate:run`, `tollgate:token`, `tollgate:verify-journal`
+- [x] Run lifecycle as a durable workflow: one step per stage, blocking core calls inside `task::spawn_blocking`, the agent step with `.tries(1)` so retries never re-bill, then `run.wait_for` an approval token; the approve handler calls `workflow::resume` (`RunAgent` in `src/workflows`, stages in `src/actions/runs.rs`; the approval token names the candidate, so it can only resume the run waiting for that exact change)
+- [x] Two ways in: API tokens through a `RequestGuard` can submit runs and read status only. Rules, approvals and integrations need a browser session. (Tokens carry `runs:submit` and `runs:read` scopes; every browser route refuses any request with an `Authorization` header.)
+- [x] Approval page shows the diff, verification results, cost, rule version and the confirmation code to type
+- [x] Delivery recomputes the candidate from stored artifacts and refuses on mismatch (the run is marked blocked). Until M5, delivery writes the exact patch, applied to a fresh copy of the seal, to the work directory; only local repositories can be run.
+- [x] Rules console: edit, diff and approve rule versions; shadow mode; replay a draft rule against the last 30 days of runs. Review routing waits for M5, which reads CODEOWNERS and branch rules.
+- [x] Console commands: `tollgate:run`, `tollgate:token`, `tollgate:verify-journal`, plus `tollgate:project` to add a local repository
 
 Acceptance tests (feature tests):
 
-- [ ] An API token cannot approve, change rules or read integration tokens
-- [ ] A wrong confirmation code is rejected; a correct one resumes the workflow
-- [ ] Editing a stored run event makes `tollgate:verify-journal` fail
-- [ ] A rule version cannot activate without a second admin
+- [x] An API token cannot approve, change rules or read integration tokens (`tests/api_tokens.rs`)
+- [x] A wrong confirmation code is rejected; a correct one resumes the workflow (`tests/approvals.rs`, which also tampers with a patch after approval and checks delivery refuses it)
+- [x] Editing a stored run event makes `tollgate:verify-journal` fail (`tests/journal.rs`)
+- [x] A rule version cannot activate without a second admin (`tests/rules.rs`; a database check constraint backs the policy)
+- [x] End to end in Docker: an honest run is verified, approved and delivered; a cheating agent can't touch the protected test and fails verification; writes outside the writable paths are rejected; analyze runs change nothing (`tests/runs.rs`)
 
 ### M5 Integrations
 
