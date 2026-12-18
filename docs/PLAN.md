@@ -190,7 +190,8 @@ Still open, needing outside parties: a check that JFrog Evidence ingests a state
 
 - [x] Fuzz `glob::Pattern`, `normalize_path` and the manifest scanner: coverage-guided libFuzzer targets, nightly in CI, and a dependency-free randomized test in the core's own suite
 - [ ] Third-party review of the threat model; security disclosure process tested. Needs outside parties: a reviewer, and a test report through GitHub's private vulnerability reporting, which must be switched on first. The disclosure process is written down in `SECURITY.md`.
-- [ ] Signed releases with SLSA provenance; Tollgate's own PRs go through Tollgate. Partly: from a version tag, the release workflow builds and attests the binaries and drafts a release. It also tests the agent images on both architectures, then publishes and attests the Codex and Gemini images (DECISIONS.md, 0029). It has not run yet. Reviewing Tollgate's own pull requests needs a hosted deployment with the GitHub App installed.
+- [x] Signed releases with SLSA provenance: [v0.1.0](https://github.com/yousefkadah/tollgate/releases/tag/v0.1.0). Its binaries, its checksums and the Codex and Gemini images carry build provenance signed through Sigstore. The images were tested on both architectures before they were pushed (DECISIONS.md, 0029).
+- [ ] Tollgate's own PRs go through Tollgate. Needs a hosted deployment with the GitHub App installed.
 - [x] Ten-minute quickstart: one binary plus SQLite runs a ticket locally and shows an agent blocked from editing a protected test
 - [x] Rule packs: payments, healthcare, infrastructure, open-source maintainers
 
