@@ -5,10 +5,10 @@ The dependency-free trust core of [Tollgate](../../README.md). Everything that d
 | Module | Purpose |
 | --- | --- |
 | `hash` | SHA-256 (checked against NIST vectors) and unambiguous, domain-separated field hashing |
-| `glob` | Repo-relative path patterns (`*`, `?`, `**`) and strict path normalization |
+| `glob` | Repo-relative path patterns (`*`, `?`, `**`), strict path normalization, and paths folded as macOS and Windows compare them |
 | `rules` | Org, team and repo scope rules that can only tighten; built-in protected paths; rule fingerprints |
 | `tree` | Manifests of a source tree that never follow symlinks; tree hashes; diffs |
-| `scope` | Checks changes against the effective rules and reports every violation |
+| `scope` | Checks changes against the effective rules and reports every violation, including new paths that would clash on macOS or Windows |
 | `candidate` | Binds an approval to the exact source, patch, checks and rules; confirmation codes |
 | `journal` | Hash-chained, tamper-evident run events |
 | `seal` | The exact source an agent starts from: one commit's tree from Git objects, plus only the uncommitted paths a person named |

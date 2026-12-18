@@ -215,3 +215,26 @@ Sources, checked December 2026, and also cited in `crates/tollgate-core/src/agen
 - **Evidence names the command that ran.** The journal records the agent's command line when it finishes, and the evidence statement takes it from there, so a CLI's flags and model are part of what was signed.
 
 **Trade-off:** the flags and settings still rest on documentation and fake CLIs (0021). An image whose CLI version renamed one fails the run with the CLI's error rather than passing silently.
+
+## 0023 Paths on macOS and Windows checkouts
+
+**Decided:** December 2026.
+
+Sandboxes use case-sensitive Linux file systems, but the repositories Tollgate delivers to are checked out on macOS and Windows, which by default treat `Tests/add.rs`, `tests./add.rs` and `tests/add.rs::$DATA` as `tests/add.rs`.
+
+- **Protected patterns match the way those systems compare names.** `glob::fold_path` ignores letter case, cuts an NTFS stream name and drops trailing dots and spaces in each segment. `Pattern::matches_any_case` matches a path as written or folded, and the effective scope uses it for protected patterns only. Writable patterns stay exact, so neither change can make more writable. The rules fingerprint doesn't change, because the rules didn't: the same fingerprint now means a stricter check.
+- **A new path may not name the same file as another.** `scope::same_names` reports `Violation::SameName` for an added path, or one of its directories, that folds to the same name as a different path in the changed tree, such as `readme.MD` beside `README.md` or `Docs/new.md` beside `docs/`. Changed and deleted paths add no clash, so a case-only rename passes and clashes already in the repository don't block other work. `scope::inspect` runs it alongside the rules.
+- **Folding leans toward joining names.** Each character is upper-cased and then lower-cased, which joins more than case folding does (`ı` with `i`), never fewer that we know of.
+
+**Not covered:** Unicode normalization (macOS treats the two spellings of `é` as one name; we don't) and Windows 8.3 short names (`GITHUB~1` can name `.github` when short names are on). Protected patterns written in ASCII aren't affected by the first, because the only characters whose canonical form is ASCII are the Kelvin sign, which lower-cases to `k`, and the two punctuation marks `fold_path` maps itself. The second needs a reviewer to question `~1` names, as THREAT-MODEL.md, T8, says.
+
+**Trade-off:** a repository may legitimately hold names that differ only in case. A run can still change them, but it can't add another.
+
+## 0024 The core keeps its own SHA-256 and its own random tests
+
+**Decided:** December 2026.
+
+- **SHA-256 stays in `hash`.** It is checked against the NIST vectors and the million-`a` vector, and on 256 MiB of data it gave the same digest as OpenSSL. It runs at about 200 MiB/s on an M1 Max, where OpenSSL's hardware-accelerated SHA-256 reached about 1.7 GiB/s. A run hashes the tree twice, at seal and at the scope check, so a 100 MiB repository costs about a second, against runs that take minutes. RustCrypto `sha2` would be faster, but it is a dependency, and the core's rule is that everything it trusts is code we can read in one place. The hardware instructions need `unsafe`, which the core forbids. SHA-256 has no data-dependent branches or table lookups, so our implementation has no timing leak to fix. Revisit this if sealing a large repository becomes slow; every digest goes through `Sha256`, so the swap would be local to `hash`.
+- **Property tests use the core's seeded generator, not `proptest`.** `tests/random_inputs.rs` already had a reproducible xorshift generator for normalization, patterns and the scanner. It now also checks that the scope check says what the rules say, written out independently, in any order of changes; that a further level only tightens; that protection ignores letter case; and that checking only new paths keeps a clash-free tree clash-free. Breaking the every-level writable rule, case-insensitive protection or the directory clash check makes one of them fail. `TOLLGATE_FUZZ_SEED` and `TOLLGATE_FUZZ_ITERATIONS` replay or widen a run. This keeps the core free of dev-dependencies too.
+
+**Trade-off:** we give up `proptest`'s shrinking, so a failure reports its seed and inputs unshrunk.

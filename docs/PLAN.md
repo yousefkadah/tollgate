@@ -53,9 +53,9 @@ In `crates/tollgate-core`, no dependencies:
 
 Follow-ups:
 
-- [ ] Evaluate replacing `hash::Sha256` with RustCrypto `sha2` behind the same API (keep the NIST tests)
-- [ ] Property tests for `glob` and `scope` (for example with `proptest` as a dev-dependency only)
-- [ ] Decide case-insensitive matching for repos checked out on macOS or Windows (see THREAT-MODEL.md, T8)
+- [x] Evaluate replacing `hash::Sha256` with RustCrypto `sha2` behind the same API: kept our own (DECISIONS.md, 0024)
+- [x] Property tests for `glob` and `scope`, with the core's seeded generator rather than `proptest` (0024)
+- [x] Decide case-insensitive matching for repos checked out on macOS or Windows: protected paths match any case, and same-name paths are a violation (THREAT-MODEL.md, T8; DECISIONS.md, 0023)
 
 ### M2 Sealing and sandboxed execution (done)
 

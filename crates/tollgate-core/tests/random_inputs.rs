@@ -1,6 +1,6 @@
 //! Thousands of generated hostile inputs for the parts that read untrusted paths:
-//! path normalization, path patterns and the manifest scanner. Each checks invariants,
-//! not examples, and must never panic. Dependency-free, so it runs on stable in CI; the
+//! path normalization, path patterns, the manifest scanner and the scope check. Each
+//! checks invariants, not examples, and must never panic. Dependency-free, so it runs on stable in CI; the
 //! coverage-guided fuzz targets in `fuzz/` run nightly in CI.
 //!
 //! `TOLLGATE_FUZZ_SEED` and `TOLLGATE_FUZZ_ITERATIONS` replay or widen a run.
@@ -10,9 +10,11 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
-use tollgate_core::glob::{Pattern, normalize_path};
+use tollgate_core::glob::{Pattern, fold_path, normalize_path};
 use tollgate_core::hash::sha256;
-use tollgate_core::tree::{EntryKind, Manifest};
+use tollgate_core::rules::{ALWAYS_PROTECTED, EffectiveScope, ScopeRules};
+use tollgate_core::scope::{self, Violation};
+use tollgate_core::tree::{Change, ChangeKind, Entry, EntryKind, Manifest};
 
 /// xorshift64*: small, fast and reproducible from its seed.
 struct Rng(u64);
@@ -276,5 +278,273 @@ fn build(rng: &mut Rng, dir: &Path, prefix: &str, depth: usize, expected: &mut B
                 expected.insert(relative, (EntryKind::File { executable }, bytes));
             }
         }
+    }
+}
+
+/// Segments chosen to collide: case variants, a trailing dot, a protected built-in.
+const SEGMENTS: &[&str] = &[
+    "src",
+    "SRC",
+    "Src",
+    "tests",
+    "Tests",
+    "tests.",
+    "docs",
+    "a",
+    "b",
+    "lib.rs",
+    "LIB.RS",
+    "x.lock",
+    ".git",
+    ".GIT",
+    ".tollgate",
+    "é",
+    "É",
+];
+
+const GLOBS: &[&str] = &[
+    "*", "**", "*.rs", "?", "t*", "*.LOCK", "src", "tests", "docs", "a", ".git", "é",
+];
+
+fn random_path(rng: &mut Rng) -> String {
+    (0..1 + rng.below(3))
+        .map(|_| *rng.pick(SEGMENTS))
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn random_patterns(rng: &mut Rng) -> Vec<String> {
+    (0..rng.below(4))
+        .map(|_| {
+            (0..1 + rng.below(3))
+                .map(|_| *rng.pick(GLOBS))
+                .collect::<Vec<_>>()
+                .join("/")
+        })
+        .collect()
+}
+
+fn random_level(rng: &mut Rng, name: String) -> ScopeRules {
+    let writable = rng.chance(70).then(|| random_patterns(rng));
+    let protected = random_patterns(rng);
+    fn as_strs(list: &[String]) -> Vec<&str> {
+        list.iter().map(String::as_str).collect()
+    }
+    ScopeRules::new(
+        &name,
+        writable.as_deref().map(as_strs).as_deref(),
+        &as_strs(&protected),
+        rng.chance(30).then(|| 1 + rng.below(6) as u32),
+    )
+    .unwrap()
+}
+
+fn random_changes(rng: &mut Rng) -> Vec<Change> {
+    let paths: BTreeSet<String> = (0..rng.below(9)).map(|_| random_path(rng)).collect();
+    paths
+        .into_iter()
+        .map(|path| {
+            let kind = *rng.pick(&[ChangeKind::Added, ChangeKind::Modified, ChangeKind::Deleted]);
+            let entry = Entry {
+                kind: if rng.chance(15) {
+                    EntryKind::Symlink
+                } else {
+                    EntryKind::File { executable: false }
+                },
+                digest: sha256(path.as_bytes()),
+                size: 1,
+            };
+            Change {
+                path,
+                kind,
+                before: (kind != ChangeKind::Added).then_some(entry),
+                after: (kind != ChangeKind::Deleted).then_some(entry),
+            }
+        })
+        .collect()
+}
+
+/// Each violation as (path, kind), so reports compare whatever their order.
+fn kinds(violations: &[Violation]) -> BTreeSet<(String, &'static str)> {
+    violations
+        .iter()
+        .map(|violation| match violation {
+            Violation::Protected { path, .. } => (path.clone(), "protected"),
+            Violation::NotWritable { path, .. } => (path.clone(), "not writable"),
+            Violation::NothingWritable { path } => (path.clone(), "nothing writable"),
+            Violation::Symlink { path } => (path.clone(), "symlink"),
+            Violation::TooManyFiles { .. } => (String::new(), "too many"),
+            Violation::ReadOnlyRun { path } => (path.clone(), "read-only run"),
+            Violation::SameName { path, .. } => (path.clone(), "same name"),
+        })
+        .collect()
+}
+
+/// The rules as the docs state them, written out directly.
+fn read_plainly(levels: &[ScopeRules], changes: &[Change]) -> BTreeSet<(String, &'static str)> {
+    let built_in: Vec<Pattern> = ALWAYS_PROTECTED.iter().map(|p| Pattern::new(p).unwrap()).collect();
+    let mut expected = BTreeSet::new();
+    let limit = levels.iter().filter_map(|level| level.max_changed_files).min();
+    if limit.is_some_and(|limit| changes.len() > limit as usize) {
+        expected.insert((String::new(), "too many"));
+    }
+    for change in changes {
+        let path = change.path.clone();
+        if change.kind != ChangeKind::Deleted && change.after.is_some_and(|e| e.kind == EntryKind::Symlink) {
+            expected.insert((path.clone(), "symlink"));
+        }
+        let protected = built_in
+            .iter()
+            .chain(levels.iter().flat_map(|level| &level.protected))
+            .any(|pattern| pattern.matches_any_case(&path));
+        let declaring: Vec<&Vec<Pattern>> = levels.iter().filter_map(|level| level.writable.as_ref()).collect();
+        if protected {
+            expected.insert((path, "protected"));
+        } else if declaring.is_empty() {
+            expected.insert((path, "nothing writable"));
+        } else if declaring.iter().any(|list| !list.iter().any(|p| p.matches(&path))) {
+            expected.insert((path, "not writable"));
+        }
+    }
+    expected
+}
+
+#[test]
+fn the_scope_check_says_what_the_rules_say_in_any_order() {
+    let (mut rng, seed) = Rng::from_env();
+    for round in 0..iterations() / 4 {
+        let levels: Vec<ScopeRules> = (0..rng.below(4))
+            .map(|i| random_level(&mut rng, format!("level-{i}")))
+            .collect();
+        let scope = EffectiveScope::resolve(&levels).unwrap();
+        let mut changes = random_changes(&mut rng);
+
+        let report = scope::check(&scope, &changes);
+        assert_eq!(report.changed, changes.len());
+        assert_eq!(
+            kinds(&report.violations),
+            read_plainly(&levels, &changes),
+            "seed {seed}, round {round}: {levels:?} {changes:?}"
+        );
+
+        changes.reverse();
+        assert_eq!(
+            kinds(&scope::check(&scope, &changes).violations),
+            kinds(&report.violations),
+            "seed {seed}, round {round}: the order of changes mattered"
+        );
+    }
+}
+
+// The rules' promise: once any level allows writes, a further level can only take
+// things away. (With no writable list anywhere, nothing is writable at all.)
+#[test]
+fn a_further_level_only_tightens() {
+    let (mut rng, seed) = Rng::from_env();
+    for round in 0..iterations() / 4 {
+        let mut levels: Vec<ScopeRules> = (0..1 + rng.below(3))
+            .map(|i| random_level(&mut rng, format!("level-{i}")))
+            .collect();
+        if levels.iter().all(|level| level.writable.is_none()) {
+            levels[0].writable = Some(vec![Pattern::new("**").unwrap()]);
+        }
+        let changes = random_changes(&mut rng);
+        let before = scope::check(&EffectiveScope::resolve(&levels).unwrap(), &changes);
+
+        levels.insert(rng.below(levels.len() + 1), random_level(&mut rng, "extra".into()));
+        let after = scope::check(&EffectiveScope::resolve(&levels).unwrap(), &changes);
+
+        let blocked = |report: &scope::ScopeReport| -> BTreeSet<String> {
+            kinds(&report.violations).into_iter().map(|(path, _)| path).collect()
+        };
+        assert!(
+            blocked(&before).is_subset(&blocked(&after)),
+            "seed {seed}, round {round}: a further level let {:?} through",
+            blocked(&before).difference(&blocked(&after)).collect::<Vec<_>>()
+        );
+    }
+}
+
+// THREAT-MODEL.md, T8: a protected path stays protected however its letters are cased.
+#[test]
+fn protection_ignores_letter_case() {
+    let (mut rng, seed) = Rng::from_env();
+    for round in 0..iterations() / 4 {
+        let levels = [random_level(&mut rng, "level".into())];
+        let scope = EffectiveScope::resolve(&levels).unwrap();
+        let path = random_path(&mut rng);
+        if !path.is_ascii() || path.split('/').any(|s| s.ends_with(['.', ' '])) {
+            continue;
+        }
+        let swapped: String = path
+            .chars()
+            .map(|c| {
+                if rng.chance(50) {
+                    c.to_ascii_uppercase()
+                } else {
+                    c.to_ascii_lowercase()
+                }
+            })
+            .collect();
+        assert_eq!(fold_path(&path), fold_path(&swapped));
+        assert_eq!(
+            scope.is_protected(&path),
+            scope.is_protected(&swapped),
+            "seed {seed}, round {round}: {path:?} and {swapped:?} under {levels:?}"
+        );
+    }
+}
+
+/// Distinct paths (and directories) that would be one file on macOS or Windows.
+fn clashes(manifest: &Manifest) -> Vec<(String, String)> {
+    let mut seen: BTreeMap<String, String> = BTreeMap::new();
+    let mut found = Vec::new();
+    for (path, _) in manifest.iter() {
+        let segments: Vec<&str> = path.split('/').collect();
+        for end in 1..=segments.len() {
+            let prefix = segments[..end].join("/");
+            match seen.get(&fold_path(&prefix)) {
+                Some(other) if *other != prefix => found.push((prefix.clone(), other.clone())),
+                Some(_) => {}
+                None => {
+                    seen.insert(fold_path(&prefix), prefix);
+                }
+            }
+        }
+    }
+    found
+}
+
+// Checking only new paths is enough: a tree with no clashes keeps none.
+#[test]
+fn a_tree_without_clashes_keeps_none() {
+    let (mut rng, seed) = Rng::from_env();
+    let file = Entry {
+        kind: EntryKind::File { executable: false },
+        digest: sha256(b"x"),
+        size: 1,
+    };
+    let directories = ["src", "Src", "docs", "DOCS", "tests.", "a"];
+    let files = ["x.rs", "X.rs", "readme.md", "README.md", "b", "b."];
+    for round in 0..iterations() / 4 {
+        let path = |rng: &mut Rng| format!("{}/{}", rng.pick(&directories), rng.pick(&files));
+        let mut sealed = Manifest::new();
+        for _ in 0..rng.below(6) {
+            sealed.insert(&path(&mut rng), file).unwrap();
+        }
+        if !clashes(&sealed).is_empty() {
+            continue;
+        }
+        let mut after = sealed.clone();
+        for _ in 0..rng.below(4) {
+            after.insert(&path(&mut rng), file).unwrap();
+        }
+        let changes = sealed.diff(&after);
+        let reported = scope::same_names(&after, &changes);
+        assert_eq!(
+            reported.is_empty(),
+            clashes(&after).is_empty(),
+            "seed {seed}, round {round}: {changes:?} reported {reported:?}"
+        );
     }
 }

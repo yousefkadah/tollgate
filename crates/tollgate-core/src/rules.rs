@@ -212,9 +212,11 @@ impl EffectiveScope {
 
     /// Why `path` may not be changed, or `None` if it may.
     ///
-    /// Protected rules win over writable ones. `path` must be normalized.
+    /// Protected rules win over writable ones, and match whatever the letter case
+    /// ([`Pattern::matches_any_case`]); writable rules match exactly, so neither can let
+    /// more through. `path` must be normalized.
     pub fn denial(&self, path: &str) -> Option<Denial> {
-        if let Some((level, pattern)) = self.protected.iter().find(|(_, p)| p.matches(path)) {
+        if let Some((level, pattern)) = self.protected.iter().find(|(_, p)| p.matches_any_case(path)) {
             return Some(Denial::Protected {
                 level: level.clone(),
                 pattern: pattern.as_str().to_string(),
@@ -229,9 +231,9 @@ impl EffectiveScope {
             .map(|(level, _)| Denial::NotWritable { level: level.clone() })
     }
 
-    /// Whether `path` is protected at any level.
+    /// Whether `path` is protected at any level, whatever its letter case.
     pub fn is_protected(&self, path: &str) -> bool {
-        self.protected.iter().any(|(_, p)| p.matches(path))
+        self.protected.iter().any(|(_, p)| p.matches_any_case(path))
     }
 
     /// The smallest max-changed-files limit across levels.
