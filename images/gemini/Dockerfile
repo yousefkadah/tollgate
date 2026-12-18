@@ -3,6 +3,7 @@
 # by anyone, and nothing it needs is written at run time. Build from this folder; the
 # lockfile pins every package by integrity hash.
 FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
+LABEL org.opencontainers.image.source=https://github.com/yousefkadah/tollgate
 
 WORKDIR /opt/gemini
 COPY package.json package-lock.json ./

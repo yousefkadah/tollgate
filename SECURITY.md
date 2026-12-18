@@ -36,6 +36,12 @@ Each release archive and its `SHA256SUMS` file carry a SLSA build provenance att
 gh attestation verify tollgate-v0.1.0-x86_64-unknown-linux-gnu.tar.gz --repo yousefkadah/tollgate
 ```
 
+The agent images a release publishes carry the same attestation. Check one by its digest, as given in the release notes:
+
+```sh
+gh attestation verify oci://ghcr.io/yousefkadah/tollgate/agent-codex@sha256:… --repo yousefkadah/tollgate
+```
+
 The evidence Tollgate issues for each delivered change is described in [docs/EVIDENCE.md](docs/EVIDENCE.md).
 
 ## Supported versions
