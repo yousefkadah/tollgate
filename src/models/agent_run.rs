@@ -62,6 +62,8 @@ pub struct AgentRun {
     pub settled_at: Option<Timestamp>,
     /// The signed in-toto statement for a delivered change.
     pub evidence: Option<Json<crate::actions::evidence::Envelope>>,
+    /// What became of the delivered pull or merge request, once it ended.
+    pub outcome: Option<Json<crate::integrations::Outcome>>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

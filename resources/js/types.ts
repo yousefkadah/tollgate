@@ -85,6 +85,14 @@ export interface Delivery {
     number: number | null;
 }
 
+/** What became of a delivered request, once the code host merged or closed it. */
+export interface Outcome {
+    state: 'merged' | 'closed';
+    at: string;
+    /** The request's head when it ended; on a merge, anything but the delivered commit was added later. */
+    head: string | null;
+}
+
 export interface AgentRun {
     id: number;
     project_id: number;
@@ -111,6 +119,7 @@ export interface AgentRun {
     ticket_source: TicketSource | null;
     review: Review | null;
     delivery: Delivery | null;
+    outcome: Outcome | null;
     route: string | null;
     routing: { route: string; estimate_cents: number; passed: string | null }[] | null;
     budget_month: string | null;

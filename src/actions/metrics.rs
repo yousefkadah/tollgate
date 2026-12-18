@@ -7,6 +7,7 @@ use laravel::time::{Dates, Timestamp, ToSpan};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::integrations::OutcomeState;
 use crate::models::{AgentRun, Approval, Organization, Project, RuleVersion, RunEvent, RunStatus, User};
 
 #[derive(Debug, Serialize)]
@@ -17,6 +18,15 @@ pub struct Metrics {
     pub delivered: usize,
     /// From a run's start to its delivery.
     pub time_to_delivery: Spread,
+    /// From delivery to the code host merging the request.
+    pub time_to_merge: Spread,
+    /// Delivered requests the code host merged.
+    pub merged: usize,
+    /// Delivered requests closed without a merge.
+    pub closed_unmerged: usize,
+    /// Merges whose head was not the delivered commit: commits were added that no one
+    /// approved in Tollgate.
+    pub merged_with_other_commits: usize,
     /// From a candidate being ready to its approval.
     pub review_wait: Spread,
     /// Runs waiting for approval now, whenever they started.
@@ -59,8 +69,7 @@ impl Spread {
     }
 }
 
-const NOT_MEASURED: [&str; 4] = [
-    "Time to merge: needs merge times from the code host; time to delivery stops when the draft is opened.",
+const NOT_MEASURED: [&str; 3] = [
     "Escaped defects: needs reverts and incidents traced back to delivered changes.",
     "Gate accuracy: needs those post-merge outcomes to say which verdicts were right.",
     "Bypasses: changes that reached protected branches without Tollgate are only visible on the code host.",
@@ -107,11 +116,27 @@ pub async fn for_organization(organization: &Organization, days: i64) -> laravel
             .min()
     };
     let mut by_status = BTreeMap::new();
-    let (mut to_delivery, mut review_wait) = (Vec::new(), Vec::new());
+    let (mut to_delivery, mut to_merge, mut review_wait) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut merged, mut closed_unmerged, mut merged_with_other_commits) = (0, 0, 0);
     for run in &runs {
         *by_status.entry(status_name(run.status)).or_insert(0) += 1;
-        if let Some(delivered) = first(run.id, "delivered") {
+        let delivered = first(run.id, "delivered");
+        if let Some(delivered) = delivered {
             to_delivery.push(run.created_at.diff_in_seconds(&delivered));
+        }
+        match run.outcome.as_ref().map(|outcome| &outcome.0) {
+            Some(outcome) if outcome.state == OutcomeState::Merged => {
+                merged += 1;
+                if let Some(delivered) = delivered {
+                    to_merge.push(delivered.diff_in_seconds(&outcome.at));
+                }
+                let commit = run.delivery.as_ref().map(|delivery| delivery.0.commit.as_str());
+                if matches!(outcome.head.as_deref(), Some(head) if Some(head) != commit) {
+                    merged_with_other_commits += 1;
+                }
+            }
+            Some(_) => closed_unmerged += 1,
+            None => {}
         }
         if let (Some(ready), Some(approved)) = (first(run.id, "candidate.proposed"), first(run.id, "approved")) {
             review_wait.push(ready.diff_in_seconds(&approved));
@@ -152,6 +177,10 @@ pub async fn for_organization(organization: &Organization, days: i64) -> laravel
         by_status,
         delivered,
         time_to_delivery: Spread::of(to_delivery),
+        time_to_merge: Spread::of(to_merge),
+        merged,
+        closed_unmerged,
+        merged_with_other_commits,
         review_wait: Spread::of(review_wait),
         awaiting_approval,
         approvals_by_reviewer,
