@@ -7,13 +7,16 @@
 //! - [`glob`]: repo-relative path patterns such as `src/**` or `tests/*.rs`.
 //! - [`rules`]: code-scope rules per level (org, team, repo) that can only tighten.
 //! - [`tree`]: content manifests of a source tree and the changes between two of them.
+//! - [`seal`]: the exact source an agent starts from: one commit plus named uncommitted paths.
+//! - [`sandbox`]: running an agent under the rules, in Docker or (for development) locally.
 //! - [`scope`]: checks a set of changes against the effective scope rules.
 //! - [`candidate`]: binds an approval to the exact sealed source, diff, checks and rules.
 //! - [`journal`]: a hash-chained, tamper-evident log of run events.
 //!
 //! The control plane (the Laravel Rust app at the repo root) calls into this crate; the
-//! crate never calls back out. Blocking filesystem work here is meant to run on a
-//! blocking thread (`task::spawn_blocking` in the app).
+//! crate never calls back out. It runs only `git` and `docker` as external programs.
+//! Blocking filesystem and process work here is meant to run on a blocking thread
+//! (`task::spawn_blocking` in the app).
 
 pub mod candidate;
 pub mod error;
@@ -21,7 +24,9 @@ pub mod glob;
 pub mod hash;
 pub mod journal;
 pub mod rules;
+pub mod sandbox;
 pub mod scope;
+pub mod seal;
 pub mod tree;
 
 pub use error::{Error, Result};

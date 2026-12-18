@@ -35,3 +35,24 @@ Everything one company needs to govern agents safely is open source: rules conso
 **Decided:** December 2026.
 
 Org, team and repo rules combine so that a lower level can add protections but never remove them. If no level grants writable paths, nothing is writable. `.git/**` and `.tollgate/**` are always protected.
+
+## 0006 Seal from Git objects, not `git archive`
+
+**Decided:** December 2026. Changes the approach in PLAN.md, M2.
+
+The seal is written from `git ls-tree` and `git cat-file`, so it is the commit's tree byte for byte. `git archive` applies the archived tree's own `.gitattributes`: `export-ignore` can drop files (a commit could hide its tests from the seal) and `export-subst` rewrites contents. The repository must not decide what gets sealed.
+
+Git runs with the caller's `GIT_*` variables removed, replace objects and fsmonitor off, and only read-only plumbing, so no hook, filter or helper runs. Paths must be clean UTF-8 with no `.git` segment in any case; submodules and unusual file modes are refused for now. Named uncommitted paths must be files, may not pass through a symlink, and may not be under `.git` or `.tollgate`.
+
+**Trade-off:** a few more lines than piping `git archive` into `tar`, and no dependence on how the host's `tar` treats symlinks and absolute paths.
+
+## 0007 Docker sandbox defaults
+
+**Decided:** December 2026.
+
+- **User:** the agent runs as the owner of its work tree, so it can write where the rules allow. The driver refuses a work tree owned by root, so agents never run as root.
+- **Secrets:** values reach the container through the Docker client's own environment, named with `--env NAME`, so they never appear on a command line or in process lists. Secret names the client itself reads (`DOCKER_*`, `HOME`, `PATH`, proxy and TLS variables) are refused. The client otherwise starts with an empty environment apart from `PATH`, `HOME` and `DOCKER_*`.
+- **Protected paths:** each protected directory is bind-mounted read-only as a whole, and each protected file outside one. Symlinks are never mounted, because Docker would mount their host targets. Protected files the agent creates later can't be pre-mounted; the scope check catches those.
+- **Mount syntax:** `--mount` values are CSV, so every field is quoted. A path containing a comma can't add mount options.
+- **Also always on:** `--init`, `--log-driver none` (agent output stays off the daemon's disk), no swap, `noexec` on `/tmp`, and `docker rm --force` after every run, so no work tree stays mounted after a kill.
+- **Tests:** they use `busybox` pinned by digest. Without Docker they skip, so contributors can run the suite anywhere; CI sets `TOLLGATE_REQUIRE_DOCKER=1` so a missing Docker fails the build instead.

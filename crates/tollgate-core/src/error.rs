@@ -45,6 +45,23 @@ pub enum Error {
         /// Why it fails.
         reason: &'static str,
     },
+    /// An external program (`git`, `docker`) failed or gave output the core does not accept.
+    Command {
+        /// What was run, such as `git ls-tree`.
+        command: String,
+        /// What went wrong, usually from the program's error output.
+        message: String,
+    },
+    /// A sandbox run specification is not acceptable.
+    InvalidRunSpec {
+        /// Why it was rejected.
+        reason: String,
+    },
+    /// A sandbox driver refuses to run in this configuration.
+    SandboxRefused {
+        /// Why it refuses.
+        reason: &'static str,
+    },
 }
 
 /// Result type used across the trust core.
@@ -78,6 +95,9 @@ impl fmt::Display for Error {
             Error::JournalBroken { seq, reason } => {
                 write!(f, "journal broken at event {seq}: {reason}")
             }
+            Error::Command { command, message } => write!(f, "{command} failed: {message}"),
+            Error::InvalidRunSpec { reason } => write!(f, "invalid sandbox run: {reason}"),
+            Error::SandboxRefused { reason } => write!(f, "sandbox refused to run: {reason}"),
         }
     }
 }

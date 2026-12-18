@@ -19,6 +19,7 @@ jobs:
         env:
             CARGO_TERM_COLOR: always
             CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+            TOLLGATE_REQUIRE_DOCKER: '1'
         steps:
             - uses: actions/checkout@v7
 
@@ -57,6 +58,7 @@ jobs:
             # Override .cargo/config.toml's shared local build-dir for rust-cache...
             CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
             DATABASE_URL: postgres://postgres:password@127.0.0.1:5432/laravel
+            TOLLGATE_REQUIRE_DOCKER: '1'
         steps:
             - uses: actions/checkout@v7
 

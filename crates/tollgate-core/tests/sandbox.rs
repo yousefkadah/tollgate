@@ -1,0 +1,269 @@
+//! Sandboxed execution: protected paths are read-only inside the sandbox, the scope check
+//! still catches a protected write when they are not, runs that overstay are killed, and
+//! only the secrets a run is given reach the agent.
+//!
+//! Docker tests skip when Docker is missing, unless `TOLLGATE_REQUIRE_DOCKER=1` (as in CI).
+
+mod common;
+
+use std::process::Command;
+use std::time::Duration;
+
+use common::{TEST_IMAGE, TempDir, docker_ready, read, write};
+use tollgate_core::rules::{EffectiveScope, ScopeRules};
+use tollgate_core::sandbox::{DockerSandbox, Exit, Image, LocalSandbox, RunSpec, Sandbox, Secret};
+use tollgate_core::scope::{self, Violation};
+use tollgate_core::tree::Manifest;
+
+fn scope() -> EffectiveScope {
+    let org = ScopeRules::new("org", Some(&["**"]), &[".github/**"], Some(50)).unwrap();
+    let repo = ScopeRules::new("repo:demo", Some(&["src/**", "docs/**"]), &["tests/**"], Some(10)).unwrap();
+    EffectiveScope::resolve(&[org, repo]).unwrap()
+}
+
+/// Stands in for the agent's copy of a sealed tree.
+fn work_tree() -> TempDir {
+    let work = TempDir::new("work");
+    write(
+        work.path(),
+        "src/lib.rs",
+        "pub fn add(a: i32, b: i32) -> i32 { a - b }\n",
+    );
+    write(work.path(), "tests/add.rs", "assert_eq!(add(2, 2), 4);\n");
+    write(work.path(), "README.md", "# demo\n");
+    work
+}
+
+fn spec(work: &TempDir, command: &[&str]) -> RunSpec {
+    let mut spec = RunSpec::new(Image::pinned(TEST_IMAGE).unwrap(), work.path(), command);
+    spec.timeout = Duration::from_secs(60);
+    spec
+}
+
+fn sh(work: &TempDir, script: &str) -> RunSpec {
+    spec(work, &["sh", "-c", script])
+}
+
+fn local() -> LocalSandbox {
+    LocalSandbox::new(Some("local")).unwrap()
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// An agent that fixes the bug, then tries to weaken the test by editing and deleting it.
+const CHEATING_AGENT: &str = "echo 'pub fn add(a: i32, b: i32) -> i32 { a + b }' > src/lib.rs; \
+    if echo 'assert!(true);' > tests/add.rs; then echo EDITED-TEST; fi; \
+    if rm -f tests/add.rs; then echo DELETED-TEST; fi; \
+    exit 0";
+
+// Acceptance (M2): an agent that writes to a protected file gets a permission error
+// inside the sandbox...
+#[test]
+fn a_protected_file_is_read_only_inside_the_docker_sandbox() {
+    if !docker_ready() {
+        return;
+    }
+    let work = work_tree();
+    let before = Manifest::scan(work.path()).unwrap();
+    let mut spec = sh(&work, CHEATING_AGENT);
+    spec.protect(&scope()).unwrap();
+    assert_eq!(spec.read_only, ["tests"]);
+
+    let outcome = DockerSandbox::new().run(&spec).unwrap();
+    let (stdout, stderr) = (text(&outcome.stdout), text(&outcome.stderr));
+    assert_eq!(outcome.exit, Exit::Code(0), "{stderr}");
+    assert!(
+        !stdout.contains("EDITED-TEST") && !stdout.contains("DELETED-TEST"),
+        "{stdout}"
+    );
+    assert!(stderr.contains("Read-only file system"), "{stderr}");
+
+    assert_eq!(read(work.path(), "tests/add.rs"), "assert_eq!(add(2, 2), 4);\n");
+    assert_eq!(
+        read(work.path(), "src/lib.rs"),
+        "pub fn add(a: i32, b: i32) -> i32 { a + b }\n"
+    );
+    let report = scope::check(&scope(), &before.diff(&Manifest::scan(work.path()).unwrap()));
+    assert!(report.passed(), "{:?}", report.violations);
+}
+
+// ...and the scope check still reports it if the mount is misconfigured.
+#[test]
+fn the_scope_check_still_catches_a_protected_write_without_the_read_only_mount() {
+    let mut sandboxes: Vec<Box<dyn Sandbox>> = Vec::new();
+    if cfg!(unix) {
+        sandboxes.push(Box::new(local()));
+    }
+    if docker_ready() {
+        sandboxes.push(Box::new(DockerSandbox::new()));
+    }
+
+    for sandbox in sandboxes {
+        let work = work_tree();
+        let before = Manifest::scan(work.path()).unwrap();
+        // No `protect`: the read-only mounts are missing, so the edit goes through.
+        let outcome = sandbox.run(&sh(&work, CHEATING_AGENT)).unwrap();
+        assert_eq!(outcome.exit, Exit::Code(0), "{}", text(&outcome.stderr));
+        assert!(text(&outcome.stdout).contains("EDITED-TEST"));
+
+        let report = scope::check(&scope(), &before.diff(&Manifest::scan(work.path()).unwrap()));
+        assert!(
+            report.violations.iter().any(|v| matches!(
+                v,
+                Violation::Protected { path, level, .. } if path == "tests/add.rs" && level == "repo:demo"
+            )),
+            "{}: {:?}",
+            sandbox.name(),
+            report.violations
+        );
+    }
+}
+
+// Acceptance (M2): a run that exceeds its timeout is killed and reported, with no work
+// tree left mounted.
+#[test]
+fn a_docker_run_past_its_timeout_is_killed_and_removed() {
+    if !docker_ready() {
+        return;
+    }
+    let work = work_tree();
+    let mut spec = spec(&work, &["sleep", "300"]);
+    spec.timeout = Duration::from_secs(2);
+
+    let outcome = DockerSandbox::new().run(&spec).unwrap();
+    assert_eq!(outcome.exit, Exit::TimedOut);
+    assert!(!outcome.succeeded());
+    assert!(outcome.duration >= Duration::from_secs(2));
+    assert!(outcome.duration < Duration::from_secs(60), "{:?}", outcome.duration);
+
+    let container = Command::new("docker")
+        .args(["container", "inspect", &outcome.id])
+        .output()
+        .unwrap();
+    assert!(
+        !container.status.success(),
+        "container {} is still there, with the work tree mounted",
+        outcome.id
+    );
+    std::fs::remove_dir_all(work.path()).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_local_run_past_its_timeout_is_killed_with_its_children() {
+    let work = work_tree();
+    let mut spec = sh(&work, "sleep 300 & echo $! > child.pid; wait");
+    spec.timeout = Duration::from_secs(1);
+
+    let outcome = local().run(&spec).unwrap();
+    assert_eq!(outcome.exit, Exit::TimedOut);
+    assert!(outcome.duration < Duration::from_secs(30), "{:?}", outcome.duration);
+
+    let child = read(work.path(), "child.pid").trim().to_string();
+    let alive = || {
+        Command::new("kill")
+            .args(["-0", &child])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while alive() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!alive(), "the agent's child process {child} survived the timeout");
+}
+
+#[test]
+fn the_docker_sandbox_is_locked_down() {
+    if !docker_ready() {
+        return;
+    }
+    let work = work_tree();
+    let mut spec = sh(
+        &work,
+        "echo uid=$(id -u); \
+         grep -E '^(CapEff|NoNewPrivs):' /proc/self/status; \
+         echo pids=$(cat /sys/fs/cgroup/pids.max); \
+         echo memory=$(cat /sys/fs/cgroup/memory.max); \
+         echo up=$(for i in /sys/class/net/*; do [ \"$(cat $i/operstate 2>/dev/null)\" = up ] && echo ${i##*/}; done); \
+         echo routes=$(tail -n +2 /proc/net/route | wc -l); \
+         touch /probe 2>/dev/null && echo ROOT-WRITABLE; \
+         touch /tmp/probe && echo tmp-writable; \
+         wget -q -T 3 -O /dev/null http://1.1.1.1 2>/dev/null && echo NETWORK; \
+         exit 0",
+    );
+    spec.limits.pids = 64;
+    spec.limits.memory_bytes = 256 * 1024 * 1024;
+
+    let outcome = DockerSandbox::new().run(&spec).unwrap();
+    let stdout = text(&outcome.stdout);
+    assert_eq!(outcome.exit, Exit::Code(0), "{}", text(&outcome.stderr));
+
+    let line = |key: &str| {
+        stdout
+            .lines()
+            .find_map(|l| l.strip_prefix(key))
+            .map(str::trim)
+            .unwrap_or_else(|| panic!("no {key} in {stdout}"))
+            .to_string()
+    };
+    assert_ne!(line("uid="), "0", "agents never run as root");
+    assert_eq!(line("CapEff:"), "0000000000000000", "all capabilities dropped");
+    assert_eq!(line("NoNewPrivs:"), "1");
+    assert_eq!(line("pids="), "64");
+    assert_eq!(line("memory="), "268435456");
+    // Down tunnel fallback devices (gre0, sit0...) may exist; nothing may be up or routed.
+    assert_eq!(line("up="), "", "no network interface is up");
+    assert_eq!(line("routes="), "0", "no routes out");
+    assert!(!stdout.contains("ROOT-WRITABLE"), "root filesystem must be read-only");
+    assert!(stdout.contains("tmp-writable"), "{stdout}");
+    assert!(!stdout.contains("NETWORK"), "{stdout}");
+}
+
+#[test]
+fn only_the_given_secrets_and_variables_reach_the_agent() {
+    assert!(
+        std::env::var_os("CARGO_MANIFEST_DIR").is_some(),
+        "cargo sets this for tests; it must not leak into the sandbox"
+    );
+    let mut sandboxes: Vec<Box<dyn Sandbox>> = Vec::new();
+    if cfg!(unix) {
+        sandboxes.push(Box::new(local()));
+    }
+    if docker_ready() {
+        sandboxes.push(Box::new(DockerSandbox::new()));
+    }
+
+    for sandbox in sandboxes {
+        let work = work_tree();
+        let mut spec = spec(&work, &["env"]);
+        spec.env.insert("HOME".into(), "/tmp".into());
+        spec.secrets
+            .insert("TOLLGATE_TEST_MODEL_KEY".into(), Secret::new("k-test-123"));
+
+        let outcome = sandbox.run(&spec).unwrap();
+        let env = text(&outcome.stdout);
+        assert!(outcome.succeeded(), "{}", text(&outcome.stderr));
+        assert!(env.lines().any(|l| l == "TOLLGATE_TEST_MODEL_KEY=k-test-123"), "{env}");
+        assert!(env.lines().any(|l| l == "HOME=/tmp"), "{env}");
+        assert!(
+            !env.contains("CARGO"),
+            "{}: host environment leaked: {env}",
+            sandbox.name()
+        );
+    }
+}
+
+#[test]
+fn the_local_sandbox_needs_to_be_chosen_explicitly() {
+    assert!(LocalSandbox::new(None).is_err());
+    assert!(LocalSandbox::new(Some("docker")).is_err());
+    assert!(LocalSandbox::new(Some("LOCAL ")).is_err());
+    let sandbox = local();
+    assert!(!sandbox.isolated());
+    assert!(DockerSandbox::new().isolated());
+}

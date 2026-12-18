@@ -61,20 +61,22 @@ Follow-ups:
 
 Core (`std::process`, still no crates):
 
-- [ ] `seal`: export the base commit with `git archive`, apply only the uncommitted paths the user selected, record the base commit and tree hash. Untracked files only when named explicitly.
-- [ ] `sandbox`: a `Sandbox` trait plus `RunSpec` (image by digest, mounts, env, network, CPU, memory, PIDs, timeout)
-- [ ] Docker driver with hardened defaults: `--network none`, `--cap-drop ALL`, `--security-opt no-new-privileges`, read-only root with tmpfs `/tmp`, PID and memory limits, non-root user. Protected paths mounted read-only over the writable work tree.
-- [ ] Local driver for development only; refuses to start unless `TOLLGATE_SANDBOX=local` and prints a warning on every run
+- [x] `seal`: write the base commit's exact tree, apply only the uncommitted paths the user selected, record the base commit and tree hash. Untracked files only when named explicitly. Reads Git objects directly rather than `git archive` (DECISIONS.md, 0006).
+- [x] `sandbox`: a `Sandbox` trait plus `RunSpec` (image by digest, work tree and read-only paths, env, secrets, network, CPU, memory, PIDs, `/tmp` size, timeout)
+- [x] Docker driver with hardened defaults: `--network none`, `--cap-drop ALL`, `--security-opt no-new-privileges`, read-only root with tmpfs `/tmp`, PID and memory limits, non-root user. Protected paths mounted read-only over the writable work tree (DECISIONS.md, 0007).
+- [x] Local driver for development only; refuses to start unless `TOLLGATE_SANDBOX=local` and prints a warning on every run
 - [ ] Agent adapters that run inside the sandbox:
   - Claude Code, Codex CLI and Gemini CLI through their headless modes. Check each CLI's current docs for the non-interactive flags and JSON output; don't guess them.
   - Any Agent Client Protocol (ACP) agent over JSON-RPC on stdio
 - [ ] Per-run credentials: only the routed model's key enters the sandbox, from the environment or a secrets manager, never from the repo
+  - [x] Core: nothing from the host environment enters a sandbox; secrets are passed explicitly, kept off command lines and redacted from debug output
+  - [ ] App: look up the routed model's key from the environment or a secrets manager
 
-Acceptance tests:
+Acceptance tests (`crates/tollgate-core/tests/sandbox.rs` and `seal.rs`; Docker tests need `TOLLGATE_REQUIRE_DOCKER=1` to fail instead of skip, as CI sets):
 
-- [ ] An agent that writes to a protected file gets a permission error inside the sandbox, and the scope check still reports it if the mount is misconfigured
-- [ ] A run that exceeds its timeout is killed and reported, with no work tree left mounted
-- [ ] The sealed tree hash is identical across two seals of the same commit
+- [x] An agent that writes to a protected file gets a permission error inside the sandbox, and the scope check still reports it if the mount is misconfigured
+- [x] A run that exceeds its timeout is killed and reported, with no work tree left mounted
+- [x] The sealed tree hash is identical across two seals of the same commit
 
 ### M3 Independent verification and the candidate
 
