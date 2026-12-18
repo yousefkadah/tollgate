@@ -1,468 +1,972 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tollgate: approve the exact change your AI agent made</title>
-<meta name="description" content="Tollgate is an open-source control plane for AI coding agents. Set one set of rules, run agents in sandboxes, verify their work independently, and ship only the exact diff a person approved.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2300674A'/%3E%3Crect x='5' y='20' width='4' height='8' fill='%23fff'/%3E%3Crect x='7' y='15' width='22' height='5' rx='1' fill='%23F2B705'/%3E%3C/svg%3E">
-<link rel="preconnect" href="https://fonts.bunny.net">
-<link href="https://fonts.bunny.net/css?family=overpass:400,600,800|overpass-mono:400,600&display=swap" rel="stylesheet">
-<style>
-:root {
-  --paper: #F3F4EF;
-  --sign: #00674A;
-  --sign-deep: #005239;
-  --ink: #1B2E25;
-  --muted: #4A5D53;
-  --amber: #F2B705;
-  --stop: #B3261E;
-  --rule: #C8CEC5;
-  --white: #FFFFFF;
-  --sans: "Overpass", "Helvetica Neue", Arial, sans-serif;
-  --mono: "Overpass Mono", ui-monospace, "SF Mono", Menlo, monospace;
-  --measure: 62ch;
-}
-* { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
-body {
-  margin: 0;
-  background: var(--paper);
-  color: var(--ink);
-  font-family: var(--sans);
-  font-size: 1.0625rem;
-  line-height: 1.6;
-}
-a { color: var(--sign); text-underline-offset: 3px; }
-a:hover { color: var(--sign-deep); }
-:focus-visible { outline: 3px solid var(--amber); outline-offset: 3px; border-radius: 4px; }
-.wrap { width: min(1120px, 100% - 40px); margin-inline: auto; }
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Tollgate: approve the exact change your AI agent made</title>
+        <meta
+            name="description"
+            content="Tollgate is an open-source control plane for AI coding agents. Set one set of rules, run agents in sandboxes, verify their work independently, and ship only the exact diff a person approved."
+        />
+        <link
+            rel="icon"
+            href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2300674A'/%3E%3Crect x='5' y='20' width='4' height='8' fill='%23fff'/%3E%3Crect x='7' y='15' width='22' height='5' rx='1' fill='%23F2B705'/%3E%3C/svg%3E"
+        />
+        <link rel="preconnect" href="https://fonts.bunny.net" />
+        <link
+            href="https://fonts.bunny.net/css?family=overpass:400,600,800|overpass-mono:400,600&display=swap"
+            rel="stylesheet"
+        />
+        <style>
+            :root {
+                --paper: #f3f4ef;
+                --sign: #00674a;
+                --sign-deep: #005239;
+                --ink: #1b2e25;
+                --muted: #4a5d53;
+                --amber: #f2b705;
+                --stop: #b3261e;
+                --rule: #c8cec5;
+                --white: #ffffff;
+                --sans: 'Overpass', 'Helvetica Neue', Arial, sans-serif;
+                --mono: 'Overpass Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+                --measure: 62ch;
+            }
+            * {
+                box-sizing: border-box;
+            }
+            html {
+                -webkit-text-size-adjust: 100%;
+            }
+            body {
+                margin: 0;
+                background: var(--paper);
+                color: var(--ink);
+                font-family: var(--sans);
+                font-size: 1.0625rem;
+                line-height: 1.6;
+            }
+            a {
+                color: var(--sign);
+                text-underline-offset: 3px;
+            }
+            a:hover {
+                color: var(--sign-deep);
+            }
+            :focus-visible {
+                outline: 3px solid var(--amber);
+                outline-offset: 3px;
+                border-radius: 4px;
+            }
+            .wrap {
+                width: min(1120px, 100% - 40px);
+                margin-inline: auto;
+            }
 
-/* Header */
-.top { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 22px 0; }
-.mark { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 1.25rem; color: var(--ink); text-decoration: none; letter-spacing: -0.01em; }
-.mark svg { width: 30px; height: 30px; }
-.top nav { display: flex; flex-wrap: wrap; gap: 6px 22px; font-weight: 600; font-size: 0.98rem; }
-.top nav a { color: var(--ink); text-decoration: none; }
-.top nav a:hover { color: var(--sign); text-decoration: underline; }
+            /* Header */
+            .top {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 24px;
+                padding: 22px 0;
+            }
+            .mark {
+                display: flex;
+                align-items: center;
+                gap: 10px;
+                font-weight: 800;
+                font-size: 1.25rem;
+                color: var(--ink);
+                text-decoration: none;
+                letter-spacing: -0.01em;
+            }
+            .mark svg {
+                width: 30px;
+                height: 30px;
+            }
+            .top nav {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 6px 22px;
+                font-weight: 600;
+                font-size: 0.98rem;
+            }
+            .top nav a {
+                color: var(--ink);
+                text-decoration: none;
+            }
+            .top nav a:hover {
+                color: var(--sign);
+                text-decoration: underline;
+            }
 
-/* Hero: a road sign */
-.sign {
-  position: relative;
-  background: var(--sign);
-  color: var(--white);
-  border-radius: 22px;
-  padding: clamp(36px, 6vw, 72px) clamp(26px, 6vw, 72px);
-  margin-top: 8px;
-}
-.sign::before {
-  content: "";
-  position: absolute;
-  inset: 10px;
-  border: 3px solid var(--white);
-  border-radius: 14px;
-  pointer-events: none;
-}
-.sign h1 {
-  font-weight: 800;
-  font-size: clamp(2.35rem, 5.6vw, 4.6rem);
-  line-height: 1.02;
-  letter-spacing: -0.025em;
-  margin: 0 0 0.45em;
-  max-width: 15ch;
-}
-.sign p { font-size: clamp(1.08rem, 1.6vw, 1.3rem); line-height: 1.55; max-width: var(--measure); margin: 0 0 1.6em; }
-.actions { display: flex; flex-wrap: wrap; gap: 12px; position: relative; }
-.btn {
-  display: inline-flex; align-items: center; justify-content: center;
-  min-height: 48px; padding: 0 22px;
-  border-radius: 10px; font-weight: 800; font-size: 1.02rem; text-decoration: none;
-  border: 2px solid var(--white);
-}
-.btn-solid { background: var(--white); color: var(--sign); }
-.btn-solid:hover { background: var(--paper); color: var(--sign-deep); }
-.btn-line { color: var(--white); }
-.btn-line:hover { background: var(--sign-deep); color: var(--white); }
-.advisory {
-  position: relative;
-  display: inline-block;
-  margin-top: 28px;
-  background: var(--amber);
-  color: var(--ink);
-  font-weight: 600;
-  font-size: 0.98rem;
-  padding: 8px 14px;
-  border-radius: 6px;
-  border: 2px solid var(--ink);
-}
+            /* Hero: a road sign */
+            .sign {
+                position: relative;
+                background: var(--sign);
+                color: var(--white);
+                border-radius: 22px;
+                padding: clamp(36px, 6vw, 72px) clamp(26px, 6vw, 72px);
+                margin-top: 8px;
+            }
+            .sign::before {
+                content: '';
+                position: absolute;
+                inset: 10px;
+                border: 3px solid var(--white);
+                border-radius: 14px;
+                pointer-events: none;
+            }
+            .sign h1 {
+                font-weight: 800;
+                font-size: clamp(2.35rem, 5.6vw, 4.6rem);
+                line-height: 1.02;
+                letter-spacing: -0.025em;
+                margin: 0 0 0.45em;
+                max-width: 15ch;
+            }
+            .sign p {
+                font-size: clamp(1.08rem, 1.6vw, 1.3rem);
+                line-height: 1.55;
+                max-width: var(--measure);
+                margin: 0 0 1.6em;
+            }
+            .actions {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 12px;
+                position: relative;
+            }
+            .btn {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                min-height: 48px;
+                padding: 0 22px;
+                border-radius: 10px;
+                font-weight: 800;
+                font-size: 1.02rem;
+                text-decoration: none;
+                border: 2px solid var(--white);
+            }
+            .btn-solid {
+                background: var(--white);
+                color: var(--sign);
+            }
+            .btn-solid:hover {
+                background: var(--paper);
+                color: var(--sign-deep);
+            }
+            .btn-line {
+                color: var(--white);
+            }
+            .btn-line:hover {
+                background: var(--sign-deep);
+                color: var(--white);
+            }
+            .advisory {
+                position: relative;
+                display: inline-block;
+                margin-top: 28px;
+                background: var(--amber);
+                color: var(--ink);
+                font-weight: 600;
+                font-size: 0.98rem;
+                padding: 8px 14px;
+                border-radius: 6px;
+                border: 2px solid var(--ink);
+            }
 
-/* Sections */
-section { padding: clamp(56px, 8vw, 96px) 0 0; }
-h2 { font-weight: 800; font-size: clamp(1.75rem, 3.2vw, 2.6rem); line-height: 1.1; letter-spacing: -0.02em; margin: 0 0 0.5em; max-width: 22ch; }
-.lede { max-width: var(--measure); color: var(--muted); font-size: 1.12rem; margin: 0 0 2em; }
+            /* Sections */
+            section {
+                padding: clamp(56px, 8vw, 96px) 0 0;
+            }
+            h2 {
+                font-weight: 800;
+                font-size: clamp(1.75rem, 3.2vw, 2.6rem);
+                line-height: 1.1;
+                letter-spacing: -0.02em;
+                margin: 0 0 0.5em;
+                max-width: 22ch;
+            }
+            .lede {
+                max-width: var(--measure);
+                color: var(--muted);
+                font-size: 1.12rem;
+                margin: 0 0 2em;
+            }
 
-/* Live gate demo */
-.gate { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr); gap: 28px; align-items: start; }
-.editor label { display: block; font-weight: 600; margin-bottom: 8px; }
-.editor textarea {
-  width: 100%;
-  min-height: 210px;
-  resize: vertical;
-  font-family: var(--mono);
-  font-size: 0.92rem;
-  line-height: 1.65;
-  color: var(--ink);
-  background: var(--white);
-  border: 2px solid var(--ink);
-  border-radius: 10px;
-  padding: 16px;
-}
-.editor .hint { color: var(--muted); font-size: 0.95rem; margin: 10px 0 0; }
-.reset {
-  margin-top: 14px;
-  font: inherit; font-weight: 600;
-  background: none; color: var(--sign);
-  border: 2px solid var(--sign); border-radius: 10px;
-  min-height: 42px; padding: 0 16px; cursor: pointer;
-}
-.reset:hover { background: var(--sign); color: var(--white); }
+            /* Live gate demo */
+            .gate {
+                display: grid;
+                grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+                gap: 28px;
+                align-items: start;
+            }
+            .editor label {
+                display: block;
+                font-weight: 600;
+                margin-bottom: 8px;
+            }
+            .editor textarea {
+                width: 100%;
+                min-height: 210px;
+                resize: vertical;
+                font-family: var(--mono);
+                font-size: 0.92rem;
+                line-height: 1.65;
+                color: var(--ink);
+                background: var(--white);
+                border: 2px solid var(--ink);
+                border-radius: 10px;
+                padding: 16px;
+            }
+            .editor .hint {
+                color: var(--muted);
+                font-size: 0.95rem;
+                margin: 10px 0 0;
+            }
+            .reset {
+                margin-top: 14px;
+                font: inherit;
+                font-weight: 600;
+                background: none;
+                color: var(--sign);
+                border: 2px solid var(--sign);
+                border-radius: 10px;
+                min-height: 42px;
+                padding: 0 16px;
+                cursor: pointer;
+            }
+            .reset:hover {
+                background: var(--sign);
+                color: var(--white);
+            }
 
-.ticket {
-  background: var(--white);
-  border: 2px solid var(--ink);
-  border-radius: 10px;
-  padding: 22px 22px 0;
-  overflow: hidden;
-}
-.ticket h3 { margin: 0 0 14px; font-size: 1.05rem; font-weight: 800; }
-.ticket dl { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 7px 16px; font-size: 0.94rem; }
-.ticket dt { color: var(--muted); }
-.ticket dd { margin: 0; font-family: var(--mono); overflow-wrap: anywhere; }
-.codes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 20px 0 0; padding-top: 18px; border-top: 2px dashed var(--rule); }
-.codes p { margin: 0; font-size: 0.9rem; color: var(--muted); }
-.code { display: block; font-family: var(--mono); font-weight: 600; font-size: clamp(1.5rem, 3vw, 2.1rem); letter-spacing: 0.04em; color: var(--ink); line-height: 1.2; }
-.code.void { color: var(--stop); text-decoration: line-through; text-decoration-thickness: 3px; }
-.status { margin: 18px 0 0; font-weight: 800; font-size: 1.06rem; min-height: 3.2em; }
-.status.ok { color: var(--sign); }
-.status.void { color: var(--stop); }
-.barrier { position: relative; height: 96px; margin: 6px -22px 0; border-top: 2px solid var(--ink); background: var(--paper); overflow: hidden; }
-.post { position: absolute; left: 22px; bottom: 0; width: 14px; height: 46px; background: var(--ink); border-radius: 3px 3px 0 0; }
-.arm {
-  position: absolute; left: 29px; bottom: 30px; height: 14px; width: calc(100% - 60px);
-  border-radius: 3px; border: 2px solid var(--ink);
-  background: repeating-linear-gradient(135deg, var(--amber) 0 18px, var(--white) 18px 36px);
-  transform-origin: 0 50%;
-  transform: rotate(-58deg);
-  transition: transform 420ms cubic-bezier(.3,.1,.2,1);
-}
-.ticket.is-void .arm { transform: rotate(0deg); }
+            .ticket {
+                background: var(--white);
+                border: 2px solid var(--ink);
+                border-radius: 10px;
+                padding: 22px 22px 0;
+                overflow: hidden;
+            }
+            .ticket h3 {
+                margin: 0 0 14px;
+                font-size: 1.05rem;
+                font-weight: 800;
+            }
+            .ticket dl {
+                margin: 0;
+                display: grid;
+                grid-template-columns: max-content minmax(0, 1fr);
+                gap: 7px 16px;
+                font-size: 0.94rem;
+            }
+            .ticket dt {
+                color: var(--muted);
+            }
+            .ticket dd {
+                margin: 0;
+                font-family: var(--mono);
+                overflow-wrap: anywhere;
+            }
+            .codes {
+                display: grid;
+                grid-template-columns: 1fr 1fr;
+                gap: 12px;
+                margin: 20px 0 0;
+                padding-top: 18px;
+                border-top: 2px dashed var(--rule);
+            }
+            .codes p {
+                margin: 0;
+                font-size: 0.9rem;
+                color: var(--muted);
+            }
+            .code {
+                display: block;
+                font-family: var(--mono);
+                font-weight: 600;
+                font-size: clamp(1.5rem, 3vw, 2.1rem);
+                letter-spacing: 0.04em;
+                color: var(--ink);
+                line-height: 1.2;
+            }
+            .code.void {
+                color: var(--stop);
+                text-decoration: line-through;
+                text-decoration-thickness: 3px;
+            }
+            .status {
+                margin: 18px 0 0;
+                font-weight: 800;
+                font-size: 1.06rem;
+                min-height: 3.2em;
+            }
+            .status.ok {
+                color: var(--sign);
+            }
+            .status.void {
+                color: var(--stop);
+            }
+            .barrier {
+                position: relative;
+                height: 96px;
+                margin: 6px -22px 0;
+                border-top: 2px solid var(--ink);
+                background: var(--paper);
+                overflow: hidden;
+            }
+            .post {
+                position: absolute;
+                left: 22px;
+                bottom: 0;
+                width: 14px;
+                height: 46px;
+                background: var(--ink);
+                border-radius: 3px 3px 0 0;
+            }
+            .arm {
+                position: absolute;
+                left: 29px;
+                bottom: 30px;
+                height: 14px;
+                width: calc(100% - 60px);
+                border-radius: 3px;
+                border: 2px solid var(--ink);
+                background: repeating-linear-gradient(135deg, var(--amber) 0 18px, var(--white) 18px 36px);
+                transform-origin: 0 50%;
+                transform: rotate(-58deg);
+                transition: transform 420ms cubic-bezier(0.3, 0.1, 0.2, 1);
+            }
+            .ticket.is-void .arm {
+                transform: rotate(0deg);
+            }
 
-/* Steps: a real sequence */
-.lane { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); border-top: 4px solid var(--ink); counter-reset: step; }
-.lane li { position: relative; padding: 26px 18px 0 0; counter-increment: step; }
-.lane li::before {
-  content: counter(step);
-  position: absolute; top: -18px; left: 0;
-  width: 32px; height: 32px; border-radius: 50%;
-  background: var(--paper); border: 4px solid var(--ink);
-  font-weight: 800; font-size: 0.95rem; line-height: 24px; text-align: center;
-}
-.lane li:nth-child(5)::before { background: var(--amber); }
-.lane h3 { margin: 0 0 6px; font-size: 1.15rem; font-weight: 800; }
-.lane p { margin: 0; color: var(--muted); font-size: 0.97rem; line-height: 1.5; }
+            /* Steps: a real sequence */
+            .lane {
+                list-style: none;
+                margin: 0;
+                padding: 0;
+                display: grid;
+                grid-template-columns: repeat(6, minmax(0, 1fr));
+                border-top: 4px solid var(--ink);
+                counter-reset: step;
+            }
+            .lane li {
+                position: relative;
+                padding: 26px 18px 0 0;
+                counter-increment: step;
+            }
+            .lane li::before {
+                content: counter(step);
+                position: absolute;
+                top: -18px;
+                left: 0;
+                width: 32px;
+                height: 32px;
+                border-radius: 50%;
+                background: var(--paper);
+                border: 4px solid var(--ink);
+                font-weight: 800;
+                font-size: 0.95rem;
+                line-height: 24px;
+                text-align: center;
+            }
+            .lane li:nth-child(5)::before {
+                background: var(--amber);
+            }
+            .lane h3 {
+                margin: 0 0 6px;
+                font-size: 1.15rem;
+                font-weight: 800;
+            }
+            .lane p {
+                margin: 0;
+                color: var(--muted);
+                font-size: 0.97rem;
+                line-height: 1.5;
+            }
 
-/* Controls */
-.controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 48px; margin: 0; }
-.controls div { padding: 18px 0; border-top: 2px solid var(--rule); }
-.controls dt { font-weight: 800; font-size: 1.1rem; }
-.controls dd { margin: 4px 0 0; color: var(--muted); max-width: 46ch; }
+            /* Controls */
+            .controls {
+                display: grid;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: 0 48px;
+                margin: 0;
+            }
+            .controls div {
+                padding: 18px 0;
+                border-top: 2px solid var(--rule);
+            }
+            .controls dt {
+                font-weight: 800;
+                font-size: 1.1rem;
+            }
+            .controls dd {
+                margin: 4px 0 0;
+                color: var(--muted);
+                max-width: 46ch;
+            }
 
-/* Distrust */
-.distrust { list-style: none; margin: 0; padding: 0; max-width: 820px; }
-.distrust li { padding: 16px 0 16px 34px; border-top: 2px solid var(--rule); position: relative; font-size: 1.08rem; }
-.distrust li::before { content: ""; position: absolute; left: 0; top: 24px; width: 18px; height: 8px; background: repeating-linear-gradient(135deg, var(--amber) 0 5px, var(--ink) 5px 10px); border-radius: 2px; }
-.distrust strong { font-weight: 800; }
+            /* Distrust */
+            .distrust {
+                list-style: none;
+                margin: 0;
+                padding: 0;
+                max-width: 820px;
+            }
+            .distrust li {
+                padding: 16px 0 16px 34px;
+                border-top: 2px solid var(--rule);
+                position: relative;
+                font-size: 1.08rem;
+            }
+            .distrust li::before {
+                content: '';
+                position: absolute;
+                left: 0;
+                top: 24px;
+                width: 18px;
+                height: 8px;
+                background: repeating-linear-gradient(135deg, var(--amber) 0 5px, var(--ink) 5px 10px);
+                border-radius: 2px;
+            }
+            .distrust strong {
+                font-weight: 800;
+            }
 
-/* Works with */
-.works { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; }
-.works h3 { margin: 0 0 10px; font-size: 1.1rem; font-weight: 800; }
-.works ul { margin: 0; padding-left: 1.1em; color: var(--muted); }
-.works li { margin: 4px 0; }
+            /* Works with */
+            .works {
+                display: grid;
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+                gap: 32px;
+            }
+            .works h3 {
+                margin: 0 0 10px;
+                font-size: 1.1rem;
+                font-weight: 800;
+            }
+            .works ul {
+                margin: 0;
+                padding-left: 1.1em;
+                color: var(--muted);
+            }
+            .works li {
+                margin: 4px 0;
+            }
 
-/* Roadmap */
-.road { list-style: none; margin: 0; padding: 0; max-width: 820px; }
-.road li { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 16px; padding: 12px 0; border-top: 2px solid var(--rule); }
-.road .state { font-weight: 800; font-size: 0.95rem; }
-.road .done { color: var(--sign); }
-.road .next { color: var(--ink); }
-.road .later { color: var(--muted); font-weight: 600; }
-.road span.name { font-weight: 600; }
-.road span.desc { display: block; color: var(--muted); font-size: 0.97rem; }
+            /* Roadmap */
+            .road {
+                list-style: none;
+                margin: 0;
+                padding: 0;
+                max-width: 820px;
+            }
+            .road li {
+                display: grid;
+                grid-template-columns: 92px minmax(0, 1fr);
+                gap: 16px;
+                padding: 12px 0;
+                border-top: 2px solid var(--rule);
+            }
+            .road .state {
+                font-weight: 800;
+                font-size: 0.95rem;
+            }
+            .road .done {
+                color: var(--sign);
+            }
+            .road .next {
+                color: var(--ink);
+            }
+            .road .later {
+                color: var(--muted);
+                font-weight: 600;
+            }
+            .road span.name {
+                font-weight: 600;
+            }
+            .road span.desc {
+                display: block;
+                color: var(--muted);
+                font-size: 0.97rem;
+            }
 
-footer { margin-top: clamp(64px, 9vw, 112px); padding: 28px 0 40px; border-top: 4px solid var(--ink); }
-footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 28px; }
-footer p { margin: 0; color: var(--muted); }
-footer nav { display: flex; flex-wrap: wrap; gap: 6px 22px; font-weight: 600; }
+            footer {
+                margin-top: clamp(64px, 9vw, 112px);
+                padding: 28px 0 40px;
+                border-top: 4px solid var(--ink);
+            }
+            footer .wrap {
+                display: flex;
+                flex-wrap: wrap;
+                justify-content: space-between;
+                gap: 12px 28px;
+            }
+            footer p {
+                margin: 0;
+                color: var(--muted);
+            }
+            footer nav {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 6px 22px;
+                font-weight: 600;
+            }
 
-@media (max-width: 900px) {
-  .gate { grid-template-columns: 1fr; }
-  .lane { grid-template-columns: 1fr; border-top: 0; border-left: 4px solid var(--ink); margin-left: 16px; }
-  .lane li { padding: 0 0 26px 34px; }
-  .lane li::before { top: 0; left: -18px; }
-  .controls { grid-template-columns: 1fr; }
-  .works { grid-template-columns: 1fr; gap: 22px; }
-}
-@media (max-width: 520px) {
-  .codes { grid-template-columns: 1fr; }
-  .road li { grid-template-columns: 1fr; gap: 2px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .arm { transition: none; }
-}
-</style>
-</head>
-<body>
+            @media (max-width: 900px) {
+                .gate {
+                    grid-template-columns: 1fr;
+                }
+                .lane {
+                    grid-template-columns: 1fr;
+                    border-top: 0;
+                    border-left: 4px solid var(--ink);
+                    margin-left: 16px;
+                }
+                .lane li {
+                    padding: 0 0 26px 34px;
+                }
+                .lane li::before {
+                    top: 0;
+                    left: -18px;
+                }
+                .controls {
+                    grid-template-columns: 1fr;
+                }
+                .works {
+                    grid-template-columns: 1fr;
+                    gap: 22px;
+                }
+            }
+            @media (max-width: 520px) {
+                .codes {
+                    grid-template-columns: 1fr;
+                }
+                .road li {
+                    grid-template-columns: 1fr;
+                    gap: 2px;
+                }
+            }
+            @media (prefers-reduced-motion: reduce) {
+                .arm {
+                    transition: none;
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <header class="wrap top">
+            <a class="mark" href="#" aria-label="Tollgate home">
+                <svg viewBox="0 0 32 32" aria-hidden="true">
+                    <rect width="32" height="32" rx="7" fill="#00674A" />
+                    <rect x="5" y="20" width="4" height="8" fill="#fff" />
+                    <rect x="7" y="15" width="22" height="5" rx="1" fill="#F2B705" />
+                </svg>
+                Tollgate
+            </a>
+            <nav aria-label="Main">
+                <a href="https://github.com/yousefkadah/tollgate/blob/main/docs/PLAN.md">Plan</a>
+                <a href="https://github.com/yousefkadah/tollgate/blob/main/docs/ARCHITECTURE.md">Architecture</a>
+                <a href="https://github.com/yousefkadah/tollgate/blob/main/docs/THREAT-MODEL.md">Threat model</a>
+                <a href="https://github.com/yousefkadah/tollgate">GitHub</a>
+            </nav>
+        </header>
 
-<header class="wrap top">
-  <a class="mark" href="#" aria-label="Tollgate home">
-    <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#00674A"/><rect x="5" y="20" width="4" height="8" fill="#fff"/><rect x="7" y="15" width="22" height="5" rx="1" fill="#F2B705"/></svg>
-    Tollgate
-  </a>
-  <nav aria-label="Main">
-    <a href="https://github.com/yousefkadah/tollgate/blob/main/docs/PLAN.md">Plan</a>
-    <a href="https://github.com/yousefkadah/tollgate/blob/main/docs/ARCHITECTURE.md">Architecture</a>
-    <a href="https://github.com/yousefkadah/tollgate/blob/main/docs/THREAT-MODEL.md">Threat model</a>
-    <a href="https://github.com/yousefkadah/tollgate">GitHub</a>
-  </nav>
-</header>
+        <main>
+            <div class="wrap">
+                <div class="sign">
+                    <h1>Agents write the code. You approve the exact change.</h1>
+                    <p>
+                        Tollgate is an open-source control plane for AI coding agents. Set one set of rules for every
+                        agent and repository. Tollgate runs each agent in a sandbox, checks its work independently, and
+                        ships only the diff a person approved.
+                    </p>
+                    <div class="actions">
+                        <a class="btn btn-solid" href="https://github.com/yousefkadah/tollgate">View on GitHub</a>
+                        <a class="btn btn-line" href="https://github.com/yousefkadah/tollgate/blob/main/docs/PLAN.md"
+                            >Read the build plan</a
+                        >
+                    </div>
+                    <div class="advisory">
+                        Early development: the trust core is built and tested. The sandbox and console are next.
+                    </div>
+                </div>
+            </div>
 
-<main>
-  <div class="wrap">
-    <div class="sign">
-      <h1>Agents write the code. You approve the exact change.</h1>
-      <p>Tollgate is an open-source control plane for AI coding agents. Set one set of rules for every agent and repository. Tollgate runs each agent in a sandbox, checks its work independently, and ships only the diff a person approved.</p>
-      <div class="actions">
-        <a class="btn btn-solid" href="https://github.com/yousefkadah/tollgate">View on GitHub</a>
-        <a class="btn btn-line" href="https://github.com/yousefkadah/tollgate/blob/main/docs/PLAN.md">Read the build plan</a>
-      </div>
-      <div class="advisory">Early development: the trust core is built and tested. The sandbox and console are next.</div>
-    </div>
-  </div>
+            <section class="wrap" aria-labelledby="demo-title">
+                <h2 id="demo-title">Change one character and the approval is void</h2>
+                <p class="lede">
+                    An approval in Tollgate covers one hash: the sealed source, the patch, the test results, the rules
+                    and the agent. Edit the patch below. The hash is recomputed in your browser with the same algorithm
+                    as Tollgate's Rust core.
+                </p>
 
-  <section class="wrap" aria-labelledby="demo-title">
-    <h2 id="demo-title">Change one character and the approval is void</h2>
-    <p class="lede">An approval in Tollgate covers one hash: the sealed source, the patch, the test results, the rules and the agent. Edit the patch below. The hash is recomputed in your browser with the same algorithm as Tollgate's Rust core.</p>
+                <div class="gate">
+                    <div class="editor">
+                        <label for="patch">Patch the reviewer approved</label>
+                        <textarea id="patch" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+                        <p class="hint">
+                            Try adding a line after review, the way a compromised agent or a hurried commit might.
+                        </p>
+                        <button type="button" class="reset" id="reset">Restore the approved patch</button>
+                    </div>
 
-    <div class="gate">
-      <div class="editor">
-        <label for="patch">Patch the reviewer approved</label>
-        <textarea id="patch" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
-        <p class="hint">Try adding a line after review, the way a compromised agent or a hurried commit might.</p>
-        <button type="button" class="reset" id="reset">Restore the approved patch</button>
-      </div>
+                    <div class="ticket" id="ticket">
+                        <h3>Candidate for review</h3>
+                        <dl>
+                            <dt>Base commit</dt>
+                            <dd>4f2a9c1</dd>
+                            <dt>Sealed source</dt>
+                            <dd id="f-seal">…</dd>
+                            <dt>Patch</dt>
+                            <dd id="f-patch">…</dd>
+                            <dt>Checks</dt>
+                            <dd>cargo test: 12 passed</dd>
+                            <dt>Rules</dt>
+                            <dd id="f-rules">…</dd>
+                            <dt>Agent</dt>
+                            <dd>claude-code</dd>
+                            <dt>Requested by</dt>
+                            <dd>user:42</dd>
+                            <dt>Candidate</dt>
+                            <dd id="f-candidate">…</dd>
+                        </dl>
+                        <div class="codes">
+                            <p>Approved code<span class="code" id="approved-code">…</span></p>
+                            <p>Current code<span class="code" id="current-code">…</span></p>
+                        </div>
+                        <p class="status" id="status" role="status" aria-live="polite">Computing…</p>
+                        <div class="barrier" aria-hidden="true">
+                            <div class="post"></div>
+                            <div class="arm"></div>
+                        </div>
+                    </div>
+                </div>
+            </section>
 
-      <div class="ticket" id="ticket">
-        <h3>Candidate for review</h3>
-        <dl>
-          <dt>Base commit</dt><dd>4f2a9c1</dd>
-          <dt>Sealed source</dt><dd id="f-seal">…</dd>
-          <dt>Patch</dt><dd id="f-patch">…</dd>
-          <dt>Checks</dt><dd>cargo test: 12 passed</dd>
-          <dt>Rules</dt><dd id="f-rules">…</dd>
-          <dt>Agent</dt><dd>claude-code</dd>
-          <dt>Requested by</dt><dd>user:42</dd>
-          <dt>Candidate</dt><dd id="f-candidate">…</dd>
-        </dl>
-        <div class="codes">
-          <p>Approved code<span class="code" id="approved-code">…</span></p>
-          <p>Current code<span class="code" id="current-code">…</span></p>
-        </div>
-        <p class="status" id="status" role="status" aria-live="polite">Computing…</p>
-        <div class="barrier" aria-hidden="true"><div class="post"></div><div class="arm"></div></div>
-      </div>
-    </div>
-  </section>
+            <section class="wrap" aria-labelledby="flow-title">
+                <h2 id="flow-title">How a change gets through</h2>
+                <p class="lede">
+                    Every agent run passes the same six stops. Nothing an agent produces is trusted until the last one.
+                </p>
+                <ol class="lane">
+                    <li>
+                        <h3>Rules</h3>
+                        <p>Org, team and repo rules set what agents may touch. Lower levels can only tighten.</p>
+                    </li>
+                    <li>
+                        <h3>Seal</h3>
+                        <p>The exact source the agent starts from is recorded and hashed.</p>
+                    </li>
+                    <li>
+                        <h3>Execute</h3>
+                        <p>
+                            The agent works in a sandbox: protected files read-only, no push credentials, network closed
+                            except to its model.
+                        </p>
+                    </li>
+                    <li>
+                        <h3>Verify</h3>
+                        <p>
+                            Tollgate diffs the result itself, checks it against the rules, and reruns your tests in a
+                            fresh sandbox.
+                        </p>
+                    </li>
+                    <li>
+                        <h3>Approve</h3>
+                        <p>A person approves one hash covering source, patch, checks and rules by typing its code.</p>
+                    </li>
+                    <li>
+                        <h3>Deliver</h3>
+                        <p>
+                            The hash is recomputed. If anything changed, nothing ships. Otherwise a draft pull request
+                            opens.
+                        </p>
+                    </li>
+                </ol>
+            </section>
 
-  <section class="wrap" aria-labelledby="flow-title">
-    <h2 id="flow-title">How a change gets through</h2>
-    <p class="lede">Every agent run passes the same six stops. Nothing an agent produces is trusted until the last one.</p>
-    <ol class="lane">
-      <li><h3>Rules</h3><p>Org, team and repo rules set what agents may touch. Lower levels can only tighten.</p></li>
-      <li><h3>Seal</h3><p>The exact source the agent starts from is recorded and hashed.</p></li>
-      <li><h3>Execute</h3><p>The agent works in a sandbox: protected files read-only, no push credentials, network closed except to its model.</p></li>
-      <li><h3>Verify</h3><p>Tollgate diffs the result itself, checks it against the rules, and reruns your tests in a fresh sandbox.</p></li>
-      <li><h3>Approve</h3><p>A person approves one hash covering source, patch, checks and rules by typing its code.</p></li>
-      <li><h3>Deliver</h3><p>The hash is recomputed. If anything changed, nothing ships. Otherwise a draft pull request opens.</p></li>
-    </ol>
-  </section>
+            <section class="wrap" aria-labelledby="rules-title">
+                <h2 id="rules-title">One rulebook for every agent and repository</h2>
+                <p class="lede">
+                    The chief engineer sets the rules once, in one console. Teams can add restrictions but never remove
+                    them.
+                </p>
+                <dl class="controls">
+                    <div>
+                        <dt>Writable and protected paths</dt>
+                        <dd>
+                            Tests, migrations, auth, payments, CI and agent config can be read-only for every agent.
+                        </dd>
+                    </div>
+                    <div>
+                        <dt>Agents and models</dt>
+                        <dd>
+                            Which agents may run, which models may see which code, and local-only models for restricted
+                            repos.
+                        </dd>
+                    </div>
+                    <div>
+                        <dt>Budgets</dt>
+                        <dd>Spend is reserved before a run starts, so a runaway agent stops at its limit.</dd>
+                    </div>
+                    <div>
+                        <dt>Required checks</dt>
+                        <dd>Tests, linters and security scans that must pass in a sandbox the agent never touched.</dd>
+                    </div>
+                    <div>
+                        <dt>Who approves what</dt>
+                        <dd>
+                            Owners for sensitive paths, how many approvers, and whoever asked for a change never
+                            approving it alone.
+                        </dd>
+                    </div>
+                    <div>
+                        <dt>Rule changes</dt>
+                        <dd>
+                            Every change needs a second admin, keeps its history, and can run in shadow mode before it
+                            is enforced.
+                        </dd>
+                    </div>
+                </dl>
+            </section>
 
-  <section class="wrap" aria-labelledby="rules-title">
-    <h2 id="rules-title">One rulebook for every agent and repository</h2>
-    <p class="lede">The chief engineer sets the rules once, in one console. Teams can add restrictions but never remove them.</p>
-    <dl class="controls">
-      <div><dt>Writable and protected paths</dt><dd>Tests, migrations, auth, payments, CI and agent config can be read-only for every agent.</dd></div>
-      <div><dt>Agents and models</dt><dd>Which agents may run, which models may see which code, and local-only models for restricted repos.</dd></div>
-      <div><dt>Budgets</dt><dd>Spend is reserved before a run starts, so a runaway agent stops at its limit.</dd></div>
-      <div><dt>Required checks</dt><dd>Tests, linters and security scans that must pass in a sandbox the agent never touched.</dd></div>
-      <div><dt>Who approves what</dt><dd>Owners for sensitive paths, how many approvers, and whoever asked for a change never approving it alone.</dd></div>
-      <div><dt>Rule changes</dt><dd>Every change needs a second admin, keeps its history, and can run in shadow mode before it is enforced.</dd></div>
-    </dl>
-  </section>
+            <section class="wrap" aria-labelledby="distrust-title">
+                <h2 id="distrust-title">Built for agents you don't fully trust</h2>
+                <p class="lede">
+                    Agents read issues, comments and files that anyone can write. Tollgate assumes some of that text is
+                    hostile.
+                </p>
+                <ul class="distrust">
+                    <li>
+                        <strong>Agents hold nothing worth stealing.</strong> No push, deploy or long-lived tokens ever
+                        enter the sandbox. Tollgate pushes the approved diff itself.
+                    </li>
+                    <li>
+                        <strong>Agents can't grade their own work.</strong> Your tests come from the base branch and run
+                        after the agent is gone.
+                    </li>
+                    <li>
+                        <strong>Agents and API tokens can't approve.</strong> Approvals and rule changes need a
+                        signed-in person.
+                    </li>
+                    <li>
+                        <strong>The record can't be quietly edited.</strong> Every run event is hash-chained, so
+                        changing one breaks every event after it.
+                    </li>
+                </ul>
+            </section>
 
-  <section class="wrap" aria-labelledby="distrust-title">
-    <h2 id="distrust-title">Built for agents you don't fully trust</h2>
-    <p class="lede">Agents read issues, comments and files that anyone can write. Tollgate assumes some of that text is hostile.</p>
-    <ul class="distrust">
-      <li><strong>Agents hold nothing worth stealing.</strong> No push, deploy or long-lived tokens ever enter the sandbox. Tollgate pushes the approved diff itself.</li>
-      <li><strong>Agents can't grade their own work.</strong> Your tests come from the base branch and run after the agent is gone.</li>
-      <li><strong>Agents and API tokens can't approve.</strong> Approvals and rule changes need a signed-in person.</li>
-      <li><strong>The record can't be quietly edited.</strong> Every run event is hash-chained, so changing one breaks every event after it.</li>
-    </ul>
-  </section>
+            <section class="wrap" aria-labelledby="works-title">
+                <h2 id="works-title">Bring your own agents and tools</h2>
+                <p class="lede">
+                    Tollgate doesn't ship its own agent. It governs the ones your teams already use, on your own
+                    servers.
+                </p>
+                <div class="works">
+                    <div>
+                        <h3>Agents</h3>
+                        <ul>
+                            <li>Claude Code</li>
+                            <li>Codex CLI</li>
+                            <li>Gemini CLI</li>
+                            <li>Any Agent Client Protocol agent</li>
+                        </ul>
+                    </div>
+                    <div>
+                        <h3>Code hosts and trackers</h3>
+                        <ul>
+                            <li>GitHub and GitLab</li>
+                            <li>Jira, Linear and built-in issues</li>
+                            <li>Bitbucket and Azure DevOps later</li>
+                        </ul>
+                    </div>
+                    <div>
+                        <h3>Models</h3>
+                        <ul>
+                            <li>Anthropic, OpenAI and Google</li>
+                            <li>Bedrock, Azure and Vertex</li>
+                            <li>Local models through Ollama or vLLM</li>
+                        </ul>
+                    </div>
+                </div>
+            </section>
 
-  <section class="wrap" aria-labelledby="works-title">
-    <h2 id="works-title">Bring your own agents and tools</h2>
-    <p class="lede">Tollgate doesn't ship its own agent. It governs the ones your teams already use, on your own servers.</p>
-    <div class="works">
-      <div>
-        <h3>Agents</h3>
-        <ul><li>Claude Code</li><li>Codex CLI</li><li>Gemini CLI</li><li>Any Agent Client Protocol agent</li></ul>
-      </div>
-      <div>
-        <h3>Code hosts and trackers</h3>
-        <ul><li>GitHub and GitLab</li><li>Jira, Linear and built-in issues</li><li>Bitbucket and Azure DevOps later</li></ul>
-      </div>
-      <div>
-        <h3>Models</h3>
-        <ul><li>Anthropic, OpenAI and Google</li><li>Bedrock, Azure and Vertex</li><li>Local models through Ollama or vLLM</li></ul>
-      </div>
-    </div>
-  </section>
+            <section class="wrap" aria-labelledby="road-title">
+                <h2 id="road-title">Where it stands</h2>
+                <p class="lede">
+                    Each milestone ends in something you can test. Integrations above are planned, not built yet.
+                </p>
+                <ol class="road">
+                    <li>
+                        <span class="state done">Done</span
+                        ><span
+                            ><span class="name">Foundation</span
+                            ><span class="desc">Workspace, CI, plan, architecture and threat model</span></span
+                        >
+                    </li>
+                    <li>
+                        <span class="state done">Done</span
+                        ><span
+                            ><span class="name">Trust core</span
+                            ><span class="desc"
+                                >Path rules that only tighten, manifests, scope checks, approval binding, chained
+                                journal</span
+                            ></span
+                        >
+                    </li>
+                    <li>
+                        <span class="state next">Next</span
+                        ><span
+                            ><span class="name">Sealing and sandboxed execution</span
+                            ><span class="desc"
+                                >Hardened Docker driver and adapters for Claude Code, Codex, Gemini and ACP agents</span
+                            ></span
+                        >
+                    </li>
+                    <li>
+                        <span class="state later">Planned</span
+                        ><span
+                            ><span class="name">Independent verification</span
+                            ><span class="desc">Base-branch checks in a fresh sandbox with no network</span></span
+                        >
+                    </li>
+                    <li>
+                        <span class="state later">Planned</span
+                        ><span
+                            ><span class="name">Control plane</span
+                            ><span class="desc"
+                                >Rules console, approvals, roles and the run workflow on Laravel Rust</span
+                            ></span
+                        >
+                    </li>
+                    <li>
+                        <span class="state later">Planned</span
+                        ><span
+                            ><span class="name">Integrations, budgets and evidence</span
+                            ><span class="desc"
+                                >GitHub, GitLab and Jira; budget routing; signed evidence for every approved
+                                change</span
+                            ></span
+                        >
+                    </li>
+                </ol>
+            </section>
+        </main>
 
-  <section class="wrap" aria-labelledby="road-title">
-    <h2 id="road-title">Where it stands</h2>
-    <p class="lede">Each milestone ends in something you can test. Integrations above are planned, not built yet.</p>
-    <ol class="road">
-      <li><span class="state done">Done</span><span><span class="name">Foundation</span><span class="desc">Workspace, CI, plan, architecture and threat model</span></span></li>
-      <li><span class="state done">Done</span><span><span class="name">Trust core</span><span class="desc">Path rules that only tighten, manifests, scope checks, approval binding, chained journal</span></span></li>
-      <li><span class="state next">Next</span><span><span class="name">Sealing and sandboxed execution</span><span class="desc">Hardened Docker driver and adapters for Claude Code, Codex, Gemini and ACP agents</span></span></li>
-      <li><span class="state later">Planned</span><span><span class="name">Independent verification</span><span class="desc">Base-branch checks in a fresh sandbox with no network</span></span></li>
-      <li><span class="state later">Planned</span><span><span class="name">Control plane</span><span class="desc">Rules console, approvals, roles and the run workflow on Laravel Rust</span></span></li>
-      <li><span class="state later">Planned</span><span><span class="name">Integrations, budgets and evidence</span><span class="desc">GitHub, GitLab and Jira; budget routing; signed evidence for every approved change</span></span></li>
-    </ol>
-  </section>
-</main>
+        <footer>
+            <div class="wrap">
+                <p>Tollgate is open source under the Apache-2.0 license.</p>
+                <nav aria-label="Footer">
+                    <a href="https://github.com/yousefkadah/tollgate">Source code</a>
+                    <a href="https://github.com/yousefkadah/tollgate/blob/main/CONTRIBUTING.md">Contribute</a>
+                    <a href="https://github.com/yousefkadah/tollgate/blob/main/SECURITY.md">Report a vulnerability</a>
+                </nav>
+            </div>
+        </footer>
 
-<footer>
-  <div class="wrap">
-    <p>Tollgate is open source under the Apache-2.0 license.</p>
-    <nav aria-label="Footer">
-      <a href="https://github.com/yousefkadah/tollgate">Source code</a>
-      <a href="https://github.com/yousefkadah/tollgate/blob/main/CONTRIBUTING.md">Contribute</a>
-      <a href="https://github.com/yousefkadah/tollgate/blob/main/SECURITY.md">Report a vulnerability</a>
-    </nav>
-  </div>
-</footer>
+        <script>
+            (() => {
+                const approvedPatch = [
+                    '--- a/src/pricing.rs',
+                    '+++ b/src/pricing.rs',
+                    '@@ fn apply_discount(total: Cents, pct: u8) -> Cents',
+                    '-    total - total * pct as Cents / 10',
+                    '+    total - total * pct as Cents / 100',
+                ].join('\n');
 
-<script>
-(() => {
-  const approvedPatch = [
-    "--- a/src/pricing.rs",
-    "+++ b/src/pricing.rs",
-    "@@ fn apply_discount(total: Cents, pct: u8) -> Cents",
-    "-    total - total * pct as Cents / 10",
-    "+    total - total * pct as Cents / 100",
-  ].join("\n");
+                const encoder = new TextEncoder();
+                const $ = (id) => document.getElementById(id);
+                const patchBox = $('patch');
+                const ticket = $('ticket');
 
-  const encoder = new TextEncoder();
-  const $ = (id) => document.getElementById(id);
-  const patchBox = $("patch");
-  const ticket = $("ticket");
+                const sha256 = async (bytes) => new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+                const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 
-  const sha256 = async (bytes) => new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+                // Same encoding as tollgate_core::hash::FieldHasher: each field is its length as a
+                // big-endian u64 followed by its bytes, starting with a domain label.
+                async function fieldHash(domain, fields) {
+                    const parts = [encoder.encode(domain), ...fields];
+                    const size = parts.reduce((n, p) => n + 8 + p.length, 0);
+                    const out = new Uint8Array(size);
+                    const view = new DataView(out.buffer);
+                    let at = 0;
+                    for (const part of parts) {
+                        view.setBigUint64(at, BigInt(part.length));
+                        out.set(part, at + 8);
+                        at += 8 + part.length;
+                    }
+                    return sha256(out);
+                }
 
-  // Same encoding as tollgate_core::hash::FieldHasher: each field is its length as a
-  // big-endian u64 followed by its bytes, starting with a domain label.
-  async function fieldHash(domain, fields) {
-    const parts = [encoder.encode(domain), ...fields];
-    const size = parts.reduce((n, p) => n + 8 + p.length, 0);
-    const out = new Uint8Array(size);
-    const view = new DataView(out.buffer);
-    let at = 0;
-    for (const part of parts) {
-      view.setBigUint64(at, BigInt(part.length));
-      out.set(part, at + 8);
-      at += 8 + part.length;
-    }
-    return sha256(out);
-  }
+                // Mirrors tollgate_core::candidate::Candidate::hash.
+                async function candidateHash(patchText, fixed) {
+                    const patch = await sha256(encoder.encode(patchText));
+                    const hash = await fieldHash('tollgate.candidate.v1', [
+                        encoder.encode('4f2a9c1'),
+                        fixed.seal,
+                        patch,
+                        fixed.verification,
+                        fixed.rules,
+                        encoder.encode('agent:claude-code'),
+                        encoder.encode('user:42'),
+                    ]);
+                    return { patch: hex(patch), candidate: hex(hash) };
+                }
 
-  // Mirrors tollgate_core::candidate::Candidate::hash.
-  async function candidateHash(patchText, fixed) {
-    const patch = await sha256(encoder.encode(patchText));
-    const hash = await fieldHash("tollgate.candidate.v1", [
-      encoder.encode("4f2a9c1"),
-      fixed.seal,
-      patch,
-      fixed.verification,
-      fixed.rules,
-      encoder.encode("agent:claude-code"),
-      encoder.encode("user:42"),
-    ]);
-    return { patch: hex(patch), candidate: hex(hash) };
-  }
+                const code = (h) => `${h.slice(0, 4)}-${h.slice(4, 8)}`;
+                const short = (h) => `${h.slice(0, 16)}…`;
 
-  const code = (h) => `${h.slice(0, 4)}-${h.slice(4, 8)}`;
-  const short = (h) => `${h.slice(0, 16)}…`;
+                async function start() {
+                    if (!window.crypto || !crypto.subtle) {
+                        $('status').textContent = 'This demo needs a browser with Web Crypto over HTTPS.';
+                        return;
+                    }
+                    const fixed = {
+                        seal: await sha256(encoder.encode('sealed tree')),
+                        verification: await sha256(encoder.encode('cargo test: 12 passed')),
+                        rules: await sha256(encoder.encode('rules v3')),
+                    };
+                    $('f-seal').textContent = short(hex(fixed.seal));
+                    $('f-rules').textContent = `v3, ${short(hex(fixed.rules))}`;
 
-  async function start() {
-    if (!window.crypto || !crypto.subtle) {
-      $("status").textContent = "This demo needs a browser with Web Crypto over HTTPS.";
-      return;
-    }
-    const fixed = {
-      seal: await sha256(encoder.encode("sealed tree")),
-      verification: await sha256(encoder.encode("cargo test: 12 passed")),
-      rules: await sha256(encoder.encode("rules v3")),
-    };
-    $("f-seal").textContent = short(hex(fixed.seal));
-    $("f-rules").textContent = `v3, ${short(hex(fixed.rules))}`;
+                    const approved = await candidateHash(approvedPatch, fixed);
+                    $('approved-code').textContent = code(approved.candidate);
+                    patchBox.value = approvedPatch;
 
-    const approved = await candidateHash(approvedPatch, fixed);
-    $("approved-code").textContent = code(approved.candidate);
-    patchBox.value = approvedPatch;
+                    let pending = 0;
+                    async function update() {
+                        const ticketNo = ++pending;
+                        const now = await candidateHash(patchBox.value, fixed);
+                        if (ticketNo !== pending) return;
+                        const same = now.candidate === approved.candidate;
+                        $('f-patch').textContent = short(now.patch);
+                        $('f-candidate').textContent = short(now.candidate);
+                        const current = $('current-code');
+                        current.textContent = code(now.candidate);
+                        current.classList.toggle('void', !same);
+                        ticket.classList.toggle('is-void', !same);
+                        const status = $('status');
+                        status.className = `status ${same ? 'ok' : 'void'}`;
+                        status.textContent = same
+                            ? 'Approved. This exact patch can ship.'
+                            : 'Approval void. The patch changed after review, so nothing ships.';
+                    }
 
-    let pending = 0;
-    async function update() {
-      const ticketNo = ++pending;
-      const now = await candidateHash(patchBox.value, fixed);
-      if (ticketNo !== pending) return;
-      const same = now.candidate === approved.candidate;
-      $("f-patch").textContent = short(now.patch);
-      $("f-candidate").textContent = short(now.candidate);
-      const current = $("current-code");
-      current.textContent = code(now.candidate);
-      current.classList.toggle("void", !same);
-      ticket.classList.toggle("is-void", !same);
-      const status = $("status");
-      status.className = `status ${same ? "ok" : "void"}`;
-      status.textContent = same
-        ? "Approved. This exact patch can ship."
-        : "Approval void. The patch changed after review, so nothing ships.";
-    }
+                    patchBox.addEventListener('input', update);
+                    $('reset').addEventListener('click', () => {
+                        patchBox.value = approvedPatch;
+                        update();
+                        patchBox.focus();
+                    });
+                    update();
+                }
 
-    patchBox.addEventListener("input", update);
-    $("reset").addEventListener("click", () => {
-      patchBox.value = approvedPatch;
-      update();
-      patchBox.focus();
-    });
-    update();
-  }
-
-  start();
-})();
-</script>
-</body>
+                start();
+            })();
+        </script>
+    </body>
 </html>
