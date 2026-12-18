@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::thread;
+use std::time::Duration;
 
 /// A small multi-arch image (linux/amd64 and linux/arm64) with `sh`, pinned by digest.
 pub const TEST_IMAGE: &str = "busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028";
@@ -36,7 +38,16 @@ impl TempDir {
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        // Right after a Docker run, Docker Desktop's file sharing on macOS can refuse the
+        // removal for a moment ("Permission denied"), so retry briefly rather than leave
+        // the directory behind.
+        for _ in 0..50 {
+            match fs::remove_dir_all(&self.0) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => thread::sleep(Duration::from_millis(100)),
+                _ => return,
+            }
+        }
+        eprintln!("could not remove {}", self.0.display());
     }
 }
 
