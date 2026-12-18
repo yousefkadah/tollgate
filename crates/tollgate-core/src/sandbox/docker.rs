@@ -7,6 +7,11 @@
 //! non-root user: the owner of the work tree, so the agent can write where it is
 //! allowed to and nowhere else. Standard input stays attached (`--interactive`) only for
 //! runs that have input or a conversation.
+//!
+//! The container runs under Docker's default runtime, runc, unless a stronger
+//! [`Runtime`] is chosen: gVisor or Kata Containers, which keep the agent away from the
+//! host's kernel. Docker refuses a runtime it doesn't have, so a run never falls back to
+//! a weaker one.
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -21,6 +26,53 @@ use crate::{Error, Result};
 #[derive(Clone, Debug)]
 pub struct DockerSandbox {
     program: PathBuf,
+    runtime: Runtime,
+    /// The name Docker knows `runtime` by, for any runtime but runc.
+    registered: Option<String>,
+}
+
+/// The OCI runtime Docker starts the agent's container with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Runtime {
+    /// Docker's default, runc: the agent shares the host's kernel, behind namespaces,
+    /// cgroups and seccomp.
+    Runc,
+    /// gVisor: the agent's system calls go to a kernel written in user space, never
+    /// straight to the host's.
+    Gvisor,
+    /// Kata Containers: the agent runs in a lightweight virtual machine with its own
+    /// kernel.
+    Kata,
+}
+
+impl Runtime {
+    /// Every runtime, weakest isolation first.
+    pub const ALL: [Runtime; 3] = [Runtime::Runc, Runtime::Gvisor, Runtime::Kata];
+
+    /// The sandbox's name in reports and rules: `docker`, `gvisor` or `kata`.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Runtime::Runc => "docker",
+            Runtime::Gvisor => "gvisor",
+            Runtime::Kata => "kata",
+        }
+    }
+
+    /// The runtime named `name`, as [`Runtime::as_str`] gives it.
+    pub fn parse(name: &str) -> Option<Runtime> {
+        Runtime::ALL.into_iter().find(|runtime| runtime.as_str() == name)
+    }
+
+    /// The name Docker knows this runtime by when it is installed the usual way: `runsc`
+    /// for gVisor, and containerd's shim name for Kata. Runc is Docker's default and is
+    /// never named.
+    pub fn default_registered_name(&self) -> Option<&'static str> {
+        match self {
+            Runtime::Runc => None,
+            Runtime::Gvisor => Some("runsc"),
+            Runtime::Kata => Some("io.containerd.kata.v2"),
+        }
+    }
 }
 
 impl Default for DockerSandbox {
@@ -39,7 +91,45 @@ impl DockerSandbox {
     pub fn with_program(program: impl Into<PathBuf>) -> DockerSandbox {
         DockerSandbox {
             program: program.into(),
+            runtime: Runtime::Runc,
+            registered: None,
         }
+    }
+
+    /// Runs agents under `runtime`. `registered_as` is the name Docker knows it by, when
+    /// that isn't [`Runtime::default_registered_name`]. Refuses a name that isn't a plain
+    /// word, and any name for runc.
+    pub fn with_runtime(self, runtime: Runtime, registered_as: Option<&str>) -> Result<DockerSandbox> {
+        let registered = match (runtime.default_registered_name(), registered_as) {
+            (None, None) => None,
+            (None, Some(_)) => {
+                return Err(Error::InvalidRunSpec {
+                    reason: "runc is Docker's default runtime and takes no name".to_string(),
+                });
+            }
+            (Some(default), None) => Some(default.to_string()),
+            (Some(_), Some(name)) => {
+                let plain = name.len() <= 128
+                    && name.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
+                    && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
+                if !plain {
+                    return Err(Error::InvalidRunSpec {
+                        reason: format!("{name:?} is not a runtime name"),
+                    });
+                }
+                Some(name.to_string())
+            }
+        };
+        Ok(DockerSandbox {
+            runtime,
+            registered,
+            ..self
+        })
+    }
+
+    /// The runtime agents run under.
+    pub fn runtime(&self) -> Runtime {
+        self.runtime
     }
 
     /// A client command that inherits only what it needs to reach the Docker daemon.
@@ -66,7 +156,7 @@ impl DockerSandbox {
         for (key, secret) in &spec.secrets {
             command.env(key, secret.expose());
         }
-        command.args(args(spec, &name, user, input.interactive()));
+        command.args(args(spec, &name, user, input.interactive(), self.registered.as_deref()));
 
         let outcome = supervise(command, "docker run", spec.timeout, input, |_| {
             let _ = self
@@ -251,7 +341,7 @@ impl DockerSandbox {
 
 impl Sandbox for DockerSandbox {
     fn name(&self) -> &'static str {
-        "docker"
+        self.runtime.as_str()
     }
 
     fn isolated(&self) -> bool {
@@ -272,8 +362,15 @@ impl Sandbox for DockerSandbox {
     }
 }
 
-/// The `docker run` arguments for `spec`. `interactive` keeps standard input attached.
-pub(crate) fn args(spec: &RunSpec, name: &str, user: (u32, u32), interactive: bool) -> Vec<String> {
+/// The `docker run` arguments for `spec`. `interactive` keeps standard input attached;
+/// `runtime` is the name of a runtime other than Docker's default.
+pub(crate) fn args(
+    spec: &RunSpec,
+    name: &str,
+    user: (u32, u32),
+    interactive: bool,
+    runtime: Option<&str>,
+) -> Vec<String> {
     let limits = &spec.limits;
     let network = match &spec.network {
         Network::None => "none".to_string(),
@@ -302,6 +399,10 @@ pub(crate) fn args(spec: &RunSpec, name: &str, user: (u32, u32), interactive: bo
     .collect();
     if interactive {
         args.push("--interactive".to_string());
+    }
+    if let Some(runtime) = runtime {
+        args.push("--runtime".to_string());
+        args.push(runtime.to_string());
     }
 
     args.extend([
@@ -405,7 +506,7 @@ mod tests {
 
     #[test]
     fn runs_are_hardened_and_secrets_stay_off_the_command_line() {
-        let args = args(&spec("/runs/42/work"), "tollgate-test", (1000, 1001), false);
+        let args = args(&spec("/runs/42/work"), "tollgate-test", (1000, 1001), false, None);
         for (flag, value) in [
             ("--network", "none"),
             ("--cap-drop", "ALL"),
@@ -436,6 +537,10 @@ mod tests {
             !args.iter().any(|a| a == "--interactive"),
             "no input, no attached stdin"
         );
+        assert!(
+            !args.iter().any(|a| a == "--runtime"),
+            "runc is Docker's default and isn't named"
+        );
 
         let image = args.iter().position(|a| a.starts_with("busybox@sha256:")).unwrap();
         assert_eq!(args[image + 1..], ["sh", "-c", "echo hi"]);
@@ -443,7 +548,13 @@ mod tests {
 
     #[test]
     fn mount_paths_cannot_inject_options() {
-        let args = args(&spec("/runs/a,readonly=false\"x"), "tollgate-test", (1000, 1000), false);
+        let args = args(
+            &spec("/runs/a,readonly=false\"x"),
+            "tollgate-test",
+            (1000, 1000),
+            false,
+            None,
+        );
         assert!(has_pair(
             &args,
             "--mount",
@@ -456,7 +567,7 @@ mod tests {
         let mut spec = spec("/runs/42/work");
         spec.network = Network::Egress("tollgate-egress".into());
         assert!(has_pair(
-            &args(&spec, "n", (1, 1), false),
+            &args(&spec, "n", (1, 1), false, None),
             "--network",
             "tollgate-egress"
         ));
@@ -465,7 +576,7 @@ mod tests {
     #[test]
     fn standard_input_is_attached_only_when_asked_for() {
         let spec = spec("/runs/42/work");
-        let args = args(&spec, "n", (1, 1), true);
+        let args = args(&spec, "n", (1, 1), true, None);
         let image = args.iter().position(|a| a.starts_with("busybox@sha256:")).unwrap();
         let interactive = args.iter().position(|a| a == "--interactive").unwrap();
         assert!(interactive < image, "a docker flag, not an argument to the agent");
@@ -473,5 +584,61 @@ mod tests {
             !args.iter().any(|a| a == "--tty" || a == "-t"),
             "no terminal: output stays byte for byte"
         );
+    }
+
+    #[test]
+    fn a_stronger_runtime_is_named_on_every_run() {
+        let plain = DockerSandbox::new();
+        assert_eq!((plain.name(), plain.runtime()), ("docker", Runtime::Runc));
+
+        for (runtime, name, registered) in [
+            (Runtime::Gvisor, "gvisor", "runsc"),
+            (Runtime::Kata, "kata", "io.containerd.kata.v2"),
+        ] {
+            let sandbox = DockerSandbox::new().with_runtime(runtime, None).unwrap();
+            assert_eq!(sandbox.name(), name);
+            assert_eq!(Runtime::parse(name), Some(runtime));
+            let args = args(
+                &spec("/runs/42/work"),
+                "n",
+                (1, 1),
+                false,
+                sandbox.registered.as_deref(),
+            );
+            let flag = args.iter().position(|a| a == "--runtime").expect("--runtime");
+            let image = args.iter().position(|a| a.starts_with("busybox@sha256:")).unwrap();
+            assert_eq!(args[flag + 1], registered);
+            assert!(flag < image, "a docker flag, not an argument to the agent");
+        }
+
+        let custom = DockerSandbox::new()
+            .with_runtime(Runtime::Kata, Some("kata-qemu"))
+            .unwrap();
+        assert_eq!(custom.name(), "kata");
+        assert_eq!(custom.registered.as_deref(), Some("kata-qemu"));
+        assert_eq!(Runtime::parse("runc"), None, "rules name the sandbox, not the binary");
+    }
+
+    #[test]
+    fn a_runtime_name_cannot_smuggle_in_flags() {
+        for name in [
+            "",
+            "--privileged",
+            "runsc --privileged",
+            "-x",
+            "a/b",
+            "runsc\n",
+            &"r".repeat(129),
+        ] {
+            assert!(
+                DockerSandbox::new().with_runtime(Runtime::Gvisor, Some(name)).is_err(),
+                "{name:?}"
+            );
+        }
+        assert!(
+            DockerSandbox::new().with_runtime(Runtime::Runc, Some("runc")).is_err(),
+            "runc is never named"
+        );
+        assert!(DockerSandbox::new().with_runtime(Runtime::Runc, None).is_ok());
     }
 }

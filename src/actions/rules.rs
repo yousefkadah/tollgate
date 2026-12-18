@@ -3,6 +3,7 @@ use laravel::time::ToSpan;
 use serde::Serialize;
 use tollgate_core::hash::Digest;
 use tollgate_core::rules::{DataClass, EffectiveScope, ScopeRules};
+use tollgate_core::sandbox::Runtime;
 use tollgate_core::scope;
 use tollgate_core::tree::Change;
 use tollgate_core::verify::{self, Checks, RequiredCheck};
@@ -19,6 +20,8 @@ pub struct Rules {
     pub agents: Option<Vec<String>>,
     /// Models every level allows. `None` when no level restricts models.
     pub models: Option<Vec<String>>,
+    /// Sandboxes every level accepts. `None` when no level restricts sandboxes.
+    pub sandboxes: Option<Vec<String>>,
     /// The most sensitive code runs may handle: the strictest level's limit.
     pub max_data_class: Option<DataClass>,
     pub requester_may_approve: bool,
@@ -32,6 +35,26 @@ impl Rules {
         self.agents
             .as_ref()
             .is_none_or(|agents| agents.iter().any(|a| a == agent))
+    }
+
+    pub fn allows_sandbox(&self, sandbox: &str) -> bool {
+        self.sandboxes
+            .as_ref()
+            .is_none_or(|sandboxes| sandboxes.iter().any(|s| s == sandbox))
+    }
+
+    /// Why nothing may run in `sandbox` under these rules, if it may not.
+    pub fn sandbox_refusal(&self, sandbox: &str) -> Option<String> {
+        if self.allows_sandbox(sandbox) {
+            return None;
+        }
+        Some(match self.sandboxes.as_deref().unwrap_or_default() {
+            [] => format!("The rules' levels share no sandbox, so nothing may run, not even in {sandbox}."),
+            accepted => format!(
+                "The rules accept only {} sandboxes, not {sandbox}.",
+                accepted.join(" or ")
+            ),
+        })
     }
 }
 
@@ -56,6 +79,7 @@ fn combine_documents(levels: &[(String, &RuleDocument)]) -> laravel::Result<Rule
     let mut checks = Vec::new();
     let mut agents: Option<Vec<String>> = None;
     let mut models: Option<Vec<String>> = None;
+    let mut sandboxes: Option<Vec<String>> = None;
     let mut max_data_class: Option<DataClass> = None;
     let mut requester_may_approve = None;
     let mut budget_cents: Option<u64> = None;
@@ -74,6 +98,15 @@ fn combine_documents(levels: &[(String, &RuleDocument)]) -> laravel::Result<Rule
             models = Some(match models {
                 None => document.models.clone(),
                 Some(allowed) => allowed.into_iter().filter(|m| document.models.contains(m)).collect(),
+            });
+        }
+        if !document.sandboxes.is_empty() {
+            sandboxes = Some(match sandboxes {
+                None => document.sandboxes.clone(),
+                Some(accepted) => accepted
+                    .into_iter()
+                    .filter(|s| document.sandboxes.contains(s))
+                    .collect(),
             });
         }
         if let Some(class) = document.data_class.as_deref().and_then(DataClass::parse) {
@@ -97,6 +130,7 @@ fn combine_documents(levels: &[(String, &RuleDocument)]) -> laravel::Result<Rule
         checks,
         agents,
         models,
+        sandboxes,
         max_data_class,
         requester_may_approve: requester_may_approve.unwrap_or(false),
         budget_cents,
@@ -290,6 +324,12 @@ fn scope_rules(label: &str, document: &RuleDocument) -> laravel::Result<ScopeRul
         && DataClass::parse(class).is_none()
     {
         return Err(laravel::abort_with(422, format!("{class:?} is not a data class.")));
+    }
+    if let Some(sandbox) = document.sandboxes.iter().find(|s| Runtime::parse(s).is_none()) {
+        return Err(laravel::abort_with(
+            422,
+            format!("{sandbox:?} is not a sandbox. Use docker, gvisor or kata."),
+        ));
     }
     let writable: Option<Vec<&str>> = document
         .writable

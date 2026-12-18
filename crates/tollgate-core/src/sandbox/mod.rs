@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-pub use docker::{DockerSandbox, EgressNetwork, GATEWAY_HOST, GATEWAY_PORT};
+pub use docker::{DockerSandbox, EgressNetwork, GATEWAY_HOST, GATEWAY_PORT, Runtime};
 pub use local::LocalSandbox;
 
 use crate::glob::normalize_path;
