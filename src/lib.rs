@@ -12,6 +12,7 @@ pub mod routes;
 pub mod seeders;
 pub mod sso;
 pub mod support;
+pub mod telemetry;
 pub mod testing;
 pub mod workflows;
 

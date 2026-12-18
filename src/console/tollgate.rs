@@ -2,9 +2,10 @@ use laravel::console::{Console, command};
 use laravel::model::create;
 use laravel::prelude::*;
 
+use crate::actions::evidence::{self, SigningKey};
 use crate::actions::runs::{self, NewRun};
 use crate::actions::{journal, tokens};
-use crate::models::{AgentRun, CodeHost, Organization, Project, ProjectPolicy, RunMode, Scope, User};
+use crate::models::{AgentRun, CodeHost, Organization, Project, ProjectPolicy, RunMode, RunStatus, Scope, User};
 
 /// Start an agent run on a project, as the given user.
 #[command("tollgate:run")]
@@ -231,6 +232,57 @@ pub async fn verify_journal(
         return Ok(1);
     }
     console.success(format!("{} journals verified.", ids.len()));
+    Ok(0)
+}
+
+/// Make a key for signing evidence. Prints it once; Tollgate never stores it.
+#[command("tollgate:evidence-key")]
+pub async fn evidence_key(console: &mut Console) -> laravel::Result<u8> {
+    let key = SigningKey::generate()?;
+    let id = SigningKey::parse(&key)?.keyid();
+    console.line("Add this to the server's environment and keep it secret:");
+    console.line(format!("TOLLGATE_EVIDENCE_KEY={key}"));
+    console.line(format!("Its key ID is {id}."));
+    Ok(0)
+}
+
+/// Check delivered runs' evidence: signed by this deployment's key, and matching the run.
+#[command("tollgate:verify-evidence")]
+pub async fn verify_evidence(
+    /// Check only this run.
+    run: Option<u64>,
+    console: &mut Console,
+) -> laravel::Result<u8> {
+    let Some(key) = SigningKey::configured()? else {
+        console.error("TOLLGATE_EVIDENCE_KEY is not set, so there is no key to check against.");
+        return Ok(1);
+    };
+    let runs = match run {
+        Some(id) => vec![AgentRun::find_or_fail(id).await?],
+        None => {
+            AgentRun::query()
+                .filter(AgentRun::status.eq(RunStatus::Delivered))
+                .order_by(AgentRun::id.asc())
+                .get()
+                .await?
+        }
+    };
+
+    let mut failed = 0;
+    for run in &runs {
+        let problems = evidence::check(run, key.public_key()).await?;
+        if problems.is_empty() {
+            console.line(format!("run {}: ok", run.id));
+        } else {
+            failed += 1;
+            console.error(format!("run {}: {}", run.id, problems.join("; ")));
+        }
+    }
+    if failed > 0 {
+        console.error(format!("{failed} of {} runs' evidence failed.", runs.len()));
+        return Ok(1);
+    }
+    console.success(format!("{} runs' evidence verified.", runs.len()));
     Ok(0)
 }
 

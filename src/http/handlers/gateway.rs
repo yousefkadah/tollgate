@@ -13,9 +13,11 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 use tollgate_core::hash::sha256;
 use tollgate_core::routing::{self, Usage};
+use tracing::Instrument;
 
 use crate::actions::budgets;
 use crate::models::{AgentRun, GatewayRequest, ModelProvider, ModelRoute, Project, RunStatus};
+use crate::telemetry;
 
 pub async fn forward(Params(path): Params<String>, request: Request) -> laravel::Result<Response> {
     let path = format!("/{}", path.trim_start_matches('/'));
@@ -133,9 +135,24 @@ pub async fn forward(Params(path): Params<String>, request: Request) -> laravel:
         }
         ModelProvider::Openai => upstream.token(&key),
     };
-    let response = match upstream.post(&path).json(&body).await {
+    let server = route
+        .base_url
+        .trim_start_matches("https://")
+        .split(['/', ':'])
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    let span = telemetry::chat(run.id, route.provider.as_str(), &route.model, &server);
+    let response = match upstream
+        .post(&path)
+        .json(&body)
+        .into_future()
+        .instrument(span.clone())
+        .await
+    {
         Ok(response) => response,
         Err(_) => {
+            telemetry::failed(&span, "connection");
             // The provider may have billed a request whose answer was lost: its usage
             // is unknown, so the run can't spend more and settles at its whole hold.
             update!(logged { status: 502 }).await?;
@@ -159,6 +176,12 @@ pub async fn forward(Params(path): Params<String>, request: Request) -> laravel:
         usage_of(response.bytes(), content_type.starts_with("text/event-stream"))
     };
     let cost = usage.map(|usage| route.core().cost_cents(usage));
+    if let Some(usage) = usage {
+        telemetry::record_usage(&span, usage.input_tokens, usage.output_tokens);
+    }
+    if !status.is_success() {
+        telemetry::failed(&span, status.as_str());
+    }
     let as_i64 = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
     update!(logged {
         status: i32::from(status.as_u16()),

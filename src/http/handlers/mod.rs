@@ -1,6 +1,8 @@
 pub mod api;
+pub mod evidence_key;
 pub mod gateway;
 pub mod integrations;
+pub mod metrics;
 pub mod model_routes;
 pub mod organization_budgets;
 pub mod rule_sets;
@@ -8,6 +10,7 @@ pub mod rule_version_approvals;
 pub mod rule_version_replays;
 pub mod rule_versions;
 pub mod run_approvals;
+pub mod run_evidence;
 pub mod runs;
 pub mod sessions;
 pub mod single_sign_on;

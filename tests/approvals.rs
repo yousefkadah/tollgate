@@ -69,7 +69,7 @@ async fn a_wrong_confirmation_code_is_rejected_and_a_correct_one_resumes_the_wor
         .pluck(RunEvent::kind)
         .await?;
     assert!(
-        kinds.ends_with(&["approved".to_string(), "delivered".to_string()]),
+        kinds.ends_with(&["approved", "delivered", "evidence.issued"].map(String::from)),
         "{kinds:?}"
     );
     Ok(())

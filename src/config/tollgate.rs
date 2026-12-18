@@ -43,6 +43,11 @@ pub struct Tollgate {
     #[env("TOLLGATE_GATEWAY_PORT", default = 8000)]
     pub gateway_port: u16,
 
+    /// The Ed25519 key that signs evidence for delivered changes, as base64 PKCS#8.
+    /// `laravel tollgate:evidence-key` makes one. Without it, evidence is unsigned.
+    #[env("TOLLGATE_EVIDENCE_KEY")]
+    pub evidence_key: Option<Hidden>,
+
     /// The image the relay runs: it needs BusyBox's `tcpsvd` and `nc`. Pinned by digest.
     #[env(
         "TOLLGATE_RELAY_IMAGE",
@@ -57,5 +62,30 @@ impl Tollgate {
             Some(dir) if !dir.is_empty() => PathBuf::from(dir),
             _ => laravel::config().app.storage_path("tollgate"),
         }
+    }
+}
+
+/// A setting that must never be printed, even by `Debug`. Reading it never fails, because
+/// the configuration's error for an invalid value would quote it; check it where it's used.
+#[derive(Clone)]
+pub struct Hidden(String);
+
+impl Hidden {
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Hidden {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Hidden(..)")
+    }
+}
+
+impl std::str::FromStr for Hidden {
+    type Err = std::convert::Infallible;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Ok(Hidden(value.to_string()))
     }
 }

@@ -13,7 +13,7 @@ pub use api_token::{ApiToken, Scope, TokenScopes};
 pub use budget::{Budget, GatewayRequest};
 pub use integration::{Integration, IntegrationPolicy, Provider};
 pub use model_route::{ModelProvider, ModelRoute, ModelRoutePolicy, RouteConsidered};
-pub use organization::{Membership, Organization, OrganizationFactory, Role};
+pub use organization::{Membership, Organization, OrganizationFactory, OrganizationPolicy, Role};
 pub use project::{CodeHost, Project, ProjectFactory, ProjectPolicy};
 pub use rule::{
     CheckSpec, RuleDocument, RuleLevel, RuleSet, RuleSetFactory, RuleSetPolicy, RuleStatus, RuleVersion,

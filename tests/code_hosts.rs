@@ -77,7 +77,10 @@ async fn a_github_run_seals_the_hosts_commit_and_delivers_a_draft_pull_request(
         .order_by(RunEvent::seq.asc())
         .pluck(RunEvent::kind)
         .await?;
-    assert_eq!(kinds.last().map(String::as_str), Some("delivered"));
+    assert!(
+        kinds.ends_with(&["delivered", "evidence.issued"].map(String::from)),
+        "{kinds:?}"
+    );
     Ok(())
 }
 

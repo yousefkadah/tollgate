@@ -60,6 +60,8 @@ pub struct AgentRun {
     pub gateway_token_hash: Option<String>,
     /// When the reservation was settled against what the agent spent.
     pub settled_at: Option<Timestamp>,
+    /// The signed in-toto statement for a delivered change.
+    pub evidence: Option<Json<crate::actions::evidence::Envelope>>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

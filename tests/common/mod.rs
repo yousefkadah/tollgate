@@ -2,6 +2,7 @@
 
 pub mod github;
 pub mod gitlab;
+pub mod spans;
 
 use std::fs;
 use std::path::{Path, PathBuf};

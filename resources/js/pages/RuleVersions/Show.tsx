@@ -10,9 +10,16 @@ interface Props {
     changes: { op: ' ' | '-' | '+'; text: string }[];
     intact: boolean;
     canApprove: boolean;
+    shadow: ShadowReport | null;
 }
 
-export default function Show({ ruleSet, version, comparedWith, changes, intact, canApprove }: Props) {
+interface ShadowReport {
+    checked: number;
+    would_block: number;
+    examples: [number, string[]][];
+}
+
+export default function Show({ ruleSet, version, comparedWith, changes, intact, canApprove, shadow }: Props) {
     return (
         <Layout title={`${ruleSet.name} v${version.number}`}>
             <div className="mb-6 flex items-start justify-between gap-4">
@@ -38,6 +45,29 @@ export default function Show({ ruleSet, version, comparedWith, changes, intact, 
                 <p className="mb-6 rounded border border-stop/40 bg-stop/10 px-4 py-3 text-sm text-stop">
                     This version no longer matches its fingerprint: it was edited after it was proposed. Runs refuse it.
                 </p>
+            )}
+
+            {shadow && (
+                <Section title="In shadow mode">
+                    <div className="rounded-lg border border-rule bg-white p-4 text-sm">
+                        <p>
+                            Checked against <strong>{shadow.checked}</strong> run{shadow.checked === 1 ? '' : 's'} so
+                            far. It would have stopped <strong>{shadow.would_block}</strong>.
+                        </p>
+                        {shadow.examples.length > 0 && (
+                            <ul className="mt-2 space-y-1 border-t border-rule pt-2 text-xs">
+                                {shadow.examples.map(([run, violations]) => (
+                                    <li key={run}>
+                                        <Link href={`/runs/${run}`} className="font-medium hover:underline">
+                                            Run #{run}
+                                        </Link>
+                                        : <span className="font-mono text-stop">{violations.join('; ')}</span>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                    </div>
+                </Section>
             )}
 
             {canApprove && (

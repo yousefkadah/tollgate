@@ -7,6 +7,7 @@ const nav = [
     { href: '/runs', label: 'Runs' },
     { href: '/rule-sets', label: 'Rules' },
     { href: '/routes', label: 'Models' },
+    { href: '/metrics', label: 'Metrics' },
     { href: '/integrations', label: 'Integrations' },
 ];
 

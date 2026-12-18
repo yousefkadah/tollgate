@@ -1,4 +1,4 @@
-use laravel::auth::Access;
+use laravel::auth::{Access, policy};
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
@@ -58,6 +58,20 @@ impl Role {
 
     pub fn manages_integrations(self) -> bool {
         matches!(self, Role::ChiefEngineer)
+    }
+
+    /// Metrics name reviewers and show spend.
+    pub fn reads_metrics(self) -> bool {
+        matches!(self, Role::ChiefEngineer | Role::RuleApprover | Role::Auditor)
+    }
+}
+
+pub struct OrganizationPolicy;
+
+#[policy]
+impl OrganizationPolicy {
+    pub async fn view_metrics(user: &User, organization: &Organization) -> laravel::Result<Access> {
+        access(user, organization.id, Role::reads_metrics).await
     }
 }
 

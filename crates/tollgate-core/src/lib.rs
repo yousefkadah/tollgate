@@ -17,6 +17,7 @@
 //! - [`ticket`]: the ticket text an agent reads, with hidden parts removed and reported.
 //! - [`codeowners`]: who owns each changed path, read from the sealed base revision.
 //! - [`journal`]: a hash-chained, tamper-evident log of run events.
+//! - [`evidence`]: the exact bytes signed in a delivered change's in-toto statement.
 //!
 //! The control plane (the Laravel Rust app at the repo root) calls into this crate; the
 //! crate never calls back out. It runs only `git` and `docker` as external programs.
@@ -26,6 +27,7 @@
 pub mod candidate;
 pub mod codeowners;
 pub mod error;
+pub mod evidence;
 mod git;
 pub mod glob;
 pub mod hash;

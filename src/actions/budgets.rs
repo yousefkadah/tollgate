@@ -170,6 +170,20 @@ async fn forwarded(run_id: u64) -> laravel::Result<Vec<GatewayRequest>> {
         .await
 }
 
+/// The tokens a run's forwarded requests used, as far as they were reported.
+pub async fn usage(run_id: u64) -> laravel::Result<(u64, u64)> {
+    let count = |n: Option<i64>| n.and_then(|n| u64::try_from(n).ok()).unwrap_or(0);
+    Ok(forwarded(run_id)
+        .await?
+        .iter()
+        .fold((0, 0), |(input, output), request| {
+            (
+                input + count(request.input_tokens),
+                output + count(request.output_tokens),
+            )
+        }))
+}
+
 fn total(requests: &[GatewayRequest]) -> Option<u64> {
     requests.iter().try_fold(0u64, |total, request| {
         let cost = u64::try_from(request.cost_cents?).ok()?;

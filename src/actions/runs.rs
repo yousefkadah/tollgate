@@ -24,13 +24,14 @@ use tollgate_core::seal::Seal;
 use tollgate_core::tree::Manifest;
 use tollgate_core::verify::{self, Findings, Report};
 
-use crate::actions::{budgets, journal, rules};
+use crate::actions::{budgets, evidence, journal, rules};
 use crate::config::tollgate::Tollgate;
 use crate::integrations::code_host::{self, Proposal};
 use crate::integrations::repository::fetch_commit;
 use crate::integrations::{BranchRules, Connection, OwnedPath, Review, TicketSource, tickets};
 use crate::models::{AgentRun, Approval, CodeHost, ModelProvider, ModelRoute, Project, RunMode, RunStatus, User};
 use crate::support::artifacts::{StoredChange, StoredReport, digest};
+use crate::telemetry;
 use crate::workflows::RunAgent;
 
 /// Where a run keeps its files while it is in flight. All of it is removed when the
@@ -246,10 +247,14 @@ pub async fn run_agent(run_id: u64) -> laravel::Result<bool> {
     };
 
     let sandbox = sandbox()?;
+    let span = telemetry::invoke_agent(run.id, &run.agent, routed.as_ref().map(|route| route.model.as_str()));
+    let (dispatch, traced) = (tracing::dispatcher::get_default(Clone::clone), span.clone());
     let docker = settings().sandbox == "docker";
     let relay = settings().relay_image.clone();
     let (gateway_host, gateway_port) = (settings().gateway_host.clone(), settings().gateway_port);
     let ran = task::spawn_blocking(move || -> laravel::Result<(Outcome, &str, bool)> {
+        let _dispatch = tracing::dispatcher::set_default(&dispatch);
+        let _span = traced.enter();
         // The network lives exactly as long as the agent's container.
         let _egress = match (routed.is_some(), docker) {
             (true, true) => {
@@ -265,7 +270,19 @@ pub async fn run_agent(run_id: u64) -> laravel::Result<bool> {
     .await?;
     // Whatever happened, the agent can't spend any more.
     budgets::settle(&run).await?;
-    let (outcome, name, isolated) = ran?;
+    let (input_tokens, output_tokens) = budgets::usage(run.id).await?;
+    telemetry::record_usage(&span, input_tokens, output_tokens);
+    let (outcome, name, isolated) = match ran {
+        Ok(ran) => ran,
+        Err(error) => {
+            telemetry::failed(&span, "sandbox");
+            return Err(error);
+        }
+    };
+    if let Some(error_type) = telemetry::exit_error(outcome.exit) {
+        telemetry::failed(&span, error_type);
+    }
+    drop(span);
 
     journal::record(
         &run,
@@ -445,13 +462,20 @@ pub async fn verify(run_id: u64) -> laravel::Result<bool> {
     let timeout = Duration::from_secs(settings().check_timeout_seconds);
     let dirs = RunDirs::of(run_id);
     let (base_commit, seal_hash) = sealed(&run)?;
-    let sandbox = sandbox()?;
-
     let checks = rules.checks.clone();
+    let named = checks
+        .iter()
+        .map(|check| (check.command.clone(), check.name.clone()))
+        .collect();
+    let sandbox = telemetry::TracedChecks::new(sandbox()?, named);
+    let (dispatch, current) = (tracing::dispatcher::get_default(Clone::clone), tracing::Span::current());
+
     let report = task::spawn_blocking(move || -> laravel::Result<Report> {
+        let _dispatch = tracing::dispatcher::set_default(&dispatch);
+        let _span = current.enter();
         let seal = load_seal(&dirs, &base_commit, &seal_hash)?;
         remove(&dirs.verify)?;
-        let report = verify::run(&*sandbox, &image, &seal, &patch, &checks, &dirs.verify, timeout);
+        let report = verify::run(&sandbox, &image, &seal, &patch, &checks, &dirs.verify, timeout);
         remove(&dirs.verify)?;
         Ok(report?)
     })
@@ -781,6 +805,10 @@ pub async fn deliver(run_id: u64, approval_id: u64) -> laravel::Result<bool> {
         }),
     )
     .await?;
+    // The change is delivered either way; a run without evidence says why.
+    if let Err(error) = evidence::issue(run_id, &approval).await {
+        journal::record(&run, "evidence.failed", json!({ "reason": error.to_string() })).await?;
+    }
     cleanup(run_id);
     if let Some(delivered) = &record {
         announce(

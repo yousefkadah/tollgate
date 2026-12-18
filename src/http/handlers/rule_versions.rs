@@ -2,7 +2,7 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
-use crate::actions::rules;
+use crate::actions::{metrics, rules};
 use crate::http::handlers::rule_sets;
 use crate::models::{RuleDocument, RuleSet, RuleSetPolicy, RuleStatus, RuleVersion, RuleVersionPolicy, User};
 use crate::support::diff;
@@ -56,6 +56,10 @@ pub async fn show(user: Authenticated<User>, rule_version: RuleVersion) -> larav
     let changes = diff::lines(&before, &after);
     let can_approve =
         user.can(RuleVersionPolicy::approve, &rule_version).await? && rule_version.status == RuleStatus::Pending;
+    let shadow = match rule_version.status {
+        RuleStatus::Shadow => Some(metrics::shadow_report(&rule_version).await?),
+        _ => None,
+    };
 
     Ok(inertia::render(
         "RuleVersions/Show",
@@ -66,6 +70,7 @@ pub async fn show(user: Authenticated<User>, rule_version: RuleVersion) -> larav
             changes,
             intact => rule_version.is_intact(),
             canApprove => can_approve,
+            shadow,
         },
     ))
 }

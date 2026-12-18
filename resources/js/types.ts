@@ -115,7 +115,15 @@ export interface AgentRun {
     routing: { route: string; estimate_cents: number; passed: string | null }[] | null;
     budget_month: string | null;
     settled_at: string | null;
+    evidence: Evidence | null;
     created_at: string;
+}
+
+/** A DSSE envelope holding the run's in-toto statement. */
+export interface Evidence {
+    payloadType: string;
+    payload: string;
+    signatures: { keyid: string; sig: string }[];
 }
 
 export interface GatewayRequest {

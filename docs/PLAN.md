@@ -159,10 +159,18 @@ Still open, needing outside parties: a run against live Anthropic and OpenAI acc
 
 ### M7 Evidence, observability and rollout safety
 
-- [ ] One signed in-toto statement per approved change: task, agent and model versions, rule fingerprint, seal hash, patch hash, verification results, approver. Follow emerging formats (JFrog Agentic Process Evidence, TODO Group AI-BOM) rather than inventing one.
-- [ ] OpenTelemetry GenAI spans (`invoke_agent`, `execute_tool`) with the semantic-conventions version recorded
-- [ ] Metrics from the research doc: time to merge, review load, escaped defects, gate accuracy, integrity blocks, cost per accepted change, bypasses
-- [ ] Shadow mode reports and replay testing for rules
+- [x] One signed in-toto statement per approved change: task, agent and model versions, rule fingerprint, seal hash, patch hash, verification results, approver. An in-toto v1 statement in a DSSE envelope, which JFrog Evidence and other in-toto tools accept; no published agent predicate fit, so the predicate is documented in [EVIDENCE.md](EVIDENCE.md).
+- [x] OpenTelemetry GenAI spans (`invoke_agent`, `execute_tool`, and `chat` for each model call) with the semantic-conventions version recorded on every span
+- [x] Metrics from the research doc: review load, integrity blocks, cost per accepted change, time to delivery and review wait. Time to merge, escaped defects, gate accuracy and bypasses need code-host or incident data; the page names them instead of guessing.
+- [x] Shadow mode reports and replay testing for rules (replay since M4)
+
+Acceptance tests:
+
+- [x] A delivered change gets a signed statement that says what happened; a statement edited after signing, signed by another key, or no longer matching its run fails the check; without a key it is issued unsigned and says so (`tests/evidence.rs`, `evidence` unit tests in the core)
+- [x] An agent run and each check are traced as GenAI spans, failures with `error.type`; each model call through the gateway is a `chat` span with its usage (`tests/telemetry.rs`)
+- [x] Metrics count what the gate did, only for roles allowed to see them; a shadow rule version reports what it would have stopped (`tests/metrics.rs`)
+
+Still open, needing outside parties: a check that JFrog Evidence ingests a statement, and the metrics that need code-host merge times or incident data.
 
 ### M8 Hardening and first release
 

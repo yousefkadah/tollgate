@@ -128,3 +128,23 @@ Git runs with the caller's `GIT_*` variables removed, replace objects and fsmoni
 - **Budgets are monthly per organization, in UTC.** A run holds its rules' per-run budget, or `TOLLGATE_RUN_RESERVATION_CENTS`, through one conditional `UPDATE`, and database checks refuse negative amounts. A run settles once, when its agent stops or the run ends, whichever is first: it is charged what the gateway metered, or its whole hold if any usage is unknown, including a call still in flight or an answer that was lost.
 - **Known limit:** the gateway checks spend before each call, not during one, so a run can spend past its hold by what its calls in flight cost when it crossed the line. Settlement records that true spend.
 
+## 0015 Evidence is an in-toto statement in a DSSE envelope
+
+**Decided:** December 2026.
+
+- **Format:** an in-toto Statement v1 in a DSSE envelope, signed with Ed25519. The plan named JFrog's Agentic Process Evidence and the TODO Group's AI-BOM. Neither published a predicate type for agent work that we could find, and JFrog Evidence takes any in-toto statement with a custom predicate type. So the envelope and statement follow the standards and the predicate is Tollgate's own, documented in `docs/EVIDENCE.md` and only ever extended within v1.
+- **The subject is the patch's bytes,** by plain SHA-256, so anyone can check the delivered patch file without Tollgate. On a code host the delivered commit is a second subject.
+- **The core defines what is signed and what must match.** DSSE's pre-authentication encoding and the comparison of a statement's claims with the run's record live in `tollgate-core`. The app builds the JSON and signs with aws-lc-rs, because the core has no dependencies and so no cryptography beyond SHA-256.
+- **The statement and the journal point at each other:** the statement names the journal event it was issued after, and the next event records the statement's digest.
+- **One key per deployment,** from `TOLLGATE_EVIDENCE_KEY`. It is never stored or printed after `tollgate:evidence-key` makes it. Its public half is served openly. Without a key, statements are still issued, unsigned, and the run page says so: a delivered change is never held back for want of evidence.
+
+## 0016 Telemetry follows the GenAI conventions; metrics name what they can't measure
+
+**Decided:** December 2026.
+
+- **Spans:** `invoke_agent {agent}` for an agent's run, with the tokens it used; `chat {model}` for each call the gateway forwards; `execute_tool {check}` for each verification check, which Tollgate runs itself (`gen_ai.tool.type` `function`). What an agent does inside its sandbox is invisible to Tollgate and is not traced.
+- **Version:** the conventions are still in development (`semantic-conventions-genai` v0.1.0). Every span carries `tollgate.semconv.schema_url`, so a consumer knows which version it reads.
+- **Agents can't choose trace IDs:** the application no longer continues `traceparent` headers from incoming requests, because the gateway's callers are agents.
+- **Metrics come from Tollgate's own records only.** Time to merge, escaped defects, gate accuracy and bypasses need data from code hosts or incident tools. The metrics page lists them as not measured rather than showing a number that means something else.
+- **Who sees metrics:** chief engineers, rule approvers and auditors, since metrics name reviewers and show spend.
+

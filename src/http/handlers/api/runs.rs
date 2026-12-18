@@ -129,6 +129,15 @@ fn hidden_text() -> laravel::Error {
     )
 }
 
+/// A delivered run's signed evidence. Evidence holds no secrets.
+pub async fn evidence(request: Request) -> laravel::Result<Response> {
+    require_scope(&request, Scope::ReadRuns)?;
+    let user: User = request.user().await?.or_abort(401)?;
+    let run: AgentRun = request.bound().await?;
+    user.authorize(AgentRunPolicy::view, &run).await?;
+    crate::http::handlers::run_evidence::download(&run)
+}
+
 fn require_scope(request: &Request, scope: Scope) -> laravel::Result<()> {
     let granted = request
         .extension::<TokenScopes>()

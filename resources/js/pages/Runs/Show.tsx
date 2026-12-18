@@ -211,6 +211,34 @@ export default function Show({
                 </Section>
             )}
 
+            {run.evidence && (
+                <Section title="Evidence">
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rule bg-white p-4 text-sm">
+                        <p>
+                            {run.evidence.signatures.length > 0 ? (
+                                <>
+                                    An in-toto statement of this change, signed by key{' '}
+                                    <Hash value={run.evidence.signatures[0].keyid} length={16} />. Check it with{' '}
+                                    <code className="font-mono text-xs">laravel tollgate:verify-evidence {run.id}</code>
+                                    .
+                                </>
+                            ) : (
+                                <span className="text-stop">
+                                    An in-toto statement of this change, unsigned: no evidence key was configured when
+                                    it was delivered.
+                                </span>
+                            )}
+                        </p>
+                        <a
+                            href={`/runs/${run.id}/evidence`}
+                            className="rounded border border-rule px-3 py-1.5 hover:bg-paper"
+                        >
+                            Download
+                        </a>
+                    </div>
+                </Section>
+            )}
+
             {approvals.length > 0 && (
                 <Section title="Approvals">
                     <ul className="rounded-lg border border-rule bg-white text-sm">

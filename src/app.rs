@@ -11,6 +11,10 @@ laravel::db::migrations!(fn migrations = "database/migrations");
 
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
+        // Agents call the model gateway and are not trusted to choose trace IDs.
+        .with_logging(|logging, _| {
+            logging.continue_incoming_traces(false);
+        })
         .with_migrations(migrations())
         .with_schema(laravel::db::schema!("database/schema"))
         .with_services(|app| {
