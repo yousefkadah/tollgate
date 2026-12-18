@@ -80,15 +80,15 @@ Acceptance tests (`crates/tollgate-core/tests/sandbox.rs` and `seal.rs`; Docker 
 
 ### M3 Independent verification and the candidate
 
-- [ ] Produce the patch from manifests, not from the agent's `.git`: copy changed files onto a fresh copy of the sealed tree, then `git diff --binary` in a throwaway repo
-- [ ] Verification runs in a **fresh** sandbox with no network: apply the patch to the sealed tree, then run the base branch's required checks (tests, lint, security and secret scans) configured by the org rules
-- [ ] Verification report: each command, exit code, duration and the hashes of its output; the report hash feeds the candidate
-- [ ] Analyze mode produces a findings report and no patch; assist mode stops after verification
+- [x] Produce the patch from manifests, not from the agent's `.git`: copy changed files onto a fresh copy of the sealed tree, then `git diff --binary` in a throwaway repo (`patch`; DECISIONS.md, 0008)
+- [x] Verification runs in a **fresh** sandbox with no network: apply the patch to the sealed tree, then run the base branch's required checks (tests, lint, security and secret scans) configured by the org rules (`verify::run`, `verify::Checks`)
+- [x] Verification report: each command, exit code, duration and the hashes of its output; the report hash feeds the candidate (`verify::Report`, `Candidate::assemble`)
+- [x] Analyze mode produces a findings report and no patch; assist mode stops after verification (`Mode::verifies`, `Mode::delivers`, read-only analyze runs, `verify::Findings`; the run workflow in M4 follows them)
 
-Acceptance tests:
+Acceptance tests (`crates/tollgate-core/tests/verification.rs`):
 
-- [ ] The cheating-agent scenario from `crates/tollgate-core/tests/trust_core.rs` is rejected end to end, with real Docker
-- [ ] Changing one byte of the patch after verification changes the candidate hash
+- [x] The cheating-agent scenario from `crates/tollgate-core/tests/trust_core.rs` is rejected end to end, with real Docker
+- [x] Changing one byte of the patch after verification changes the candidate hash
 
 ### M4 Control plane (Laravel Rust app)
 

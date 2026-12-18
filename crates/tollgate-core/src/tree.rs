@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::glob::normalize_path;
 use crate::hash::{Digest, FieldHasher, Sha256, sha256};
@@ -175,6 +175,18 @@ impl Manifest {
         hasher.finish()
     }
 
+    /// The manifest that applying `changes` (from [`Manifest::diff`]) to `self` gives.
+    pub fn apply(&self, changes: &[Change]) -> Manifest {
+        let mut entries = self.entries.clone();
+        for change in changes {
+            match change.after {
+                Some(entry) => entries.insert(change.path.clone(), entry),
+                None => entries.remove(&change.path),
+            };
+        }
+        Manifest { entries }
+    }
+
     /// Changes needed to turn `self` into `after`, in path order.
     pub fn diff(&self, after: &Manifest) -> Vec<Change> {
         let mut changes = Vec::new();
@@ -210,6 +222,131 @@ impl Manifest {
     }
 }
 
+/// Copies every file and symlink under `from` into `to`, which must not exist yet,
+/// without following symlinks, and returns the manifest of the copy. If copying fails,
+/// `to` is removed.
+pub fn copy_tree(from: &Path, to: &Path) -> Result<Manifest> {
+    fs::create_dir(to).map_err(|e| Error::io(to.display().to_string(), e))?;
+    let copied = copy_entries(from, to).and_then(|()| Manifest::scan(to));
+    if copied.is_err() {
+        let _ = fs::remove_dir_all(to);
+    }
+    copied
+}
+
+fn copy_entries(from: &Path, to: &Path) -> Result<()> {
+    let mut pending = vec![(from.to_path_buf(), to.to_path_buf())];
+    while let Some((source, target)) = pending.pop() {
+        let listing = fs::read_dir(&source).map_err(|e| Error::io(source.display().to_string(), e))?;
+        for item in listing {
+            let item = item.map_err(|e| Error::io(source.display().to_string(), e))?;
+            let path = item.path();
+            let shown = path.display().to_string();
+            let destination = target.join(item.file_name());
+            let metadata = fs::symlink_metadata(&path).map_err(|e| Error::io(&shown, e))?;
+            let file_type = metadata.file_type();
+            if file_type.is_dir() {
+                fs::create_dir(&destination).map_err(|e| Error::io(destination.display().to_string(), e))?;
+                pending.push((path, destination));
+            } else if file_type.is_symlink() {
+                let link = fs::read_link(&path).map_err(|e| Error::io(&shown, e))?;
+                let link = link.to_str().ok_or_else(|| Error::InvalidPath {
+                    path: shown.clone(),
+                    reason: "symlink target is not valid UTF-8",
+                })?;
+                make_symlink(link, &destination, &shown)?;
+            } else if file_type.is_file() {
+                copy_file(&path, &destination, is_executable(&metadata))?;
+            } else {
+                return Err(Error::InvalidPath {
+                    path: shown,
+                    reason: "special files (sockets, devices, FIFOs) are not allowed",
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Copies one regular file to a new path, never through an existing file or symlink.
+pub(crate) fn copy_file(from: &Path, to: &Path, executable: bool) -> Result<()> {
+    let mut input = File::open(from).map_err(|e| Error::io(from.display().to_string(), e))?;
+    let mut output = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(to)
+        .map_err(|e| Error::io(to.display().to_string(), e))?;
+    std::io::copy(&mut input, &mut output).map_err(|e| Error::io(to.display().to_string(), e))?;
+    set_executable(to, executable)
+}
+
+/// Refuses `.git` as any path segment, in any case, as Git itself does on checkout.
+pub(crate) fn refuse_git_dir(path: &str) -> Result<()> {
+    if path.split('/').any(|segment| segment.eq_ignore_ascii_case(".git")) {
+        return Err(Error::InvalidPath {
+            path: path.to_string(),
+            reason: "paths inside .git are never copied",
+        });
+    }
+    Ok(())
+}
+
+/// Creates the parent directories of the repo-relative `path` under `root` and returns
+/// its full path. Never follows a symlink.
+pub(crate) fn place(root: &Path, path: &str) -> Result<PathBuf> {
+    let parts: Vec<&str> = path.split('/').collect();
+    let mut current = root.to_path_buf();
+    for part in &parts[..parts.len() - 1] {
+        current.push(part);
+        match fs::symlink_metadata(&current) {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => {
+                return Err(Error::InvalidPath {
+                    path: path.to_string(),
+                    reason: "a parent directory is a symlink or a file",
+                });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir(&current).map_err(|e| Error::io(current.display().to_string(), e))?;
+            }
+            Err(e) => return Err(Error::io(current.display().to_string(), e)),
+        }
+    }
+    current.push(parts[parts.len() - 1]);
+    Ok(current)
+}
+
+#[cfg(unix)]
+pub(crate) fn make_symlink(link: &str, target: &Path, shown: &str) -> Result<()> {
+    if link.is_empty() || link.contains('\0') {
+        return Err(Error::InvalidPath {
+            path: shown.to_string(),
+            reason: "symlink target is empty or contains a NUL byte",
+        });
+    }
+    std::os::unix::fs::symlink(link, target).map_err(|e| Error::io(target.display().to_string(), e))
+}
+
+#[cfg(not(unix))]
+pub(crate) fn make_symlink(_link: &str, _target: &Path, shown: &str) -> Result<()> {
+    Err(Error::InvalidPath {
+        path: shown.to_string(),
+        reason: "symlinks need a Unix host",
+    })
+}
+
+#[cfg(unix)]
+pub(crate) fn set_executable(path: &Path, executable: bool) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = if executable { 0o755 } else { 0o644 };
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).map_err(|e| Error::io(path.display().to_string(), e))
+}
+
+#[cfg(not(unix))]
+pub(crate) fn set_executable(_path: &Path, _executable: bool) -> Result<()> {
+    Ok(())
+}
+
 fn relative_path(root: &Path, path: &Path) -> Result<String> {
     let relative = path.strip_prefix(root).map_err(|_| Error::InvalidPath {
         path: path.display().to_string(),
@@ -242,13 +379,13 @@ fn hash_file(path: &Path) -> Result<Digest> {
 }
 
 #[cfg(unix)]
-fn is_executable(metadata: &fs::Metadata) -> bool {
+pub(crate) fn is_executable(metadata: &fs::Metadata) -> bool {
     use std::os::unix::fs::PermissionsExt;
     metadata.permissions().mode() & 0o111 != 0
 }
 
 #[cfg(not(unix))]
-fn is_executable(_metadata: &fs::Metadata) -> bool {
+pub(crate) fn is_executable(_metadata: &fs::Metadata) -> bool {
     false
 }
 
@@ -316,6 +453,19 @@ mod tests {
         assert_ne!(a.tree_hash(), b.tree_hash());
         assert_ne!(a.tree_hash(), c.tree_hash());
         assert_eq!(a.tree_hash(), a.clone().tree_hash());
+    }
+
+    #[test]
+    fn applying_a_diff_gives_the_later_manifest() {
+        let mut before = Manifest::new();
+        before.insert("keep.txt", file("keep")).unwrap();
+        before.insert("edit.txt", file("v1")).unwrap();
+        before.insert("drop.txt", file("drop")).unwrap();
+        let mut after = Manifest::new();
+        after.insert("keep.txt", file("keep")).unwrap();
+        after.insert("edit.txt", file("v2")).unwrap();
+        after.insert("new.txt", file("new")).unwrap();
+        assert_eq!(before.apply(&before.diff(&after)), after);
     }
 
     #[test]

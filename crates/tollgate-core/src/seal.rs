@@ -13,17 +13,17 @@
 //! fsmonitor turned off, and only with read-only plumbing commands, so no hook, filter
 //! or helper configured for the repository runs.
 
-use std::env;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::thread;
 
+use crate::git;
 use crate::glob::{self, normalize_path};
 use crate::hash::Digest;
 use crate::rules::ALWAYS_PROTECTED;
-use crate::tree::Manifest;
+use crate::tree::{self, Manifest, copy_file, is_executable, make_symlink, place, refuse_git_dir, set_executable};
 use crate::{Error, Result};
 
 /// A sealed source tree.
@@ -35,6 +35,8 @@ pub struct Seal {
     pub included: Vec<String>,
     /// Every file and symlink in the sealed tree.
     pub manifest: Manifest,
+    /// Where the sealed tree is kept. Nothing may write to it after sealing.
+    pub dir: PathBuf,
 }
 
 impl Seal {
@@ -62,6 +64,7 @@ impl Seal {
                 base_commit,
                 included,
                 manifest,
+                dir: dest.to_path_buf(),
             }),
             Err(error) => {
                 let _ = fs::remove_dir_all(dest);
@@ -73,6 +76,22 @@ impl Seal {
     /// The tree hash of the sealed source, as recorded in the candidate.
     pub fn tree_hash(&self) -> Digest {
         self.manifest.tree_hash()
+    }
+
+    /// Copies the sealed tree into `dest`, which must not exist yet, for an agent or a
+    /// verification run. Fails, leaving nothing behind, if the sealed tree on disk no
+    /// longer matches the seal.
+    pub fn restore(&self, dest: &Path) -> Result<()> {
+        let copy = tree::copy_tree(&self.dir, dest)?;
+        if copy.tree_hash() != self.tree_hash() {
+            let _ = fs::remove_dir_all(dest);
+            return Err(Error::TreeMismatch {
+                what: "sealed tree",
+                expected: self.tree_hash().to_hex(),
+                actual: copy.tree_hash().to_hex(),
+            });
+        }
+        Ok(())
     }
 }
 
@@ -92,7 +111,8 @@ fn check_includes(include: &[&str]) -> Result<Vec<String>> {
     let never = glob::patterns(ALWAYS_PROTECTED)?;
     let mut paths = Vec::new();
     for raw in include {
-        let path = check_name(normalize_path(raw)?)?;
+        let path = normalize_path(raw)?;
+        refuse_git_dir(&path)?;
         if glob::first_match(&never, &path).is_some() {
             return Err(Error::InvalidPath {
                 path,
@@ -106,54 +126,10 @@ fn check_includes(include: &[&str]) -> Result<Vec<String>> {
     Ok(paths)
 }
 
-/// Refuses `.git` as any path segment, in any case, as Git itself does on checkout.
-fn check_name(path: String) -> Result<String> {
-    if path.split('/').any(|segment| segment.eq_ignore_ascii_case(".git")) {
-        return Err(Error::InvalidPath {
-            path,
-            reason: "paths inside .git are never sealed",
-        });
-    }
-    Ok(path)
-}
-
-fn git(repo: &Path) -> Command {
-    let mut command = Command::new("git");
-    for (key, _) in env::vars_os() {
-        if key.to_string_lossy().starts_with("GIT_") {
-            command.env_remove(key);
-        }
-    }
-    command
-        .env("GIT_NO_REPLACE_OBJECTS", "1")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .arg("-C")
-        .arg(repo)
-        .args(["-c", "core.fsmonitor=false"]);
-    command
-}
-
 fn run_git(repo: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let failed = |message: String| Error::Command {
-        command: format!("git {}", args[0]),
-        message,
-    };
-    let output = git(repo)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| failed(e.to_string()))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let message = stderr.trim().chars().take(500).collect::<String>();
-        return Err(failed(if message.is_empty() {
-            output.status.to_string()
-        } else {
-            message
-        }));
-    }
-    Ok(output.stdout)
+    let mut command = git::in_repo(repo);
+    command.args(args);
+    git::output(command, &format!("git {}", args[0]), None)
 }
 
 fn resolve_commit(repo: &Path, base: &str) -> Result<String> {
@@ -207,7 +183,7 @@ fn export(repo: &Path, commit: &str, dest: &Path) -> Result<()> {
         command: "git cat-file".to_string(),
         message,
     };
-    let mut child = git(repo)
+    let mut child = git::in_repo(repo)
         .args(["cat-file", "--batch"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -257,7 +233,8 @@ fn parse_tree_entry(record: &[u8]) -> Result<TreeEntry> {
         path: String::from_utf8_lossy(&record[tab + 1..]).into_owned(),
         reason: "file name is not valid UTF-8",
     })?;
-    let path = check_name(normalize_path(path)?)?;
+    let path = normalize_path(path)?;
+    refuse_git_dir(&path)?;
 
     let mut fields = meta.split(' ');
     let (Some(mode), Some(kind), Some(object), None) = (fields.next(), fields.next(), fields.next(), fields.next())
@@ -309,7 +286,7 @@ fn write_entry(objects: &mut impl BufRead, dest: &Path, entry: &TreeEntry) -> Re
     let size: u64 = size.parse().map_err(|_| failed("bad object size"))?;
     let target = place(dest, &entry.path)?;
     let shown = target.display().to_string();
-    let mut content = objects.take(size);
+    let mut content = Read::by_ref(objects).take(size);
 
     match entry.kind {
         Kind::File { executable } => {
@@ -394,14 +371,7 @@ fn apply(repo: &Path, dest: &Path, path: &str) -> Result<()> {
         return make_symlink(link, &target, path);
     }
 
-    let mut input = File::open(&from).map_err(|e| Error::io(from.display().to_string(), e))?;
-    let mut output = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&target)
-        .map_err(|e| Error::io(&shown, e))?;
-    io::copy(&mut input, &mut output).map_err(|e| Error::io(&shown, e))?;
-    set_executable(&target, is_executable(&meta))
+    copy_file(&from, &target, is_executable(&meta))
 }
 
 /// Metadata of `path` under `root`, or `None` if it does not exist. Fails if any parent
@@ -425,73 +395,6 @@ fn inspect(root: &Path, path: &str) -> Result<Option<fs::Metadata>> {
         }
     }
     Ok(None)
-}
-
-/// Creates the parent directories of `path` under `root` and returns its full path.
-/// Never follows a symlink.
-fn place(root: &Path, path: &str) -> Result<PathBuf> {
-    let parts: Vec<&str> = path.split('/').collect();
-    let mut current = root.to_path_buf();
-    for part in &parts[..parts.len() - 1] {
-        current.push(part);
-        match fs::symlink_metadata(&current) {
-            Ok(meta) if meta.is_dir() => {}
-            Ok(_) => {
-                return Err(Error::InvalidPath {
-                    path: path.to_string(),
-                    reason: "a parent directory is a symlink or a file",
-                });
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                fs::create_dir(&current).map_err(|e| Error::io(current.display().to_string(), e))?;
-            }
-            Err(e) => return Err(Error::io(current.display().to_string(), e)),
-        }
-    }
-    current.push(parts[parts.len() - 1]);
-    Ok(current)
-}
-
-#[cfg(unix)]
-fn make_symlink(link: &str, target: &Path, path: &str) -> Result<()> {
-    if link.is_empty() || link.contains('\0') {
-        return Err(Error::InvalidPath {
-            path: path.to_string(),
-            reason: "symlink target is empty or contains a NUL byte",
-        });
-    }
-    std::os::unix::fs::symlink(link, target).map_err(|e| Error::io(target.display().to_string(), e))
-}
-
-#[cfg(not(unix))]
-fn make_symlink(_link: &str, _target: &Path, path: &str) -> Result<()> {
-    Err(Error::InvalidPath {
-        path: path.to_string(),
-        reason: "sealing symlinks needs a Unix host",
-    })
-}
-
-#[cfg(unix)]
-fn set_executable(path: &Path, executable: bool) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let mode = if executable { 0o755 } else { 0o644 };
-    fs::set_permissions(path, fs::Permissions::from_mode(mode)).map_err(|e| Error::io(path.display().to_string(), e))
-}
-
-#[cfg(not(unix))]
-fn set_executable(_path: &Path, _executable: bool) -> Result<()> {
-    Ok(())
-}
-
-#[cfg(unix)]
-fn is_executable(meta: &fs::Metadata) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    meta.permissions().mode() & 0o111 != 0
-}
-
-#[cfg(not(unix))]
-fn is_executable(_meta: &fs::Metadata) -> bool {
-    false
 }
 
 #[cfg(test)]

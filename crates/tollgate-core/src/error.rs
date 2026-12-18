@@ -62,6 +62,20 @@ pub enum Error {
         /// Why it refuses.
         reason: &'static str,
     },
+    /// A tree on disk does not match the manifest it must have.
+    TreeMismatch {
+        /// Which tree, such as `sealed tree`.
+        what: &'static str,
+        /// The tree hash it must have.
+        expected: String,
+        /// The tree hash it has.
+        actual: String,
+    },
+    /// A change has not passed the checks needed for the next step.
+    NotVerified {
+        /// What is missing.
+        reason: &'static str,
+    },
 }
 
 /// Result type used across the trust core.
@@ -98,6 +112,10 @@ impl fmt::Display for Error {
             Error::Command { command, message } => write!(f, "{command} failed: {message}"),
             Error::InvalidRunSpec { reason } => write!(f, "invalid sandbox run: {reason}"),
             Error::SandboxRefused { reason } => write!(f, "sandbox refused to run: {reason}"),
+            Error::TreeMismatch { what, expected, actual } => {
+                write!(f, "{what} changed on disk: expected tree {expected}, found {actual}")
+            }
+            Error::NotVerified { reason } => write!(f, "not verified: {reason}"),
         }
     }
 }

@@ -5,9 +5,14 @@
 //! but a misconfigured or escaped sandbox must still not produce an acceptable change.
 
 use std::fmt;
+use std::fs;
+use std::path::Path;
 
-use crate::rules::{Denial, EffectiveScope};
-use crate::tree::{Change, ChangeKind, EntryKind};
+use crate::glob::normalize_path;
+use crate::rules::{Denial, EffectiveScope, Mode};
+use crate::sandbox::protected_paths;
+use crate::tree::{Change, ChangeKind, EntryKind, Manifest};
+use crate::{Error, Result};
 
 /// One reason a set of changes is not acceptable.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +50,11 @@ pub enum Violation {
         /// The limit in force.
         limit: u32,
     },
+    /// A file changed in an analyze run, which may not change anything.
+    ReadOnlyRun {
+        /// The changed path.
+        path: String,
+    },
 }
 
 impl fmt::Display for Violation {
@@ -61,6 +71,7 @@ impl fmt::Display for Violation {
             Violation::TooManyFiles { changed, limit } => {
                 write!(f, "{changed} files changed; the limit is {limit}")
             }
+            Violation::ReadOnlyRun { path } => write!(f, "{path} changed, but analyze runs change nothing"),
         }
     }
 }
@@ -113,6 +124,55 @@ pub fn check(scope: &EffectiveScope, changes: &[Change]) -> ScopeReport {
         changed: changes.len(),
         violations,
     }
+}
+
+/// What an agent changed, and whether that is acceptable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Inspection {
+    /// Every change from the sealed tree to the work tree, in path order.
+    pub changes: Vec<Change>,
+    /// The scope check of those changes.
+    pub report: ScopeReport,
+}
+
+/// Diffs the work tree against the sealed manifest and checks the changes for a run in
+/// `mode`. Nothing the agent wrote to `.git` or elsewhere is trusted: the changes come
+/// from the manifests alone. In an analyze run every change is a violation.
+pub fn inspect(mode: Mode, scope: &EffectiveScope, sealed: &Manifest, work_tree: &Path) -> Result<Inspection> {
+    let changes = sealed.diff(&Manifest::scan(work_tree)?);
+    let mut report = check(scope, &changes);
+    if !mode.writes() {
+        report
+            .violations
+            .extend(changes.iter().map(|c| Violation::ReadOnlyRun { path: c.path.clone() }));
+    }
+    Ok(Inspection { changes, report })
+}
+
+/// The paths in `work_tree` to mount read-only for a run in `mode`: the protected
+/// paths, or for an analyze run every top-level entry. Symlinks are never mounted.
+pub fn read_only_paths(mode: Mode, scope: &EffectiveScope, work_tree: &Path) -> Result<Vec<String>> {
+    if mode.writes() {
+        return protected_paths(scope, work_tree);
+    }
+    let mut paths = Vec::new();
+    let listing = fs::read_dir(work_tree).map_err(|e| Error::io(work_tree.display().to_string(), e))?;
+    for item in listing {
+        let item = item.map_err(|e| Error::io(work_tree.display().to_string(), e))?;
+        let file_type = item
+            .file_type()
+            .map_err(|e| Error::io(item.path().display().to_string(), e))?;
+        if file_type.is_dir() || file_type.is_file() {
+            let name = item.file_name();
+            let name = name.to_str().ok_or_else(|| Error::InvalidPath {
+                path: item.path().display().to_string(),
+                reason: "file name is not valid UTF-8",
+            })?;
+            paths.push(normalize_path(name)?);
+        }
+    }
+    paths.sort();
+    Ok(paths)
 }
 
 #[cfg(test)]

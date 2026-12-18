@@ -9,6 +9,8 @@
 //! - [`tree`]: content manifests of a source tree and the changes between two of them.
 //! - [`seal`]: the exact source an agent starts from: one commit plus named uncommitted paths.
 //! - [`sandbox`]: running an agent under the rules, in Docker or (for development) locally.
+//! - [`patch`]: the exact patch, built from manifests rather than the agent's `.git`.
+//! - [`verify`]: required checks rerun on the patched seal in a fresh, offline sandbox.
 //! - [`scope`]: checks a set of changes against the effective scope rules.
 //! - [`candidate`]: binds an approval to the exact sealed source, diff, checks and rules.
 //! - [`journal`]: a hash-chained, tamper-evident log of run events.
@@ -20,13 +22,16 @@
 
 pub mod candidate;
 pub mod error;
+mod git;
 pub mod glob;
 pub mod hash;
 pub mod journal;
+pub mod patch;
 pub mod rules;
 pub mod sandbox;
 pub mod scope;
 pub mod seal;
 pub mod tree;
+pub mod verify;
 
 pub use error::{Error, Result};

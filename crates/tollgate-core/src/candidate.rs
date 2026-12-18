@@ -7,6 +7,9 @@
 //! rules differs, [`Approval::check`] fails and nothing is delivered.
 
 use crate::hash::{Digest, FieldHasher};
+use crate::patch::Patch;
+use crate::seal::Seal;
+use crate::verify::Report;
 use crate::{Error, Result};
 
 /// Everything an approver signs off on.
@@ -29,6 +32,45 @@ pub struct Candidate {
 }
 
 impl Candidate {
+    /// Builds the candidate for a verified patch.
+    ///
+    /// Refuses unless verification passed, ran in an isolated sandbox, and covered this
+    /// exact seal, patch and resulting tree. `rules` is the run's rule fingerprint (see
+    /// `verify::rules_fingerprint`).
+    pub fn assemble(
+        seal: &Seal,
+        patch: &Patch,
+        report: &Report,
+        rules: Digest,
+        agent: &str,
+        requested_by: &str,
+    ) -> Result<Candidate> {
+        if !report.passed() {
+            return Err(Error::NotVerified {
+                reason: "verification did not pass",
+            });
+        }
+        if !report.isolated {
+            return Err(Error::NotVerified {
+                reason: "verification did not run in an isolated sandbox",
+            });
+        }
+        if report.seal != seal.tree_hash() || report.patch != patch.digest() || report.tree != patch.tree() {
+            return Err(Error::NotVerified {
+                reason: "the verification report is for a different seal or patch",
+            });
+        }
+        Ok(Candidate {
+            base_commit: seal.base_commit.clone(),
+            seal: seal.tree_hash(),
+            patch: patch.digest(),
+            verification: report.hash(),
+            rules,
+            agent: agent.to_string(),
+            requested_by: requested_by.to_string(),
+        })
+    }
+
     /// The hash every approval is bound to.
     pub fn hash(&self) -> Digest {
         let mut hasher = FieldHasher::new("tollgate.candidate.v1");

@@ -4,7 +4,7 @@
 
 Tollgate is an open-source control plane for AI coding agents. A chief engineer sets one set of rules for every agent and repository. Tollgate then runs each agent in a sandbox under those rules, verifies its work independently, and delivers only the exact diff a human approved.
 
-> **Status: early development.** The trust core (milestone 1) is built and tested; sealing and the Docker sandbox (milestone 2) are in progress. Agent adapters, verification and the control plane are next. See [docs/PLAN.md](docs/PLAN.md). Not ready for production use.
+> **Status: early development.** Built and tested so far: the trust core (milestone 1), sealing and the Docker sandbox (milestone 2, with agent adapters in progress), and independent verification (milestone 3). The control plane is next. See [docs/PLAN.md](docs/PLAN.md). Not ready for production use.
 
 ## Why
 
@@ -32,7 +32,7 @@ Tollgate is a neutral layer that works across code hosts and agents, and you run
 
 ## Try the trust core
 
-Needs Rust 1.85 or newer:
+Needs Rust 1.85 or newer and Git 2.40 or newer. The sandbox and verification tests also use Docker, and skip without it:
 
 ```sh
 cargo test -p tollgate-core

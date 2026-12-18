@@ -56,3 +56,13 @@ Git runs with the caller's `GIT_*` variables removed, replace objects and fsmoni
 - **Mount syntax:** `--mount` values are CSV, so every field is quoted. A path containing a comma can't add mount options.
 - **Also always on:** `--init`, `--log-driver none` (agent output stays off the daemon's disk), no swap, `noexec` on `/tmp`, and `docker rm --force` after every run, so no work tree stays mounted after a kill.
 - **Tests:** they use `busybox` pinned by digest. Without Docker they skip, so contributors can run the suite anywhere; CI sets `TOLLGATE_REQUIRE_DOCKER=1` so a missing Docker fails the build instead.
+
+## 0008 Exact patches and fail-closed verification
+
+**Decided:** December 2026.
+
+- **The patch comes from manifests.** Tollgate copies the seal into a throwaway repository, overlays exactly the changes the scope check passed, and runs `git diff --binary`. It refuses if the work tree changed after inspection, or if any change is a symlink or touches `.git` in any letter case.
+- **The throwaway repository ignores the code's own Git settings.** Its git directory sits outside the tree. It has no system or global config, no hooks, and no excludes. Attributes are read from the empty tree (`--attr-source`, which needs Git 2.40+), so a repository's `.gitattributes` can't convert line endings or mark text as binary. `git add --force` keeps files `.gitignore` would hide. Applying a patch happens outside any repository.
+- **A patch carries the tree hash it must produce.** Applying it anywhere fails unless the result has exactly that hash.
+- **Verification fails closed.** It refuses to run with no required checks. Each check runs in a new sandbox with no network on a fresh copy of the seal with the patch applied. A candidate can be built only from a report that passed, ran in an isolated sandbox, and covers the exact seal, patch and resulting tree. The local driver can't produce an approvable change.
+- **Checks combine like scope rules.** Lower levels can add checks but not remove them. Two levels that give the same check name different commands are refused rather than resolved. The candidate's rule fingerprint covers both scope rules and checks.

@@ -1,0 +1,377 @@
+//! Independent verification.
+//!
+//! The base branch's required checks run on a fresh copy of the seal with the patch
+//! applied, each in a new sandbox with no network. The agent's own work tree, its
+//! output and its claims play no part. The [`Report`] records every command, its exit,
+//! its duration and hashes of its output, and its hash feeds the candidate.
+
+use std::path::Path;
+use std::time::Duration;
+
+use crate::hash::{Digest, FieldHasher, sha256};
+use crate::patch::Patch;
+use crate::rules::EffectiveScope;
+use crate::sandbox::{Exit, Image, Network, RunSpec, Sandbox};
+use crate::seal::Seal;
+use crate::{Error, Result};
+
+/// A check the base branch requires, such as `tests: cargo test --locked`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequiredCheck {
+    /// A short, stable name: lowercase letters, digits, `.`, `_` and `-`.
+    pub name: String,
+    /// Program and arguments, run in the patched tree.
+    pub command: Vec<String>,
+}
+
+impl RequiredCheck {
+    /// A named check.
+    pub fn new(name: &str, command: &[&str]) -> Result<RequiredCheck> {
+        let valid = (1..=64).contains(&name.len())
+            && name
+                .bytes()
+                .next()
+                .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b));
+        if !valid {
+            return Err(Error::InvalidRunSpec {
+                reason: format!("{name:?} is not a valid check name"),
+            });
+        }
+        if command.is_empty() || command[0].is_empty() || command.iter().any(|a| a.contains('\0')) {
+            return Err(Error::InvalidRunSpec {
+                reason: format!("check {name} needs a command without NUL bytes"),
+            });
+        }
+        Ok(RequiredCheck {
+            name: name.to_string(),
+            command: command.iter().map(|s| s.to_string()).collect(),
+        })
+    }
+}
+
+/// The required checks in force for one run, after combining every level.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Checks {
+    checks: Vec<RequiredCheck>,
+}
+
+impl Checks {
+    /// Combines checks from every level, most general first. Like scope rules, a lower
+    /// level can only add checks. Two levels that define the same check name with
+    /// different commands are refused rather than silently resolved.
+    pub fn resolve(levels: &[(&str, Vec<RequiredCheck>)]) -> Result<Checks> {
+        let mut checks: Vec<RequiredCheck> = Vec::new();
+        for (level, declared) in levels {
+            for check in declared {
+                match checks.iter().find(|c| c.name == check.name) {
+                    Some(existing) if existing.command != check.command => {
+                        return Err(Error::InvalidRunSpec {
+                            reason: format!("{level} redefines check {} with a different command", check.name),
+                        });
+                    }
+                    Some(_) => {}
+                    None => checks.push(check.clone()),
+                }
+            }
+        }
+        checks.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(Checks { checks })
+    }
+
+    /// Checks in name order.
+    pub fn iter(&self) -> impl Iterator<Item = &RequiredCheck> {
+        self.checks.iter()
+    }
+
+    /// Number of checks.
+    pub fn len(&self) -> usize {
+        self.checks.len()
+    }
+
+    /// Whether no check is required.
+    pub fn is_empty(&self) -> bool {
+        self.checks.is_empty()
+    }
+
+    /// A stable hash of the checks, whatever order they were declared in.
+    pub fn fingerprint(&self) -> Digest {
+        let mut hasher = FieldHasher::new("tollgate.checks.v1");
+        hasher.text(&self.checks.len().to_string());
+        for check in &self.checks {
+            hasher.text(&check.name).text(&check.command.len().to_string());
+            for arg in &check.command {
+                hasher.text(arg);
+            }
+        }
+        hasher.finish()
+    }
+}
+
+/// The fingerprint of every rule a run used, for the candidate: scope and checks.
+pub fn rules_fingerprint(scope: &EffectiveScope, checks: &Checks) -> Digest {
+    let mut hasher = FieldHasher::new("tollgate.rules.v1");
+    hasher.digest(&scope.fingerprint()).digest(&checks.fingerprint());
+    hasher.finish()
+}
+
+/// What one required check did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckResult {
+    /// The check's name.
+    pub name: String,
+    /// The command that ran.
+    pub command: Vec<String>,
+    /// How it ended.
+    pub exit: Exit,
+    /// How long it ran.
+    pub duration: Duration,
+    /// SHA-256 of its standard output.
+    pub stdout: Digest,
+    /// SHA-256 of its standard error.
+    pub stderr: Digest,
+    /// Whether output was cut off before hashing.
+    pub truncated: bool,
+}
+
+impl CheckResult {
+    /// Whether the check exited with status 0.
+    pub fn passed(&self) -> bool {
+        self.exit == Exit::Code(0)
+    }
+}
+
+/// The verification report for one patch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Report {
+    /// Tree hash of the seal the patch was applied to.
+    pub seal: Digest,
+    /// Digest of the patch that was verified.
+    pub patch: Digest,
+    /// Tree hash after applying the patch.
+    pub tree: Digest,
+    /// The image the checks ran in.
+    pub image: String,
+    /// The sandbox driver, such as `docker`.
+    pub sandbox: String,
+    /// Whether that sandbox isolates the checks from the host.
+    pub isolated: bool,
+    /// Every check, in name order.
+    pub checks: Vec<CheckResult>,
+}
+
+impl Report {
+    /// Whether at least one check ran and every check passed.
+    pub fn passed(&self) -> bool {
+        !self.checks.is_empty() && self.checks.iter().all(CheckResult::passed)
+    }
+
+    /// The hash the candidate binds.
+    pub fn hash(&self) -> Digest {
+        let mut hasher = FieldHasher::new("tollgate.verification.v1");
+        hasher
+            .digest(&self.seal)
+            .digest(&self.patch)
+            .digest(&self.tree)
+            .text(&self.image)
+            .text(&self.sandbox)
+            .text(if self.isolated { "isolated" } else { "not-isolated" })
+            .text(&self.checks.len().to_string());
+        for check in &self.checks {
+            hasher.text(&check.name).text(&check.command.len().to_string());
+            for arg in &check.command {
+                hasher.text(arg);
+            }
+            hasher
+                .text(&exit_text(check.exit))
+                .text(&check.duration.as_millis().to_string())
+                .digest(&check.stdout)
+                .digest(&check.stderr)
+                .text(if check.truncated { "truncated" } else { "complete" });
+        }
+        hasher.finish()
+    }
+}
+
+fn exit_text(exit: Exit) -> String {
+    match exit {
+        Exit::Code(code) => format!("code:{code}"),
+        Exit::Signal => "signal".to_string(),
+        Exit::TimedOut => "timed-out".to_string(),
+    }
+}
+
+/// Applies `patch` to a fresh copy of `seal` in `dest` (which must not exist yet) and
+/// runs every check there, each in a new sandbox with no network and `timeout`.
+///
+/// Refuses to run without checks: a verification that checks nothing proves nothing.
+/// `dest` is left in place for inspection; remove it when done.
+pub fn run(
+    sandbox: &dyn Sandbox,
+    image: &Image,
+    seal: &Seal,
+    patch: &Patch,
+    checks: &Checks,
+    dest: &Path,
+    timeout: Duration,
+) -> Result<Report> {
+    if checks.is_empty() {
+        return Err(Error::NotVerified {
+            reason: "no required checks are configured, so verification would prove nothing",
+        });
+    }
+    let tree = patch.apply(seal, dest)?;
+
+    let mut results = Vec::new();
+    for check in checks.iter() {
+        let command: Vec<&str> = check.command.iter().map(String::as_str).collect();
+        let mut spec = RunSpec::new(image.clone(), dest, &command);
+        spec.network = Network::None;
+        spec.timeout = timeout;
+        let outcome = sandbox.run(&spec)?;
+        results.push(CheckResult {
+            name: check.name.clone(),
+            command: check.command.clone(),
+            exit: outcome.exit,
+            duration: outcome.duration,
+            stdout: sha256(&outcome.stdout),
+            stderr: sha256(&outcome.stderr),
+            truncated: outcome.truncated,
+        });
+    }
+
+    Ok(Report {
+        seal: seal.tree_hash(),
+        patch: patch.digest(),
+        tree: tree.tree_hash(),
+        image: image.as_str().to_string(),
+        sandbox: sandbox.name().to_string(),
+        isolated: sandbox.isolated(),
+        checks: results,
+    })
+}
+
+/// What an analyze run reports instead of a change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Findings {
+    /// The agent's findings, as written.
+    pub text: String,
+}
+
+impl Findings {
+    /// Wraps an analyze run's report.
+    pub fn new(text: impl Into<String>) -> Findings {
+        Findings { text: text.into() }
+    }
+
+    /// A hash for the journal.
+    pub fn hash(&self) -> Digest {
+        let mut hasher = FieldHasher::new("tollgate.findings.v1");
+        hasher.text(&self.text);
+        hasher.finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rules::ScopeRules;
+
+    fn check(name: &str, command: &[&str]) -> RequiredCheck {
+        RequiredCheck::new(name, command).unwrap()
+    }
+
+    #[test]
+    fn check_names_and_commands_are_validated() {
+        assert!(RequiredCheck::new("Tests", &["cargo", "test"]).is_err());
+        assert!(RequiredCheck::new("", &["cargo", "test"]).is_err());
+        assert!(RequiredCheck::new("tests", &[]).is_err());
+        assert!(RequiredCheck::new("tests", &["cargo\0", "test"]).is_err());
+        assert!(RequiredCheck::new("unit-tests_2.0", &["cargo", "test"]).is_ok());
+    }
+
+    #[test]
+    fn levels_only_add_checks_and_conflicts_are_refused() {
+        let org = vec![check("secrets", &["gitleaks", "detect"])];
+        let repo = vec![
+            check("tests", &["cargo", "test"]),
+            check("secrets", &["gitleaks", "detect"]),
+        ];
+        let checks = Checks::resolve(&[("org", org.clone()), ("repo", repo)]).unwrap();
+        let names: Vec<&str> = checks.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["secrets", "tests"]);
+
+        let weaker = vec![check("secrets", &["true"])];
+        assert!(Checks::resolve(&[("org", org), ("repo", weaker)]).is_err());
+    }
+
+    #[test]
+    fn fingerprints_ignore_order_but_not_content() {
+        let a = Checks::resolve(&[("org", vec![check("a", &["x"]), check("b", &["y"])])]).unwrap();
+        let b = Checks::resolve(&[("org", vec![check("b", &["y"]), check("a", &["x"])])]).unwrap();
+        let c = Checks::resolve(&[("org", vec![check("a", &["x", "--fast"]), check("b", &["y"])])]).unwrap();
+        assert_eq!(a.fingerprint(), b.fingerprint());
+        assert_ne!(a.fingerprint(), c.fingerprint());
+
+        let scope = EffectiveScope::resolve(&[ScopeRules::new("org", Some(&["**"]), &[], None).unwrap()]).unwrap();
+        assert_ne!(rules_fingerprint(&scope, &a), rules_fingerprint(&scope, &c));
+    }
+
+    fn report() -> Report {
+        Report {
+            seal: sha256(b"seal"),
+            patch: sha256(b"patch"),
+            tree: sha256(b"tree"),
+            image: "img@sha256:00".into(),
+            sandbox: "docker".into(),
+            isolated: true,
+            checks: vec![CheckResult {
+                name: "tests".into(),
+                command: vec!["cargo".into(), "test".into()],
+                exit: Exit::Code(0),
+                duration: Duration::from_millis(1200),
+                stdout: sha256(b"ok"),
+                stderr: sha256(b""),
+                truncated: false,
+            }],
+        }
+    }
+
+    #[test]
+    fn the_report_hash_covers_every_field() {
+        let base = report();
+        assert!(base.passed());
+        type Change = Box<dyn Fn(&mut Report)>;
+        let variants: Vec<Change> = vec![
+            Box::new(|r| r.seal = sha256(b"other")),
+            Box::new(|r| r.patch = sha256(b"other")),
+            Box::new(|r| r.tree = sha256(b"other")),
+            Box::new(|r| r.image = "img@sha256:01".into()),
+            Box::new(|r| r.sandbox = "local".into()),
+            Box::new(|r| r.isolated = false),
+            Box::new(|r| r.checks[0].exit = Exit::Code(1)),
+            Box::new(|r| r.checks[0].command.push("--ignored".into())),
+            Box::new(|r| r.checks[0].stdout = sha256(b"other")),
+            Box::new(|r| r.checks[0].duration = Duration::from_millis(1)),
+            Box::new(|r| r.checks[0].truncated = true),
+            Box::new(|r| r.checks.clear()),
+        ];
+        for change in variants {
+            let mut other = base.clone();
+            change(&mut other);
+            assert_ne!(other.hash(), base.hash(), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn a_report_with_no_checks_or_a_failure_does_not_pass() {
+        let mut empty = report();
+        empty.checks.clear();
+        assert!(!empty.passed());
+        let mut failed = report();
+        failed.checks[0].exit = Exit::TimedOut;
+        assert!(!failed.passed());
+    }
+}

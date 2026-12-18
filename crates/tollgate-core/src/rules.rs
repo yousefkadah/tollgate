@@ -100,6 +100,17 @@ impl Mode {
     pub fn writes(&self) -> bool {
         !matches!(self, Mode::Analyze)
     }
+
+    /// Whether the change is verified independently. Analyze runs produce findings
+    /// instead of a change.
+    pub fn verifies(&self) -> bool {
+        self.writes()
+    }
+
+    /// Whether an approved change is delivered. Assist runs stop after verification.
+    pub fn delivers(&self) -> bool {
+        matches!(self, Mode::Build)
+    }
 }
 
 /// Code-scope rules declared at one level.
