@@ -297,3 +297,13 @@ The gateway forwarded request bodies as they were, so an agent could ask its pro
 - **The images carry no BuildKit provenance.** With its provenance record a local image is an index of two manifests, and Docker pushes each manifest to the tag in turn. The first release run showed GitHub's registry refusing the second of those writes, which left a tag pointing at the provenance record instead of the image. `images/build.sh` builds with `--provenance=false`, so each image is one manifest pushed in one write. The published image's provenance is the GitHub attestation, as for the binaries.
 
 **Trade-off:** a release takes longer, because it builds Tollgate twice more to test the images, and leaves a tag per architecture in the registry beside each multi-architecture image. A new package on GitHub's registry may start private. The maintainer checks each package's visibility before publishing the draft release.
+
+## 0030 Checks run on the maintainer's machine
+
+**Decided:** December 2026.
+
+- **GitHub's CI, Fuzz and Agent images workflows are turned off.** They are disabled in the repository's settings, and their files stay. A pull request merges once the full local gate passes: formatting, clippy with warnings as errors, the core's rustdoc, the test suite on Postgres and SQLite with Docker, and the frontend checks (AGENTS.md, Commands).
+- **What still runs on GitHub:** the Release workflow, which tests the agent images on both architectures before it pushes them, the Pages deployment and Dependabot.
+- **What no longer runs on every change:** x86-64 Linux, the nightly fuzzing and the agent image tests, which need the images built locally first. Earlier entries that say CI runs these describe the same workflows. `gh workflow enable` turns each one back on.
+
+**Trade-off:** a change can break x86-64 Linux, Arm or the agent images unnoticed until a release runs those tests, so a release fails where a pull request would have.

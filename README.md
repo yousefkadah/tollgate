@@ -4,7 +4,7 @@
 
 Tollgate is an open-source control plane for AI coding agents. A chief engineer sets one set of rules for every agent and repository. Tollgate then runs each agent in a sandbox under those rules, verifies its work independently, and delivers only the exact diff a human approved.
 
-> **Status: early development.** Built and tested so far: the trust core (milestone 1), sealing, the Docker sandbox and agent adapters for Claude Code, Codex CLI, Gemini CLI and Agent Client Protocol agents (milestone 2), independent verification (milestone 3), the control plane with its rules console, approvals and run workflow (milestone 4), and integrations (milestone 5): GitHub and GitLab delivery as draft pull or merge requests, tickets from GitHub, GitLab, Jira and Linear, and single sign-on through OpenID Connect, and budgets and model routing (milestone 6): each run takes the cheapest model route its rules allow, holds budget against a monthly limit, and reaches its model only through Tollgate's gateway, on a network with no other way out. Evidence and observability (milestone 7): every delivered change gets a signed in-toto statement, agent runs and model calls are traced as OpenTelemetry GenAI spans, and a metrics page shows what the gate did. Hardening (milestone 8): path handling and the manifest scanner are fuzzed, a quickstart runs on SQLite, four rule packs are ready to propose, and releases are set up to carry signed build provenance. Integrations and model providers are tested against faked APIs, not yet against live services. Before a first release: an outside review of the threat model and a tested disclosure process. See [docs/PLAN.md](docs/PLAN.md). Not ready for production use.
+> **Status: early development.** Built and tested so far: the trust core (milestone 1), sealing, the Docker sandbox and agent adapters for Claude Code, Codex CLI, Gemini CLI and Agent Client Protocol agents (milestone 2), independent verification (milestone 3), the control plane with its rules console, approvals and run workflow (milestone 4), and integrations (milestone 5): GitHub and GitLab delivery as draft pull or merge requests, tickets from GitHub, GitLab, Jira and Linear, and single sign-on through OpenID Connect, and budgets and model routing (milestone 6): each run takes the cheapest model route its rules allow, holds budget against a monthly limit, and reaches its model only through Tollgate's gateway, on a network with no other way out. Evidence and observability (milestone 7): every delivered change gets a signed in-toto statement, agent runs and model calls are traced as OpenTelemetry GenAI spans, and a metrics page shows what the gate did. Hardening (milestone 8): path handling and the manifest scanner are fuzzed, a quickstart runs on SQLite, four rule packs are ready to propose, and releases carry signed build provenance. Integrations and model providers are tested against faked APIs, not yet against live services. The first release, [v0.1.0](https://github.com/yousefkadah/tollgate/releases/tag/v0.1.0), is an early preview. An outside review of the threat model and a tested disclosure process are still to come. See [docs/PLAN.md](docs/PLAN.md). Not ready for production use.
 
 ## Why
 
@@ -32,7 +32,7 @@ Tollgate is a neutral layer that works across code hosts and agents, and you run
 
 ## Quickstart
 
-See the gate stop an agent in about ten minutes, with one binary and a SQLite file. Needs Docker and Git. Download and check a release (see [SECURITY.md](SECURITY.md#verifying-a-release)), unpack it, and in its folder run:
+See the gate stop an agent in about ten minutes, with one binary and a SQLite file. Needs Docker and Git. Download and check [the latest release](https://github.com/yousefkadah/tollgate/releases/latest) (see [SECURITY.md](SECURITY.md#verifying-a-release)), unpack it, and in its folder run:
 
 ```sh
 cp .env.example .env
@@ -42,7 +42,7 @@ cp .env.example .env
 ./tollgate serve
 ```
 
-No release has been published yet. Until then, build from a checkout with `npm ci && npm run build && cargo build --release`, and run the same commands from the checkout's folder with `target/release/tollgate` in place of `./tollgate`.
+Releases are built for Linux (x86-64 and Arm) and macOS (Arm). On another platform, or to try unreleased changes, build from a checkout with `npm ci && npm run build && cargo build --release`. Then run the same commands from the checkout's folder, with `target/release/tollgate` in place of `./tollgate`.
 
 The quickstart makes a small repository whose `src/total.sh` subtracts instead of adding, a test that catches it, and rules that protect `tests/**`. Two agents get the same ticket:
 
