@@ -44,17 +44,6 @@ impl Agent {
         }
     }
 
-    /// Why Tollgate can't run this agent yet, if it can't.
-    pub fn unavailable(self) -> Option<&'static str> {
-        match self {
-            Agent::Cli(Cli::Gemini) => Some(
-                "Gemini CLI can't run yet: Tollgate's model gateway doesn't serve Google's API, and Gemini CLI \
-                 sends its key over plain HTTP only to a loopback address.",
-            ),
-            _ => None,
-        }
-    }
-
     /// Sets what runs and what it holds. `command` is the project's agent command: for a
     /// CLI, if set, it starts the CLI in place of the CLI's own program name, for images
     /// that install it under another name or behind a wrapper.
@@ -121,6 +110,7 @@ impl Gateway {
         match self.provider {
             ModelProvider::Anthropic => "ANTHROPIC_API_KEY",
             ModelProvider::Openai => "OPENAI_API_KEY",
+            ModelProvider::Google => "GEMINI_API_KEY",
         }
     }
 
@@ -142,6 +132,10 @@ impl Gateway {
                 spec.env
                     .insert("OPENAI_BASE_URL".into(), format!("{}/v1", self.base_url));
                 spec.env.insert("OPENAI_MODEL".into(), model);
+            }
+            ModelProvider::Google => {
+                spec.env.insert("GOOGLE_GEMINI_BASE_URL".into(), self.base_url.clone());
+                spec.env.insert("GEMINI_MODEL".into(), model);
             }
         }
     }
@@ -211,6 +205,17 @@ mod tests {
                 .prepare(&mut spec(), &[], "Fix add", None)
                 .is_err()
         );
+
+        let google = gateway(ModelProvider::Google, "gemini-pro");
+        let mut gemini = spec();
+        Agent::Cli(Cli::Gemini)
+            .prepare(&mut gemini, &[], "Fix add", Some(&google))
+            .unwrap();
+        assert_eq!(gemini.command[0], "gemini");
+        assert_eq!(gemini.input, "Fix add");
+        assert_eq!(gemini.secrets.keys().collect::<Vec<_>>(), ["GEMINI_API_KEY"]);
+        assert_eq!(gemini.env["GOOGLE_GEMINI_BASE_URL"], "http://gateway:8788/api/gateway");
+        assert_eq!(gemini.env["GEMINI_MODEL"], "gemini-pro");
     }
 
     #[test]

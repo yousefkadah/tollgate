@@ -1,5 +1,5 @@
-//! Runs with Claude Code, Codex CLI and ACP agents (M2), with fake agents written in
-//! `sh`: each checks what Tollgate gave it, then does what the real one would.
+//! Runs with Claude Code, Codex CLI, Gemini CLI and ACP agents (M2), with fake agents
+//! written in `sh`: each checks what Tollgate gave it, then does what the real one would.
 //!
 //! Docker tests skip when Docker is missing, unless `TOLLGATE_REQUIRE_DOCKER=1` (as in CI).
 
@@ -50,6 +50,22 @@ echo "gateway: $reply" > notes.txt
 printf '%s\n' '{"type":"thread.started","thread_id":"t-1"}' \
   '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Fixed add."}}' \
   '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":5}}'
+"#;
+
+/// Stands in for Gemini CLI, which finds the gateway through `GOOGLE_GEMINI_BASE_URL` and
+/// names a helper model of its own in the path, as the real one does for small tasks.
+const GEMINI: &str = r#"
+input=$(cat)
+[ "$input" = "Fix add" ] || { echo "the task is not on stdin: $input" >&2; exit 3; }
+case "$GEMINI_API_KEY" in tgw_*) ;; *) echo "no run token" >&2; exit 5;; esac
+[ -z "$GOOGLE_API_KEY" ] || { echo "a second key" >&2; exit 4; }
+case " $* " in *" --approval-mode yolo "*" --model gemini-pro "*) ;; *) echo "not headless: $*" >&2; exit 6;; esac
+[ -n "$GOOGLE_GEMINI_BASE_URL" ] || { echo "no base URL" >&2; exit 6; }
+sed -i 's/a - b/a + b/' src/lib.rs
+reply=$(wget -q -O- -T 20 --header "x-goog-api-key: $GEMINI_API_KEY" --header "content-type: application/json" \
+  --post-data '{"contents":[]}' "$GOOGLE_GEMINI_BASE_URL/v1beta/models/gemini-flash-lite:streamGenerateContent?alt=sse")
+echo "gateway: $reply" > notes.txt
+printf '%s\n' '{"response":"Fixed add.","stats":{"models":{}}}'
 "#;
 
 /// An ACP agent that reads the task from its prompt and answers without changing anything.
@@ -170,6 +186,40 @@ async fn codex_reaches_the_gateway_through_its_own_setting(_app: Application) ->
     Ok(())
 }
 
+// Acceptance (M2): Gemini CLI reaches the gateway through `GOOGLE_GEMINI_BASE_URL` and
+// holds only the run's token, as `GEMINI_API_KEY`.
+#[laravel::test(app = docker_app)]
+async fn gemini_reaches_the_gateway_through_its_own_setting(_app: Application) -> laravel::Result<()> {
+    if !docker_ready() {
+        return Ok(());
+    }
+    let asked = answer_one(r#"{"id":"gemini_from_the_gateway"}"#);
+    let mut scratch = Scratch::new();
+    let organization = Organization::factory().create().await?;
+    let engineer = member(&organization, Role::Engineer).await?;
+    active_rules(&organization, org_rules()).await?;
+    route(&organization, ModelProvider::Google, "gemini-pro").await?;
+    let repo = demo_repo(&mut scratch);
+    let project = project(&organization, &repo, &["sh", "-c", GEMINI, "gemini"]).await?;
+
+    let run = runs::submit(&project, &engineer, build("gemini")).await?;
+
+    let run = AgentRun::find_or_fail(run.id).await?;
+    assert_eq!(run.status, RunStatus::AwaitingApproval, "{:?}", run.failure);
+    assert!(
+        run.patch_text()
+            .unwrap()
+            .contains("+gateway: {\"id\":\"gemini_from_the_gateway\"}")
+    );
+    let asked = asked.join().unwrap();
+    assert!(
+        asked.starts_with("POST /api/gateway/v1beta/models/gemini-flash-lite:streamGenerateContent?alt=sse "),
+        "{asked}"
+    );
+    assert!(asked.to_ascii_lowercase().contains("x-goog-api-key: tgw_"), "{asked}");
+    Ok(())
+}
+
 // Acceptance (M2): an ACP agent gets the task as its prompt, and its answer is an
 // analyze run's findings.
 #[laravel::test(app = common::app)]
@@ -264,7 +314,7 @@ async fn a_run_names_an_agent_tollgate_can_run_with_a_route_it_can_call(app: App
         .json(submit(project.id, "gemini"))
         .await
         .assert_status(422)
-        .assert_see("Gemini CLI can't run yet");
+        .assert_see("calls google models, and the organization has no model route");
     app.post("/api/runs")
         .token(&token)
         .json(submit(without_command.id, "acp"))

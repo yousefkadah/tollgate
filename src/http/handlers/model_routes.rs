@@ -83,6 +83,9 @@ pub async fn store(
     if DataClass::parse(&form.max_data_class).is_none() {
         invalid!(max_data_class => "Use public, internal, confidential or restricted.");
     }
+    if !form.provider.api().accepts_model(&form.model) {
+        invalid!(model => "Use the model's ID as the provider names it, like gemini-2.5-pro.");
+    }
     if !ModelRoute::valid_credential(&form.credential) {
         invalid!(credential => "Name an environment variable, like env:ANTHROPIC_API_KEY. Keys are never stored.");
     }

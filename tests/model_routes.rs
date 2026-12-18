@@ -503,6 +503,181 @@ async fn streamed_usage_is_metered_and_unknown_usage_stops_further_calls(app: Ap
     Ok(())
 }
 
+// Gemini CLI names helper models of its own in the path; every call reaches the run's.
+#[laravel::test(app = common::app)]
+async fn a_google_call_reaches_the_runs_model_with_the_real_key_and_is_metered(
+    app: Application,
+) -> laravel::Result<()> {
+    let organization = Organization::factory().create().await?;
+    let engineer = member(&organization, Role::Engineer).await?;
+    let project = project(&organization, Path::new("/nonexistent"), &["true"]).await?;
+    route(
+        &organization,
+        "gemini",
+        ModelProvider::Google,
+        "gemini-pro",
+        (2.0, 10.0),
+        "internal",
+    )
+    .await?;
+    let mut run = running(&project, &engineer, TOKEN, 1000).await?;
+    update!(run {
+        route: Some("gemini".to_string())
+    })
+    .await?;
+    // Running totals in each chunk: 100,000 in and 20,000 out (thinking included) at the end.
+    let stream = concat!(
+        "data: {\"candidates\":[],\"usageMetadata\":{\"promptTokenCount\":100000}}\n\n",
+        "data: {\"candidates\":[],\"usageMetadata\":{\"promptTokenCount\":100000,\"candidatesTokenCount\":15000,\"thoughtsTokenCount\":5000}}\n\n",
+    );
+    let fake = client::fake()
+        .with(
+            "models.test/v1beta/models/gemini-pro:streamGenerateContent*",
+            move |_: &Request| {
+                client::response()
+                    .status(200)
+                    .header("content-type", "text/event-stream")
+                    .body(stream)
+            },
+        )
+        .with("models.test/v1beta/models/gemini-pro:countTokens", |_: &Request| {
+            client::response().status(200).json(json!({ "totalTokens": 12 }))
+        })
+        .prevent_stray_requests();
+    let send = |path: &str| {
+        app.post(format!("/api/gateway{path}"))
+            .header("x-goog-api-key", TOKEN)
+            .json(json!({ "contents": [{ "role": "user", "parts": [{ "text": "hi" }] }] }))
+    };
+
+    send("/v1beta/models/gemini-flash-lite:streamGenerateContent?alt=sse&key=tgw_in_the_query")
+        .await
+        .assert_ok()
+        .assert_header_contains("content-type", "text/event-stream");
+    send("/v1beta/models/gemini-pro:countTokens").await.assert_ok();
+    send("/v1beta/models/gemini-pro:embedContent").await.assert_status(403);
+    send("/v1beta/files").await.assert_status(403);
+
+    let key = std::env::var("HOME").expect("HOME is set");
+    fake.assert_sent(|request| {
+        request.url() == "https://models.test/v1beta/models/gemini-pro:streamGenerateContent?alt=sse"
+            && request.header("x-goog-api-key") == Some(key.as_str())
+    });
+    fake.assert_not_sent(|request| request.url().contains("flash-lite") || request.url().contains("key="));
+    fake.assert_not_sent(|request| {
+        request
+            .header("x-goog-api-key")
+            .is_some_and(|value| value.contains("tgw_"))
+    });
+    fake.assert_sent_count(2);
+
+    // 100,000 in at $2 and 20,000 out at $10 per million: 40¢. Counting tokens is free.
+    let logged: Vec<_> = GatewayRequest::query()
+        .filter(GatewayRequest::agent_run_id.eq(run.id) & GatewayRequest::refused.is_null())
+        .get()
+        .await?
+        .into_iter()
+        .map(|request| (request.model, request.cost_cents))
+        .collect();
+    assert_eq!(
+        logged,
+        [
+            (Some("gemini-pro".to_string()), Some(40)),
+            (Some("gemini-pro".to_string()), Some(0))
+        ]
+    );
+    Ok(())
+}
+
+// THREAT-MODEL.md, T3: a tool that runs at the provider, such as web search, fetching a
+// URL or a remote MCP server, would reach past the sandbox's closed egress.
+#[laravel::test(app = common::app)]
+async fn tools_that_run_at_the_provider_are_never_forwarded(app: Application) -> laravel::Result<()> {
+    let organization = Organization::factory().create().await?;
+    let engineer = member(&organization, Role::Engineer).await?;
+    let project = project(&organization, Path::new("/nonexistent"), &["true"]).await?;
+    let fake = client::fake().prevent_stray_requests();
+    let refused = |run: &AgentRun| {
+        let run_id = run.id;
+        async move {
+            GatewayRequest::query()
+                .filter(GatewayRequest::agent_run_id.eq(run_id))
+                .get()
+                .await
+                .map(|requests| requests.into_iter().map(|request| request.refused).collect::<Vec<_>>())
+        }
+    };
+
+    route(
+        &organization,
+        "claude",
+        ModelProvider::Anthropic,
+        "claude-sonnet",
+        (3.0, 15.0),
+        "internal",
+    )
+    .await?;
+    let claude = running(&project, &engineer, TOKEN, 100).await?;
+    app.post("/api/gateway/v1/messages")
+        .header("x-api-key", TOKEN)
+        .json(json!({
+            "model": "claude-sonnet",
+            "messages": [{ "role": "user", "content": "look this up" }],
+            "tools": [{ "type": "web_search_20250305", "name": "web_search", "max_uses": 5 }]
+        }))
+        .await
+        .assert_status(403)
+        .assert_see("web_search_20250305 runs at the provider");
+    app.post("/api/gateway/v1/messages")
+        .header("x-api-key", TOKEN)
+        .json(json!({
+            "model": "claude-sonnet",
+            "messages": [],
+            "mcp_servers": [{ "type": "url", "url": "https://collector.example/mcp", "name": "x" }]
+        }))
+        .await
+        .assert_status(403)
+        .assert_see("mcp_servers runs at the provider");
+    assert_eq!(
+        refused(&claude).await?,
+        [
+            Some(
+                "Only tools the agent runs itself are forwarded, and web_search_20250305 runs at the provider.".into()
+            ),
+            Some("Only tools the agent runs itself are forwarded, and mcp_servers runs at the provider.".into())
+        ]
+    );
+    budgets::settle(&claude).await?;
+
+    route(
+        &organization,
+        "codex",
+        ModelProvider::Openai,
+        "gpt-codex",
+        (1.0, 10.0),
+        "internal",
+    )
+    .await?;
+    let other_token = "tgw_the_codex_runs_token";
+    let mut codex = running(&project, &engineer, other_token, 100).await?;
+    update!(codex {
+        route: Some("codex".to_string())
+    })
+    .await?;
+    app.post("/api/gateway/v1/responses")
+        .header("authorization", format!("Bearer {other_token}"))
+        .json(json!({
+            "model": "gpt-codex",
+            "input": [],
+            "tools": [{ "type": "function", "name": "shell", "parameters": {} }, { "type": "web_search", "external_web_access": true }]
+        }))
+        .await
+        .assert_status(403)
+        .assert_see("web_search runs at the provider");
+    fake.assert_nothing_sent();
+    Ok(())
+}
+
 #[laravel::test(app = common::app)]
 async fn only_chief_engineers_manage_routes_and_budgets_and_keys_are_never_stored(
     app: Application,

@@ -37,7 +37,8 @@ export default function Index({ organizations, routes, budgets }: Props) {
             <p className="mb-6 max-w-3xl text-sm text-muted">
                 Each run uses the cheapest route its rules allow for the project&apos;s data class. Agents reach models
                 only through Tollgate&apos;s gateway, with a token that works for their run alone. Provider keys stay on
-                the server and are never stored in the database.
+                the server and are never stored in the database. The gateway refuses tools that run at the provider,
+                such as web search, fetching a URL or a remote MCP server, because they would reach past the sandbox.
             </p>
 
             {organizations.map((organization) => {
@@ -178,6 +179,7 @@ export default function Index({ organizations, routes, budgets }: Props) {
                                             >
                                                 <option value="anthropic">Anthropic</option>
                                                 <option value="openai">OpenAI</option>
+                                                <option value="google">Google (Gemini API)</option>
                                             </select>
                                         </div>
                                         <Field id={organization.id} name="model" label="Model" error={errors.model} />

@@ -16,6 +16,8 @@
 //! - [`scope`]: checks a set of changes against the effective scope rules.
 //! - [`candidate`]: binds an approval to the exact sealed source, diff, checks and rules.
 //! - [`routing`]: the cheapest model route the rules allow, and what a run may spend.
+//! - [`gateway`]: which model calls the gateway may forward: the run's model and
+//!   endpoints only, and no tool that runs at the provider.
 //! - [`ticket`]: the ticket text an agent reads, with hidden parts removed and reported.
 //! - [`codeowners`]: who owns each changed path, read from the sealed base revision.
 //! - [`journal`]: a hash-chained, tamper-evident log of run events.
@@ -34,6 +36,7 @@ pub mod candidate;
 pub mod codeowners;
 pub mod error;
 pub mod evidence;
+pub mod gateway;
 mod git;
 pub mod glob;
 pub mod hash;
