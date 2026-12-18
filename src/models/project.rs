@@ -22,7 +22,8 @@ pub struct Project {
     pub data_class: String,
     /// The pinned image agents and checks run in.
     pub image: String,
-    /// The agent's program and arguments, until agent adapters land.
+    /// What starts the agent: the whole command for `command` and `acp` runs, and the
+    /// CLI's program, in place of its own name, for `claude-code` and `codex` runs.
     pub agent_command: Json<Vec<String>>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

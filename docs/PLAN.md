@@ -57,7 +57,7 @@ Follow-ups:
 - [ ] Property tests for `glob` and `scope` (for example with `proptest` as a dev-dependency only)
 - [ ] Decide case-insensitive matching for repos checked out on macOS or Windows (see THREAT-MODEL.md, T8)
 
-### M2 Sealing and sandboxed execution
+### M2 Sealing and sandboxed execution (done)
 
 Core (`std::process`, still no crates):
 
@@ -68,9 +68,10 @@ Core (`std::process`, still no crates):
 - [x] Agent adapters that run inside the sandbox (`agent`, DECISIONS.md, 0021):
   - [x] Claude Code, Codex CLI and Gemini CLI through their headless modes: flags and JSON output checked against each CLI's current docs (and source where the docs name fields without spelling them out). The prompt goes on stdin, never on the command line; results, errors and token usage are read back.
   - [x] Any Agent Client Protocol (ACP) agent over JSON-RPC on stdio: a minimal client for one prompt turn, with a hand-written JSON reader and writer. The sandbox gained stdin: fixed input for a run, or a live conversation (`Sandbox::converse`).
-- [ ] Per-run credentials: only the routed model's key enters the sandbox, from the environment or a secrets manager, never from the repo
+- [x] Per-run credentials: only the routed model's key enters the sandbox, from the environment or a secrets manager, never from the repo
   - [x] Core: nothing from the host environment enters a sandbox; secrets are passed explicitly, kept off command lines and redacted from debug output; an agent gets exactly one key (`agent::give_key`)
-  - [ ] App: look up the routed model's key from the environment or a secrets manager
+  - [x] App: the gateway reads the route's key from the environment (`env:NAME`, M6), so no provider key enters a sandbox at all; the agent holds the run's gateway token instead, in the one variable its CLI reads. Secrets managers aren't wired in: a credential reference is `env:` only.
+- [x] The app runs the adapters (DECISIONS.md, 0022): a run names `command`, `claude-code`, `codex` or `acp`. A CLI gets the ticket on stdin, a route to its own vendor's models, and the gateway through its documented base-URL setting. Gemini CLI waits for the gateway to serve Google's API.
 
 Acceptance tests (`crates/tollgate-core/tests/sandbox.rs` and `seal.rs`; Docker tests need `TOLLGATE_REQUIRE_DOCKER=1` to fail instead of skip, as CI sets):
 
@@ -79,14 +80,16 @@ Acceptance tests (`crates/tollgate-core/tests/sandbox.rs` and `seal.rs`; Docker 
 - [x] The sealed tree hash is identical across two seals of the same commit
 - [x] An ACP agent runs a prompt turn over stdio inside the sandbox with only the routed key; one that breaks the protocol, never answers or refuses is stopped and reported (`tests/agents.rs`)
 - [x] Each headless CLI gets its prompt on stdin and only its own key, and its output is read back (`tests/agents.rs`, with fake CLIs; argv and parsing as unit tests)
+- [x] In the app, Claude Code and Codex runs get the ticket on stdin, hold only the run's gateway token and reach their model through the gateway; an ACP agent's answer is an analyze run's findings; a CLI's error fails the run with its reason; an agent Tollgate can't run, or a CLI with no route to its vendor, is refused before anything is reserved (app `tests/agents.rs`)
 
 Follow-ups:
 
-- [ ] Pinned agent images for Claude Code, Codex CLI and Gemini CLI, and a smoke test that runs each real CLI against a stub model endpoint once the egress proxy exists (M6). Today the flags rest on the docs and fake CLIs.
-- [ ] Redact the routed key from agent output before it is stored or shown: the agent can print it (THREAT-MODEL.md, T2)
+- [ ] Pinned agent images for Claude Code, Codex CLI and Gemini CLI, and a smoke test that runs each real CLI against a stub model endpoint through the gateway. Today the flags rest on the docs and fake CLIs.
+- [ ] Gemini CLI in the app: the gateway needs Google's API (model in the path, `x-goog-api-key`, `usageMetadata`), and Gemini CLI accepts a plain-HTTP base URL only on a loopback address, so the sandbox needs to reach the gateway over HTTPS or through a local relay.
+- [x] Redact the routed key from agent output before it is stored or shown: the agent can print it (THREAT-MODEL.md, T2). The app keeps only hashes of an agent's output, plus its answer and its error, with the run's token removed from both
 - [ ] ACP: report usage once the protocol carries billed tokens (`usage_update` gives context size only); pass the routed model when session model selection is stable
 
-### M3 Independent verification and the candidate
+### M3 Independent verification and the candidate (done)
 
 - [x] Produce the patch from manifests, not from the agent's `.git`: copy changed files onto a fresh copy of the sealed tree, then `git diff --binary` in a throwaway repo (`patch`; DECISIONS.md, 0008)
 - [x] Verification runs in a **fresh** sandbox with no network: apply the patch to the sealed tree, then run the base branch's required checks (tests, lint, security and secret scans) configured by the org rules (`verify::run`, `verify::Checks`)
@@ -147,7 +150,7 @@ Acceptance tests (feature tests, against faked code-host and tracker APIs):
 
 Still open, needing outside parties: a check against live GitHub, GitLab, Jira and Linear accounts, and a GitHub App registration for the project.
 
-### M6 Budgets, routing and closed egress
+### M6 Budgets, routing and closed egress (done)
 
 - [x] Model routes per org: provider, model, prices, highest data class allowed, credential reference (`env:NAME`; keys are never stored)
 - [x] Routing picks the cheapest eligible route and records why others were rejected
@@ -165,7 +168,7 @@ Acceptance tests:
 
 Still open, needing outside parties: a run against live Anthropic and OpenAI accounts. Providers don't issue per-run keys, so the run's gateway token stands in for one.
 
-### M7 Evidence, observability and rollout safety
+### M7 Evidence, observability and rollout safety (done)
 
 - [x] One signed in-toto statement per approved change: task, agent and model versions, rule fingerprint, seal hash, patch hash, verification results, approver. An in-toto v1 statement in a DSSE envelope, which JFrog Evidence and other in-toto tools accept; no published agent predicate fit, so the predicate is documented in [EVIDENCE.md](EVIDENCE.md).
 - [x] OpenTelemetry GenAI spans (`invoke_agent`, `execute_tool`, and `chat` for each model call) with the semantic-conventions version recorded on every span

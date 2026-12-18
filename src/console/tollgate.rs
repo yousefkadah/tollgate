@@ -21,7 +21,7 @@ pub async fn run(
     /// analyze, assist or build.
     #[arg(long, default_value = "build")]
     mode: String,
-    /// The agent to run.
+    /// The agent to run: `command`, `claude-code`, `codex` or `acp`.
     #[arg(long, default_value = "command")]
     agent: String,
     /// The branch, tag or commit to start from. Defaults to the project's default branch.
@@ -82,7 +82,10 @@ pub async fn project(
     /// The branch runs start from.
     #[arg(long, default_value = "main")]
     branch: String,
-    /// The command that runs the agent, one argument per flag.
+    /// The command that starts the agent, one argument per flag. A run naming `command`
+    /// runs it with the task in `TOLLGATE_TICKET`; `acp` runs it as an Agent Client
+    /// Protocol agent; `claude-code` and `codex` run it in place of the CLI's own program
+    /// name (for example `--agent-arg claude`), with Tollgate's flags after it.
     #[arg(long = "agent-arg", required = true, allow_hyphen_values = true)]
     agent_command: Vec<String>,
     /// public, internal, confidential or restricted.

@@ -33,6 +33,13 @@
 //!   <https://geminicli.com/docs/get-started/authentication/>; the JSON fields in
 //!   `packages/core/src/output/types.ts` and `packages/core/src/telemetry/uiTelemetry.ts`
 //!   of <https://github.com/google-gemini/gemini-cli>.
+//!
+//! Base URLs ([`Cli::point_at`]), checked December 2026: `ANTHROPIC_BASE_URL` in
+//! <https://code.claude.com/docs/en/env-vars>; the `openai_base_url` key in
+//! <https://learn.chatgpt.com/docs/config-file/config-reference> and `-c key=value` in
+//! <https://learn.chatgpt.com/docs/developer-commands?surface=cli>;
+//! `GOOGLE_GEMINI_BASE_URL` in `packages/core/src/core/contentGenerator.ts` of the
+//! Gemini CLI repository, which accepts plain HTTP only to a loopback address.
 
 use super::{Report, Usage, give_key, report};
 use crate::json::{self, Value};
@@ -72,6 +79,45 @@ impl Cli {
             Cli::Codex => "CODEX_API_KEY",
             Cli::Gemini => "GEMINI_API_KEY",
         }
+    }
+
+    /// The provider whose models the CLI calls, as model routes name it.
+    pub fn provider(self) -> &'static str {
+        match self {
+            Cli::ClaudeCode => "anthropic",
+            Cli::Codex => "openai",
+            Cli::Gemini => "google",
+        }
+    }
+
+    /// Sends the CLI's model calls to `base_url` instead of its vendor's API, through the
+    /// CLI's documented setting: `ANTHROPIC_BASE_URL` for Claude Code, the
+    /// `openai_base_url` config key for Codex (set with `-c` for this run only), and
+    /// `GOOGLE_GEMINI_BASE_URL` for Gemini CLI. Codex expects its base URL to end in
+    /// `/v1`.
+    ///
+    /// Call it after [`Cli::prepare`]. Nothing changes if it fails.
+    pub fn point_at(self, spec: &mut RunSpec, base_url: &str) -> Result<()> {
+        check_base_url(base_url)?;
+        match self {
+            Cli::ClaudeCode => {
+                spec.env.insert("ANTHROPIC_BASE_URL".into(), base_url.into());
+            }
+            Cli::Codex => {
+                if spec.command.get(..2) != Some(&["codex".to_string(), "exec".to_string()][..]) {
+                    return Err(Error::InvalidRunSpec {
+                        reason: "prepare the Codex run before pointing it at a base URL".into(),
+                    });
+                }
+                // Quoted, so the value parses as a TOML string.
+                let setting = format!("openai_base_url=\"{base_url}\"");
+                spec.command.splice(2..2, ["-c".to_string(), setting]);
+            }
+            Cli::Gemini => {
+                spec.env.insert("GOOGLE_GEMINI_BASE_URL".into(), base_url.into());
+            }
+        }
+        Ok(())
     }
 
     /// The command line for a headless run, with `model` if one was routed.
@@ -176,6 +222,27 @@ fn check_model(model: &str) -> Result<()> {
     if !valid {
         return Err(Error::InvalidRunSpec {
             reason: format!("{model:?} is not a valid model name"),
+        });
+    }
+    Ok(())
+}
+
+/// A base URL is plain `http` or `https` with no quotes, spaces, query or fragment, so it
+/// can't break out of the config value it is written into.
+fn check_base_url(url: &str) -> Result<()> {
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"));
+    let valid = url.len() <= 2048
+        && rest.is_some_and(|rest| {
+            rest.bytes()
+                .next()
+                .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'[')
+                && rest
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-._~:/[]@%".contains(&b))
+        });
+    if !valid {
+        return Err(Error::InvalidRunSpec {
+            reason: format!("{url:?} is not a valid base URL"),
         });
     }
     Ok(())
@@ -509,6 +576,82 @@ mod tests {
             .unwrap();
         assert_eq!(spec.env["HOME"], "/work/.home", "a HOME the caller chose stays");
         assert_eq!(spec.env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"], "1");
+    }
+
+    #[test]
+    fn each_cli_is_pointed_at_a_base_url_through_its_own_setting() {
+        let url = "http://tollgate-gateway:8788/api/gateway";
+        let mut claude = spec();
+        Cli::ClaudeCode
+            .prepare(&mut claude, "task", Some("m-1"), Secret::new("k"))
+            .unwrap();
+        let command = claude.command.clone();
+        Cli::ClaudeCode.point_at(&mut claude, url).unwrap();
+        assert_eq!(claude.env["ANTHROPIC_BASE_URL"], url);
+        assert_eq!(claude.command, command);
+
+        let mut codex = spec_for_codex();
+        Cli::Codex.point_at(&mut codex, &format!("{url}/v1")).unwrap();
+        assert_eq!(
+            codex.command[..4],
+            [
+                "codex",
+                "exec",
+                "-c",
+                "openai_base_url=\"http://tollgate-gateway:8788/api/gateway/v1\""
+            ]
+        );
+        assert_eq!(codex.command.last().map(String::as_str), Some("-"));
+
+        let mut gemini = spec();
+        Cli::Gemini
+            .prepare(&mut gemini, "task", None, Secret::new("k"))
+            .unwrap();
+        Cli::Gemini
+            .point_at(&mut gemini, "http://127.0.0.1:8788/api/gateway")
+            .unwrap();
+        assert_eq!(
+            gemini.env["GOOGLE_GEMINI_BASE_URL"],
+            "http://127.0.0.1:8788/api/gateway"
+        );
+
+        assert_eq!(
+            [Cli::ClaudeCode, Cli::Codex, Cli::Gemini].map(Cli::provider),
+            ["anthropic", "openai", "google"]
+        );
+    }
+
+    #[test]
+    fn base_urls_can_never_break_out_of_their_setting() {
+        for url in [
+            "",
+            "gateway:8788",
+            "ftp://gateway",
+            "http://",
+            "http://gw\" model_provider=\"evil",
+            "http://gw/v1 -c x=y",
+            "http://gw/v1?key=1",
+            "http://gw/v1#x",
+            "http://gw\n/v1",
+            &format!("https://{}", "a".repeat(2048)),
+        ] {
+            let mut spec = spec_for_codex();
+            let before = format!("{spec:?}");
+            assert!(Cli::Codex.point_at(&mut spec, url).is_err(), "{url:?}");
+            assert_eq!(format!("{spec:?}"), before, "{url:?}");
+        }
+        assert!(check_base_url("https://[::1]:8788/api/gateway/v1").is_ok());
+
+        let mut unprepared = spec();
+        assert!(Cli::Codex.point_at(&mut unprepared, "http://gw/v1").is_err());
+    }
+
+    fn spec_for_codex() -> RunSpec {
+        let mut spec = spec();
+        Cli::Codex
+            .prepare(&mut spec, "task", Some("gpt-5.5-codex"), Secret::new("k"))
+            .unwrap();
+        spec
     }
 
     #[test]

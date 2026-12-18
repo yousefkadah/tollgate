@@ -201,3 +201,17 @@ Sources, checked December 2026, and also cited in `crates/tollgate-core/src/agen
 - ACP: [overview](https://agentclientprotocol.com/protocol/overview), [transports](https://agentclientprotocol.com/protocol/transports), [initialization](https://agentclientprotocol.com/protocol/initialization), [session setup](https://agentclientprotocol.com/protocol/session-setup), [prompt turn](https://agentclientprotocol.com/protocol/prompt-turn), [tool calls](https://agentclientprotocol.com/protocol/tool-calls).
 
 **Trade-off:** the flags rest on documentation and on fake CLIs in the tests until pinned agent images and a stub model endpoint exist (PLAN.md, M2 follow-ups). When a CLI release renames a flag or an output field, runs fail with an error instead of passing silently.
+
+## 0022 Which agent a run uses, and what it holds
+
+**Decided:** December 2026.
+
+- **A run names its agent.** `command` runs the project's command with the ticket in `TOLLGATE_TICKET`, as before. `claude-code` and `codex` run those CLIs headless with the ticket on standard input (0021). `acp` runs the project's command as an Agent Client Protocol agent, with the ticket as its one prompt. Any other name is refused before anything is recorded, and the rules' `agents` list still decides which of these a team may use.
+- **The project's command starts a CLI.** If it is set, it replaces the CLI's program name, so an image can install the CLI under another path or behind a wrapper. The image must contain the CLI; Tollgate doesn't install it.
+- **A CLI calls only its vendor's models.** Routing gets the agent's provider (`routing::Need::provider`), so Claude Code is offered only Anthropic routes and Codex only OpenAI routes. A route to another provider is passed over with that reason. A CLI with no route at all is refused before budget is reserved, because without one it would have no model.
+- **The agent's one key is the run's gateway token.** A CLI gets it in the variable it reads (`ANTHROPIC_API_KEY`, `CODEX_API_KEY`) through `agent::give_key`, which refuses a second secret; an ACP agent gets it in its provider's usual variable. Each CLI finds the gateway through its own documented setting (`Cli::point_at`): `ANTHROPIC_BASE_URL` for Claude Code, and `-c openai_base_url="…/v1"` for Codex, whose documented key is a config key rather than a variable. `command` agents keep both of M6's variables.
+- **Gemini CLI waits.** The core adapter is ready, but the gateway doesn't serve Google's API: the model is in the path, the key in `x-goog-api-key`, usage in `usageMetadata`. Gemini CLI also refuses a plain-HTTP base URL unless it is a loopback address, and the sandbox reaches the gateway by name. A `gemini` run is refused with that reason until both are solved.
+- **What the agent says is kept as little as possible.** The journal still keeps only hashes of the agent's output. An adapter's answer becomes an analyze run's findings, and its error becomes the run's failure, cut to 500 characters. Both have the run's token removed first, although by then it no longer works. The agent's own token counts are ignored, because the gateway meters every call.
+- **Evidence names the command that ran.** The journal records the agent's command line when it finishes, and the evidence statement takes it from there, so a CLI's flags and model are part of what was signed.
+
+**Trade-off:** the flags and settings still rest on documentation and fake CLIs (0021). An image whose CLI version renamed one fails the run with the CLI's error rather than passing silently.

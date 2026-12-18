@@ -84,6 +84,8 @@ cargo run -- tollgate:project acme demo --repo ../my-repo \
 cargo run -- tollgate:run 1 --ticket 'Fix the bug' --as engineer@example.com
 ```
 
+A run names its agent with `--agent` (on the Runs page, the Agent list). `command`, the default, runs the project's command with the ticket in `TOLLGATE_TICKET`. `claude-code` and `codex` run Claude Code or Codex CLI headless, with the ticket on standard input: they need an image with the CLI installed (add the project with `--agent-arg claude` or `--agent-arg codex`) and a model route to Anthropic or OpenAI. `acp` runs the project's command as an Agent Client Protocol agent. Gemini CLI is supported by the trust core but can't run through the gateway yet ([DECISIONS.md](docs/DECISIONS.md), 0022).
+
 For a repository on GitHub or GitLab, set up the integration on the Integrations page (a GitHub App or a token), then add the project with `--host github --repo owner/name` or `--host gitlab --repo group/project`. Runs on it can start from a ticket on the Runs page, and approved changes arrive as draft pull or merge requests.
 
 `.env.example` sets `QUEUE_CONNECTION=sync`, which runs each workflow inside the command or request that starts or approves it. With a queue worker (`cargo run -- queue:work`), set it to `database`. `AGENTS.md` lists the development commands.

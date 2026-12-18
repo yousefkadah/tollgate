@@ -173,12 +173,17 @@ export default function Create({ projects, preview, ticket, agentText, previewEr
                                 <label htmlFor="agent" className="mb-1 block text-sm">
                                     Agent
                                 </label>
-                                <input
+                                <select
                                     id="agent"
                                     name="agent"
                                     defaultValue="command"
                                     className="rounded border border-rule px-3 py-2"
-                                />
+                                >
+                                    <option value="command">The project's own command</option>
+                                    <option value="claude-code">Claude Code (Anthropic route)</option>
+                                    <option value="codex">Codex CLI (OpenAI route)</option>
+                                    <option value="acp">ACP agent (the project's command)</option>
+                                </select>
                             </div>
                             <div>
                                 <label htmlFor="base_ref" className="mb-1 block text-sm">
