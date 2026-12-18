@@ -88,6 +88,8 @@ A run names its agent with `--agent` (on the Runs page, the Agent list). `comman
 
 For a repository on GitHub or GitLab, set up the integration on the Integrations page (a GitHub App or a token), then add the project with `--host github --repo owner/name` or `--host gitlab --repo group/project`. Runs on it can start from a ticket on the Runs page, and approved changes arrive as draft pull or merge requests. Every fifteen minutes the scheduler asks the host what became of each one still open, for the metrics page's time to merge. It also flags a request merged with commits added after delivery. Run the scheduler with `./tollgate schedule:run` from cron every minute, or `./tollgate schedule:work`.
 
+Agents run in Docker containers under runc by default. To keep them away from the host's kernel, install [gVisor](https://gvisor.dev/docs/user_guide/install/) or [Kata Containers](https://katacontainers.io/) for Docker and set `TOLLGATE_SANDBOX=gvisor` or `kata`. Rules can require one with `"sandboxes": ["gvisor", "kata"]`, and runs then stop on any worker without it.
+
 `.env.example` sets `QUEUE_CONNECTION=sync`, which runs each workflow inside the command or request that starts or approves it. With a queue worker (`cargo run -- queue:work`), set it to `database`. `AGENTS.md` lists the development commands.
 
 ## Contributing

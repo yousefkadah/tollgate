@@ -150,6 +150,11 @@ pub struct RuleDocument {
     /// The most sensitive data class runs may handle.
     #[serde(default)]
     pub data_class: Option<String>,
+    /// Sandboxes runs may use: `docker`, `gvisor` or `kata`. Empty means this level adds
+    /// no restriction. Left out of the fingerprint when empty, so rule versions written
+    /// before this field existed keep theirs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sandboxes: Vec<String>,
     /// Spending limit per run, in cents.
     #[serde(default)]
     pub budget_cents: Option<u64>,

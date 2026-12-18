@@ -1,6 +1,7 @@
 //! Sandboxed execution: protected paths are read-only inside the sandbox, the scope check
-//! still catches a protected write when they are not, runs that overstay are killed, and
-//! only the secrets a run is given reach the agent.
+//! still catches a protected write when they are not, runs that overstay are killed, only
+//! the secrets a run is given reach the agent, and a stronger runtime is used or nothing
+//! runs.
 //!
 //! Docker tests skip when Docker is missing, unless `TOLLGATE_REQUIRE_DOCKER=1` (as in CI).
 
@@ -11,7 +12,7 @@ use std::time::Duration;
 
 use common::{TEST_IMAGE, TempDir, docker_ready, read, write};
 use tollgate_core::rules::{EffectiveScope, ScopeRules};
-use tollgate_core::sandbox::{DockerSandbox, Exit, Image, LocalSandbox, RunSpec, Sandbox, Secret};
+use tollgate_core::sandbox::{DockerSandbox, Exit, Image, LocalSandbox, RunSpec, Runtime, Sandbox, Secret};
 use tollgate_core::scope::{self, Violation};
 use tollgate_core::tree::Manifest;
 
@@ -177,29 +178,28 @@ fn a_local_run_past_its_timeout_is_killed_with_its_children() {
     assert!(!alive(), "the agent's child process {child} survived the timeout");
 }
 
-#[test]
-fn the_docker_sandbox_is_locked_down() {
-    if !docker_ready() {
-        return;
-    }
+/// Prints what a locked-down sandbox must look like from inside, one `key=value` per line.
+const LOCKDOWN_PROBE: &str = "echo uid=$(id -u); \
+     grep -E '^(CapEff|NoNewPrivs):' /proc/self/status; \
+     echo pids=$(cat /sys/fs/cgroup/pids.max); \
+     echo memory=$(cat /sys/fs/cgroup/memory.max); \
+     echo up=$(for i in /sys/class/net/*; do [ \"$(cat $i/operstate 2>/dev/null)\" = up ] && echo ${i##*/}; done); \
+     echo routes=$(tail -n +2 /proc/net/route 2>/dev/null | wc -l); \
+     touch /probe 2>/dev/null && echo ROOT-WRITABLE; \
+     touch /tmp/probe && echo tmp-writable; \
+     wget -q -T 3 -O /dev/null http://1.1.1.1 2>/dev/null && echo NETWORK; \
+     exit 0";
+
+/// Runs [`LOCKDOWN_PROBE`] in `sandbox` and checks what it saw. The container's own cgroup
+/// limits are visible inside only under runc: gVisor and Kata apply them to the whole
+/// sandbox instead.
+fn assert_locked_down(sandbox: &DockerSandbox) {
     let work = work_tree();
-    let mut spec = sh(
-        &work,
-        "echo uid=$(id -u); \
-         grep -E '^(CapEff|NoNewPrivs):' /proc/self/status; \
-         echo pids=$(cat /sys/fs/cgroup/pids.max); \
-         echo memory=$(cat /sys/fs/cgroup/memory.max); \
-         echo up=$(for i in /sys/class/net/*; do [ \"$(cat $i/operstate 2>/dev/null)\" = up ] && echo ${i##*/}; done); \
-         echo routes=$(tail -n +2 /proc/net/route | wc -l); \
-         touch /probe 2>/dev/null && echo ROOT-WRITABLE; \
-         touch /tmp/probe && echo tmp-writable; \
-         wget -q -T 3 -O /dev/null http://1.1.1.1 2>/dev/null && echo NETWORK; \
-         exit 0",
-    );
+    let mut spec = sh(&work, LOCKDOWN_PROBE);
     spec.limits.pids = 64;
     spec.limits.memory_bytes = 256 * 1024 * 1024;
 
-    let outcome = DockerSandbox::new().run(&spec).unwrap();
+    let outcome = sandbox.run(&spec).unwrap();
     let stdout = text(&outcome.stdout);
     assert_eq!(outcome.exit, Exit::Code(0), "{}", text(&outcome.stderr));
 
@@ -214,14 +214,79 @@ fn the_docker_sandbox_is_locked_down() {
     assert_ne!(line("uid="), "0", "agents never run as root");
     assert_eq!(line("CapEff:"), "0000000000000000", "all capabilities dropped");
     assert_eq!(line("NoNewPrivs:"), "1");
-    assert_eq!(line("pids="), "64");
-    assert_eq!(line("memory="), "268435456");
+    if sandbox.runtime() == Runtime::Runc {
+        assert_eq!(line("pids="), "64");
+        assert_eq!(line("memory="), "268435456");
+    }
     // Down tunnel fallback devices (gre0, sit0...) may exist; nothing may be up or routed.
     assert_eq!(line("up="), "", "no network interface is up");
     assert_eq!(line("routes="), "0", "no routes out");
     assert!(!stdout.contains("ROOT-WRITABLE"), "root filesystem must be read-only");
     assert!(stdout.contains("tmp-writable"), "{stdout}");
     assert!(!stdout.contains("NETWORK"), "{stdout}");
+}
+
+#[test]
+fn the_docker_sandbox_is_locked_down() {
+    if !docker_ready() {
+        return;
+    }
+    assert_locked_down(&DockerSandbox::new());
+}
+
+// Acceptance (V2): a sandbox that names a runtime Docker doesn't have never runs the
+// agent under runc instead.
+#[test]
+fn a_runtime_docker_lacks_never_falls_back_to_runc() {
+    if !docker_ready() {
+        return;
+    }
+    let sandbox = DockerSandbox::new()
+        .with_runtime(Runtime::Gvisor, Some("tollgate-no-such-runtime"))
+        .unwrap();
+    let work = work_tree();
+    let outcome = sandbox.run(&sh(&work, "echo AGENT-RAN")).unwrap();
+    assert!(!outcome.succeeded());
+    assert!(!text(&outcome.stdout).contains("AGENT-RAN"), "the agent ran anyway");
+    assert!(
+        text(&outcome.stderr).contains("tollgate-no-such-runtime"),
+        "{}",
+        text(&outcome.stderr)
+    );
+}
+
+// Acceptance (V2): under gVisor or Kata the agent is just as locked down, and sees
+// another kernel than the host's. Runs only where `TOLLGATE_TEST_RUNTIME` names one
+// (`gvisor` or `kata`) that Docker has, optionally registered as
+// `TOLLGATE_TEST_RUNTIME_NAME`.
+#[test]
+fn a_stronger_runtime_keeps_the_lockdown_and_its_own_kernel() {
+    let Ok(name) = std::env::var("TOLLGATE_TEST_RUNTIME") else {
+        eprintln!("skipping: TOLLGATE_TEST_RUNTIME names no runtime to test");
+        return;
+    };
+    assert!(
+        docker_ready(),
+        "TOLLGATE_TEST_RUNTIME is set but Docker is not available"
+    );
+    let runtime = Runtime::parse(&name).expect("TOLLGATE_TEST_RUNTIME is gvisor or kata");
+    let registered = std::env::var("TOLLGATE_TEST_RUNTIME_NAME").ok();
+    let sandbox = DockerSandbox::new()
+        .with_runtime(runtime, registered.as_deref())
+        .unwrap();
+
+    assert_locked_down(&sandbox);
+
+    let work = work_tree();
+    let kernel = |sandbox: &DockerSandbox| {
+        let outcome = sandbox.run(&sh(&work, "uname -r")).unwrap();
+        assert!(outcome.succeeded(), "{}", text(&outcome.stderr));
+        text(&outcome.stdout).trim().to_string()
+    };
+    let host = kernel(&DockerSandbox::new());
+    let own = kernel(&sandbox);
+    assert_ne!(own, host, "the agent sees the host's kernel");
+    eprintln!("{name}: kernel {own}, host {host}");
 }
 
 #[test]

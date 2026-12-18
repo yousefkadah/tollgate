@@ -8,10 +8,16 @@ pub struct Tollgate {
     #[env("TOLLGATE_WORK_DIR")]
     pub work_dir: Option<String>,
 
-    /// `docker`, or `local` for development only: local runs are never isolated, so
-    /// their changes can never be approved.
+    /// `docker`, `gvisor` or `kata`, which run agents in Docker under runc, gVisor or
+    /// Kata Containers. `local` is for development only: local runs are never isolated,
+    /// so their changes can never be approved.
     #[env("TOLLGATE_SANDBOX", default = "docker")]
     pub sandbox: String,
+
+    /// The name Docker knows the gVisor or Kata runtime by, when it isn't `runsc` or
+    /// `io.containerd.kata.v2`.
+    #[env("TOLLGATE_SANDBOX_RUNTIME")]
+    pub sandbox_runtime: Option<String>,
 
     #[env("TOLLGATE_AGENT_TIMEOUT_SECONDS", default = 1800)]
     pub agent_timeout_seconds: u64,

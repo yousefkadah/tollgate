@@ -215,6 +215,19 @@ Acceptance tests:
 | V3 Review gate | Deterministic mandatory rules plus an explainable risk score; outside AI reviewers as inputs; post-merge audits calibrate the score |
 | V4 Continuous improvement | Propose missing tests, alerts and docs from production signals (Sentry, PagerDuty, Datadog), through the same gate |
 
+### V2 Distributed execution (started)
+
+- [x] gVisor and Kata Containers as runtimes of the Docker driver (`TOLLGATE_SANDBOX=gvisor` or `kata`). Rules name the sandboxes they accept, and a run stops wherever the sandbox in use isn't one of them (DECISIONS.md, 0032)
+- [ ] E2B sandbox driver
+- [ ] Coordinator plus local, private and cloud workers. Waits on the open question below: self-hosted or hosted first.
+- [ ] Bitbucket and Azure DevOps delivery
+
+Acceptance tests:
+
+- [x] A runtime Docker doesn't have never falls back to runc (`crates/tollgate-core/tests/sandbox.rs`)
+- [x] Rules that need a sandbox this deployment lacks refuse the run. A worker with the wrong sandbox runs neither the agent nor the checks, and a change verified elsewhere can't be approved (`tests/sandboxes.rs`)
+- [ ] Under gVisor and under Kata, the agent is as locked down as under runc and sees its own kernel. The test is written (`crates/tollgate-core/tests/sandbox.rs`) and runs where `TOLLGATE_TEST_RUNTIME` names an installed runtime; it hasn't run on a host with either yet.
+
 ## Open questions
 
 - [ ] Self-hosted first or hosted first?

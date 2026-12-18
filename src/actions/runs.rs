@@ -18,7 +18,7 @@ use tollgate_core::candidate::{Approval as Grant, ApprovalPolicy, Candidate};
 use tollgate_core::hash::sha256;
 use tollgate_core::patch::Patch;
 use tollgate_core::sandbox::{
-    DockerSandbox, Exit, GATEWAY_HOST, GATEWAY_PORT, Image, LocalSandbox, Outcome, RunSpec, Sandbox,
+    DockerSandbox, Exit, GATEWAY_HOST, GATEWAY_PORT, Image, LocalSandbox, Outcome, RunSpec, Runtime, Sandbox,
 };
 use tollgate_core::scope;
 use tollgate_core::seal::Seal;
@@ -113,6 +113,9 @@ pub async fn submit(project: &Project, requester: &User, new: NewRun) -> laravel
             422,
             format!("The rules do not allow the agent {:?}.", new.agent),
         ));
+    }
+    if let Some(refusal) = rules.sandbox_refusal(sandbox()?.name()) {
+        return Err(laravel::abort_with(422, refusal));
     }
     if new.mode.core().verifies() && rules.checks.is_empty() {
         return Err(laravel::abort_with(
@@ -249,6 +252,11 @@ pub async fn run_agent(run_id: u64) -> laravel::Result<bool> {
     let mut run = AgentRun::find_or_fail(run_id).await?;
     let project = Project::find_or_fail(run.project_id).await?;
     let rules = rules::for_run(&run).await?;
+    // A worker may be set up differently from the one that accepted the run.
+    if let Some(refusal) = rules.sandbox_refusal(sandbox()?.name()) {
+        end(&mut run, RunStatus::Failed, &refusal).await?;
+        return Ok(false);
+    }
     let mode = run.mode.core();
     let Some(agent) = Agent::named(&run.agent) else {
         let failure = format!("Tollgate has no agent named {:?}.", run.agent);
@@ -281,7 +289,7 @@ pub async fn run_agent(run_id: u64) -> laravel::Result<bool> {
     let sandbox = sandbox()?;
     let span = telemetry::invoke_agent(run.id, &run.agent, model.as_deref());
     let (dispatch, traced) = (tracing::dispatcher::get_default(Clone::clone), span.clone());
-    let docker = settings().sandbox == "docker";
+    let docker = uses_docker();
     let relay = settings().relay_image.clone();
     let (gateway_host, gateway_port) = (settings().gateway_host.clone(), settings().gateway_port);
     let prompt = run.ticket.clone();
@@ -423,7 +431,7 @@ async fn open_gateway(run: &mut AgentRun, project: &Project, route_name: &str) -
     })
     .await?;
 
-    let base_url = if settings().sandbox == "docker" {
+    let base_url = if uses_docker() {
         format!("http://{GATEWAY_HOST}:{GATEWAY_PORT}/api/gateway")
     } else {
         format!("http://127.0.0.1:{}/api/gateway", settings().gateway_port)
@@ -524,9 +532,13 @@ pub async fn inspect(run_id: u64) -> laravel::Result<bool> {
 
 /// Reruns the required checks on the patched seal in a fresh, offline sandbox.
 pub async fn verify(run_id: u64) -> laravel::Result<bool> {
-    let run = AgentRun::find_or_fail(run_id).await?;
+    let mut run = AgentRun::find_or_fail(run_id).await?;
     let project = Project::find_or_fail(run.project_id).await?;
     let rules = rules::for_run(&run).await?;
+    if let Some(refusal) = rules.sandbox_refusal(sandbox()?.name()) {
+        end(&mut run, RunStatus::Failed, &refusal).await?;
+        return Ok(false);
+    }
     let patch = stored_patch(&run)?;
     let image = Image::pinned(&project.image)?;
     let timeout = Duration::from_secs(settings().check_timeout_seconds);
@@ -675,6 +687,9 @@ pub async fn rebuild_candidate(run: &AgentRun) -> laravel::Result<Candidate> {
         return Err(laravel::abort_with(409, "This run has not been verified."));
     };
     let report = Report::try_from(&**stored)?;
+    if let Some(refusal) = rules.sandbox_refusal(&report.sandbox) {
+        return Err(laravel::abort_with(409, refusal));
+    }
     let dirs = RunDirs::of(run.id);
     let (base_commit, seal_hash) = sealed(run)?;
     let agent = agent_identity(run);
@@ -1083,13 +1098,27 @@ fn load_seal(dirs: &RunDirs, base_commit: &str, seal_hash: &str) -> laravel::Res
 }
 
 fn sandbox() -> laravel::Result<Box<dyn Sandbox + Send + Sync>> {
-    match settings().sandbox.as_str() {
-        "docker" => Ok(Box::new(DockerSandbox::new())),
-        "local" => Ok(Box::new(LocalSandbox::new(Some("local"))?)),
-        other => Err(laravel::Error::msg(format!(
-            "TOLLGATE_SANDBOX={other:?} is not a sandbox driver"
-        ))),
+    let settings = settings();
+    if settings.sandbox == "local" {
+        return Ok(Box::new(LocalSandbox::new(Some("local"))?));
     }
+    let Some(runtime) = Runtime::parse(&settings.sandbox) else {
+        return Err(laravel::Error::msg(format!(
+            "TOLLGATE_SANDBOX={:?} is not a sandbox driver",
+            settings.sandbox
+        )));
+    };
+    let registered = settings
+        .sandbox_runtime
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    Ok(Box::new(DockerSandbox::new().with_runtime(runtime, registered)?))
+}
+
+/// Whether agents run in Docker, whatever its runtime.
+fn uses_docker() -> bool {
+    Runtime::parse(&settings().sandbox).is_some()
 }
 
 fn exit_text(exit: Exit) -> String {

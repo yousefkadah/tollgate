@@ -318,3 +318,16 @@ The gateway forwarded request bodies as they were, so an agent could ask its pro
 - **Failures wait for the next check.** A host that can't answer leaves the run as it was, and the check names the run without the token. Nothing is added to the journal, so a host that is down doesn't fill a run's journal with misses.
 
 **Trade-off:** time to merge lags by up to fifteen minutes. A deployment that doesn't run the scheduler never measures it. A head reported by a compromised host would be believed, as any host answer is.
+
+## 0032 gVisor and Kata run as Docker runtimes, and rules can require them
+
+**Decided:** December 2026.
+
+- **Runtimes of the Docker driver, not new drivers.** Docker starts a container under gVisor (`runsc`) or Kata Containers when given `--runtime`. The hardened defaults, the egress network and the gateway relay stay as they are, so `TOLLGATE_SANDBOX=gvisor` or `kata` changes only which kernel the agent talks to. `TOLLGATE_SANDBOX_RUNTIME` names the runtime when Docker knows it by a name other than `runsc` or `io.containerd.kata.v2`. A name that isn't a plain word is refused, so it can't add flags.
+- **No fallback.** Docker refuses a runtime it doesn't have, and the run fails with status 125. Tollgate never retries under runc.
+- **The relay stays on runc.** It runs only Tollgate's own pinned BusyBox image and forwards bytes to one address. No agent code runs in it.
+- **Rules name the sandboxes they accept.** Any level can say `"sandboxes": ["gvisor", "kata"]`. Levels combine by intersection, like agents and models, so a lower level can only narrow the list. `local` can't be named, because it isn't isolated. An empty list adds no restriction and is left out of the document, so rule versions written before the field existed keep their fingerprints.
+- **Checked wherever code runs.** The sandbox is checked when a run is submitted, before the agent starts and before the checks run, because a queue worker may be set up differently from the server that accepted the run. Rebuilding the candidate checks the sandbox named in the verification report too, so a change verified elsewhere can never be approved or delivered.
+- **Reports name the runtime.** The journal and the verification report say `gvisor` or `kata` instead of `docker`, so evidence shows which one ran the agent and the checks.
+
+**Trade-off:** gVisor and Kata start more slowly, and gVisor doesn't implement every system call, so some agents or checks may not run under it. Installing them is up to whoever runs Tollgate. Tollgate's own tests can check the lockdown under a stronger runtime only where one is installed; `TOLLGATE_TEST_RUNTIME` turns that test on.
