@@ -1,0 +1,67 @@
+name: Agent images
+
+# Builds Tollgate's image for each agent CLI and runs each real CLI through the model
+# gateway against a stub model (tests/agent_images.rs).
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+        paths:
+            - 'images/**'
+            - 'crates/tollgate-core/src/agent/**'
+            - 'crates/tollgate-core/src/gateway.rs'
+            - 'crates/tollgate-core/src/sandbox/**'
+            - 'src/actions/agents.rs'
+            - 'src/actions/runs.rs'
+            - 'src/http/handlers/gateway.rs'
+            - 'tests/agent_images.rs'
+            - 'tests/common/**'
+            - '.github/workflows/agent-images.yml'
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+    smoke:
+        name: Real CLIs through the gateway
+        runs-on: ubuntu-latest
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+            DATABASE_URL: sqlite://${{ github.workspace }}/target/tollgate-test.sqlite?mode=rwc
+            TOLLGATE_REQUIRE_DOCKER: '1'
+            TOLLGATE_REQUIRE_AGENT_IMAGES: '1'
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+
+            # Tollgate runs images only by digest, and a local build has a digest to run
+            # by only in the containerd image store.
+            - name: Use the containerd image store
+              run: |
+                  config=/etc/docker/daemon.json
+                  { sudo cat "$config" 2>/dev/null || echo '{}'; } \
+                      | jq '.features["containerd-snapshotter"] = true' > daemon.json
+                  sudo mv daemon.json "$config"
+                  sudo systemctl restart docker
+                  docker info --format '{{.DriverStatus}}'
+
+            - name: Build the agent images
+              run: images/build.sh
+
+            - uses: dtolnay/rust-toolchain@stable
+
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  cache-on-failure: true
+
+            - name: Run each CLI through the gateway
+              run: cargo test -p tollgate --test agent_images

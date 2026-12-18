@@ -188,15 +188,13 @@ mod tests {
         Agent::Cli(Cli::Codex)
             .prepare(&mut codex, &launcher, "Fix add", Some(&openai))
             .unwrap();
-        assert_eq!(
-            codex.command[..5],
-            [
-                "node",
-                "/opt/codex/bin/codex.js",
-                "exec",
-                "-c",
-                "openai_base_url=\"http://gateway:8788/api/gateway/v1\""
-            ]
+        assert_eq!(codex.command[..3], ["node", "/opt/codex/bin/codex.js", "exec"]);
+        assert!(
+            codex
+                .command
+                .contains(&"model_providers.tollgate.base_url=\"http://gateway:8788/api/gateway/v1\"".to_string()),
+            "{:?}",
+            codex.command
         );
         assert_eq!(codex.secrets.keys().collect::<Vec<_>>(), ["CODEX_API_KEY"]);
 
