@@ -33,14 +33,15 @@ echo "gateway: $reply" > notes.txt
 printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"Fixed add.","usage":{"input_tokens":12,"output_tokens":40}}'
 "#;
 
-/// Stands in for Codex CLI, which finds the gateway only through `-c openai_base_url`.
+/// Stands in for Codex CLI, which finds the gateway only through the model provider that
+/// `-c` defines.
 const CODEX: &str = r#"
 input=$(cat)
 [ "$input" = "Fix add" ] || { echo "the task is not on stdin: $input" >&2; exit 3; }
 case "$CODEX_API_KEY" in tgw_*) ;; *) echo "no run token" >&2; exit 5;; esac
 base=""
 for arg in "$@"; do
-  case "$arg" in openai_base_url=*) base=${arg#openai_base_url=}; base=${base#\"}; base=${base%\"};; esac
+  case "$arg" in model_providers.tollgate.base_url=*) base=${arg#*=}; base=${base#\"}; base=${base%\"};; esac
 done
 [ -n "$base" ] || { echo "no base URL: $*" >&2; exit 6; }
 sed -i 's/a - b/a + b/' src/lib.rs

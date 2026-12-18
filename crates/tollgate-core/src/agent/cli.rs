@@ -35,13 +35,23 @@
 //!   of <https://github.com/google-gemini/gemini-cli>.
 //!
 //! Base URLs ([`Cli::point_at`]), checked December 2026: `ANTHROPIC_BASE_URL` in
-//! <https://code.claude.com/docs/en/env-vars>; the `openai_base_url` key in
+//! <https://code.claude.com/docs/en/env-vars>; `model_providers` in
 //! <https://learn.chatgpt.com/docs/config-file/config-reference> and `-c key=value` in
 //! <https://learn.chatgpt.com/docs/developer-commands?surface=cli>;
 //! `GOOGLE_GEMINI_BASE_URL` in `packages/core/src/core/contentGenerator.ts` of the
 //! Gemini CLI repository. Its documentation still says the URL must use HTTPS unless it
 //! is a loopback address, but the check was removed in April 2026 (pull request 26234,
 //! "Allow non-https proxy urls to support container environments").
+//!
+//! Running each real CLI through the gateway (`tests/agent_images.rs`) turned up two
+//! things the documentation does not say. Codex's built-in OpenAI provider opens a
+//! WebSocket to `/responses` before falling back to HTTPS, and config cannot turn that
+//! off (`supports_websockets` in `codex-rs/model-provider-info`); a provider of
+//! Tollgate's own defaults to plain requests and reads its key from `CODEX_API_KEY`.
+//! Gemini CLI 0.74 picks a `gateway` auth type whenever `GOOGLE_GEMINI_BASE_URL` is set,
+//! and its headless mode then stops with "Invalid auth method selected" unless the
+//! settings name `gemini-api-key`, which honors the same base URL; Tollgate's Gemini
+//! image sets it in its system settings.
 //!
 //! Codex's web search is a tool that runs at OpenAI, which the gateway refuses
 //! ([`crate::gateway`]), and Codex declares it in every request unless the `web_search`
@@ -54,6 +64,11 @@ use super::{Report, Usage, give_key, report};
 use crate::json::{self, Value};
 use crate::sandbox::{Outcome, RunSpec, Secret};
 use crate::{Error, Result};
+
+/// The model provider Codex runs are given, so they reach the gateway with ordinary HTTP
+/// requests: Codex's built-in OpenAI provider first tries a WebSocket, which the gateway
+/// refuses.
+const CODEX_PROVIDER: &str = "tollgate";
 
 /// The fixed prompt for CLIs that take piped input as context for a prompt.
 const PIPED_TASK: &str = "Carry out the task given in the piped input.";
@@ -100,8 +115,8 @@ impl Cli {
     }
 
     /// Sends the CLI's model calls to `base_url` instead of its vendor's API, through the
-    /// CLI's documented setting: `ANTHROPIC_BASE_URL` for Claude Code, the
-    /// `openai_base_url` config key for Codex (set with `-c` for this run only), and
+    /// CLI's documented setting: `ANTHROPIC_BASE_URL` for Claude Code, a model provider
+    /// of Tollgate's own for Codex (defined with `-c` for this run only), and
     /// `GOOGLE_GEMINI_BASE_URL` for Gemini CLI. Codex expects its base URL to end in
     /// `/v1`.
     ///
@@ -118,9 +133,15 @@ impl Cli {
                         reason: "prepare the Codex run before pointing it at a base URL".into(),
                     });
                 }
-                // Quoted, so the value parses as a TOML string.
-                let setting = format!("openai_base_url=\"{base_url}\"");
-                spec.command.splice(2..2, ["-c".to_string(), setting]);
+                // Quoted, so each value parses as a TOML string.
+                let settings = [
+                    format!("model_provider=\"{CODEX_PROVIDER}\""),
+                    format!("model_providers.{CODEX_PROVIDER}.name=\"Tollgate\""),
+                    format!("model_providers.{CODEX_PROVIDER}.base_url=\"{base_url}\""),
+                    format!("model_providers.{CODEX_PROVIDER}.env_key=\"{}\"", self.key_variable()),
+                ];
+                let flags = settings.into_iter().flat_map(|setting| ["-c".to_string(), setting]);
+                spec.command.splice(2..2, flags);
             }
             Cli::Gemini => {
                 spec.env.insert("GOOGLE_GEMINI_BASE_URL".into(), base_url.into());
@@ -604,12 +625,18 @@ mod tests {
         let mut codex = spec_for_codex();
         Cli::Codex.point_at(&mut codex, &format!("{url}/v1")).unwrap();
         assert_eq!(
-            codex.command[..4],
+            codex.command[..10],
             [
                 "codex",
                 "exec",
                 "-c",
-                "openai_base_url=\"http://tollgate-gateway:8788/api/gateway/v1\""
+                "model_provider=\"tollgate\"",
+                "-c",
+                "model_providers.tollgate.name=\"Tollgate\"",
+                "-c",
+                "model_providers.tollgate.base_url=\"http://tollgate-gateway:8788/api/gateway/v1\"",
+                "-c",
+                "model_providers.tollgate.env_key=\"CODEX_API_KEY\""
             ]
         );
         assert_eq!(codex.command.last().map(String::as_str), Some("-"));

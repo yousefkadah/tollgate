@@ -239,13 +239,7 @@ fn provider_tool(api: Api, path: &str, body: &Value) -> Option<String> {
             if path == "/v1/chat/completions" && declared("web_search_options") {
                 return Some("web_search_options".into());
             }
-            tools(body).find_map(|tool| match tool.get("type").and_then(Value::as_str) {
-                // Tools the client carries out: its own functions and grammars, and the
-                // shell, patch and computer tools whose calls come back to the client.
-                Some("function" | "custom" | "local_shell" | "shell" | "apply_patch" | "computer_use_preview") => None,
-                Some(kind) => Some(kind.to_string()),
-                None => Some("a tool without a type".into()),
-            })
+            tools(body).find_map(openai_provider_tool)
         }
         Api::Google => tools(body).find_map(|tool| {
             let Some(members) = tool.as_object() else {
@@ -257,6 +251,23 @@ fn provider_tool(api: Api, path: &str, body: &Value) -> Option<String> {
                 .find(|name| !matches!(*name, "functionDeclarations" | "function_declarations"))
                 .map(String::from)
         }),
+    }
+}
+
+/// The kind of the first tool in `tool` that runs at OpenAI. A namespace only groups
+/// tools under one name (Codex groups its own functions this way), so it is judged by
+/// what it holds. Nesting is bounded by the JSON parser's depth limit.
+fn openai_provider_tool(tool: &Value) -> Option<String> {
+    match tool.get("type").and_then(Value::as_str) {
+        // Tools the client carries out: its own functions and grammars, and the shell,
+        // patch and computer tools whose calls come back to the client.
+        Some("function" | "custom" | "local_shell" | "shell" | "apply_patch" | "computer_use_preview") => None,
+        Some("namespace") => match tool.get("tools").and_then(Value::as_array) {
+            Some(members) => members.iter().find_map(openai_provider_tool),
+            None => Some("a namespace without tools".into()),
+        },
+        Some(kind) => Some(kind.to_string()),
+        None => Some("a tool without a type".into()),
     }
 }
 
@@ -451,6 +462,23 @@ mod tests {
             Err(tool("file_search"))
         );
         assert_eq!(openai(r#"[{"name":"untyped"}]"#), Err(tool("a tool without a type")));
+        // Codex 0.179 sends its own functions grouped into namespaces.
+        let codex = r#"[{"type":"namespace","name":"goals","tools":[{"type":"function","name":"get_goal"}]}]"#;
+        assert!(openai(codex).is_ok());
+        assert_eq!(
+            openai(
+                r#"[{"type":"namespace","name":"n","tools":[{"type":"function","name":"f"},{"type":"web_search"}]}]"#
+            ),
+            Err(tool("web_search"))
+        );
+        assert_eq!(
+            openai(r#"[{"type":"namespace","tools":[{"type":"namespace","tools":[{"type":"mcp"}]}]}]"#),
+            Err(tool("mcp"))
+        );
+        assert_eq!(
+            openai(r#"[{"type":"namespace","name":"n"}]"#),
+            Err(tool("a namespace without tools"))
+        );
         assert_eq!(
             post(
                 Api::Openai,

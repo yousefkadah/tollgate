@@ -12,6 +12,7 @@ Tollgate is an open-source control plane for AI coding agents. A chief engineer 
 
 - `crates/tollgate-core/` is the trust core: scope rules, path patterns, manifests and diffs, scope checks, candidate and approval binding, the hash-chained journal. It has no third-party dependencies.
 - Everything else is the Laravel Rust control plane (see the app guide below).
+- `images/` holds the pinned agent images, one per CLI; `tests/agent_images.rs` runs each real CLI through the gateway.
 - `docs/` holds the plan, architecture, threat model and decisions.
 - `site/` is the GitHub Pages site, deployed by `.github/workflows/pages.yml`.
 

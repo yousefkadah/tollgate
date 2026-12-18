@@ -84,7 +84,7 @@ Acceptance tests (`crates/tollgate-core/tests/sandbox.rs` and `seal.rs`; Docker 
 
 Follow-ups:
 
-- [ ] Pinned agent images for Claude Code, Codex CLI and Gemini CLI, and a smoke test that runs each real CLI against a stub model endpoint through the gateway. Today the flags rest on the docs and fake CLIs.
+- [x] Pinned agent images for Claude Code, Codex CLI and Gemini CLI (`images/`), and a smoke test that runs each real CLI against a stub model endpoint through the real gateway (`tests/agent_images.rs`, in CI's Agent images workflow). The real CLIs turned up three fixes: Codex's own model provider, OpenAI namespace tools, and Gemini's auth type (DECISIONS.md, 0027)
 - [x] Gemini CLI in the app: the gateway serves Google's Gemini API (model in the path, `x-goog-api-key`, `usageMetadata`), and current Gemini CLI accepts a plain-HTTP base URL (DECISIONS.md, 0026)
 - [x] Redact the routed key from agent output before it is stored or shown: the agent can print it (THREAT-MODEL.md, T2). The app keeps only hashes of an agent's output, plus its answer and its error, with the run's token removed from both
 - [ ] ACP: report usage once the protocol carries billed tokens (`usage_update` gives context size only); pass the routed model when session model selection is stable

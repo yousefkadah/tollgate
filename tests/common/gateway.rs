@@ -2,11 +2,13 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use app::config::tollgate::Tollgate;
 use laravel::Application;
+use laravel::testing::prelude::*;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 
 use super::unique_dir;
 
@@ -25,18 +27,21 @@ pub fn docker_app() -> Application {
         .create()
 }
 
+/// This test application's gateway port, taken so that only one stand-in answers it.
+fn gateway_listener() -> TcpListener {
+    let port = laravel::config().section::<Tollgate>().gateway_port;
+    let mut listeners = LISTENERS.lock().unwrap();
+    let index = listeners
+        .iter()
+        .position(|listener| listener.local_addr().unwrap().port() == port)
+        .expect("a docker_app test");
+    listeners.remove(index)
+}
+
 /// Answers one request to this test application's gateway with `reply` and returns
 /// what was asked: the request line, headers and body.
 pub fn answer_one(reply: &'static str) -> JoinHandle<String> {
-    let port = laravel::config().section::<Tollgate>().gateway_port;
-    let listener = {
-        let mut listeners = LISTENERS.lock().unwrap();
-        let index = listeners
-            .iter()
-            .position(|listener| listener.local_addr().unwrap().port() == port)
-            .expect("a docker_app test");
-        listeners.remove(index)
-    };
+    let listener = gateway_listener();
     std::thread::spawn(move || {
         let (stream, _) = listener.accept().expect("the agent calls the gateway");
         let mut reader = BufReader::new(stream);
@@ -63,4 +68,111 @@ pub fn answer_one(reply: &'static str) -> JoinHandle<String> {
         .unwrap();
         head + &String::from_utf8_lossy(&body)
     })
+}
+
+/// The application's own gateway, served on this test application's gateway port.
+/// Dropping it stops serving.
+pub struct Served {
+    /// One line per request answered: method, path with query, and status.
+    pub calls: Arc<Mutex<Vec<String>>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// Serves the gateway port with `app` itself, as a deployment does, so an agent in Docker
+/// reaches the real gateway handler: its token, endpoint, model and tool checks, and
+/// metering. Each request is answered in full and its connection closed.
+pub fn serve_gateway(app: &Application) -> Served {
+    let listener = gateway_listener();
+    listener.set_nonblocking(true).unwrap();
+    let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let (app, log) = (app.clone(), calls.clone());
+    let task = laravel::task::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let (app, log) = (app.clone(), log.clone());
+            laravel::task::spawn(async move {
+                if let Some(call) = relay(&app, stream).await {
+                    log.lock().unwrap().push(call);
+                }
+            });
+        }
+    });
+    Served { calls, task }
+}
+
+/// Reads one HTTP/1.1 request from `stream`, hands it to `app` and writes back the reply.
+async fn relay(app: &Application, mut stream: tokio::net::TcpStream) -> Option<String> {
+    let (read, mut write) = stream.split();
+    let mut reader = tokio::io::BufReader::new(read);
+    let mut line = String::new();
+    reader.read_line(&mut line).await.ok()?;
+    let mut request_line = line.split_whitespace();
+    let (method, target) = (request_line.next()?.to_string(), request_line.next()?.to_string());
+    let mut headers = Vec::new();
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).await.ok()?;
+        let line = line.trim_end();
+        if line.is_empty() {
+            break;
+        }
+        let (name, value) = line.split_once(':')?;
+        headers.push((name.trim().to_ascii_lowercase(), value.trim().to_string()));
+    }
+    let header = |name: &str| headers.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str());
+    let mut body = Vec::new();
+    if let Some(length) = header("content-length") {
+        body.resize(length.parse().ok()?, 0);
+        reader.read_exact(&mut body).await.ok()?;
+    } else if header("transfer-encoding").is_some_and(|value| value.eq_ignore_ascii_case("chunked")) {
+        loop {
+            let mut size = String::new();
+            reader.read_line(&mut size).await.ok()?;
+            let size = usize::from_str_radix(size.trim().split(';').next()?, 16).ok()?;
+            let mut chunk = vec![0; size + 2];
+            reader.read_exact(&mut chunk).await.ok()?;
+            if size == 0 {
+                break;
+            }
+            body.extend_from_slice(&chunk[..size]);
+        }
+    }
+
+    let mut request = match method.as_str() {
+        "POST" => app.post(&target),
+        "GET" => app.get(&target),
+        "PUT" => app.put(&target),
+        "PATCH" => app.patch(&target),
+        "DELETE" => app.delete(&target),
+        _ => return Some(format!("{method} {target} unsupported")),
+    };
+    for (name, value) in &headers {
+        // The test client frames the request itself, and an uncompressed reply can be
+        // passed on as it is.
+        if !matches!(
+            name.as_str(),
+            "host" | "content-length" | "transfer-encoding" | "connection" | "accept-encoding"
+        ) {
+            request = request.header(name, value);
+        }
+    }
+    let response = request.body(body).await;
+    let status = response.status();
+    let head = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        status.as_u16(),
+        status.canonical_reason().unwrap_or("Status"),
+        response.header("content-type").unwrap_or("application/octet-stream"),
+        response.bytes().len()
+    );
+    write.write_all(head.as_bytes()).await.ok()?;
+    write.write_all(response.bytes()).await.ok()?;
+    write.shutdown().await.ok()?;
+    Some(format!("{method} {target} {}", status.as_u16()))
 }

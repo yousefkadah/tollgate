@@ -1,0 +1,7 @@
+{
+    "name": "tollgate-agent-codex",
+    "private": true,
+    "dependencies": {
+        "@openai/codex": "0.179.0"
+    }
+}
