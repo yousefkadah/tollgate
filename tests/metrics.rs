@@ -79,7 +79,7 @@ async fn metrics_count_what_the_gate_did_and_name_what_they_cannot_measure(app: 
             &format!("{metrics}.approvals_by_reviewer.0.0"),
             fixture.engineer.name.as_str(),
         )
-        .has_count(&format!("{metrics}.not_measured"), 4);
+        .has_count(&format!("{metrics}.not_measured"), 3);
 
     // Engineers see runs, not metrics about their reviewers.
     app.get("/metrics")

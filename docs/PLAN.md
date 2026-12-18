@@ -175,7 +175,8 @@ Still open, needing outside parties: a run against live Anthropic, OpenAI and Go
 
 - [x] One signed in-toto statement per approved change: task, agent and model versions, rule fingerprint, seal hash, patch hash, verification results, approver. An in-toto v1 statement in a DSSE envelope, which JFrog Evidence and other in-toto tools accept; no published agent predicate fit, so the predicate is documented in [EVIDENCE.md](EVIDENCE.md).
 - [x] OpenTelemetry GenAI spans (`invoke_agent`, `execute_tool`, and `chat` for each model call) with the semantic-conventions version recorded on every span
-- [x] Metrics from the research doc: review load, integrity blocks, cost per accepted change, time to delivery and review wait. Time to merge, escaped defects, gate accuracy and bypasses need code-host or incident data; the page names them instead of guessing.
+- [x] Metrics from the research doc: review load, integrity blocks, cost per accepted change, time to delivery and review wait. Escaped defects, gate accuracy and bypasses need incident data or a view of the code host Tollgate doesn't have; the page names them instead of guessing.
+- [x] Time to merge from the code host: a scheduled check asks GitHub or GitLab what became of each delivered request. It times delivery to merge, and flags a merge whose head isn't the delivered commit (DECISIONS.md, 0031)
 - [x] Shadow mode reports and replay testing for rules (replay since M4)
 
 Acceptance tests:
@@ -183,8 +184,12 @@ Acceptance tests:
 - [x] A delivered change gets a signed statement that says what happened; a statement edited after signing, signed by another key, or no longer matching its run fails the check; without a key it is issued unsigned and says so (`tests/evidence.rs`, `evidence` unit tests in the core)
 - [x] An agent run and each check are traced as GenAI spans, failures with `error.type`; each model call through the gateway is a `chat` span with its usage (`tests/telemetry.rs`)
 - [x] Metrics count what the gate did, only for roles allowed to see them; a shadow rule version reports what it would have stopped (`tests/metrics.rs`)
+- [x] Merges are timed and checked (`tests/merges.rs`):
+  - a merged request is timed from delivery to merge, a closed one is counted, and an open one is asked about again later;
+  - a request merged with commits no one approved is flagged and counted;
+  - a host that fails leaves its runs to the next check.
 
-Still open, needing outside parties: a check that JFrog Evidence ingests a statement, and the metrics that need code-host merge times or incident data.
+Still open, needing outside parties: a check that JFrog Evidence ingests a statement, and the metrics that need incident data.
 
 ### M8 Hardening and first release
 

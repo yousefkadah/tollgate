@@ -307,3 +307,14 @@ The gateway forwarded request bodies as they were, so an agent could ask its pro
 - **What no longer runs on every change:** x86-64 Linux, the nightly fuzzing and the agent image tests, which need the images built locally first. Earlier entries that say CI runs these describe the same workflows. `gh workflow enable` turns each one back on.
 
 **Trade-off:** a change can break x86-64 Linux, Arm or the agent images unnoticed until a release runs those tests, so a release fails where a pull request would have.
+
+## 0031 Tollgate asks the code host what became of each delivery
+
+**Decided:** December 2026.
+
+- **A scheduled check, not webhooks.** Every fifteen minutes, `tollgate:check-merges` asks GitHub or GitLab about each delivered pull or merge request that is still open, using the organization's existing integration. Requests delivered more than 90 days ago are no longer asked about. Webhooks would add an endpoint that takes input from outside, and a secret per integration to check it. Asking needs neither, and a few minutes' delay matters little to a metric.
+- **What it records.** When the host says a request merged or closed, the run stores the time and the request's head commit, and its journal gets `delivery.merged` or `delivery.closed`. The metrics page shows the median time from delivery to merge, and how many requests were merged or closed unmerged.
+- **Merges with other commits are flagged.** Tollgate delivers a draft, and people can push to its branch before merging. A merge whose head isn't the delivered commit carries changes no one approved in Tollgate. The journal records `as_delivered: false`, the run page shows a warning, and the metrics page counts these merges. Tollgate reports this after the fact. The code host's branch protection is what can prevent it.
+- **Failures wait for the next check.** A host that can't answer leaves the run as it was, and the check names the run without the token. Nothing is added to the journal, so a host that is down doesn't fill a run's journal with misses.
+
+**Trade-off:** time to merge lags by up to fifteen minutes. A deployment that doesn't run the scheduler never measures it. A head reported by a compromised host would be believed, as any host answer is.

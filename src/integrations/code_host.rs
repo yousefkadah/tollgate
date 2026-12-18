@@ -14,7 +14,7 @@ use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use tollgate_core::hash::git_blob_id;
 
-use super::{BranchRules, Connection, DeliveryRecord, expect_success};
+use super::{BranchRules, Connection, DeliveryRecord, Outcome, OutcomeState, expect_success};
 use crate::models::{Project, Provider};
 use crate::support::artifacts::{StoredChange, StoredChangeKind};
 
@@ -454,6 +454,82 @@ fn stored_wrong_bytes(provider: Provider, path: &str) -> laravel::Error {
         "{} stored something other than the approved content for {path}",
         provider.label()
     ))
+}
+
+/// What became of a delivered pull or merge request: `None` while it is still open.
+pub async fn outcome(
+    connection: &Connection,
+    project: &Project,
+    delivery: &DeliveryRecord,
+) -> laravel::Result<Option<Outcome>> {
+    let Some(number) = delivery.number.map(|number| number.to_string()) else {
+        return Ok(None);
+    };
+    let what = "show the delivered request";
+    let (state, merged_at, closed_at, head) = match connection.provider {
+        Provider::Github => {
+            let (owner, name) = owner_and_name(project)?;
+            let response = connection
+                .api()
+                .get("/repos/{owner}/{repo}/pulls/{number}")
+                .url_parameters([("owner", owner), ("repo", name), ("number", number.as_str())])
+                .await?;
+            let pull: Value = expect_success(response, connection.provider, what)?.json()?;
+            let state = match (pull["merged_at"].is_string(), pull["state"].as_str()) {
+                (true, _) => Some(OutcomeState::Merged),
+                (false, Some("closed")) => Some(OutcomeState::Closed),
+                _ => None,
+            };
+            (
+                state,
+                pull["merged_at"].clone(),
+                pull["closed_at"].clone(),
+                pull["head"]["sha"].clone(),
+            )
+        }
+        Provider::Gitlab => {
+            let response = connection
+                .api()
+                .get("/projects/{project}/merge_requests/{iid}")
+                .url_parameters([("project", project.repo.as_str()), ("iid", number.as_str())])
+                .await?;
+            let request: Value = expect_success(response, connection.provider, what)?.json()?;
+            let state = match request["state"].as_str() {
+                Some("merged") => Some(OutcomeState::Merged),
+                Some("closed") => Some(OutcomeState::Closed),
+                _ => None,
+            };
+            (
+                state,
+                request["merged_at"].clone(),
+                request["closed_at"].clone(),
+                request["sha"].clone(),
+            )
+        }
+        _ => return Err(laravel::Error::msg("not a code host")),
+    };
+    let Some(state) = state else {
+        return Ok(None);
+    };
+    let at = match state {
+        OutcomeState::Merged => merged_at,
+        OutcomeState::Closed => closed_at,
+    };
+    let at = at.as_str().and_then(|at| at.parse().ok()).ok_or_else(|| {
+        laravel::Error::msg(format!(
+            "{} gave no time for the request's {}",
+            connection.provider.label(),
+            match state {
+                OutcomeState::Merged => "merge",
+                OutcomeState::Closed => "closing",
+            }
+        ))
+    })?;
+    Ok(Some(Outcome {
+        state,
+        at,
+        head: head.as_str().map(str::to_ascii_lowercase),
+    }))
 }
 
 /// Sets Tollgate's commit status on the delivered commit.

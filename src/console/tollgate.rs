@@ -4,7 +4,7 @@ use laravel::prelude::*;
 
 use crate::actions::evidence::{self, SigningKey};
 use crate::actions::runs::{self, NewRun};
-use crate::actions::{journal, tokens};
+use crate::actions::{journal, merges, tokens};
 use crate::models::{AgentRun, CodeHost, Organization, Project, ProjectPolicy, RunMode, RunStatus, Scope, User};
 
 /// Start an agent run on a project, as the given user.
@@ -235,6 +235,24 @@ pub async fn verify_journal(
         return Ok(1);
     }
     console.success(format!("{} journals verified.", ids.len()));
+    Ok(0)
+}
+
+/// Ask the code host what became of delivered pull and merge requests that are still
+/// open. The scheduler runs this every fifteen minutes.
+#[command("tollgate:check-merges")]
+pub async fn check_merges(console: &mut Console) -> laravel::Result<u8> {
+    let checked = merges::check().await?;
+    for (run, error) in &checked.failed {
+        console.error(format!("run {run}: {error}"));
+    }
+    console.line(format!(
+        "Asked about {} delivered requests: {} merged, {} closed, {} could not be checked.",
+        checked.asked,
+        checked.merged,
+        checked.closed,
+        checked.failed.len()
+    ));
     Ok(0)
 }
 

@@ -15,6 +15,10 @@ interface Metrics {
     by_status: Record<string, number>;
     delivered: number;
     time_to_delivery: Spread;
+    time_to_merge: Spread;
+    merged: number;
+    closed_unmerged: number;
+    merged_with_other_commits: number;
     review_wait: Spread;
     awaiting_approval: number;
     approvals_by_reviewer: [string, number][];
@@ -42,9 +46,19 @@ function duration(seconds: number | null) {
 
 const dollars = (cents: number | null) => (cents === null ? '–' : `$${(cents / 100).toFixed(2)}`);
 
-function Stat({ label, value, note }: { label: string; value: string | number; note?: string }) {
+function Stat({
+    label,
+    value,
+    note,
+    alert,
+}: {
+    label: string;
+    value: string | number;
+    note?: string;
+    alert?: boolean;
+}) {
     return (
-        <div className="rounded-lg border border-rule bg-white p-4">
+        <div className={`rounded-lg border bg-white p-4 ${alert ? 'border-stop/60' : 'border-rule'}`}>
             <p className="text-xs text-muted">{label}</p>
             <p className="mt-1 text-2xl font-semibold tabular-nums">{value}</p>
             {note && <p className="mt-1 text-xs text-muted">{note}</p>}
@@ -90,6 +104,11 @@ export default function Index({ organizations, days }: Props) {
                                 note={`90th percentile ${duration(metrics.time_to_delivery.p90_seconds)}`}
                             />
                             <Stat
+                                label="Time to merge, median"
+                                value={duration(metrics.time_to_merge.median_seconds)}
+                                note={`90th percentile ${duration(metrics.time_to_merge.p90_seconds)} · ${metrics.merged} merged, ${metrics.closed_unmerged} closed unmerged`}
+                            />
+                            <Stat
                                 label="Wait for review, median"
                                 value={duration(metrics.review_wait.median_seconds)}
                                 note={`90th percentile ${duration(metrics.review_wait.p90_seconds)}`}
@@ -102,6 +121,12 @@ export default function Index({ organizations, days }: Props) {
                             <Stat label="Stopped by scope rules" value={metrics.scope_rejections} />
                             <Stat label="Failed verification" value={metrics.verification_failures} />
                             <Stat label="Integrity blocks" value={metrics.integrity_blocks} />
+                            <Stat
+                                label="Merged with other commits"
+                                value={metrics.merged_with_other_commits}
+                                note="Commits added on the code host after delivery, which no one approved in Tollgate"
+                                alert={metrics.merged_with_other_commits > 0}
+                            />
                             <Stat
                                 label="Self-approvals"
                                 value={metrics.self_approvals}

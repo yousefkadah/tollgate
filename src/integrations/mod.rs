@@ -211,3 +211,22 @@ pub struct DeliveryRecord {
     pub url: String,
     pub number: Option<u64>,
 }
+
+/// What became of a delivered pull or merge request, once the code host has merged or
+/// closed it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Outcome {
+    pub state: OutcomeState,
+    /// When the host merged or closed it.
+    pub at: laravel::time::Timestamp,
+    /// The request's head commit when it ended. On a merge, a head other than the
+    /// delivered commit means commits were added that no one approved in Tollgate.
+    pub head: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutcomeState {
+    Merged,
+    Closed,
+}

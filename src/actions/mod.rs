@@ -2,6 +2,7 @@ pub mod agents;
 pub mod budgets;
 pub mod evidence;
 pub mod journal;
+pub mod merges;
 pub mod metrics;
 pub mod rule_packs;
 pub mod rules;

@@ -93,6 +93,21 @@ export default function Show({
                     </a>{' '}
                     (branch <code className="font-mono">{run.delivery.branch}</code>, commit{' '}
                     <Hash value={run.delivery.commit} length={10} />)
+                    {run.outcome?.state === 'closed' && (
+                        <> Closed without merging {new Date(run.outcome.at).toLocaleString()}.</>
+                    )}
+                    {run.outcome?.state === 'merged' && run.outcome.head === run.delivery.commit && (
+                        <> Merged as delivered {new Date(run.outcome.at).toLocaleString()}.</>
+                    )}
+                </p>
+            )}
+
+            {run.delivery && run.outcome?.state === 'merged' && run.outcome.head !== run.delivery.commit && (
+                <p className="mb-6 rounded border border-stop/40 bg-stop/10 px-4 py-3 text-sm text-stop">
+                    Merged {new Date(run.outcome.at).toLocaleString()} with commits no one approved in Tollgate: the
+                    request's head was{' '}
+                    {run.outcome.head ? <Hash value={run.outcome.head} length={10} /> : 'not reported'}, not the
+                    delivered commit.
                 </p>
             )}
 
