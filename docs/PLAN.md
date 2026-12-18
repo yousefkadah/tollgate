@@ -65,11 +65,11 @@ Core (`std::process`, still no crates):
 - [x] `sandbox`: a `Sandbox` trait plus `RunSpec` (image by digest, work tree and read-only paths, env, secrets, network, CPU, memory, PIDs, `/tmp` size, timeout)
 - [x] Docker driver with hardened defaults: `--network none`, `--cap-drop ALL`, `--security-opt no-new-privileges`, read-only root with tmpfs `/tmp`, PID and memory limits, non-root user. Protected paths mounted read-only over the writable work tree (DECISIONS.md, 0007).
 - [x] Local driver for development only; refuses to start unless `TOLLGATE_SANDBOX=local` and prints a warning on every run
-- [ ] Agent adapters that run inside the sandbox:
-  - Claude Code, Codex CLI and Gemini CLI through their headless modes. Check each CLI's current docs for the non-interactive flags and JSON output; don't guess them.
-  - Any Agent Client Protocol (ACP) agent over JSON-RPC on stdio
+- [x] Agent adapters that run inside the sandbox (`agent`, DECISIONS.md, 0008):
+  - [x] Claude Code, Codex CLI and Gemini CLI through their headless modes: flags and JSON output checked against each CLI's current docs (and source where the docs name fields without spelling them out). The prompt goes on stdin, never on the command line; results, errors and token usage are read back.
+  - [x] Any Agent Client Protocol (ACP) agent over JSON-RPC on stdio: a minimal client for one prompt turn, with a hand-written JSON reader and writer. The sandbox gained stdin: fixed input for a run, or a live conversation (`Sandbox::converse`).
 - [ ] Per-run credentials: only the routed model's key enters the sandbox, from the environment or a secrets manager, never from the repo
-  - [x] Core: nothing from the host environment enters a sandbox; secrets are passed explicitly, kept off command lines and redacted from debug output
+  - [x] Core: nothing from the host environment enters a sandbox; secrets are passed explicitly, kept off command lines and redacted from debug output; an agent gets exactly one key (`agent::give_key`)
   - [ ] App: look up the routed model's key from the environment or a secrets manager
 
 Acceptance tests (`crates/tollgate-core/tests/sandbox.rs` and `seal.rs`; Docker tests need `TOLLGATE_REQUIRE_DOCKER=1` to fail instead of skip, as CI sets):
@@ -77,6 +77,14 @@ Acceptance tests (`crates/tollgate-core/tests/sandbox.rs` and `seal.rs`; Docker 
 - [x] An agent that writes to a protected file gets a permission error inside the sandbox, and the scope check still reports it if the mount is misconfigured
 - [x] A run that exceeds its timeout is killed and reported, with no work tree left mounted
 - [x] The sealed tree hash is identical across two seals of the same commit
+- [x] An ACP agent runs a prompt turn over stdio inside the sandbox with only the routed key; one that breaks the protocol, never answers or refuses is stopped and reported (`tests/agents.rs`)
+- [x] Each headless CLI gets its prompt on stdin and only its own key, and its output is read back (`tests/agents.rs`, with fake CLIs; argv and parsing as unit tests)
+
+Follow-ups:
+
+- [ ] Pinned agent images for Claude Code, Codex CLI and Gemini CLI, and a smoke test that runs each real CLI against a stub model endpoint once the egress proxy exists (M6). Today the flags rest on the docs and fake CLIs.
+- [ ] Redact the routed key from agent output before it is stored or shown: the agent can print it (THREAT-MODEL.md, T2)
+- [ ] ACP: report usage once the protocol carries billed tokens (`usage_update` gives context size only); pass the routed model when session model selection is stable
 
 ### M3 Independent verification and the candidate
 

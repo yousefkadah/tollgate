@@ -8,6 +8,10 @@
 //! - [`DockerSandbox`] isolates the agent with hardened defaults. Use it for real runs.
 //! - [`LocalSandbox`] runs the command directly on the host, for development only.
 //!
+//! A run either reads fixed text on its standard input ([`Sandbox::run`] with
+//! [`RunSpec::input`]) or talks with Tollgate over its standard input and output for as
+//! long as it runs ([`Sandbox::converse`] with a [`Conversation`]), as an ACP agent does.
+//!
 //! Read-only mounts are the first line of defense for protected paths. The scope check
 //! ([`crate::scope`]) runs afterwards regardless, so a misconfigured mount can still not
 //! produce an acceptable change.
@@ -18,9 +22,11 @@ mod local;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -37,6 +43,14 @@ pub const WORKDIR: &str = "/work";
 
 /// Most bytes kept from each of stdout and stderr. The rest is read and dropped.
 pub const OUTPUT_LIMIT: usize = 8 * 1024 * 1024;
+
+/// Longest line of output a [`Conversation`] receives. A longer one arrives as
+/// [`Received::TooLong`].
+pub const LINE_LIMIT: usize = 4 * 1024 * 1024;
+
+/// How long a command has to exit once its conversation is over and its input closed.
+/// A command still running after that is stopped and reported as [`Exit::Stopped`].
+pub const EXIT_GRACE: Duration = Duration::from_secs(5);
 
 /// A container image pinned by digest, such as `busybox@sha256:5b0d…`.
 #[derive(Clone, PartialEq, Eq)]
@@ -155,6 +169,9 @@ pub struct RunSpec {
     /// Secret environment variables, such as the routed model's key. Nothing else from
     /// the host environment enters the sandbox.
     pub secrets: BTreeMap<String, Secret>,
+    /// Text for the command's standard input, which is closed after it. Empty, the
+    /// default, closes the input from the start. Not for secrets.
+    pub input: String,
     /// Network access; none by default.
     pub network: Network,
     /// CPU, memory, process and `/tmp` limits.
@@ -174,6 +191,7 @@ impl RunSpec {
             read_only: Vec::new(),
             env: BTreeMap::new(),
             secrets: BTreeMap::new(),
+            input: String::new(),
             network: Network::None,
             limits: Limits::default(),
             timeout: Duration::from_secs(30 * 60),
@@ -355,6 +373,9 @@ pub enum Exit {
     Signal,
     /// The run went past its timeout and was killed.
     TimedOut,
+    /// The command was still running [`EXIT_GRACE`] after its conversation ended and its
+    /// input closed, and was stopped.
+    Stopped,
 }
 
 /// What happened in one run.
@@ -390,22 +411,126 @@ pub trait Sandbox {
     /// credentials or produce deliverable changes.
     fn isolated(&self) -> bool;
 
-    /// Runs `spec` until it exits or its timeout passes, and reports what happened.
+    /// Where the command sees its work tree: its working directory, as an absolute path.
+    fn workdir(&self, spec: &RunSpec) -> String;
+
+    /// Runs `spec` until it exits or its timeout passes, and reports what happened. The
+    /// command reads [`RunSpec::input`] on its standard input.
     /// Returns an error only if the run could not be started or supervised.
     fn run(&self, spec: &RunSpec) -> Result<Outcome>;
+
+    /// Runs `spec` with `conversation` talking to it over its standard input and output,
+    /// then waits for it to exit as [`Conversation::talk`] describes. The outcome's
+    /// stdout still holds everything the command wrote. [`RunSpec::input`] must be empty.
+    /// Returns an error only if the run could not be started or supervised.
+    fn converse(&self, spec: &RunSpec, conversation: &mut dyn Conversation) -> Result<Outcome>;
+}
+
+/// One side of a conversation with a running command, such as an ACP client.
+pub trait Conversation {
+    /// Talks with the command through `channel` until done, or until the run's timeout
+    /// passes. Once this returns, the command's input is closed and it has
+    /// [`EXIT_GRACE`] to exit before it is stopped.
+    fn talk(&mut self, channel: &mut Channel);
+}
+
+/// What [`Channel::receive`] got from the command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Received {
+    /// One line of standard output, without its newline.
+    Line(Vec<u8>),
+    /// A line longer than [`LINE_LIMIT`]. Its bytes were dropped.
+    TooLong,
+    /// The command closed its standard output, usually by exiting.
+    Closed,
+    /// The run's timeout passed.
+    TimedOut,
+}
+
+/// The command's standard input and output, for a [`Conversation`].
+pub struct Channel {
+    input: Option<Sender<Vec<u8>>>,
+    lines: Receiver<Received>,
+    deadline: Instant,
+}
+
+impl Channel {
+    /// Queues `line` and a newline for the command's standard input. Never waits for the
+    /// command to read it. Returns `false` if the input is closed.
+    pub fn send(&mut self, line: &[u8]) -> bool {
+        let mut message = Vec::with_capacity(line.len() + 1);
+        message.extend_from_slice(line);
+        message.push(b'\n');
+        self.input.as_ref().is_some_and(|input| input.send(message).is_ok())
+    }
+
+    /// The next line of the command's standard output. Waits until one arrives, the
+    /// output closes or the run's timeout passes.
+    pub fn receive(&mut self) -> Received {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Received::TimedOut;
+        }
+        match self.lines.recv_timeout(left) {
+            Ok(received) => received,
+            Err(RecvTimeoutError::Timeout) => Received::TimedOut,
+            Err(RecvTimeoutError::Disconnected) => Received::Closed,
+        }
+    }
+
+    /// Closes the command's standard input once everything sent has been written.
+    pub fn close(&mut self) {
+        self.input = None;
+    }
+}
+
+impl fmt::Debug for Channel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Channel")
+            .field("open", &self.input.is_some())
+            .field("deadline", &self.deadline)
+            .finish()
+    }
+}
+
+/// Refuses fixed input for a conversation: the conversation decides what the command reads.
+pub(crate) fn check_conversation(spec: &RunSpec) -> Result<()> {
+    if !spec.input.is_empty() {
+        return Err(Error::InvalidRunSpec {
+            reason: "a conversation run cannot also have fixed input".into(),
+        });
+    }
+    Ok(())
 }
 
 const POLL: Duration = Duration::from_millis(20);
 const KILL_GRACE: Duration = Duration::from_secs(10);
 const DRAIN_GRACE: Duration = Duration::from_secs(2);
+const LINES_BUFFERED: usize = 8;
 
-/// Spawns `command`, captures its output and enforces `timeout`. On timeout, `stop`
-/// kills the run; if the process is still there after a grace period, it is killed
-/// directly.
+/// What a supervised command reads on its standard input.
+pub(crate) enum Input<'a> {
+    /// This text, then the end of input. Empty text closes the input from the start.
+    Text(&'a str),
+    /// Whatever the conversation sends, until it is over.
+    Conversation(&'a mut dyn Conversation),
+}
+
+impl Input<'_> {
+    /// Whether the command's standard input stays open after it starts.
+    pub(crate) fn interactive(&self) -> bool {
+        !matches!(self, Input::Text(text) if text.is_empty())
+    }
+}
+
+/// Spawns `command`, feeds its input, captures its output and enforces `timeout`. On
+/// timeout, or when a command outlives its conversation by [`EXIT_GRACE`], `stop` kills
+/// the run; if the process is still there after a grace period, it is killed directly.
 pub(crate) fn supervise(
     mut command: Command,
     label: &str,
     timeout: Duration,
+    input: Input<'_>,
     stop: impl FnOnce(&mut Child),
 ) -> Result<Outcome> {
     let failed = |message: String| Error::Command {
@@ -413,19 +538,53 @@ pub(crate) fn supervise(
         message,
     };
     command
-        .stdin(Stdio::null())
+        .stdin(if input.interactive() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let started = Instant::now();
+    let deadline = started + timeout;
     let mut child = command.spawn().map_err(|e| failed(e.to_string()))?;
-    let stdout = Capture::start(child.stdout.take());
-    let stderr = Capture::start(child.stderr.take());
+    let feed = child.stdin.take().map(feed);
+    let (line_sender, lines) = mpsc::sync_channel(LINES_BUFFERED);
+    let conversing = matches!(input, Input::Conversation(_));
+    let stdout = Capture::start(child.stdout.take(), conversing.then_some(line_sender));
+    let stderr = Capture::start(child.stderr.take(), None);
+
+    let mut wait_for = deadline;
+    let mut panicked = false;
+    match input {
+        Input::Text(text) => {
+            if let Some(feed) = feed {
+                let _ = feed.send(text.as_bytes().to_vec());
+            }
+        }
+        Input::Conversation(conversation) => {
+            let mut channel = Channel {
+                input: feed,
+                lines,
+                deadline,
+            };
+            // A conversation that panics still ends the run the normal way below, so the
+            // command is never left running with the work tree mounted.
+            panicked = panic::catch_unwind(AssertUnwindSafe(|| conversation.talk(&mut channel))).is_err();
+            drop(channel);
+            wait_for = deadline.min(Instant::now() + EXIT_GRACE);
+        }
+    }
 
     let mut exit = None;
-    let status = match wait_until(&mut child, started + timeout).map_err(|e| failed(e.to_string()))? {
+    let status = match wait_until(&mut child, wait_for).map_err(|e| failed(e.to_string()))? {
         Some(status) => status,
         None => {
-            exit = Some(Exit::TimedOut);
+            exit = Some(if wait_for < deadline {
+                Exit::Stopped
+            } else {
+                Exit::TimedOut
+            });
             stop(&mut child);
             match wait_until(&mut child, Instant::now() + KILL_GRACE).map_err(|e| failed(e.to_string()))? {
                 Some(status) => status,
@@ -441,6 +600,9 @@ pub(crate) fn supervise(
     let deadline = Instant::now() + DRAIN_GRACE;
     let (stdout, stdout_cut) = stdout.finish(deadline);
     let (stderr, stderr_cut) = stderr.finish(deadline);
+    if panicked {
+        return Err(failed("the conversation with the command panicked".to_string()));
+    }
     let exit = exit.unwrap_or(match status.code() {
         Some(code) => Exit::Code(code),
         None => Exit::Signal,
@@ -467,6 +629,21 @@ fn wait_until(child: &mut Child, deadline: Instant) -> std::io::Result<Option<st
     }
 }
 
+/// Writes what it is sent to the command's standard input on its own thread, so a
+/// command that never reads cannot block the supervisor. Dropping the sender closes the
+/// input once everything sent has been written.
+fn feed(mut stdin: ChildStdin) -> Sender<Vec<u8>> {
+    let (sender, receiver) = mpsc::channel::<Vec<u8>>();
+    thread::spawn(move || {
+        for bytes in receiver {
+            if stdin.write_all(&bytes).and_then(|()| stdin.flush()).is_err() {
+                break;
+            }
+        }
+    });
+    sender
+}
+
 /// Reads a pipe on its own thread so a chatty command never blocks on a full pipe.
 struct Capture {
     data: Arc<Mutex<(Vec<u8>, bool)>>,
@@ -474,10 +651,13 @@ struct Capture {
 }
 
 impl Capture {
-    fn start(pipe: Option<impl Read + Send + 'static>) -> Capture {
+    /// Starts reading `pipe`. With `lines`, also sends each line to a conversation, for
+    /// as long as it listens.
+    fn start(pipe: Option<impl Read + Send + 'static>, lines: Option<SyncSender<Received>>) -> Capture {
         let data = Arc::new(Mutex::new((Vec::new(), false)));
         let thread = pipe.map(|mut pipe| {
             let data = Arc::clone(&data);
+            let mut lines = lines.map(Lines::new);
             thread::spawn(move || {
                 let mut buffer = [0u8; 8192];
                 loop {
@@ -487,10 +667,18 @@ impl Capture {
                         Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                         Err(_) => break,
                     };
-                    let mut data = data.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                    let room = OUTPUT_LIMIT - data.0.len();
-                    data.0.extend_from_slice(&buffer[..read.min(room)]);
-                    data.1 |= read > room;
+                    {
+                        let mut data = data.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let room = OUTPUT_LIMIT - data.0.len();
+                        data.0.extend_from_slice(&buffer[..read.min(room)]);
+                        data.1 |= read > room;
+                    }
+                    if let Some(lines) = &mut lines {
+                        lines.feed(&buffer[..read]);
+                    }
+                }
+                if let Some(lines) = &mut lines {
+                    lines.finish();
                 }
             })
         });
@@ -513,6 +701,72 @@ impl Capture {
         }
         let mut data = self.data.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         (std::mem::take(&mut data.0), data.1 || abandoned)
+    }
+}
+
+/// Splits output into lines for a conversation, dropping lines over [`LINE_LIMIT`].
+struct Lines {
+    sink: Option<SyncSender<Received>>,
+    pending: Vec<u8>,
+    too_long: bool,
+}
+
+impl Lines {
+    fn new(sink: SyncSender<Received>) -> Lines {
+        Lines {
+            sink: Some(sink),
+            pending: Vec::new(),
+            too_long: false,
+        }
+    }
+
+    fn feed(&mut self, mut bytes: &[u8]) {
+        while self.sink.is_some() {
+            match bytes.iter().position(|&b| b == b'\n') {
+                Some(end) => {
+                    self.push(&bytes[..end]);
+                    self.emit();
+                    bytes = &bytes[end + 1..];
+                }
+                None => {
+                    self.push(bytes);
+                    return;
+                }
+            }
+        }
+    }
+
+    fn push(&mut self, bytes: &[u8]) {
+        if self.too_long {
+            return;
+        }
+        if self.pending.len() + bytes.len() > LINE_LIMIT {
+            self.too_long = true;
+            self.pending = Vec::new();
+        } else {
+            self.pending.extend_from_slice(bytes);
+        }
+    }
+
+    fn emit(&mut self) {
+        let line = if self.too_long {
+            Received::TooLong
+        } else {
+            Received::Line(std::mem::take(&mut self.pending))
+        };
+        self.too_long = false;
+        // A conversation that stopped listening gets nothing more; the output is still captured.
+        if self.sink.as_ref().is_some_and(|sink| sink.send(line).is_err()) {
+            self.sink = None;
+        }
+    }
+
+    /// Sends a last line that had no newline, if there is one.
+    fn finish(&mut self) {
+        if self.too_long || !self.pending.is_empty() {
+            self.emit();
+        }
+        self.sink = None;
     }
 }
 
@@ -626,6 +880,85 @@ mod tests {
         let mut egress = base.clone();
         egress.network = Network::Egress("tollgate-egress".into());
         assert!(egress.validate().is_ok());
+    }
+
+    fn line(text: &str) -> Received {
+        Received::Line(text.as_bytes().to_vec())
+    }
+
+    #[test]
+    fn output_is_split_into_lines_and_overlong_lines_are_dropped() {
+        let (sender, receiver) = mpsc::sync_channel(64);
+        let mut lines = Lines::new(sender);
+        lines.feed(b"one\ntw");
+        lines.feed(b"o\n\nthree\n");
+        lines.feed(&vec![b'x'; LINE_LIMIT]);
+        lines.feed(b"\n");
+        lines.feed(&vec![b'y'; LINE_LIMIT]);
+        lines.feed(b"y\nafter\nno newline");
+        lines.finish();
+
+        let received: Vec<Received> = receiver.iter().collect();
+        assert_eq!(received.len(), 8);
+        assert_eq!(received[..4], [line("one"), line("two"), line(""), line("three")]);
+        assert_eq!(
+            received[4],
+            Received::Line(vec![b'x'; LINE_LIMIT]),
+            "exactly the limit is fine"
+        );
+        assert_eq!(received[5..], [Received::TooLong, line("after"), line("no newline")]);
+    }
+
+    #[test]
+    fn lines_stop_once_nobody_listens() {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let mut lines = Lines::new(sender);
+        drop(receiver);
+        lines.feed(b"a\nb\nc\n");
+        lines.finish();
+        assert!(lines.sink.is_none());
+        assert!(lines.pending.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_conversation_that_panics_still_ends_the_run() {
+        struct Panics;
+        impl Conversation for Panics {
+            fn talk(&mut self, _channel: &mut Channel) {
+                panic!("a bug in the conversation");
+            }
+        }
+        let mut command = Command::new("sleep");
+        command.arg("300");
+        let started = Instant::now();
+        let result = supervise(
+            command,
+            "sleep",
+            Duration::from_secs(120),
+            Input::Conversation(&mut Panics),
+            |child| {
+                let _ = child.kill();
+            },
+        );
+        assert!(
+            matches!(&result, Err(Error::Command { message, .. }) if message.contains("panicked")),
+            "{result:?}"
+        );
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed >= EXIT_GRACE && elapsed < Duration::from_secs(60),
+            "{elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn a_conversation_cannot_also_have_fixed_input() {
+        let scratch = Scratch::new("conversation");
+        let mut spec = RunSpec::new(image(), &scratch.0, &["agent"]);
+        assert!(check_conversation(&spec).is_ok());
+        spec.input = "hello".into();
+        assert!(matches!(check_conversation(&spec), Err(Error::InvalidRunSpec { .. })));
     }
 
     #[test]

@@ -43,7 +43,7 @@ flowchart TB
 
 | Component | Where | Responsibility |
 | --- | --- | --- |
-| Trust core | `crates/tollgate-core` | Paths and patterns, scope rules, manifests and diffs, scope checks, candidate and approval binding, hash-chained journal, sealing, sandbox drivers (Docker; local for development). Later: agent adapters, verification. No third-party crates. |
+| Trust core | `crates/tollgate-core` | Paths and patterns, scope rules, manifests and diffs, scope checks, candidate and approval binding, hash-chained journal, sealing, sandbox drivers (Docker; local for development), agent adapters (headless CLIs, ACP). Later: verification. No third-party crates. |
 | Control plane | repo root (`src/`, `resources/js/`) | Organizations and roles, rule versions, projects, runs, approvals, API tokens, integrations, the run workflow, the console UI (Inertia + React) |
 | Worker | Same binary today (queue workers); separate machines in V2 | Executes workflow steps that touch source code and sandboxes |
 | Agent sandbox | Docker in V1; gVisor, Kata or E2B in V2 | Runs Claude Code, Codex, Gemini CLI or any ACP agent with only the access the rules allow |
@@ -64,6 +64,17 @@ flowchart TB
 | Approve | Human types the confirmation code for the candidate hash | Approver, candidate hash |
 | Deliver | Candidate recomputed from stored artifacts; must match the approval; draft PR or MR opened | PR link, commit |
 | Settle | Actual spend recorded; evidence statement signed | Spend, evidence digest |
+
+## Running an agent
+
+Agents run inside the sandbox in one of two ways (`crates/tollgate-core/src/agent/`, DECISIONS.md, 0008):
+
+| Kind | How it runs | What comes back |
+| --- | --- | --- |
+| Headless CLI: Claude Code, Codex CLI, Gemini CLI | A fixed command line, the task on stdin, then the CLI runs until it exits | Final message, error and token usage from the CLI's JSON output |
+| Any ACP agent | JSON-RPC 2.0 over the agent's stdin and stdout: `initialize`, `session/new`, one `session/prompt`. Permission requests are granted once; file-system and terminal requests are refused, because they would run on the host | The agent's message chunks; no token usage |
+
+Each agent holds one secret, the routed model's key. What an agent reports about itself is its own claim; the scope check and verification decide whether its change is acceptable.
 
 ## Trust boundaries
 

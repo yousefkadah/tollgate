@@ -4,7 +4,7 @@
 
 Tollgate is an open-source control plane for AI coding agents. A chief engineer sets one set of rules for every agent and repository. Tollgate then runs each agent in a sandbox under those rules, verifies its work independently, and delivers only the exact diff a human approved.
 
-> **Status: early development.** The trust core (milestone 1) is built and tested; sealing and the Docker sandbox (milestone 2) are in progress. Agent adapters, verification and the control plane are next. See [docs/PLAN.md](docs/PLAN.md). Not ready for production use.
+> **Status: early development.** The trust core (milestone 1) is built and tested. Milestone 2 (sealing, the Docker sandbox and the agent adapters) is built apart from the app's per-run key lookup. Verification and the control plane are next. See [docs/PLAN.md](docs/PLAN.md). Not ready for production use.
 
 ## Why
 

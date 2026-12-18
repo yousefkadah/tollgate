@@ -12,7 +12,8 @@ The dependency-free trust core of [Tollgate](../../README.md). Everything that d
 | `candidate` | Binds an approval to the exact source, patch, checks and rules; confirmation codes |
 | `journal` | Hash-chained, tamper-evident run events |
 | `seal` | The exact source an agent starts from: one commit's tree from Git objects, plus only the uncommitted paths a person named |
-| `sandbox` | `RunSpec` and the `Sandbox` trait; a hardened Docker driver and a development-only local driver |
+| `sandbox` | `RunSpec` and the `Sandbox` trait; a hardened Docker driver and a development-only local driver; fixed stdin input or a live conversation over stdio |
+| `agent` | Claude Code, Codex CLI and Gemini CLI in headless mode, and a minimal Agent Client Protocol client; exactly one model key per agent |
 
 ```sh
 cargo test -p tollgate-core
@@ -20,4 +21,4 @@ cargo test -p tollgate-core
 
 The sandbox tests use Docker and skip without it. Set `TOLLGATE_REQUIRE_DOCKER=1` to make a missing Docker fail the run, as CI does.
 
-Rules for this crate: no third-party dependencies, no `unsafe`, every public item documented. It runs only `git` and `docker` as external programs.
+Rules for this crate: no third-party dependencies, no `unsafe`, every public item documented. It runs only `git`, `docker` and, inside a sandbox, the agent as external programs. The JSON it exchanges with agents goes through a small private reader and writer (`src/json.rs`).

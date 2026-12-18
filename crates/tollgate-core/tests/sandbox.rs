@@ -259,6 +259,41 @@ fn only_the_given_secrets_and_variables_reach_the_agent() {
 }
 
 #[test]
+fn input_reaches_the_command_on_stdin_and_is_then_closed() {
+    let mut sandboxes: Vec<Box<dyn Sandbox>> = Vec::new();
+    if cfg!(unix) {
+        sandboxes.push(Box::new(local()));
+    }
+    if docker_ready() {
+        sandboxes.push(Box::new(DockerSandbox::new()));
+    }
+
+    for sandbox in sandboxes {
+        let work = work_tree();
+        // `cat` only finishes once its input is closed.
+        let mut spec = sh(&work, "cat; echo; echo done");
+        spec.input = "line one\nline two".into();
+        let outcome = sandbox.run(&spec).unwrap();
+        assert!(outcome.succeeded(), "{}", text(&outcome.stderr));
+        assert_eq!(
+            text(&outcome.stdout),
+            "line one\nline two\ndone\n",
+            "{}",
+            sandbox.name()
+        );
+
+        spec.input.clear();
+        let outcome = sandbox.run(&spec).unwrap();
+        assert_eq!(
+            text(&outcome.stdout),
+            "\ndone\n",
+            "{}: no input means a closed stdin",
+            sandbox.name()
+        );
+    }
+}
+
+#[test]
 fn the_local_sandbox_needs_to_be_chosen_explicitly() {
     assert!(LocalSandbox::new(None).is_err());
     assert!(LocalSandbox::new(Some("docker")).is_err());
