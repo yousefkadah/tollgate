@@ -15,6 +15,23 @@ Each image is `node:24-bookworm-slim`, pinned by digest, with one CLI installed 
 - **No updates or telemetry:** each image turns off the CLI's auto-updates and telemetry. The sandbox reaches nothing but the model gateway anyway.
 - **Gemini's settings:** the Gemini image also sets `security.auth.selectedType` to `gemini-api-key` in its system settings. Gemini CLI 0.74 needs this to run headless against a base URL; see [DECISIONS.md](../docs/DECISIONS.md), 0027.
 
+## Published images
+
+Each release publishes the Codex and Gemini images to GitHub's container registry, for x86-64 and Arm:
+
+- `ghcr.io/yousefkadah/tollgate/agent-codex`
+- `ghcr.io/yousefkadah/tollgate/agent-gemini`
+
+The release notes give each image's pinned reference. Each one is tagged with the CLI's version and the release's tag, and a project gives the digest. Before a release pushes an image, it runs the tests below on that architecture, against that image. Each published image carries a SLSA build provenance attestation, signed through Sigstore. Check one before using it:
+
+```sh
+gh attestation verify oci://ghcr.io/yousefkadah/tollgate/agent-codex@sha256:… --repo yousefkadah/tollgate
+```
+
+Releases also push a tag per architecture, such as `v0.1.0-arm64`, which the multi-architecture image is made from.
+
+Claude Code is not published. Its license is Anthropic's own terms, not an open-source license, so Tollgate doesn't redistribute it. Build that image yourself, as below.
+
 ## Build
 
 ```sh

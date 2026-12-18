@@ -2,7 +2,11 @@ name: Release
 
 # A version tag builds the binaries, attests their SLSA build provenance with a
 # Sigstore-signed statement, and opens a draft release. A maintainer reviews the draft
-# and publishes it. Actions are pinned to commits because these jobs can write releases.
+# and publishes it. The agent images are built and tested on each architecture, and
+# those that may be redistributed are pushed to GitHub's container registry and attested
+# the same way. A new package can start private, so check each one's visibility before
+# publishing the draft. Actions are pinned to commits because these jobs can write
+# releases and packages.
 
 on:
     push:
@@ -56,13 +60,119 @@ jobs:
 
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
-                  name: ${{ matrix.target }}
+                  name: binaries-${{ matrix.target }}
                   path: dist/*.tar.gz
+                  if-no-files-found: error
+
+    images:
+        name: Test agent images (${{ matrix.arch }})
+        runs-on: ${{ matrix.os }}
+        strategy:
+            matrix:
+                include:
+                    - { os: ubuntu-24.04, arch: amd64 }
+                    - { os: ubuntu-24.04-arm, arch: arm64 }
+        permissions:
+            contents: read
+            packages: write
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+            DATABASE_URL: sqlite://${{ github.workspace }}/target/tollgate-test.sqlite?mode=rwc
+            TOLLGATE_REQUIRE_DOCKER: '1'
+            TOLLGATE_REQUIRE_AGENT_IMAGES: '1'
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            # As in the Agent images workflow: a local build has a digest only in the
+            # containerd image store, and Tollgate runs images only by digest.
+            - name: Use the containerd image store
+              run: |
+                  config=/etc/docker/daemon.json
+                  { sudo cat "$config" 2>/dev/null || echo '{}'; } \
+                      | jq '.features["containerd-snapshotter"] = true' > daemon.json
+                  sudo mv daemon.json "$config"
+                  sudo systemctl restart docker
+
+            - name: Build the agent images
+              run: images/build.sh
+
+            - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+              with:
+                  toolchain: stable
+
+            - name: Run each CLI through the gateway
+              run: cargo test -p tollgate --locked --test agent_images
+
+            # The images just tested are the ones pushed. Claude Code is left out: its
+            # license is Anthropic's own terms, not an open-source license, so Tollgate
+            # doesn't redistribute it, and users build that image themselves.
+            - name: Push the tested images
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  ARCH: ${{ matrix.arch }}
+              run: |
+                  echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+                  for folder in codex gemini; do
+                      version=$(jq -r '.dependencies[]' "images/$folder/package.json")
+                      target="ghcr.io/${GITHUB_REPOSITORY,,}/agent-$folder:$GITHUB_REF_NAME-$ARCH"
+                      docker tag "tollgate/agent-$folder:$version" "$target"
+                      docker push --quiet "$target"
+                  done
+
+    image:
+        name: Publish agent-${{ matrix.folder }}
+        needs: images
+        runs-on: ubuntu-24.04
+        strategy:
+            matrix:
+                folder: [codex, gemini]
+        permissions:
+            contents: read
+            packages: write
+            id-token: write
+            attestations: write
+            artifact-metadata: write
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Join the architectures
+              id: index
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  FOLDER: ${{ matrix.folder }}
+              run: |
+                  echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+                  image="ghcr.io/${GITHUB_REPOSITORY,,}/agent-$FOLDER"
+                  version=$(jq -r '.dependencies[]' "images/$FOLDER/package.json")
+                  docker buildx imagetools create --tag "$image:$version" --tag "$image:$GITHUB_REF_NAME" \
+                      "$image:$GITHUB_REF_NAME-amd64" "$image:$GITHUB_REF_NAME-arm64"
+                  digest=$(docker buildx imagetools inspect "$image:$GITHUB_REF_NAME" --format '{{json .Manifest}}' | jq -r .digest)
+                  case "$digest" in sha256:*) ;; *) echo "no digest for $image: $digest" >&2; exit 1;; esac
+                  echo "image=$image" >> "$GITHUB_OUTPUT"
+                  echo "digest=$digest" >> "$GITHUB_OUTPUT"
+                  mkdir refs
+                  echo "- \`$image@$digest\` ($(jq -r '.dependencies | keys[]' "images/$FOLDER/package.json") $version)" > "refs/$FOLDER.md"
+
+            - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+              with:
+                  subject-name: ${{ steps.index.outputs.image }}
+                  subject-digest: ${{ steps.index.outputs.digest }}
+                  push-to-registry: true
+
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: image-${{ matrix.folder }}
+                  path: refs/*.md
                   if-no-files-found: error
 
     release:
         name: Draft the release
-        needs: build
+        needs: [build, image]
         runs-on: ubuntu-24.04
         permissions:
             contents: write
@@ -72,7 +182,14 @@ jobs:
         steps:
             - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
               with:
+                  pattern: binaries-*
                   path: dist
+                  merge-multiple: true
+
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  pattern: image-*
+                  path: images
                   merge-multiple: true
 
             - name: Checksums
@@ -89,7 +206,16 @@ jobs:
               env:
                   GH_TOKEN: ${{ github.token }}
               run: |
+                  {
+                      echo "Check a download before running it: \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\`. See SECURITY.md."
+                      echo
+                      echo "Agent images, to use as a project's image. Check one with \`gh attestation verify oci://<image> --repo $GITHUB_REPOSITORY\`:"
+                      echo
+                      cat images/*.md
+                      echo
+                      echo "Claude Code isn't published; build its image with \`images/build.sh claude-code\`."
+                  } > notes.md
                   gh release create "$GITHUB_REF_NAME" dist/* \
                     --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
                     --title "Tollgate $GITHUB_REF_NAME" \
-                    --notes "Check a download before running it: \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\`. See SECURITY.md."
+                    --notes-file notes.md

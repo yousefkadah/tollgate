@@ -1,7 +1,8 @@
 name: Agent images
 
 # Builds Tollgate's image for each agent CLI and runs each real CLI through the model
-# gateway against a stub model (tests/agent_images.rs).
+# gateway against a stub model (tests/agent_images.rs), on both architectures a release
+# publishes.
 
 on:
     push:
@@ -29,8 +30,14 @@ concurrency:
 
 jobs:
     smoke:
-        name: Real CLIs through the gateway
-        runs-on: ubuntu-latest
+        name: Real CLIs through the gateway (${{ matrix.arch }})
+        runs-on: ${{ matrix.os }}
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - { os: ubuntu-24.04, arch: amd64 }
+                    - { os: ubuntu-24.04-arm, arch: arm64 }
         env:
             CARGO_TERM_COLOR: always
             CARGO_INCREMENTAL: 0

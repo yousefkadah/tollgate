@@ -268,7 +268,7 @@ The gateway forwarded request bodies as they were, so an agent could ask its pro
 
 **Decided:** December 2026.
 
-- **Tollgate ships an image per CLI** in `images/`: `node:24-bookworm-slim` pinned by digest, the CLI's version pinned in `package.json`, and every package pinned by integrity hash in `package-lock.json`. Each image installs its CLI under `/opt` and turns off the CLI's auto-updates and telemetry. Projects run an image by digest (`images/build.sh` prints one), or build their own `FROM` it with their toolchain, since checks run in the same image. Publishing the images to a registry is left to a release.
+- **Tollgate ships an image per CLI** in `images/`: `node:24-bookworm-slim` pinned by digest, the CLI's version pinned in `package.json`, and every package pinned by integrity hash in `package-lock.json`. Each image installs its CLI under `/opt` and turns off the CLI's auto-updates and telemetry. Projects run an image by digest (`images/build.sh` prints one), or build their own `FROM` it with their toolchain, since checks run in the same image. Releases publish some of them (0029).
 - **The real CLIs are tested through the real gateway.** `tests/agent_images.rs` runs each CLI in its image under the sandbox, serves the gateway port with the application's own gateway handler, and stubs only the model upstream. The stub asks for one shell command and then answers in each API's streaming format. The test passes when every call was forwarded and metered, the provider got the route's key and never the run's token, and the fix is the run's patch. CI runs these tests when the images, the adapters, the sandbox or the gateway change, and on `main`.
 - **Codex runs get a model provider of Tollgate's own.** Codex's built-in OpenAI provider opens a WebSocket to `/responses` before falling back to HTTPS, and its configuration can't turn that off (`supports_websockets`, `codex-rs/model-provider-info`). The gateway answers only `POST`, so every run waited out five refused retries. Instead, `-c` flags define a `tollgate` provider with the gateway as its base URL and `CODEX_API_KEY` as its key. A custom provider sends ordinary HTTP requests by default.
 - **The gateway looks inside OpenAI namespaces.** Codex 0.179 groups its own functions into tools of type `namespace`, and the gateway refused every Codex call as a provider-side tool. A namespace is now judged by the tools it holds, at any depth, so one that hides web search is still refused.
@@ -285,3 +285,14 @@ The gateway forwarded request bodies as they were, so an agent could ask its pro
 - **Usage waits.** Billed token counts are in ACP only as the unstable `cumulativeUsage`. Tollgate keeps to the stable schema, and the gateway meters every call.
 
 **Trade-off:** an agent whose model values aren't the provider's model IDs, such as `opus` or `default`, isn't switched. If its default is another model, the gateway refuses its calls, as before.
+
+## 0029 Releases publish the agent images they tested
+
+**Decided:** December 2026.
+
+- **What is published:** a version tag builds every agent image on x86-64 and on Arm, each on a runner of its own architecture. It then runs `tests/agent_images.rs` against those images. It pushes the very images it tested, so what users pull is what ran the real CLI through the gateway.
+- **How it's published:** a later job joins each image's two architectures into one multi-architecture image on `ghcr.io/yousefkadah/tollgate`. The image is tagged with the CLI's version and the release's tag. The job attests its SLSA build provenance with `actions/attest`, as for the binaries, and the draft release lists each image's digest.
+- **Claude Code is built, not published.** Codex CLI and Gemini CLI are Apache-2.0. Claude Code's package points to Anthropic's own terms, not an open-source license, so Tollgate doesn't redistribute it. Its image is still built and tested in every release, and users build it with `images/build.sh`.
+- **Arm is tested on every change.** The Agent images workflow runs on both architectures, so a change that breaks one fails before a release.
+
+**Trade-off:** a release takes longer, because it builds Tollgate twice more to test the images, and leaves a tag per architecture in the registry beside each multi-architecture image. A new package on GitHub's registry may start private. The maintainer checks each package's visibility before publishing the draft release.
