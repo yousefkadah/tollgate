@@ -7,3 +7,4 @@ pub mod rule_versions;
 pub mod run_approvals;
 pub mod runs;
 pub mod sessions;
+pub mod single_sign_on;

@@ -11,7 +11,13 @@ interface IntegrationRow {
     id: number;
     organization_id: number;
     provider: string;
-    settings: { url?: string | null };
+    settings: {
+        url?: string | null;
+        api_url?: string | null;
+        email?: string | null;
+        app_id?: string | null;
+        installation_id?: string | null;
+    };
     has_token: boolean;
 }
 
@@ -85,9 +91,53 @@ export default function Index({
                             <label className="mb-1 block text-sm" htmlFor="url">
                                 URL (for self-hosted)
                             </label>
-                            <input id="url" name="url" className="mb-3 w-full rounded border border-rule px-3 py-2" />
+                            <input
+                                id="url"
+                                name="url"
+                                placeholder="https://github.example.com"
+                                className="mb-3 w-full rounded border border-rule px-3 py-2"
+                            />
+                            <label className="mb-1 block text-sm" htmlFor="api_url">
+                                API URL (only if not at the usual path)
+                            </label>
+                            <input
+                                id="api_url"
+                                name="api_url"
+                                className="mb-3 w-full rounded border border-rule px-3 py-2"
+                            />
+                            <div className="mb-3 grid grid-cols-2 gap-3">
+                                <div>
+                                    <label className="mb-1 block text-sm" htmlFor="app_id">
+                                        GitHub App ID
+                                    </label>
+                                    <input
+                                        id="app_id"
+                                        name="app_id"
+                                        className="w-full rounded border border-rule px-3 py-2"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="mb-1 block text-sm" htmlFor="installation_id">
+                                        Installation ID
+                                    </label>
+                                    <input
+                                        id="installation_id"
+                                        name="installation_id"
+                                        className="w-full rounded border border-rule px-3 py-2"
+                                    />
+                                </div>
+                            </div>
+                            <label className="mb-1 block text-sm" htmlFor="email">
+                                Email (Jira Cloud only)
+                            </label>
+                            <input
+                                id="email"
+                                name="email"
+                                type="email"
+                                className="mb-3 w-full rounded border border-rule px-3 py-2"
+                            />
                             <label className="mb-1 block text-sm" htmlFor="token">
-                                Token
+                                Token, or a GitHub App&apos;s private key
                             </label>
                             <input
                                 id="token"

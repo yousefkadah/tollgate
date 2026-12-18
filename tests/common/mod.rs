@@ -1,5 +1,8 @@
 #![allow(dead_code)]
 
+pub mod github;
+pub mod gitlab;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -9,11 +12,12 @@ use std::time::Duration;
 use app::actions::runs::{self, RunDirs};
 use app::config::tollgate::Tollgate;
 use app::models::{
-    AgentRun, CheckSpec, CodeHost, Membership, Organization, Project, Role, RuleDocument, RuleLevel, RuleSet,
-    RuleStatus, RuleVersion, RunMode, RunStatus, User,
+    AgentRun, CheckSpec, CodeHost, Integration, Membership, Organization, Project, Provider, Role, RuleDocument,
+    RuleLevel, RuleSet, RuleStatus, RuleVersion, RunMode, RunStatus, User,
 };
 use laravel::Application;
 use laravel::model::{create, update};
+use serde_json::json;
 use tollgate_core::sandbox::Exit;
 use tollgate_core::verify::{CheckResult, Report};
 
@@ -23,6 +27,15 @@ pub const IMAGE: &str = "busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b0
 pub fn app() -> Application {
     app::testing::configure()
         .with_env("TOLLGATE_WORK_DIR", unique_dir("work").display().to_string())
+        .create()
+}
+
+/// The same, but Git may also fetch over `file://`, so a local directory can stand in
+/// for a code host. Production allows HTTPS only.
+pub fn app_with_local_remotes() -> Application {
+    app::testing::configure()
+        .with_env("TOLLGATE_WORK_DIR", unique_dir("work").display().to_string())
+        .with_env("TOLLGATE_GIT_PROTOCOLS", "https:file")
         .create()
 }
 
@@ -86,6 +99,17 @@ pub fn git(dir: &Path, args: &[&str]) {
     );
 }
 
+pub fn git_output(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .expect("git runs");
+    assert!(output.status.success(), "git {args:?}");
+    String::from_utf8(output.stdout).unwrap().trim().to_string()
+}
+
 /// A repository whose `add` has a bug and whose tests catch it.
 pub fn demo_repo(scratch: &mut Scratch) -> PathBuf {
     let repo = scratch.keep(unique_dir("repo"));
@@ -94,6 +118,8 @@ pub fn demo_repo(scratch: &mut Scratch) -> PathBuf {
     fs::write(repo.join("src/lib.rs"), "pub fn add(a: i32, b: i32) -> i32 { a - b }\n").unwrap();
     fs::write(repo.join("tests/add.rs"), "assert_eq!(add(2, 2), 4);\n").unwrap();
     fs::write(repo.join("README.md"), "demo\n").unwrap();
+    fs::create_dir_all(repo.join(".github")).unwrap();
+    fs::write(repo.join(".github/CODEOWNERS"), "* @acme/everyone\nsrc/ @acme/core\n").unwrap();
     git(&repo, &["init", "--quiet", "--initial-branch=main"]);
     git(&repo, &["add", "--all"]);
     git(&repo, &["commit", "--quiet", "-m", "start"]);
@@ -179,10 +205,63 @@ pub async fn awaiting_approval(scratch: &mut Scratch) -> laravel::Result<Awaitin
 
 pub async fn awaiting_approval_under(scratch: &mut Scratch, rules: RuleDocument) -> laravel::Result<AwaitingApproval> {
     let organization = Organization::factory().create().await?;
-    let engineer = member(&organization, Role::Engineer).await?;
-    let version = active_rules(&organization, rules).await?;
     let repo = demo_repo(scratch);
     let project = project(&organization, &repo, &["true"]).await?;
+    awaiting_approval_in(organization, project, rules).await
+}
+
+/// A GitHub project for `organization`, its repository hosted under `scratch`. Returns
+/// it with the host's head commit. The API must be faked with [`github::fake`].
+pub async fn github_project(organization: &Organization, scratch: &mut Scratch) -> laravel::Result<(Project, String)> {
+    hosted_project(organization, scratch, CodeHost::Github).await
+}
+
+/// The same on GitLab; fake the API with [`gitlab::fake`].
+pub async fn gitlab_project(organization: &Organization, scratch: &mut Scratch) -> laravel::Result<(Project, String)> {
+    hosted_project(organization, scratch, CodeHost::Gitlab).await
+}
+
+async fn hosted_project(
+    organization: &Organization,
+    scratch: &mut Scratch,
+    code_host: CodeHost,
+) -> laravel::Result<(Project, String)> {
+    let repo = demo_repo(scratch);
+    let host = scratch.keep(unique_dir("host"));
+    let head = github::host_repository(&repo, &host);
+    let (provider, api) = match code_host {
+        CodeHost::Gitlab => (Provider::Gitlab, gitlab::API),
+        _ => (Provider::Github, github::API),
+    };
+    create!(Integration {
+        organization_id: organization.id,
+        provider,
+        settings: json!({ "url": format!("file://{}", host.display()), "api_url": api }),
+        token: github::TOKEN,
+    })
+    .await?;
+    let project = create!(Project {
+        organization_id: organization.id,
+        name: "demo",
+        code_host,
+        repo: "acme/demo",
+        default_branch: "main",
+        data_class: "internal",
+        image: IMAGE,
+        agent_command: vec!["true".to_string()],
+    })
+    .await?;
+    Ok((project, head))
+}
+
+/// Like [`awaiting_approval_under`], for a run on `project`.
+pub async fn awaiting_approval_in(
+    organization: Organization,
+    project: Project,
+    rules: RuleDocument,
+) -> laravel::Result<AwaitingApproval> {
+    let engineer = member(&organization, Role::Engineer).await?;
+    let version = active_rules(&organization, rules).await?;
 
     let mut run = create!(AgentRun {
         project_id: project.id,

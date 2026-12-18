@@ -24,6 +24,9 @@ use tollgate_core::verify::{self, Findings, Report};
 
 use crate::actions::{journal, rules};
 use crate::config::tollgate::Tollgate;
+use crate::integrations::code_host::{self, Proposal};
+use crate::integrations::repository::fetch_commit;
+use crate::integrations::{BranchRules, Connection, OwnedPath, Review, TicketSource, tickets};
 use crate::models::{AgentRun, Approval, CodeHost, Project, RunMode, RunStatus, User};
 use crate::support::artifacts::{StoredChange, StoredReport, digest};
 use crate::workflows::RunAgent;
@@ -71,10 +74,13 @@ pub fn approval_token(run_id: u64, candidate: &str) -> Token<ApprovalGranted> {
 }
 
 pub struct NewRun {
+    /// What the agent reads. For an imported ticket, its visible text only.
     pub ticket: String,
     pub mode: RunMode,
     pub agent: String,
     pub base_ref: Option<String>,
+    /// The tracker ticket the run came from, with anything hidden in it.
+    pub ticket_source: Option<TicketSource>,
 }
 
 /// Records a run under the rules in force now and starts its workflow. Callers authorize.
@@ -105,9 +111,14 @@ pub async fn submit(project: &Project, requester: &User, new: NewRun) -> laravel
         rule_version_ids,
         agent: new.agent,
         base_ref,
+        ticket_source: new.ticket_source.map(laravel::db::Json),
     })
     .await?;
 
+    let ticket = run
+        .ticket_source
+        .as_ref()
+        .map(|source| json!({ "reference": source.reference, "digest": source.digest, "hidden": source.hidden.len() }));
     journal::record(
         &run,
         "run.submitted",
@@ -118,9 +129,12 @@ pub async fn submit(project: &Project, requester: &User, new: NewRun) -> laravel
             "base_ref": run.base_ref,
             "rule_versions": run.rule_version_ids.0,
             "rules": rules.fingerprint.to_hex(),
+            "ticket": ticket,
         }),
     )
     .await?;
+
+    announce(&run, format!("Tollgate run #{} started: {}", run.id, run_url(run.id))).await?;
 
     let workflow_run_id = RunAgent {
         agent_run_id: run.id,
@@ -140,25 +154,40 @@ pub async fn submit(project: &Project, requester: &User, new: NewRun) -> laravel
 pub async fn seal(run_id: u64) -> laravel::Result<()> {
     let mut run = AgentRun::find_or_fail(run_id).await?;
     let project = Project::find_or_fail(run.project_id).await?;
-    if project.code_host != CodeHost::Local {
-        return Err(workflow::fatal(laravel::Error::msg(
-            "Fetching from a code host is not available yet; use a local repository.",
-        )));
-    }
     update!(run {
         status: RunStatus::Running
     })
     .await?;
 
     let dirs = RunDirs::of(run_id);
-    let repo = PathBuf::from(&project.repo);
-    let base = run.base_ref.clone();
     let sealed = dirs.sealed.clone();
-    let seal = task::spawn_blocking(move || -> laravel::Result<Seal> {
-        fresh(&dirs.root)?;
-        Ok(Seal::create(&repo, &base, &[], &sealed)?)
-    })
-    .await??;
+    let seal = match project.code_host.provider() {
+        None => {
+            let repo = PathBuf::from(&project.repo);
+            let base = run.base_ref.clone();
+            task::spawn_blocking(move || -> laravel::Result<Seal> {
+                fresh(&dirs.root)?;
+                Ok(Seal::create(&repo, &base, &[], &sealed)?)
+            })
+            .await??
+        }
+        Some(provider) => {
+            let connection = Connection::for_organization(project.organization_id, provider).await?;
+            let commit = code_host::resolve(&connection, &project, &run.base_ref).await?;
+            let remote = code_host::remote_url(&connection, &project);
+            let authorization = connection.git_authorization();
+            let protocols = settings().git_protocols.clone();
+            task::spawn_blocking(move || -> laravel::Result<Seal> {
+                fresh(&dirs.root)?;
+                let origin = dirs.root.join("origin.git");
+                fetch_commit(&origin, &remote, &commit, authorization.as_deref(), &protocols)?;
+                let seal = Seal::create(&origin, &commit, &[], &sealed);
+                remove(&origin)?;
+                Ok(seal?)
+            })
+            .await??
+        }
+    };
 
     let seal_hash = seal.tree_hash().to_hex();
     update!(run {
@@ -379,16 +408,70 @@ pub async fn propose_candidate(run_id: u64) -> laravel::Result<String> {
     let mut run = AgentRun::find_or_fail(run_id).await?;
     let candidate = rebuild_candidate(&run).await?;
     let hash = candidate.hash().to_hex();
+    let review = review(&run).await?;
 
     update!(run {
         candidate_hash: &hash,
         rules_fingerprint: candidate.rules.to_hex(),
+        review: laravel::db::Json(review),
         status: RunStatus::AwaitingApproval,
     })
     .await?;
     journal::record(&run, "candidate.proposed", json!({ "candidate": hash })).await?;
 
     Ok(hash)
+}
+
+/// Who owns the changed paths, from the CODEOWNERS file in the sealed base revision, and
+/// what the target branch requires. Neither can fail the run: the code host enforces its
+/// own rules on the draft pull request whatever this shows.
+async fn review(run: &AgentRun) -> laravel::Result<Review> {
+    let project = Project::find_or_fail(run.project_id).await?;
+    let paths: Vec<String> = run
+        .changes
+        .iter()
+        .flat_map(|changes| changes.iter().map(|c| c.path.clone()))
+        .collect();
+    let sealed = RunDirs::of(run.id).sealed;
+    let locations = match project.code_host {
+        CodeHost::Gitlab => tollgate_core::codeowners::GITLAB_LOCATIONS,
+        _ => tollgate_core::codeowners::GITHUB_LOCATIONS,
+    };
+    let found = task::spawn_blocking(move || -> laravel::Result<_> {
+        Ok(tollgate_core::codeowners::CodeOwners::find(&sealed, &locations))
+    })
+    .await??;
+
+    let mut review = Review::default();
+    if let Some((location, file)) = found {
+        review.codeowners = Some(location);
+        review.owners = file
+            .review(paths.iter().map(String::as_str))
+            .into_iter()
+            .map(|owned| OwnedPath {
+                path: owned.path,
+                owners: owned.owners,
+                optional: owned.optional,
+            })
+            .collect();
+        review.problems = file
+            .problems
+            .iter()
+            .map(|(line, reason)| format!("line {line}: {reason}"))
+            .collect();
+    }
+    if let Some(provider) = project.code_host.provider() {
+        let rules = match Connection::for_organization(project.organization_id, provider).await {
+            Ok(connection) => code_host::branch_rules(&connection, &project).await,
+            Err(error) => Err(error),
+        };
+        review.branch_rules = Some(rules.unwrap_or_else(|error| BranchRules {
+            branch: project.default_branch.clone(),
+            note: Some(error.to_string()),
+            ..BranchRules::default()
+        }));
+    }
+    Ok(review)
 }
 
 /// Ends an assist run after verification: nothing is delivered.
@@ -546,9 +629,11 @@ pub async fn deliver(run_id: u64, approval_id: u64) -> laravel::Result<bool> {
 
     let patch = stored_patch(&run)?;
     let dirs = RunDirs::of(run_id);
+    let patched = dirs.delivery.clone();
     let (base_commit, seal_hash) = sealed(&run)?;
     let published = RunDirs::delivered_patch(run_id);
     let target = published.clone();
+    let commit_base = base_commit.clone();
     task::spawn_blocking(move || -> laravel::Result<()> {
         let seal = load_seal(&dirs, &base_commit, &seal_hash)?;
         remove(&dirs.delivery)?;
@@ -561,19 +646,142 @@ pub async fn deliver(run_id: u64, approval_id: u64) -> laravel::Result<bool> {
     })
     .await??;
 
+    let project = Project::find_or_fail(run.project_id).await?;
+    let mut record = None;
+    if let Some(provider) = project.code_host.provider() {
+        match deliver_to_code_host(
+            &run,
+            &project,
+            provider,
+            &commit_base,
+            &approval.candidate_hash,
+            &patched,
+        )
+        .await
+        {
+            Ok(delivered) => record = Some(delivered),
+            Err(error) => {
+                let reason = format!("Delivery to {} failed: {error}", provider.label());
+                journal::record(&run, "delivery.failed", json!({ "reason": reason })).await?;
+                end(&mut run, RunStatus::Failed, &reason).await?;
+                return Ok(false);
+            }
+        }
+    }
+
+    let to = match &record {
+        Some(delivered) => delivered.url.clone(),
+        None => published.display().to_string(),
+    };
     update!(run {
-        status: RunStatus::Delivered
+        status: RunStatus::Delivered,
+        delivery: record.clone().map(laravel::db::Json),
     })
     .await?;
     journal::record(
         &run,
         "delivered",
-        json!({ "candidate": approval.candidate_hash, "patch": run.patch_hash, "to": published.display().to_string() }),
+        json!({
+            "candidate": approval.candidate_hash,
+            "patch": run.patch_hash,
+            "to": to,
+            "commit": record.as_ref().map(|delivered| delivered.commit.clone()),
+        }),
     )
     .await?;
     cleanup(run_id);
+    if let Some(delivered) = &record {
+        announce(
+            &run,
+            format!(
+                "Tollgate run #{} was approved. Draft for review: {}",
+                run.id, delivered.url
+            ),
+        )
+        .await?;
+    }
 
     Ok(true)
+}
+
+async fn deliver_to_code_host(
+    run: &AgentRun,
+    project: &Project,
+    provider: crate::models::Provider,
+    base_commit: &str,
+    candidate: &str,
+    patched: &Path,
+) -> laravel::Result<crate::integrations::DeliveryRecord> {
+    let connection = Connection::for_organization(project.organization_id, provider).await?;
+    let changes: Vec<StoredChange> = run
+        .changes
+        .as_ref()
+        .map(|changes| changes.0.clone())
+        .unwrap_or_default();
+    let title = run
+        .ticket_source
+        .as_ref()
+        .map(|source| source.title.clone())
+        .unwrap_or_else(|| run.ticket.lines().next().unwrap_or("Change from Tollgate").to_string());
+    let title: String = title.chars().take(120).collect();
+    let mut body = String::new();
+    if let Some(source) = &run.ticket_source {
+        body.push_str(&format!("Ticket: {} ({})\n\n", source.reference, source.url));
+    }
+    body.push_str(&format!(
+        "Verified independently and approved in Tollgate run #{}: {}\n\nCandidate `{candidate}`. \
+         The code host's own branch rules and code owners still apply.",
+        run.id,
+        run_url(run.id)
+    ));
+
+    let delivered = code_host::deliver(
+        &connection,
+        project,
+        &Proposal {
+            run_id: run.id,
+            base_commit,
+            title: &title,
+            body: &body,
+        },
+        &changes,
+        patched,
+    )
+    .await?;
+    let short: String = candidate.chars().take(8).collect();
+    if let Err(error) = code_host::report_status(
+        &connection,
+        project,
+        &delivered.commit,
+        &format!("Verified and approved (candidate {short})"),
+        &run_url(run.id),
+    )
+    .await
+    {
+        journal::record(run, "status.failed", json!({ "reason": error.to_string() })).await?;
+    }
+    Ok(delivered)
+}
+
+/// Posts a message on the run's ticket, if it came from one. A tracker being down never
+/// fails a run; the journal records the miss.
+async fn announce(run: &AgentRun, message: String) -> laravel::Result<()> {
+    let Some(source) = &run.ticket_source else {
+        return Ok(());
+    };
+    let project = Project::find_or_fail(run.project_id).await?;
+    let posted = match Connection::for_organization(project.organization_id, source.provider).await {
+        Ok(connection) => tickets::comment(&connection, source, &message).await,
+        Err(error) => Err(error),
+    };
+    if let Err(error) = posted {
+        journal::record(run, "ticket.comment_failed", json!({ "reason": error.to_string() })).await?;
+    }
+    Ok(())
+}
+
+pub fn run_url(run_id: u64) -> String {
+    format!("{}/runs/{run_id}", laravel::config().app.url.trim_end_matches('/'))
 }
 
 /// Marks a run failed after its workflow failed, unless it already ended.

@@ -4,7 +4,7 @@
 
 Tollgate is an open-source control plane for AI coding agents. A chief engineer sets one set of rules for every agent and repository. Tollgate then runs each agent in a sandbox under those rules, verifies its work independently, and delivers only the exact diff a human approved.
 
-> **Status: early development.** Built and tested so far: the trust core (milestone 1), sealing and the Docker sandbox (milestone 2, with agent adapters in progress), independent verification (milestone 3), and the control plane with its rules console, approvals and run workflow for local repositories (milestone 4). Code-host and ticket integrations are next. See [docs/PLAN.md](docs/PLAN.md). Not ready for production use.
+> **Status: early development.** Built and tested so far: the trust core (milestone 1), sealing and the Docker sandbox (milestone 2, with agent adapters in progress), independent verification (milestone 3), the control plane with its rules console, approvals and run workflow (milestone 4), and integrations (milestone 5): GitHub and GitLab delivery as draft pull or merge requests, tickets from GitHub, GitLab, Jira and Linear, and single sign-on through OpenID Connect. Integrations are tested against faked APIs, not yet against live services. Budgets, model routing and the egress proxy are next. See [docs/PLAN.md](docs/PLAN.md). Not ready for production use.
 
 ## Why
 
@@ -62,6 +62,8 @@ cargo run -- tollgate:project acme demo --repo ../my-repo \
   --image 'busybox@sha256:…' --agent-arg sh --agent-arg -c --agent-arg './agent.sh'
 cargo run -- tollgate:run 1 --ticket 'Fix the bug' --as engineer@example.com
 ```
+
+For a repository on GitHub or GitLab, set up the integration on the Integrations page (a GitHub App or a token), then add the project with `--host github --repo owner/name` or `--host gitlab --repo group/project`. Runs on it can start from a ticket on the Runs page, and approved changes arrive as draft pull or merge requests.
 
 Without a queue worker (`cargo run -- queue:work`), set `QUEUE_CONNECTION=sync` to run the whole workflow inside the command. The run then waits for approval in the console. `AGENTS.md` lists the development commands.
 

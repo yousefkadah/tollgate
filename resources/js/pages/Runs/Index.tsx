@@ -13,7 +13,15 @@ export default function Index({ runs, projects }: Props) {
 
     return (
         <Layout title="Runs">
-            <h1 className="mb-6 text-2xl font-semibold">Runs</h1>
+            <div className="mb-6 flex items-center justify-between">
+                <h1 className="text-2xl font-semibold">Runs</h1>
+                <Link
+                    href="/runs/create"
+                    className="rounded bg-sign px-4 py-2 text-sm font-medium text-white hover:bg-sign-deep"
+                >
+                    Start a run
+                </Link>
+            </div>
             {runs.length === 0 ? (
                 <p className="rounded border border-dashed border-rule bg-white p-8 text-center text-muted">
                     No runs yet. Start one with <code className="font-mono">laravel tollgate:run</code> or{' '}

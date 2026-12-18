@@ -13,6 +13,8 @@
 //! - [`verify`]: required checks rerun on the patched seal in a fresh, offline sandbox.
 //! - [`scope`]: checks a set of changes against the effective scope rules.
 //! - [`candidate`]: binds an approval to the exact sealed source, diff, checks and rules.
+//! - [`ticket`]: the ticket text an agent reads, with hidden parts removed and reported.
+//! - [`codeowners`]: who owns each changed path, read from the sealed base revision.
 //! - [`journal`]: a hash-chained, tamper-evident log of run events.
 //!
 //! The control plane (the Laravel Rust app at the repo root) calls into this crate; the
@@ -21,6 +23,7 @@
 //! (`task::spawn_blocking` in the app).
 
 pub mod candidate;
+pub mod codeowners;
 pub mod error;
 mod git;
 pub mod glob;
@@ -31,6 +34,7 @@ pub mod rules;
 pub mod sandbox;
 pub mod scope;
 pub mod seal;
+pub mod ticket;
 pub mod tree;
 pub mod verify;
 

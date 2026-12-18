@@ -50,6 +50,41 @@ export interface StoredChange {
     kind: 'added' | 'modified' | 'deleted';
 }
 
+export type Provider = 'github' | 'gitlab' | 'jira' | 'linear';
+
+export interface TicketSource {
+    provider: Provider;
+    reference: string;
+    url: string;
+    title: string;
+    author: string | null;
+    hidden: string[];
+    acceptance_criteria: string[];
+    digest: string;
+}
+
+export interface Review {
+    codeowners: string | null;
+    owners: { path: string; owners: string[]; optional: boolean }[];
+    problems: string[];
+    branch_rules: {
+        branch: string;
+        readable: boolean;
+        required_approvals: number | null;
+        code_owner_review: boolean;
+        required_checks: string[];
+        note: string | null;
+    } | null;
+}
+
+export interface Delivery {
+    provider: Provider;
+    branch: string;
+    commit: string;
+    url: string;
+    number: number | null;
+}
+
 export interface AgentRun {
     id: number;
     project_id: number;
@@ -73,6 +108,9 @@ export interface AgentRun {
     failure: string | null;
     budget_reserved_cents: number;
     budget_spent_cents: number;
+    ticket_source: TicketSource | null;
+    review: Review | null;
+    delivery: Delivery | null;
     created_at: string;
 }
 

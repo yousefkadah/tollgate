@@ -1,9 +1,11 @@
 use laravel::foundation::ApplicationBuilder;
 use laravel::{Application, inertia, model};
 
+use crate::config::sso::Sso;
 use crate::http::middleware::HandleInertiaRequests;
 use crate::models::User;
 use crate::routes;
+use crate::sso::{OpenIdConnect, PROVIDER};
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -11,6 +13,10 @@ pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_migrations(migrations())
         .with_schema(laravel::db::schema!("database/schema"))
+        .with_services(|app| {
+            app.social()
+                .extend(PROVIDER, |config| OpenIdConnect::new(config.section::<Sso>()));
+        })
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
         })

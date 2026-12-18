@@ -1,11 +1,47 @@
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::validation::invalid;
+use serde::Serialize;
 use serde_json::json;
 
-use crate::actions::runs as stages;
+use crate::actions::runs::{self as stages, NewRun};
+use crate::integrations::{Connection, TicketSource, tickets};
 use crate::models::{
-    AgentRun, AgentRunPolicy, Approval, Membership, Project, RuleSet, RuleVersion, RunEvent, RunStatus, User,
+    AgentRun, AgentRunPolicy, Approval, Membership, Project, ProjectPolicy, Provider, RuleSet, RuleVersion, RunEvent,
+    RunMode, RunStatus, User,
 };
+
+/// Which tracker ticket to preview on the start-run page.
+#[laravel::query]
+#[derive(Serialize)]
+pub struct TicketPreview {
+    project_id: Option<u64>,
+    provider: Option<Provider>,
+    #[validate(max_length(255))]
+    reference: Option<String>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct StartRun {
+    #[validate(required)]
+    project_id: u64,
+    #[validate(required)]
+    mode: RunMode,
+    #[validate(required, max_length(64))]
+    agent: String,
+    #[validate(max_length(255))]
+    base_ref: Option<String>,
+    #[validate(max_length(20000))]
+    ticket: Option<String>,
+    ticket_provider: Option<Provider>,
+    #[validate(max_length(255))]
+    ticket_reference: Option<String>,
+    #[validate(max_length(64))]
+    ticket_digest: Option<String>,
+    #[serde(default)]
+    acknowledge_hidden: bool,
+}
 
 #[laravel::auth::page(home)]
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
@@ -23,6 +59,98 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         .await?;
 
     Ok(inertia::render("Runs/Index", props! { runs, projects }))
+}
+
+pub async fn create(
+    Authenticated(user): Authenticated<User>,
+    Query(preview): Query<TicketPreview>,
+) -> laravel::Result<Page> {
+    let mut projects = Vec::new();
+    for membership in Membership::of(&user).await? {
+        if !membership.role.starts_runs() {
+            continue;
+        }
+        let owned = Project::query()
+            .filter(Project::organization_id.eq(membership.organization_id))
+            .order_by(Project::name.asc())
+            .get()
+            .await?;
+        projects.extend(owned);
+    }
+
+    let mut ticket: Option<TicketSource> = None;
+    let mut agent_text: Option<String> = None;
+    let mut preview_error: Option<String> = None;
+    if let (Some(project_id), Some(provider), Some(reference)) =
+        (preview.project_id, preview.provider, &preview.reference)
+        && let Some(project) = projects.iter().find(|p| p.id == project_id)
+    {
+        let fetched = match Connection::for_organization(project.organization_id, provider).await {
+            Ok(connection) => tickets::fetch(&connection, reference).await,
+            Err(error) => Err(error),
+        };
+        match fetched {
+            Ok(imported) => {
+                agent_text = Some(imported.agent_text());
+                ticket = Some(imported.source());
+            }
+            Err(error) => preview_error = Some(error.to_string()),
+        }
+    }
+
+    Ok(inertia::render(
+        "Runs/Create",
+        props! { projects, preview, ticket, agentText => agent_text, previewError => preview_error },
+    ))
+}
+
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    Valid(form): Valid<StartRun>,
+) -> laravel::Result<Redirect> {
+    let project = Project::find_or_fail(form.project_id).await?;
+    user.authorize(ProjectPolicy::start_run, &project).await?;
+
+    let (ticket, ticket_source) = match (&form.ticket_provider, &form.ticket_reference) {
+        (Some(provider), Some(reference)) => {
+            let connection = Connection::for_organization(project.organization_id, *provider).await?;
+            let imported = tickets::fetch(&connection, reference).await?;
+            if form.ticket_digest.as_deref() != Some(imported.digest().as_str()) {
+                invalid!(ticket_reference => "The ticket changed since you previewed it. Review it again before starting.");
+            }
+            let source = imported.source();
+            if !source.hidden.is_empty() && !form.acknowledge_hidden {
+                invalid!(acknowledge_hidden => "Confirm you have read the hidden text this ticket contains.");
+            }
+            (imported.agent_text(), Some(source))
+        }
+        _ => {
+            let text = form.ticket.clone().unwrap_or_default();
+            let inspected = tollgate_core::ticket::inspect(&text);
+            if inspected.visible.trim().is_empty() {
+                invalid!(ticket => "Describe the task, or pick a ticket.");
+            }
+            if inspected.has_hidden() && !form.acknowledge_hidden {
+                invalid!(acknowledge_hidden => "This text contains parts a reader would not see. Confirm you have read them.");
+            }
+            (inspected.visible, None)
+        }
+    };
+
+    let run = stages::submit(
+        &project,
+        &user,
+        NewRun {
+            ticket,
+            mode: form.mode,
+            agent: form.agent.clone(),
+            base_ref: form.base_ref.clone().filter(|base| !base.trim().is_empty()),
+            ticket_source,
+        },
+    )
+    .await?;
+
+    Ok(redirect!(show, &run).with("status", "Run started."))
 }
 
 pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Result<Page> {

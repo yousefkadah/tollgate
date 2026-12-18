@@ -2,7 +2,8 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    integrations, rule_sets, rule_version_approvals, rule_version_replays, rule_versions, run_approvals, runs, sessions,
+    integrations, rule_sets, rule_version_approvals, rule_version_replays, rule_versions, run_approvals, runs,
+    sessions, single_sign_on,
 };
 use crate::http::middleware::require_browser_session;
 
@@ -10,6 +11,8 @@ pub fn routes(route: &mut Router) {
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/login", sessions::create);
         route.post("/login", sessions::store);
+        route.get("/auth/sso/redirect", single_sign_on::redirect);
+        route.get("/auth/sso/callback", single_sign_on::callback);
     });
 
     route
@@ -18,8 +21,10 @@ pub fn routes(route: &mut Router) {
         .group(|route| {
             route.post("/logout", sessions::destroy);
 
-            route.get("/", runs::index);
+            route.redirect("/", "/runs");
             route.get("/runs", runs::index);
+            route.get("/runs/create", runs::create);
+            route.post("/runs", runs::store);
             route.get("/runs/{agent_run}", runs::show);
             route.post("/runs/{agent_run}/approval", run_approvals::store);
 

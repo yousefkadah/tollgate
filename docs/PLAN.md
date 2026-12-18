@@ -121,13 +121,23 @@ Acceptance tests (feature tests):
 - [x] A rule version cannot activate without a second admin (`tests/rules.rs`; a database check constraint backs the policy)
 - [x] End to end in Docker: an honest run is verified, approved and delivered; a cheating agent can't touch the protected test and fails verification; writes outside the writable paths are rejected; analyze runs change nothing (`tests/runs.rs`)
 
-### M5 Integrations
+### M5 Integrations (done)
 
-- [ ] GitHub App: fetch the exact revision, open draft PRs, write status checks, read CODEOWNERS and branch rules (GitHub Cloud and Enterprise Server)
-- [ ] GitLab: the same for merge requests (SaaS and self-managed)
-- [ ] Jira (Cloud and Data Center), GitHub Issues, GitLab Issues, Linear: import a ticket and its acceptance criteria; post the run link back
-- [ ] Only trusted requesters can start runs; outside contributors' issues never trigger a run on their own; hidden text (HTML comments, zero-width characters) is shown to the human who starts the run
-- [ ] SSO (OIDC or SAML) with roles mapped from identity-provider groups
+- [x] GitHub, through a GitHub App or a token: fetch the exact revision, open draft PRs, write status checks, read CODEOWNERS and branch rules (GitHub Cloud and Enterprise Server, through the integration's `url` and `api_url`). Delivery writes the approved files through the API as one commit and checks the host's comparison and every blob ID against the approved change before it creates the branch (`src/integrations/code_host.rs`).
+- [x] GitLab: the same for merge requests (SaaS and self-managed). GitLab creates the branch with the commit, so a commit that fails the check is deleted.
+- [x] Jira (Cloud with an email and API token, Data Center with a personal access token), GitHub Issues, GitLab Issues, Linear: import a ticket and its acceptance criteria; post the run link back when the run starts and when it is delivered (`src/integrations/tickets.rs`)
+- [x] Only trusted requesters can start runs; outside contributors' issues never trigger a run on their own; hidden text (HTML comments, zero-width characters) is shown to the human who starts the run. Runs start only from the console or an API token belonging to someone who may start runs; nothing starts a run from a webhook. Hidden text is removed before the agent reads the ticket (`tollgate_core::ticket`), the person starting the run must confirm they read it, and the API refuses tickets that contain any.
+- [x] SSO with roles mapped from identity-provider groups: OpenID Connect, with the role recomputed at every sign-in. SAML is not built; most identity providers that speak SAML also speak OpenID Connect.
+
+Acceptance tests (feature tests, against faked code-host and tracker APIs):
+
+- [x] A GitHub run seals the commit the host names, shows code owners and branch rules, and delivers a draft PR built from exactly the approved bytes; GitHub App sign-in uses a short-lived installation token (`tests/code_hosts.rs`)
+- [x] Delivery stops before any branch exists if the host stores other bytes or reports a file no one approved; GitLab removes a commit that fails the check (`tests/code_hosts.rs`)
+- [x] By default Git fetches over HTTPS only (`tests/code_hosts.rs`)
+- [x] Hidden ticket text is shown, removed from what the agent reads, and must be acknowledged; a ticket edited after preview is refused; the API refuses hidden text (`tests/tickets.rs`)
+- [x] Groups decide roles at every sign-in; an identity provider can't take over an account in another organization (`tests/single_sign_on.rs`)
+
+Still open, needing outside parties: a check against live GitHub, GitLab, Jira and Linear accounts, and a GitHub App registration for the project.
 
 ### M6 Budgets, routing and closed egress
 

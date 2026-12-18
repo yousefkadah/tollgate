@@ -1,6 +1,6 @@
 import { Form, Head } from '@inertiajs/react';
 
-export default function Login() {
+export default function Login({ sso }: { sso: boolean }) {
     return (
         <>
             <Head title="Log in" />
@@ -48,6 +48,14 @@ export default function Login() {
                                 >
                                     Log in
                                 </button>
+                                {sso && (
+                                    <a
+                                        href="/auth/sso/redirect"
+                                        className="mt-3 block w-full rounded border border-rule px-4 py-2 text-center font-medium hover:bg-paper"
+                                    >
+                                        Sign in with single sign-on
+                                    </a>
+                                )}
                             </>
                         )}
                     </Form>

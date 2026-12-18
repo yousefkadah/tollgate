@@ -19,7 +19,8 @@ pub struct Login {
 
 #[laravel::auth::page(login)]
 pub async fn create() -> Page {
-    inertia::render("auth/Login", props! {})
+    let sso = laravel::config().section::<crate::config::sso::Sso>().enabled();
+    inertia::render("auth/Login", props! { sso })
 }
 
 pub async fn store(auth: Auth<User>, form: Valid<Login>) -> laravel::Result<Redirect> {

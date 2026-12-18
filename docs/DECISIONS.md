@@ -86,3 +86,33 @@ Git runs with the caller's `GIT_*` variables removed, replace objects and fsmoni
 - **Approval is bound to the candidate twice.** The workflow waits on a token that names the candidate hash, so an approval can only resume the run waiting for that exact change. The approve handler rebuilds the candidate from the stored seal, patch, report and rules before granting it, and delivery rebuilds it again and checks the grant. A mismatch blocks the run instead of delivering.
 - **Run files are temporary.** Sealed sources and work trees live under `TOLLGATE_WORK_DIR` and are removed when a run ends. Removal retries for about a second, because Docker Desktop briefly refuses to unlink a bind-mount point right after a container exits.
 - **Until M5, only local repositories run,** and delivery writes the exact approved patch to `deliveries/<run>.patch`.
+
+## 0011 Delivery through the code host's API, checked by blob ID
+
+**Decided:** December 2026.
+
+- **Tollgate never pushes Git history the agent produced.** It applies the approved patch to a fresh copy of the seal and writes those files through the host's API as one new commit on `tollgate/run-<id>`, whose parent is the sealed base commit.
+- **The host's answer is checked before anyone can see the branch.** Tollgate computes the Git blob ID of every approved file. On GitHub it checks each stored blob, then compares the new commit with its base: the changed paths must be exactly the approved ones, deletions exactly where approved, and every blob ID equal. Only then does it create the branch and open a draft pull request. GitLab creates the branch with the commit, so a commit that fails the check is deleted. A failed delivery fails the run; it is not retried, so a half-finished delivery never repeats.
+- **The host's own rules stay the final gate.** Tollgate opens drafts, sets a `tollgate` commit status, and shows code owners (from the CODEOWNERS file in the sealed base) and branch rules on the approval page. It never merges.
+- **Fetching uses one shallow fetch of one commit** into a bare repository inside the run directory, removed after sealing. The token goes to Git as an `http.extraHeader` through environment configuration, never on the command line or in a URL. Git runs with no system or global config, no credential helpers, no hooks and no prompts, and only the protocols in `TOLLGATE_GIT_PROTOCOLS` (HTTPS by default).
+- **A GitHub App stores its private key as the integration secret.** For each use Tollgate signs a JWT valid for nine minutes and exchanges it for an installation token. RS256 signing comes from `aws-lc-rs`, which the app already depended on through `rustls`. The trust core still has no dependencies.
+- **Errors from code hosts report the status code, never the body,** because bodies can echo request data.
+
+## 0012 Tickets: what the agent reads and what the human sees
+
+**Decided:** December 2026.
+
+- **Hidden text is removed and shown.** `tollgate_core::ticket::inspect` strips HTML comments, Markdown comment lines, Unicode tag characters (decoded so the human can read them) and invisible characters. The agent reads only the visible text. The person starting the run sees each hidden part and must confirm they read it.
+- **What was previewed is what runs.** The start page carries a digest of the ticket. Starting the run fetches the ticket again and refuses if it changed.
+- **Machines can't vouch for tickets.** The API accepts a ticket reference, but refuses any ticket or text with hidden parts, since no person has looked at it.
+- **Only members start runs.** No webhook, issue label or comment starts a run. The ticket's author is shown and journaled, but grants nothing.
+- **Trackers are told, not trusted.** Tollgate comments the run link on the ticket when the run starts and when it is delivered. A tracker that is down never fails a run; the journal records the miss.
+
+## 0013 Single sign-on through OpenID Connect
+
+**Decided:** December 2026.
+
+- **One identity provider per deployment, for one organization,** configured through environment variables. OpenID Connect only. SAML is not built.
+- **Roles come from groups at every sign-in.** `TOLLGATE_SSO_ROLES` maps groups to roles, most privileged first. Someone removed from a group loses the role at their next sign-in. Someone in no mapped group loses their membership and can't sign in.
+- **Linking is narrow.** A new identity links to an existing account by email only if the provider says the address is verified, the account is not already linked to another identity, and the account belongs to no other organization. An identity provider decides which addresses it calls verified, so it must not be able to sign in to accounts outside the organization it speaks for.
+

@@ -3,15 +3,22 @@ use laravel::validation::ValidRequest;
 use serde::Serialize;
 
 use crate::actions::runs::{self as stages, NewRun};
-use crate::models::{AgentRun, AgentRunPolicy, Project, ProjectPolicy, RunMode, RunStatus, Scope, TokenScopes, User};
+use crate::integrations::{Connection, tickets};
+use crate::models::{
+    AgentRun, AgentRunPolicy, Project, ProjectPolicy, Provider, RunMode, RunStatus, Scope, TokenScopes, User,
+};
 
 #[laravel::input]
 #[validate(authenticated)]
 pub struct SubmitRun {
     #[validate(required)]
     project_id: u64,
-    #[validate(required, max_length(20000))]
-    ticket: String,
+    /// The task, written out. Give this or a tracker ticket.
+    #[validate(max_length(20000))]
+    ticket: Option<String>,
+    ticket_provider: Option<Provider>,
+    #[validate(max_length(255))]
+    ticket_reference: Option<String>,
     #[validate(required)]
     mode: RunMode,
     #[validate(required, max_length(64))]
@@ -63,14 +70,42 @@ pub async fn store(input: ValidRequest<SubmitRun>) -> laravel::Result<(StatusCod
     let project = Project::find_or_fail(form.project_id).await?;
     user.authorize(ProjectPolicy::start_run, &project).await?;
 
+    let (ticket, ticket_source) = match (form.ticket, form.ticket_provider, form.ticket_reference) {
+        (Some(text), None, None) if !text.trim().is_empty() => {
+            let inspected = tollgate_core::ticket::inspect(&text);
+            if inspected.has_hidden() {
+                return Err(hidden_text());
+            }
+            (inspected.visible, None)
+        }
+        (None, Some(provider), Some(reference)) => {
+            let connection = Connection::for_organization(project.organization_id, provider).await?;
+            let imported = tickets::fetch(&connection, &reference).await?;
+            let source = imported.source();
+            // No person reviews an API submission, so hidden text stops it here. Someone
+            // can read the ticket and start the run from the console instead.
+            if !source.hidden.is_empty() {
+                return Err(hidden_text());
+            }
+            (imported.agent_text(), Some(source))
+        }
+        _ => {
+            return Err(laravel::abort_with(
+                422,
+                "Give either `ticket`, or both `ticket_provider` and `ticket_reference`.",
+            ));
+        }
+    };
+
     let run = stages::submit(
         &project,
         &user,
         NewRun {
-            ticket: form.ticket,
+            ticket,
             mode: form.mode,
             agent: form.agent,
             base_ref: form.base_ref,
+            ticket_source,
         },
     )
     .await?;
@@ -85,6 +120,13 @@ pub async fn show(request: Request) -> laravel::Result<Json<RunStatusView>> {
     user.authorize(AgentRunPolicy::view, &run).await?;
 
     Ok(Json(RunStatusView::from(&run)))
+}
+
+fn hidden_text() -> laravel::Error {
+    laravel::abort_with(
+        422,
+        "The ticket contains text a reader would not see (comments or invisible characters). Start this run from the console so a person can review it.",
+    )
 }
 
 fn require_scope(request: &Request, scope: Scope) -> laravel::Result<()> {

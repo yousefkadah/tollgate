@@ -16,6 +16,8 @@ description = "Tollgate control plane: org rules console, run workflow, approval
 name = "app"
 
 [dependencies]
+aws-lc-rs = "1.20"
+base64 = "0.23"
 laravel-rust = { version = "0.4", features = ["database-postgres", "redis", "sqs"] }
 mimalloc = "0.1"
 serde = { version = "1", features = ["derive"] }

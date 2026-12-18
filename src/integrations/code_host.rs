@@ -1,0 +1,497 @@
+//! Reading from and delivering to GitHub and GitLab.
+//!
+//! Delivery never pushes the agent's Git history. It writes the approved file contents
+//! through the host's API as one new commit on a new branch, then checks with the host
+//! that the commit differs from the base by exactly the approved paths, each with exactly
+//! the approved bytes (by Git blob ID), before opening a draft pull or merge request.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use serde_json::{Value, json};
+use tollgate_core::hash::git_blob_id;
+
+use super::{BranchRules, Connection, DeliveryRecord, expect_success};
+use crate::models::{Project, Provider};
+use crate::support::artifacts::{StoredChange, StoredChangeKind};
+
+/// The full commit ID that `reference` (a branch, tag or commit) names on the host.
+pub async fn resolve(connection: &Connection, project: &Project, reference: &str) -> laravel::Result<String> {
+    let commit = match connection.provider {
+        Provider::Github => {
+            let (owner, name) = owner_and_name(project)?;
+            let response = connection
+                .api()
+                .get("/repos/{owner}/{repo}/commits/{ref}")
+                .url_parameters([("owner", owner), ("repo", name), ("ref", reference)])
+                .await?;
+            let commit: Value = expect_success(response, connection.provider, "find that branch or commit")?.json()?;
+            commit["sha"].as_str().unwrap_or_default().to_string()
+        }
+        Provider::Gitlab => {
+            let response = connection
+                .api()
+                .get("/projects/{project}/repository/commits/{ref}")
+                .url_parameters([("project", project.repo.as_str()), ("ref", reference)])
+                .await?;
+            let commit: Value = expect_success(response, connection.provider, "find that branch or commit")?.json()?;
+            commit["id"].as_str().unwrap_or_default().to_string()
+        }
+        _ => return Err(laravel::Error::msg("not a code host")),
+    };
+    if commit.len() != 40 || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(laravel::Error::msg(format!(
+            "{} returned no commit for `{reference}`",
+            connection.provider.label()
+        )));
+    }
+    Ok(commit.to_ascii_lowercase())
+}
+
+/// The clone URL for a project.
+pub fn remote_url(connection: &Connection, project: &Project) -> String {
+    format!("{}/{}.git", connection.web_url, project.repo)
+}
+
+/// What the target branch requires before merging. Unreadable rules are reported, not
+/// fatal: the host enforces them on the pull request either way.
+pub async fn branch_rules(connection: &Connection, project: &Project) -> laravel::Result<BranchRules> {
+    let branch = project.default_branch.clone();
+    let mut rules = BranchRules {
+        branch: branch.clone(),
+        ..BranchRules::default()
+    };
+    match connection.provider {
+        Provider::Github => {
+            let (owner, name) = owner_and_name(project)?;
+            let response = connection
+                .api()
+                .get("/repos/{owner}/{repo}/rules/branches/{branch}")
+                .url_parameters([("owner", owner), ("repo", name), ("branch", branch.as_str())])
+                .await?;
+            if !response.successful() {
+                rules.note = Some(format!("GitHub returned HTTP {}", response.status().as_u16()));
+                return Ok(rules);
+            }
+            rules.readable = true;
+            let list: Vec<Value> = response.json()?;
+            for rule in &list {
+                match rule["type"].as_str() {
+                    Some("pull_request") => {
+                        let parameters = &rule["parameters"];
+                        let count = parameters["required_approving_review_count"].as_u64();
+                        rules.required_approvals = rules.required_approvals.max(count);
+                        rules.code_owner_review |= parameters["require_code_owner_review"].as_bool().unwrap_or(false);
+                    }
+                    Some("required_status_checks") => {
+                        for check in rule["parameters"]["required_status_checks"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                        {
+                            if let Some(context) = check["context"].as_str()
+                                && !rules.required_checks.iter().any(|c| c == context)
+                            {
+                                rules.required_checks.push(context.to_string());
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Provider::Gitlab => {
+            let response = connection
+                .api()
+                .get("/projects/{project}/protected_branches/{branch}")
+                .url_parameters([("project", project.repo.as_str()), ("branch", branch.as_str())])
+                .await?;
+            if !response.successful() {
+                rules.note = Some(format!("GitLab returned HTTP {}", response.status().as_u16()));
+                return Ok(rules);
+            }
+            rules.readable = true;
+            let protected: Value = response.json()?;
+            rules.code_owner_review = protected["code_owner_approval_required"].as_bool().unwrap_or(false);
+        }
+        _ => {}
+    }
+    Ok(rules)
+}
+
+/// One file of the approved change, read from the patched copy of the seal.
+struct Upload {
+    path: String,
+    content: Option<Vec<u8>>,
+    executable: bool,
+    blob: Option<String>,
+    kind: StoredChangeKind,
+}
+
+fn uploads(changes: &[StoredChange], patched: &Path) -> laravel::Result<Vec<Upload>> {
+    changes
+        .iter()
+        .map(|change| {
+            let content = match change.kind {
+                StoredChangeKind::Deleted => None,
+                _ => {
+                    let entry = change
+                        .after
+                        .as_ref()
+                        .ok_or_else(|| laravel::Error::msg("a change has no content"))?;
+                    if entry.kind == "link" {
+                        return Err(laravel::Error::msg(format!(
+                            "{} is a symlink; Tollgate does not deliver symlinks",
+                            change.path
+                        )));
+                    }
+                    Some(fs::read(patched.join(&change.path))?)
+                }
+            };
+            Ok(Upload {
+                blob: content.as_deref().map(git_blob_id),
+                executable: change.after.as_ref().is_some_and(|entry| entry.kind == "exec"),
+                path: change.path.clone(),
+                content,
+                kind: change.kind,
+            })
+        })
+        .collect()
+}
+
+/// The request a delivery opens.
+pub struct Proposal<'a> {
+    pub run_id: u64,
+    pub base_commit: &'a str,
+    pub title: &'a str,
+    pub body: &'a str,
+}
+
+/// Commits the approved change to a new branch, checks the host stored exactly it, and
+/// opens a draft pull request (GitHub) or merge request (GitLab).
+pub async fn deliver(
+    connection: &Connection,
+    project: &Project,
+    proposal: &Proposal<'_>,
+    changes: &[StoredChange],
+    patched: &Path,
+) -> laravel::Result<DeliveryRecord> {
+    let uploads = uploads(changes, patched)?;
+    let branch = format!("tollgate/run-{}", proposal.run_id);
+    match connection.provider {
+        Provider::Github => deliver_to_github(connection, project, proposal, &uploads, &branch).await,
+        Provider::Gitlab => deliver_to_gitlab(connection, project, proposal, &uploads, &branch).await,
+        _ => Err(laravel::Error::msg("not a code host")),
+    }
+}
+
+async fn deliver_to_github(
+    connection: &Connection,
+    project: &Project,
+    proposal: &Proposal<'_>,
+    uploads: &[Upload],
+    branch: &str,
+) -> laravel::Result<DeliveryRecord> {
+    let (owner, name) = owner_and_name(project)?;
+    let repo = [("owner", owner), ("repo", name)];
+    let api = connection.api();
+    let provider = connection.provider;
+
+    let mut tree = Vec::new();
+    for upload in uploads {
+        let mode = if upload.executable { "100755" } else { "100644" };
+        match (&upload.content, &upload.blob) {
+            (Some(content), Some(expected)) => {
+                let response = api
+                    .post("/repos/{owner}/{repo}/git/blobs")
+                    .url_parameters(repo)
+                    .json(json!({ "content": STANDARD.encode(content), "encoding": "base64" }))
+                    .await?;
+                let blob: Value = expect_success(response, provider, "store a file")?.json()?;
+                if blob["sha"].as_str() != Some(expected.as_str()) {
+                    return Err(stored_wrong_bytes(provider, &upload.path));
+                }
+                tree.push(json!({ "path": upload.path, "mode": mode, "type": "blob", "sha": expected }));
+            }
+            _ => tree.push(json!({ "path": upload.path, "mode": "100644", "type": "blob", "sha": Value::Null })),
+        }
+    }
+
+    let response = api
+        .get("/repos/{owner}/{repo}/git/commits/{sha}")
+        .url_parameters([("owner", owner), ("repo", name), ("sha", proposal.base_commit)])
+        .await?;
+    let base: Value = expect_success(response, provider, "show the base commit")?.json()?;
+    let base_tree = base["tree"]["sha"].as_str().unwrap_or_default().to_string();
+
+    let response = api
+        .post("/repos/{owner}/{repo}/git/trees")
+        .url_parameters(repo)
+        .json(json!({ "base_tree": base_tree, "tree": tree }))
+        .await?;
+    let new_tree: Value = expect_success(response, provider, "build the tree")?.json()?;
+
+    let response = api
+        .post("/repos/{owner}/{repo}/git/commits")
+        .url_parameters(repo)
+        .json(json!({
+            "message": format!("{}\n\nDelivered by Tollgate run {}.", proposal.title, proposal.run_id),
+            "tree": new_tree["sha"],
+            "parents": [proposal.base_commit],
+        }))
+        .await?;
+    let commit: Value = expect_success(response, provider, "create the commit")?.json()?;
+    let commit_sha = commit["sha"].as_str().unwrap_or_default().to_string();
+
+    let response = api
+        .get("/repos/{owner}/{repo}/compare/{range}")
+        .url_parameters([
+            ("owner", owner),
+            ("repo", name),
+            ("range", &format!("{}...{commit_sha}", proposal.base_commit)),
+        ])
+        .await?;
+    let compare: Value = expect_success(response, provider, "compare the commit with its base")?.json()?;
+    let reported: BTreeMap<String, (String, Option<String>)> = compare["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|file| {
+            (
+                file["filename"].as_str().unwrap_or_default().to_string(),
+                (
+                    file["status"].as_str().unwrap_or_default().to_string(),
+                    file["sha"].as_str().map(String::from),
+                ),
+            )
+        })
+        .collect();
+    check_delivered(
+        provider,
+        uploads,
+        |path| {
+            reported
+                .get(path)
+                .map(|(status, sha)| (status == "removed", sha.clone()))
+        },
+        reported.len(),
+    )?;
+
+    let response = api
+        .post("/repos/{owner}/{repo}/git/refs")
+        .url_parameters(repo)
+        .json(json!({ "ref": format!("refs/heads/{branch}"), "sha": commit_sha }))
+        .await?;
+    expect_success(response, provider, "create the branch")?;
+
+    let response = api
+        .post("/repos/{owner}/{repo}/pulls")
+        .url_parameters(repo)
+        .json(json!({
+            "title": proposal.title,
+            "head": branch,
+            "base": project.default_branch,
+            "body": proposal.body,
+            "draft": true,
+        }))
+        .await?;
+    let pull: Value = expect_success(response, provider, "open the draft pull request")?.json()?;
+
+    Ok(DeliveryRecord {
+        provider,
+        branch: branch.to_string(),
+        commit: commit_sha,
+        url: pull["html_url"].as_str().unwrap_or_default().to_string(),
+        number: pull["number"].as_u64(),
+    })
+}
+
+async fn deliver_to_gitlab(
+    connection: &Connection,
+    project: &Project,
+    proposal: &Proposal<'_>,
+    uploads: &[Upload],
+    branch: &str,
+) -> laravel::Result<DeliveryRecord> {
+    let id = [("project", project.repo.as_str())];
+    let api = connection.api();
+    let provider = connection.provider;
+
+    let actions: Vec<Value> = uploads
+        .iter()
+        .map(|upload| match &upload.content {
+            Some(content) => json!({
+                "action": if upload.kind == StoredChangeKind::Added { "create" } else { "update" },
+                "file_path": upload.path,
+                "content": STANDARD.encode(content),
+                "encoding": "base64",
+                "execute_filemode": upload.executable,
+            }),
+            None => json!({ "action": "delete", "file_path": upload.path }),
+        })
+        .collect();
+    let response = api
+        .post("/projects/{project}/repository/commits")
+        .url_parameters(id)
+        .json(json!({
+            "branch": branch,
+            "start_sha": proposal.base_commit,
+            "commit_message": format!("{}\n\nDelivered by Tollgate run {}.", proposal.title, proposal.run_id),
+            "actions": actions,
+        }))
+        .await?;
+    let commit: Value = expect_success(response, provider, "create the commit")?.json()?;
+    let commit_sha = commit["id"].as_str().unwrap_or_default().to_string();
+
+    // GitLab creates the branch with the commit, so a commit that fails the check is
+    // removed again rather than left for someone to open a merge request from.
+    if let Err(error) = verify_on_gitlab(connection, project, proposal, uploads, &commit_sha).await {
+        let _ = api
+            .delete("/projects/{project}/repository/branches/{branch}")
+            .url_parameters([("project", project.repo.as_str()), ("branch", branch)])
+            .await;
+        return Err(error);
+    }
+
+    let response = api
+        .post("/projects/{project}/merge_requests")
+        .url_parameters(id)
+        .json(json!({
+            "source_branch": branch,
+            "target_branch": project.default_branch,
+            "title": format!("Draft: {}", proposal.title),
+            "description": proposal.body,
+            "remove_source_branch": true,
+        }))
+        .await?;
+    let request: Value = expect_success(response, provider, "open the draft merge request")?.json()?;
+
+    Ok(DeliveryRecord {
+        provider,
+        branch: branch.to_string(),
+        commit: commit_sha,
+        url: request["web_url"].as_str().unwrap_or_default().to_string(),
+        number: request["iid"].as_u64(),
+    })
+}
+
+async fn verify_on_gitlab(
+    connection: &Connection,
+    project: &Project,
+    proposal: &Proposal<'_>,
+    uploads: &[Upload],
+    commit_sha: &str,
+) -> laravel::Result<()> {
+    let id = [("project", project.repo.as_str())];
+    let api = connection.api();
+    let provider = connection.provider;
+    let response = api
+        .get("/projects/{project}/repository/compare")
+        .url_parameters(id)
+        .query([("from", proposal.base_commit), ("to", commit_sha), ("straight", "true")])
+        .await?;
+    let compare: Value = expect_success(response, provider, "compare the commit with its base")?.json()?;
+    let mut reported: BTreeMap<String, (bool, Option<String>)> = BTreeMap::new();
+    for diff in compare["diffs"].as_array().into_iter().flatten() {
+        let deleted = diff["deleted_file"].as_bool().unwrap_or(false);
+        let path = if deleted { &diff["old_path"] } else { &diff["new_path"] };
+        reported.insert(path.as_str().unwrap_or_default().to_string(), (deleted, None));
+    }
+    for upload in uploads.iter().filter(|upload| upload.content.is_some()) {
+        let response = api
+            .get("/projects/{project}/repository/files/{path}")
+            .url_parameters([("project", project.repo.as_str()), ("path", upload.path.as_str())])
+            .query([("ref", commit_sha)])
+            .await?;
+        let file: Value = expect_success(response, provider, "show a delivered file")?.json()?;
+        if let Some(entry) = reported.get_mut(&upload.path) {
+            entry.1 = file["blob_id"].as_str().map(String::from);
+        }
+    }
+    let count = reported.len();
+    check_delivered(provider, uploads, |path| reported.get(path).cloned(), count)
+}
+
+/// The host's view of the commit must be exactly the approved change: the same paths,
+/// deletions where approved, and each file's blob ID equal to the approved bytes'.
+fn check_delivered(
+    provider: Provider,
+    uploads: &[Upload],
+    reported: impl Fn(&str) -> Option<(bool, Option<String>)>,
+    reported_count: usize,
+) -> laravel::Result<()> {
+    if reported_count != uploads.len() {
+        return Err(laravel::Error::msg(format!(
+            "{} reports {reported_count} changed files, but {} were approved",
+            provider.label(),
+            uploads.len()
+        )));
+    }
+    for upload in uploads {
+        let Some((deleted, blob)) = reported(&upload.path) else {
+            return Err(laravel::Error::msg(format!(
+                "{} does not show {} as changed",
+                provider.label(),
+                upload.path
+            )));
+        };
+        let matches = match &upload.blob {
+            None => deleted,
+            Some(expected) => !deleted && blob.as_deref() == Some(expected.as_str()),
+        };
+        if !matches {
+            return Err(stored_wrong_bytes(provider, &upload.path));
+        }
+    }
+    Ok(())
+}
+
+fn stored_wrong_bytes(provider: Provider, path: &str) -> laravel::Error {
+    laravel::Error::msg(format!(
+        "{} stored something other than the approved content for {path}",
+        provider.label()
+    ))
+}
+
+/// Sets Tollgate's commit status on the delivered commit.
+pub async fn report_status(
+    connection: &Connection,
+    project: &Project,
+    commit: &str,
+    description: &str,
+    target_url: &str,
+) -> laravel::Result<()> {
+    let response = match connection.provider {
+        Provider::Github => {
+            let (owner, name) = owner_and_name(project)?;
+            connection
+                .api()
+                .post("/repos/{owner}/{repo}/statuses/{sha}")
+                .url_parameters([("owner", owner), ("repo", name), ("sha", commit)])
+                .json(json!({ "state": "success", "context": "tollgate", "description": description, "target_url": target_url }))
+                .await?
+        }
+        Provider::Gitlab => connection
+            .api()
+            .post("/projects/{project}/statuses/{sha}")
+            .url_parameters([("project", project.repo.as_str()), ("sha", commit)])
+            .json(
+                json!({ "state": "success", "name": "tollgate", "description": description, "target_url": target_url }),
+            )
+            .await?,
+        _ => return Ok(()),
+    };
+    expect_success(response, connection.provider, "set the commit status")?;
+    Ok(())
+}
+
+fn owner_and_name(project: &Project) -> laravel::Result<(&str, &str)> {
+    project
+        .repo
+        .split_once('/')
+        .filter(|(owner, name)| !owner.is_empty() && !name.is_empty() && !name.contains('/'))
+        .ok_or_else(|| laravel::Error::msg(format!("`{}` is not an owner/name GitHub repository", project.repo)))
+}

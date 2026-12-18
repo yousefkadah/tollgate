@@ -6,6 +6,7 @@ use laravel::time::Timestamp;
 use laravel::workflow::RunId;
 use serde::{Deserialize, Serialize};
 
+use crate::integrations::{DeliveryRecord, Review, TicketSource};
 use crate::models::organization::access;
 use crate::models::{Project, Role, User};
 use crate::support::artifacts::{StoredChange, StoredReport};
@@ -44,6 +45,12 @@ pub struct AgentRun {
     #[default]
     pub budget_spent_cents: i64,
     pub workflow_run_id: Option<RunId>,
+    /// The ticket the run was started from, if it came from a tracker.
+    pub ticket_source: Option<Json<TicketSource>>,
+    /// Code owners and branch rules, read before approval.
+    pub review: Option<Json<Review>>,
+    /// Where the approved change went on the code host.
+    pub delivery: Option<Json<DeliveryRecord>>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

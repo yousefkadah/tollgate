@@ -2,7 +2,8 @@ import { Form, Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 import Layout, { Badge, Hash, Section } from '../../components/Layout';
-import type { AgentRun, Project, RunEvent } from '../../types';
+import type { AgentRun, Project, Review, RunEvent } from '../../types';
+import { HiddenText } from './Create';
 
 interface RuleRef {
     id: number;
@@ -42,7 +43,21 @@ export default function Show({ run, project, requester, events, approvals, rules
                         </Link>{' '}
                         / #{run.id}
                     </p>
-                    <h1 className="mt-1 text-2xl font-semibold">{run.ticket}</h1>
+                    <h1 className="mt-1 text-2xl font-semibold">{run.ticket_source?.title ?? run.ticket}</h1>
+                    {run.ticket_source && (
+                        <p className="mt-1 text-sm text-muted">
+                            From{' '}
+                            <a
+                                href={run.ticket_source.url}
+                                className="text-sign hover:underline"
+                                target="_blank"
+                                rel="noreferrer"
+                            >
+                                {run.ticket_source.reference}
+                            </a>
+                            {run.ticket_source.author && <> · opened by {run.ticket_source.author}</>}
+                        </p>
+                    )}
                 </div>
                 <Badge value={run.status} />
             </div>
@@ -51,6 +66,26 @@ export default function Show({ run, project, requester, events, approvals, rules
                 <p className="mb-6 rounded border border-stop/40 bg-stop/10 px-4 py-3 text-sm text-stop">
                     {run.failure}
                 </p>
+            )}
+
+            {run.delivery && (
+                <p className="mb-6 rounded border border-sign/40 bg-sign/10 px-4 py-3 text-sm">
+                    Delivered as a draft for review:{' '}
+                    <a
+                        href={run.delivery.url}
+                        className="font-medium text-sign hover:underline"
+                        target="_blank"
+                        rel="noreferrer"
+                    >
+                        {run.delivery.url}
+                    </a>{' '}
+                    (branch <code className="font-mono">{run.delivery.branch}</code>, commit{' '}
+                    <Hash value={run.delivery.commit} length={10} />)
+                </p>
+            )}
+
+            {run.ticket_source && run.ticket_source.hidden.length > 0 && (
+                <HiddenText items={run.ticket_source.hidden} />
             )}
 
             {run.status === 'awaiting_approval' && code && (
@@ -139,6 +174,18 @@ export default function Show({ run, project, requester, events, approvals, rules
             {patch !== null && (
                 <Section title={`Diff · ${run.changes?.length ?? 0} ${run.changes?.length === 1 ? 'file' : 'files'}`}>
                     <Diff patch={patch} />
+                </Section>
+            )}
+
+            {run.review && <ReviewSection review={run.review} />}
+
+            {run.ticket_source && run.ticket_source.acceptance_criteria.length > 0 && (
+                <Section title="Acceptance criteria from the ticket">
+                    <ul className="list-disc rounded-lg border border-rule bg-white py-3 pr-4 pl-8 text-sm">
+                        {run.ticket_source.acceptance_criteria.map((item, index) => (
+                            <li key={index}>{item}</li>
+                        ))}
+                    </ul>
                 </Section>
             )}
 
@@ -257,5 +304,63 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
             <dt className="text-xs text-muted">{label}</dt>
             <dd className="mt-0.5">{children}</dd>
         </div>
+    );
+}
+
+function ReviewSection({ review }: { review: Review }) {
+    const rules = review.branch_rules;
+    return (
+        <Section title="Who else must review">
+            <div className="rounded-lg border border-rule bg-white p-4 text-sm">
+                {review.codeowners ? (
+                    <>
+                        <p className="mb-2 text-muted">
+                            From <code className="font-mono">{review.codeowners}</code> at the base commit.
+                        </p>
+                        <ul className="space-y-1">
+                            {review.owners.map((owned) => (
+                                <li key={owned.path} className="flex flex-wrap justify-between gap-2">
+                                    <code className="font-mono text-xs">{owned.path}</code>
+                                    <span>
+                                        {owned.owners.length > 0 ? (
+                                            owned.owners.join(', ')
+                                        ) : (
+                                            <span className="text-muted">no owner</span>
+                                        )}
+                                        {owned.optional && <span className="ml-1 text-muted">(optional)</span>}
+                                    </span>
+                                </li>
+                            ))}
+                        </ul>
+                        {review.problems.length > 0 && (
+                            <p className="mt-2 text-stop">Problems in the file: {review.problems.join('; ')}</p>
+                        )}
+                    </>
+                ) : (
+                    <p className="text-muted">No CODEOWNERS file at the base commit.</p>
+                )}
+                {rules && (
+                    <p className="mt-3 border-t border-rule pt-3">
+                        {rules.readable ? (
+                            <>
+                                <code className="font-mono">{rules.branch}</code> requires{' '}
+                                {rules.required_approvals ?? 0} approving review
+                                {rules.required_approvals === 1 ? '' : 's'}
+                                {rules.code_owner_review && ', a code owner review'}
+                                {rules.required_checks.length > 0 && (
+                                    <> and the checks {rules.required_checks.join(', ')}</>
+                                )}
+                                .
+                            </>
+                        ) : (
+                            <span className="text-muted">
+                                Could not read the rules for <code className="font-mono">{rules.branch}</code>
+                                {rules.note && <>: {rules.note}</>}. The code host still enforces them.
+                            </span>
+                        )}
+                    </p>
+                )}
+            </div>
+        </Section>
     );
 }

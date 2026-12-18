@@ -133,5 +133,6 @@ fn build(ticket: &str) -> NewRun {
         mode: RunMode::Build,
         agent: "command".into(),
         base_ref: None,
+        ticket_source: None,
     }
 }

@@ -1,0 +1,213 @@
+//! Code hosts and ticket systems, reached with each organization's own integration.
+//!
+//! Every call goes through [`Connection`], which holds the decrypted token only in memory
+//! and never puts it in a URL, a log line or an error message.
+
+pub mod code_host;
+pub mod github_app;
+pub mod repository;
+pub mod tickets;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use laravel::http::client::{self, PendingRequest, Response};
+use laravel::prelude::*;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::models::{CodeHost, Integration, Provider};
+
+/// How to reach one provider on behalf of one organization.
+pub struct Connection {
+    pub provider: Provider,
+    /// Where people browse, such as `https://github.com` or a self-hosted server.
+    pub web_url: String,
+    /// The REST (or, for Linear, GraphQL) endpoint.
+    pub api_url: String,
+    token: Option<String>,
+    email: Option<String>,
+}
+
+impl Connection {
+    /// The organization's integration for `provider`, or a 422 naming what to set up.
+    pub async fn for_organization(organization_id: u64, provider: Provider) -> laravel::Result<Connection> {
+        let integration = Integration::query()
+            .filter(Integration::organization_id.eq(organization_id))
+            .filter(Integration::provider.eq(provider))
+            .first()
+            .await?
+            .ok_or_else(|| laravel::abort_with(422, format!("Set up the {} integration first.", provider.label())))?;
+        let secret = integration.token.as_ref().map(|token| token.to_string());
+        let mut connection = Connection::new(provider, &integration.settings, secret);
+        // A GitHub App stores its private key as the secret and signs in for each use.
+        let setting = |key: &str| {
+            integration.settings[key]
+                .as_str()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+        };
+        if provider == Provider::Github
+            && let (Some(app_id), Some(installation)) = (setting("app_id"), setting("installation_id"))
+        {
+            let key = connection
+                .token
+                .take()
+                .ok_or_else(|| laravel::abort_with(422, "The GitHub App integration has no private key."))?;
+            let token = github_app::installation_token(&connection.api_url, app_id, installation, &key).await?;
+            connection.token = Some(token);
+        }
+        Ok(connection)
+    }
+
+    pub fn new(provider: Provider, settings: &Value, token: Option<String>) -> Connection {
+        let setting = |key: &str| {
+            settings[key]
+                .as_str()
+                .map(|value| value.trim().trim_end_matches('/').to_string())
+                .filter(|value| !value.is_empty())
+        };
+        let web_url = setting("url").unwrap_or_else(|| provider.default_url().to_string());
+        let api_url = setting("api_url").unwrap_or_else(|| match provider {
+            Provider::Github if web_url == "https://github.com" => "https://api.github.com".into(),
+            Provider::Github => format!("{web_url}/api/v3"),
+            Provider::Gitlab => format!("{web_url}/api/v4"),
+            Provider::Jira => format!("{web_url}/rest/api/2"),
+            Provider::Linear => "https://api.linear.app/graphql".into(),
+        });
+        Connection {
+            provider,
+            web_url,
+            api_url,
+            token,
+            email: setting("email"),
+        }
+    }
+
+    /// A request template for the provider's API, authenticated.
+    pub fn api(&self) -> PendingRequest {
+        let request = client::base_url(&self.api_url).accept_json().timeout(30.seconds());
+        let Some(token) = &self.token else { return request };
+        match self.provider {
+            Provider::Github => request
+                .token(token)
+                .header("accept", "application/vnd.github+json")
+                .header("x-github-api-version", "2022-11-28"),
+            Provider::Gitlab => request.token(token),
+            Provider::Jira => match &self.email {
+                Some(email) => request.basic_auth(email, token),
+                None => request.token(token),
+            },
+            Provider::Linear => request.header("authorization", token.as_str()),
+        }
+    }
+
+    /// The `Authorization` header Git sends when fetching, if there is a token.
+    pub fn git_authorization(&self) -> Option<String> {
+        let token = self.token.as_ref()?;
+        let user = match self.provider {
+            Provider::Github => "x-access-token",
+            _ => "oauth2",
+        };
+        Some(format!("Basic {}", STANDARD.encode(format!("{user}:{token}"))))
+    }
+}
+
+impl Provider {
+    pub fn label(self) -> &'static str {
+        match self {
+            Provider::Github => "GitHub",
+            Provider::Gitlab => "GitLab",
+            Provider::Jira => "Jira",
+            Provider::Linear => "Linear",
+        }
+    }
+
+    fn default_url(self) -> &'static str {
+        match self {
+            Provider::Github => "https://github.com",
+            Provider::Gitlab => "https://gitlab.com",
+            Provider::Jira => "https://jira.invalid",
+            Provider::Linear => "https://linear.app",
+        }
+    }
+}
+
+impl CodeHost {
+    /// The integration that serves this code host, if it is not a local repository.
+    pub fn provider(self) -> Option<Provider> {
+        match self {
+            CodeHost::Local => None,
+            CodeHost::Github => Some(Provider::Github),
+            CodeHost::Gitlab => Some(Provider::Gitlab),
+        }
+    }
+}
+
+/// Fails with the provider's status, never its body: bodies can echo request data.
+pub(crate) fn expect_success(response: Response, provider: Provider, what: &str) -> laravel::Result<Response> {
+    if response.successful() {
+        Ok(response)
+    } else {
+        Err(laravel::Error::msg(format!(
+            "{} refused to {what}: HTTP {}",
+            provider.label(),
+            response.status().as_u16()
+        )))
+    }
+}
+
+/// The ticket a run came from, as the person starting it saw it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TicketSource {
+    pub provider: Provider,
+    pub reference: String,
+    pub url: String,
+    pub title: String,
+    pub author: Option<String>,
+    /// Hidden text found in the ticket, described for the reviewer. Never sent to the agent.
+    pub hidden: Vec<String>,
+    pub acceptance_criteria: Vec<String>,
+    /// SHA-256 of the title and body as fetched, so a start request can prove the person
+    /// saw this exact version.
+    pub digest: String,
+    /// The provider's internal ID, where commenting needs one (Linear).
+    pub internal_id: Option<String>,
+}
+
+/// Who owns the changed paths and what the target branch requires, read before approval.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Review {
+    /// Where the CODEOWNERS file was found in the sealed base revision.
+    pub codeowners: Option<String>,
+    pub owners: Vec<OwnedPath>,
+    pub problems: Vec<String>,
+    pub branch_rules: Option<BranchRules>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnedPath {
+    pub path: String,
+    pub owners: Vec<String>,
+    pub optional: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchRules {
+    pub branch: String,
+    /// Whether the rules could be read; when not, `note` says why.
+    pub readable: bool,
+    pub required_approvals: Option<u64>,
+    pub code_owner_review: bool,
+    pub required_checks: Vec<String>,
+    pub note: Option<String>,
+}
+
+/// Where an approved change was delivered on the code host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeliveryRecord {
+    pub provider: Provider,
+    pub branch: String,
+    pub commit: String,
+    pub url: String,
+    pub number: Option<u64>,
+}

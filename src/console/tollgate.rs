@@ -50,6 +50,7 @@ pub async fn run(
             mode,
             agent,
             base_ref: base,
+            ticket_source: None,
         },
     )
     .await?;
@@ -66,9 +67,14 @@ pub async fn project(
     organization: String,
     /// A name for the project, unique in the organization.
     name: String,
-    /// The path to a local Git repository.
+    /// The path to a local Git repository, or the repository on the code host:
+    /// `owner/name` on GitHub, `group/project` (subgroups allowed) on GitLab.
     #[arg(long)]
     repo: String,
+    /// Where the repository lives: local, github or gitlab. The organization needs the
+    /// matching integration before runs can start.
+    #[arg(long, default_value = "local")]
+    host: String,
     /// The container image agents and checks run in, pinned by digest.
     #[arg(long)]
     image: String,
@@ -97,12 +103,30 @@ pub async fn project(
         console.error("Pin the image by digest, like busybox@sha256:…, so every run uses the same one.");
         return Ok(2);
     }
-    let repo = std::fs::canonicalize(&repo)?.display().to_string();
+    let code_host = match host.as_str() {
+        "local" => CodeHost::Local,
+        "github" => CodeHost::Github,
+        "gitlab" => CodeHost::Gitlab,
+        _ => {
+            console.error(format!("Unknown host `{host}`: use local, github or gitlab."));
+            return Ok(2);
+        }
+    };
+    let repo = match code_host {
+        CodeHost::Local => std::fs::canonicalize(&repo)?.display().to_string(),
+        _ if hosted_repository(&repo, code_host == CodeHost::Github) => repo,
+        _ => {
+            console.error(format!(
+                "`{repo}` is not a repository path: use owner/name on GitHub, group/project on GitLab."
+            ));
+            return Ok(2);
+        }
+    };
 
     let project = create!(Project {
         organization_id: organization.id,
         name: &name,
-        code_host: CodeHost::Local,
+        code_host,
         repo,
         default_branch: branch,
         data_class,
@@ -114,6 +138,27 @@ pub async fn project(
     console.success(format!("Project {} added to {}.", project.name, organization.name));
     console.line(project.id.to_string());
     Ok(0)
+}
+
+/// A repository path on a code host. It becomes part of the fetch URL, so each segment
+/// is plain: letters, digits, `.`, `_` and `-`, never `.` or `..` alone.
+fn hosted_repository(repo: &str, github: bool) -> bool {
+    let segments: Vec<&str> = repo.split('/').collect();
+    let plain = |segment: &&str| {
+        !segment.is_empty()
+            && *segment != "."
+            && *segment != ".."
+            && !segment.starts_with('-')
+            && segment
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    };
+    let count_ok = if github {
+        segments.len() == 2
+    } else {
+        segments.len() >= 2
+    };
+    count_ok && segments.iter().all(plain)
 }
 
 /// Issue an API token for a user. The token is printed once and never stored.
@@ -195,5 +240,29 @@ fn parse_mode(mode: &str) -> Option<RunMode> {
         "assist" => Some(RunMode::Assist),
         "build" => Some(RunMode::Build),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hosted_repository;
+
+    #[test]
+    fn hosted_repositories_are_plain_paths() {
+        assert!(hosted_repository("acme/api", true));
+        assert!(hosted_repository("acme/platform/api", false));
+        for bad in [
+            "acme",
+            "acme/platform/api",
+            "../acme/api",
+            "acme/..",
+            "acme/-x",
+            "acme/a b",
+            "acme//api",
+            "/acme/api",
+        ] {
+            assert!(!hosted_repository(bad, true), "{bad}");
+        }
+        assert!(!hosted_repository("group/../x", false));
     }
 }

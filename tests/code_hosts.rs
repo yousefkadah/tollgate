@@ -1,0 +1,303 @@
+mod common;
+
+use app::actions::runs::{RunDirs, approval_token};
+use app::models::{AgentRun, Organization, RunEvent, RunMode, RunStatus};
+use app::workflows::RunAgent;
+use laravel::model::create;
+use laravel::testing::TestRun;
+use laravel::testing::prelude::*;
+use tollgate_core::hash::git_blob_id;
+
+use common::github::{self, DELIVERED, Github, PULL_URL, TOKEN};
+use common::{AwaitingApproval, Scratch, awaiting_approval_in, github_project, gitlab, gitlab_project, org_rules};
+
+const FIXED: &[u8] = b"pub fn add(a: i32, b: i32) -> i32 { a + b }\n";
+
+#[laravel::test(app = common::app_with_local_remotes)]
+async fn a_github_run_seals_the_hosts_commit_and_delivers_a_draft_pull_request(
+    app: Application,
+) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let organization = Organization::factory().create().await?;
+    let (project, head) = github_project(&organization, &mut scratch).await?;
+    let http = github::fake(Github {
+        head: head.clone(),
+        ..Github::default()
+    });
+    let fixture = awaiting_approval_in(organization, project, org_rules()).await?;
+
+    assert_eq!(fixture.run.base_commit.as_deref(), Some(head.as_str()));
+    assert!(
+        !RunDirs::of(fixture.run.id).root.join("origin.git").exists(),
+        "the fetched repository is removed"
+    );
+    let review = fixture.run.review.clone().expect("a review").0;
+    assert_eq!(review.codeowners.as_deref(), Some(".github/CODEOWNERS"));
+    assert_eq!(review.owners.len(), 1);
+    assert_eq!(review.owners[0].path, "src/lib.rs");
+    assert_eq!(review.owners[0].owners, vec!["@acme/core".to_string()]);
+    let rules = review.branch_rules.expect("branch rules");
+    assert!(rules.readable);
+    assert_eq!(rules.required_approvals, Some(2));
+    assert!(rules.code_owner_review);
+    assert_eq!(rules.required_checks, vec!["ci".to_string()]);
+
+    let workflow = start_waiting(&app, &fixture).await;
+    approve(&app, &fixture).await;
+    workflow.advance().await.assert_step_ran("deliver").assert_completed();
+
+    let run = AgentRun::find_or_fail(fixture.run.id).await?;
+    assert_eq!(run.status, RunStatus::Delivered, "{:?}", run.failure);
+    let delivery = run.delivery.clone().expect("a delivery record").0;
+    assert_eq!(delivery.url, PULL_URL);
+    assert_eq!(delivery.commit, DELIVERED);
+    assert_eq!(delivery.branch, format!("tollgate/run-{}", run.id));
+
+    let blob = git_blob_id(FIXED);
+    http.assert_sent(|request| {
+        request.url().ends_with("/git/trees")
+            && request.data()["tree"]
+                == json!([{ "path": "src/lib.rs", "mode": "100644", "type": "blob", "sha": blob }])
+    });
+    http.assert_sent(|request| request.url().ends_with("/git/commits") && request.data()["parents"] == json!([head]));
+    http.assert_sent(|request| {
+        request.url().ends_with("/git/refs")
+            && request.data() == json!({ "ref": format!("refs/heads/tollgate/run-{}", run.id), "sha": DELIVERED })
+    });
+    http.assert_sent(|request| {
+        request.url().ends_with("/pulls")
+            && request.data()["draft"] == json!(true)
+            && request.data()["base"] == json!("main")
+    });
+    http.assert_sent(|request| request.url().ends_with(&format!("/statuses/{DELIVERED}")));
+    http.assert_not_sent(|request| !request.has_header("authorization", &format!("Bearer {TOKEN}")));
+
+    let kinds: Vec<String> = RunEvent::query()
+        .filter(RunEvent::agent_run_id.eq(run.id))
+        .order_by(RunEvent::seq.asc())
+        .pluck(RunEvent::kind)
+        .await?;
+    assert_eq!(kinds.last().map(String::as_str), Some("delivered"));
+    Ok(())
+}
+
+#[laravel::test(app = common::app_with_local_remotes)]
+async fn a_gitlab_run_delivers_a_draft_merge_request_with_the_approved_bytes(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let organization = Organization::factory().create().await?;
+    let (project, head) = gitlab_project(&organization, &mut scratch).await?;
+    let http = gitlab::fake(head.clone(), false);
+    let fixture = awaiting_approval_in(organization, project, org_rules()).await?;
+    assert_eq!(fixture.run.base_commit.as_deref(), Some(head.as_str()));
+    let review = fixture.run.review.clone().expect("a review").0;
+    assert!(
+        review
+            .branch_rules
+            .is_some_and(|rules| rules.readable && rules.code_owner_review)
+    );
+
+    let workflow = start_waiting(&app, &fixture).await;
+    approve(&app, &fixture).await;
+    workflow.advance().await.assert_step_ran("deliver").assert_completed();
+
+    let run = AgentRun::find_or_fail(fixture.run.id).await?;
+    assert_eq!(run.status, RunStatus::Delivered, "{:?}", run.failure);
+    let delivery = run.delivery.clone().expect("a delivery record").0;
+    assert_eq!(delivery.url, gitlab::MERGE_REQUEST_URL);
+    assert_eq!(delivery.commit, gitlab::DELIVERED);
+    http.assert_sent(|request| {
+        request.url().ends_with("/repository/commits")
+            && request.data()["start_sha"] == json!(head)
+            && request.data()["actions"][0]["action"] == json!("update")
+            && request.data()["actions"][0]["file_path"] == json!("src/lib.rs")
+    });
+    http.assert_sent(|request| {
+        request.url().ends_with("/merge_requests")
+            && request.data()["title"]
+                .as_str()
+                .is_some_and(|title| title.starts_with("Draft: "))
+    });
+    Ok(())
+}
+
+#[laravel::test(app = common::app_with_local_remotes)]
+async fn a_gitlab_commit_that_fails_the_check_is_removed(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let organization = Organization::factory().create().await?;
+    let (project, head) = gitlab_project(&organization, &mut scratch).await?;
+    let http = gitlab::fake(head, true);
+    let fixture = awaiting_approval_in(organization, project, org_rules()).await?;
+    let workflow = start_waiting(&app, &fixture).await;
+    approve(&app, &fixture).await;
+    workflow.advance().await.assert_step_ran("deliver");
+
+    let run = AgentRun::find_or_fail(fixture.run.id).await?;
+    assert_eq!(run.status, RunStatus::Failed);
+    http.assert_sent(|request| {
+        request.method().as_str() == "DELETE"
+            && request
+                .url()
+                .ends_with(&format!("/repository/branches/tollgate%2Frun-{}", run.id))
+    });
+    http.assert_not_sent(|request| request.url().ends_with("/merge_requests"));
+    Ok(())
+}
+
+#[laravel::test(app = common::app_with_local_remotes)]
+async fn delivery_stops_before_any_branch_exists_when_the_host_stores_other_bytes(
+    app: Application,
+) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let organization = Organization::factory().create().await?;
+    let (project, head) = github_project(&organization, &mut scratch).await?;
+    let http = github::fake(Github {
+        head,
+        corrupt_blobs: true,
+        ..Github::default()
+    });
+    let fixture = awaiting_approval_in(organization, project, org_rules()).await?;
+    let workflow = start_waiting(&app, &fixture).await;
+    approve(&app, &fixture).await;
+    workflow.advance().await.assert_step_ran("deliver");
+
+    let run = AgentRun::find_or_fail(fixture.run.id).await?;
+    assert_eq!(run.status, RunStatus::Failed);
+    assert!(
+        run.failure
+            .as_deref()
+            .unwrap_or_default()
+            .contains("other than the approved content"),
+        "{:?}",
+        run.failure
+    );
+    assert!(run.delivery.is_none());
+    http.assert_not_sent(|request| request.url().ends_with("/git/refs") || request.url().ends_with("/pulls"));
+    Ok(())
+}
+
+#[laravel::test(app = common::app_with_local_remotes)]
+async fn delivery_stops_when_the_host_reports_a_file_no_one_approved(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let organization = Organization::factory().create().await?;
+    let (project, head) = github_project(&organization, &mut scratch).await?;
+    let http = github::fake(Github {
+        head,
+        extra_file: true,
+        ..Github::default()
+    });
+    let fixture = awaiting_approval_in(organization, project, org_rules()).await?;
+    let workflow = start_waiting(&app, &fixture).await;
+    approve(&app, &fixture).await;
+    workflow.advance().await.assert_step_ran("deliver");
+
+    let run = AgentRun::find_or_fail(fixture.run.id).await?;
+    assert_eq!(run.status, RunStatus::Failed);
+    assert!(
+        run.failure
+            .as_deref()
+            .unwrap_or_default()
+            .contains("2 changed files, but 1 were approved"),
+        "{:?}",
+        run.failure
+    );
+    http.assert_not_sent(|request| request.url().ends_with("/git/refs") || request.url().ends_with("/pulls"));
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn a_github_app_signs_in_with_a_short_lived_installation_token(_app: Application) -> laravel::Result<()> {
+    use app::integrations::{Connection, code_host};
+    use app::models::{Integration, Project, Provider};
+    use aws_lc_rs::encoding::{AsDer, Pkcs8V1Der};
+    use aws_lc_rs::rsa::KeySize;
+    use aws_lc_rs::signature::RsaKeyPair;
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+    use laravel::http::client;
+
+    let organization = Organization::factory().create().await?;
+    let key = RsaKeyPair::generate(KeySize::Rsa2048).unwrap();
+    let der: Pkcs8V1Der = key.as_der().unwrap();
+    let pem = format!(
+        "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
+        STANDARD.encode(der.as_ref())
+    );
+    create!(Integration {
+        organization_id: organization.id,
+        provider: Provider::Github,
+        settings: json!({ "api_url": github::API, "app_id": "12345", "installation_id": "99" }),
+        token: pem.clone(),
+    })
+    .await?;
+    let http = client::fake()
+        .with(
+            "api.github.test/app/installations/99/access_tokens",
+            json!({ "token": "ghs_installation" }),
+        )
+        .with(
+            "api.github.test/repos/acme/demo/commits/main",
+            json!({ "sha": "a".repeat(40) }),
+        )
+        .prevent_stray_requests();
+
+    let connection = Connection::for_organization(organization.id, Provider::Github).await?;
+    let project = Project::factory().create().await?;
+    let project = Project {
+        repo: "acme/demo".into(),
+        ..project
+    };
+    assert_eq!(code_host::resolve(&connection, &project, "main").await?, "a".repeat(40));
+
+    http.assert_sent(|request| {
+        request.url().ends_with("/app/installations/99/access_tokens")
+            && request
+                .header("authorization")
+                .is_some_and(|value| value.starts_with("Bearer ey"))
+    });
+    http.assert_sent(|request| {
+        request.url().ends_with("/commits/main") && request.has_header("authorization", "Bearer ghs_installation")
+    });
+    http.assert_not_sent(|request| String::from_utf8_lossy(request.body()).contains("PRIVATE KEY"));
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn by_default_git_fetches_over_https_only(_app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let organization = Organization::factory().create().await?;
+    let (project, head) = github_project(&organization, &mut scratch).await?;
+    let _http = github::fake(Github {
+        head,
+        ..Github::default()
+    });
+    let error = match awaiting_approval_in(organization, project, org_rules()).await {
+        Ok(_) => panic!("a file:// remote was fetched"),
+        Err(error) => error.to_string(),
+    };
+    assert!(error.contains("Git could not fetch the commit"), "{error}");
+    Ok(())
+}
+
+async fn start_waiting(app: &Application, fixture: &AwaitingApproval) -> TestRun {
+    let workflow = app
+        .workflow(RunAgent {
+            agent_run_id: fixture.run.id,
+            mode: RunMode::Build,
+        })
+        .with_step("seal", ())
+        .with_step("agent", true)
+        .with_step("inspect", true)
+        .with_step("verify", true)
+        .with_step("candidate", fixture.candidate.clone())
+        .await;
+    workflow.assert_waiting_for(approval_token(fixture.run.id, &fixture.candidate));
+    workflow
+}
+
+async fn approve(app: &Application, fixture: &AwaitingApproval) {
+    app.post(format!("/runs/{}/approval", fixture.run.id))
+        .acting_as(&fixture.engineer)
+        .form([("code", fixture.code.as_str())])
+        .await
+        .assert_redirect();
+}
