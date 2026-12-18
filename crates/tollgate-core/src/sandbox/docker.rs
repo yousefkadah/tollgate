@@ -14,6 +14,7 @@
 //! a weaker one.
 
 use std::env;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -199,19 +200,27 @@ pub const GATEWAY_PORT: u16 = 8080;
 /// locked-down container on this network and on Docker's bridge. It forwards every
 /// connection to one fixed address, the gateway, where Tollgate checks the run's token,
 /// forwards only to the routed model provider and meters spend. Nothing the agent sends
-/// can change where the relay connects. Dropping the value removes the relay and the
+/// can change where the relay connects. The agent finds the relay as
+/// [`GATEWAY_HOST`] through its hosts file, so this works under gVisor too, whose network
+/// stack never reaches Docker's DNS. Dropping the value removes the relay and the
 /// network.
 #[derive(Debug)]
 pub struct EgressNetwork {
     sandbox: DockerSandbox,
     name: String,
     relay: String,
+    gateway: Option<IpAddr>,
 }
 
 impl EgressNetwork {
-    /// The network to name in [`Network::Egress`].
+    /// The network to give a run, as [`Network::Egress`].
     pub fn network(&self) -> Network {
-        Network::Egress(self.name.clone())
+        Network::Egress {
+            name: self.name.clone(),
+            gateway: self
+                .gateway
+                .expect("an egress network is returned only once its relay has an address"),
+        }
     }
 
     /// The network's name.
@@ -254,10 +263,11 @@ impl DockerSandbox {
             });
         }
         let base = container_name();
-        let network = EgressNetwork {
+        let mut network = EgressNetwork {
             sandbox: self.clone(),
             name: format!("{base}-net"),
             relay: format!("{base}-relay"),
+            gateway: None,
         };
         let port = gateway_port.to_string();
         let listen = GATEWAY_PORT.to_string();
@@ -315,10 +325,20 @@ impl DockerSandbox {
             &network.name,
             &network.relay,
         ])?;
+        let template = format!(
+            "{{{{(index .NetworkSettings.Networks \"{}\").IPAddress}}}}",
+            network.name
+        );
+        let address = self.docker(&["inspect", "--format", &template, &network.relay])?;
+        network.gateway = Some(address.trim().parse().map_err(|_| Error::Command {
+            command: "docker inspect".to_string(),
+            message: format!("the relay has no address on its network: {:?}", address.trim()),
+        })?);
         Ok(network)
     }
 
-    fn docker(&self, args: &[&str]) -> Result<()> {
+    /// Runs a Docker client command and returns its standard output.
+    fn docker(&self, args: &[&str]) -> Result<String> {
         let command = format!("docker {}", args.first().copied().unwrap_or_default());
         let output = self
             .client()
@@ -330,7 +350,7 @@ impl DockerSandbox {
                 message: error.to_string(),
             })?;
         if output.status.success() {
-            return Ok(());
+            return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
         }
         Err(Error::Command {
             command,
@@ -372,9 +392,9 @@ pub(crate) fn args(
     runtime: Option<&str>,
 ) -> Vec<String> {
     let limits = &spec.limits;
-    let network = match &spec.network {
-        Network::None => "none".to_string(),
-        Network::Egress(network) => network.clone(),
+    let (network, gateway) = match &spec.network {
+        Network::None => ("none".to_string(), None),
+        Network::Egress { name, gateway } => (name.clone(), Some(gateway)),
     };
     let work_tree = spec.work_tree.to_string_lossy();
 
@@ -403,6 +423,10 @@ pub(crate) fn args(
     if let Some(runtime) = runtime {
         args.push("--runtime".to_string());
         args.push(runtime.to_string());
+    }
+    if let Some(gateway) = gateway {
+        args.push("--add-host".to_string());
+        args.push(format!("{GATEWAY_HOST}:{gateway}"));
     }
 
     args.extend([
@@ -565,12 +589,14 @@ mod tests {
     #[test]
     fn an_egress_network_is_used_by_name() {
         let mut spec = spec("/runs/42/work");
-        spec.network = Network::Egress("tollgate-egress".into());
-        assert!(has_pair(
-            &args(&spec, "n", (1, 1), false, None),
-            "--network",
-            "tollgate-egress"
-        ));
+        spec.network = Network::Egress {
+            name: "tollgate-egress".into(),
+            gateway: [172, 18, 0, 2].into(),
+        };
+        let args = args(&spec, "n", (1, 1), false, Some("runsc"));
+        assert!(has_pair(&args, "--network", "tollgate-egress"));
+        // Docker's DNS lives in iptables rules that gVisor's network stack never sees.
+        assert!(has_pair(&args, "--add-host", "tollgate-gateway:172.18.0.2"));
     }
 
     #[test]

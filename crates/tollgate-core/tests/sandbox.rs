@@ -10,7 +10,7 @@ mod common;
 use std::process::Command;
 use std::time::Duration;
 
-use common::{TEST_IMAGE, TempDir, docker_ready, read, write};
+use common::{TEST_IMAGE, TempDir, docker, docker_ready, read, write};
 use tollgate_core::rules::{EffectiveScope, ScopeRules};
 use tollgate_core::sandbox::{DockerSandbox, Exit, Image, LocalSandbox, RunSpec, Runtime, Sandbox, Secret};
 use tollgate_core::scope::{self, Violation};
@@ -72,7 +72,7 @@ fn a_protected_file_is_read_only_inside_the_docker_sandbox() {
     spec.protect(&scope()).unwrap();
     assert_eq!(spec.read_only, ["tests"]);
 
-    let outcome = DockerSandbox::new().run(&spec).unwrap();
+    let outcome = docker().run(&spec).unwrap();
     let (stdout, stderr) = (text(&outcome.stdout), text(&outcome.stderr));
     assert_eq!(outcome.exit, Exit::Code(0), "{stderr}");
     assert!(
@@ -98,7 +98,7 @@ fn the_scope_check_still_catches_a_protected_write_without_the_read_only_mount()
         sandboxes.push(Box::new(local()));
     }
     if docker_ready() {
-        sandboxes.push(Box::new(DockerSandbox::new()));
+        sandboxes.push(Box::new(docker()));
     }
 
     for sandbox in sandboxes {
@@ -133,7 +133,7 @@ fn a_docker_run_past_its_timeout_is_killed_and_removed() {
     let mut spec = spec(&work, &["sleep", "300"]);
     spec.timeout = Duration::from_secs(2);
 
-    let outcome = DockerSandbox::new().run(&spec).unwrap();
+    let outcome = docker().run(&spec).unwrap();
     assert_eq!(outcome.exit, Exit::TimedOut);
     assert!(!outcome.succeeded());
     assert!(outcome.duration >= Duration::from_secs(2));
@@ -231,7 +231,7 @@ fn the_docker_sandbox_is_locked_down() {
     if !docker_ready() {
         return;
     }
-    assert_locked_down(&DockerSandbox::new());
+    assert_locked_down(&docker());
 }
 
 // Acceptance (V2): a sandbox that names a runtime Docker doesn't have never runs the
@@ -258,7 +258,9 @@ fn a_runtime_docker_lacks_never_falls_back_to_runc() {
 // Acceptance (V2): under gVisor or Kata the agent is just as locked down, and sees
 // another kernel than the host's. Runs only where `TOLLGATE_TEST_RUNTIME` names one
 // (`gvisor` or `kata`) that Docker has, optionally registered as
-// `TOLLGATE_TEST_RUNTIME_NAME`.
+// `TOLLGATE_TEST_RUNTIME_NAME`; the variable also moves every other Docker test onto that
+// runtime. Run it inside Linux: Docker Desktop's shared folders report every file as owned
+// by root, which gVisor enforces, so nothing would be writable.
 #[test]
 fn a_stronger_runtime_keeps_the_lockdown_and_its_own_kernel() {
     let Ok(name) = std::env::var("TOLLGATE_TEST_RUNTIME") else {
@@ -269,11 +271,8 @@ fn a_stronger_runtime_keeps_the_lockdown_and_its_own_kernel() {
         docker_ready(),
         "TOLLGATE_TEST_RUNTIME is set but Docker is not available"
     );
-    let runtime = Runtime::parse(&name).expect("TOLLGATE_TEST_RUNTIME is gvisor or kata");
-    let registered = std::env::var("TOLLGATE_TEST_RUNTIME_NAME").ok();
-    let sandbox = DockerSandbox::new()
-        .with_runtime(runtime, registered.as_deref())
-        .unwrap();
+    let sandbox = docker();
+    assert_ne!(sandbox.runtime(), Runtime::Runc, "{name} is a runtime other than runc");
 
     assert_locked_down(&sandbox);
 
@@ -300,7 +299,7 @@ fn only_the_given_secrets_and_variables_reach_the_agent() {
         sandboxes.push(Box::new(local()));
     }
     if docker_ready() {
-        sandboxes.push(Box::new(DockerSandbox::new()));
+        sandboxes.push(Box::new(docker()));
     }
 
     for sandbox in sandboxes {
@@ -330,7 +329,7 @@ fn input_reaches_the_command_on_stdin_and_is_then_closed() {
         sandboxes.push(Box::new(local()));
     }
     if docker_ready() {
-        sandboxes.push(Box::new(DockerSandbox::new()));
+        sandboxes.push(Box::new(docker()));
     }
 
     for sandbox in sandboxes {
@@ -387,7 +386,7 @@ fn an_egress_network_reaches_only_the_gateway() {
         }
     });
 
-    let docker = DockerSandbox::new();
+    let docker = docker();
     let image = Image::pinned(TEST_IMAGE).unwrap();
     let egress = docker.egress_network(&image, "host.docker.internal", port).unwrap();
     let name = egress.name().to_string();

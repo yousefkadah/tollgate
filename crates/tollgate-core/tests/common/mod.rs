@@ -12,6 +12,21 @@ use std::sync::atomic::{AtomicU32, Ordering};
 /// A small multi-arch image (linux/amd64 and linux/arm64) with `sh`, pinned by digest.
 pub const TEST_IMAGE: &str = "busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028";
 
+/// The Docker sandbox the tests run in: runc, or the runtime `TOLLGATE_TEST_RUNTIME` names
+/// (`gvisor` or `kata`), registered as `TOLLGATE_TEST_RUNTIME_NAME` when Docker knows it
+/// by another name. Setting it runs every Docker test under that runtime.
+pub fn docker() -> tollgate_core::sandbox::DockerSandbox {
+    use tollgate_core::sandbox::{DockerSandbox, Runtime};
+    let Ok(name) = std::env::var("TOLLGATE_TEST_RUNTIME") else {
+        return DockerSandbox::new();
+    };
+    let runtime = Runtime::parse(&name).expect("TOLLGATE_TEST_RUNTIME is gvisor or kata");
+    let registered = std::env::var("TOLLGATE_TEST_RUNTIME_NAME").ok();
+    DockerSandbox::new()
+        .with_runtime(runtime, registered.as_deref())
+        .expect("a runtime name Docker accepts")
+}
+
 /// A directory under the system temp dir, removed when dropped, even if a test panics.
 pub struct TempDir(PathBuf);
 

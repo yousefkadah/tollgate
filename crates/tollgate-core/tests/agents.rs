@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use common::{TEST_IMAGE, TempDir, docker_ready, read, write};
 use tollgate_core::agent::{self, Cli, Usage, acp};
-use tollgate_core::sandbox::{DockerSandbox, EXIT_GRACE, Exit, Image, LocalSandbox, RunSpec, Sandbox, Secret};
+use tollgate_core::sandbox::{EXIT_GRACE, Exit, Image, LocalSandbox, RunSpec, Sandbox, Secret};
 
 const PROMPT: &str = "Fix add so the test passes.";
 const KEY: &str = "k-test-123";
@@ -22,7 +22,7 @@ fn sandboxes() -> Vec<Box<dyn Sandbox>> {
         sandboxes.push(Box::new(LocalSandbox::new(Some("local")).unwrap()));
     }
     if docker_ready() {
-        sandboxes.push(Box::new(DockerSandbox::new()));
+        sandboxes.push(Box::new(common::docker()));
     }
     sandboxes
 }
