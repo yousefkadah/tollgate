@@ -1027,6 +1027,7 @@ fn exit_text(exit: Exit) -> String {
         Exit::Code(code) => format!("exited with status {code}"),
         Exit::Signal => "was killed by a signal".to_string(),
         Exit::TimedOut => "ran past its time limit".to_string(),
+        Exit::Stopped => "did not exit after its input closed and was stopped".to_string(),
     }
 }
 

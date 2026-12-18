@@ -10,7 +10,7 @@
 //! Tollgate, so it is not traced.
 
 use tollgate_core::error::Result;
-use tollgate_core::sandbox::{Exit, Outcome, RunSpec, Sandbox};
+use tollgate_core::sandbox::{Conversation, Exit, Outcome, RunSpec, Sandbox};
 use tracing::Span;
 use tracing::field::Empty;
 
@@ -90,6 +90,7 @@ pub fn exit_error(exit: Exit) -> Option<&'static str> {
         Exit::Code(_) => Some("exit_code"),
         Exit::Signal => Some("signal"),
         Exit::TimedOut => Some("timeout"),
+        Exit::Stopped => Some("stopped"),
     }
 }
 
@@ -113,6 +114,14 @@ impl Sandbox for TracedChecks {
 
     fn isolated(&self) -> bool {
         self.inner.isolated()
+    }
+
+    fn workdir(&self, spec: &RunSpec) -> String {
+        self.inner.workdir(spec)
+    }
+
+    fn converse(&self, spec: &RunSpec, conversation: &mut dyn Conversation) -> Result<Outcome> {
+        self.inner.converse(spec, conversation)
     }
 
     fn run(&self, spec: &RunSpec) -> Result<Outcome> {

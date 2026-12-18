@@ -9,6 +9,8 @@
 //! - [`tree`]: content manifests of a source tree and the changes between two of them.
 //! - [`seal`]: the exact source an agent starts from: one commit plus named uncommitted paths.
 //! - [`sandbox`]: running an agent under the rules, in Docker or (for development) locally.
+//! - [`agent`]: Claude Code, Codex CLI and Gemini CLI in headless mode, and any Agent
+//!   Client Protocol agent, run inside a sandbox with only the routed model's key.
 //! - [`patch`]: the exact patch, built from manifests rather than the agent's `.git`.
 //! - [`verify`]: required checks rerun on the patched seal in a fresh, offline sandbox.
 //! - [`scope`]: checks a set of changes against the effective scope rules.
@@ -20,10 +22,14 @@
 //! - [`evidence`]: the exact bytes signed in a delivered change's in-toto statement.
 //!
 //! The control plane (the Laravel Rust app at the repo root) calls into this crate; the
-//! crate never calls back out. It runs only `git` and `docker` as external programs.
+//! crate never calls back out. It runs only `git`, `docker` and, inside a sandbox, the
+//! agent as external programs. The little JSON it reads and writes for agents is handled
+//! by a small private parser, not a crate.
+//!
 //! Blocking filesystem and process work here is meant to run on a blocking thread
 //! (`task::spawn_blocking` in the app).
 
+pub mod agent;
 pub mod candidate;
 pub mod codeowners;
 pub mod error;
@@ -32,6 +38,7 @@ mod git;
 pub mod glob;
 pub mod hash;
 pub mod journal;
+mod json;
 pub mod patch;
 pub mod routing;
 pub mod rules;

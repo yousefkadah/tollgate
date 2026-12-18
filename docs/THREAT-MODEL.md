@@ -21,6 +21,7 @@ Design rule: treat everything an agent reads as written by an attacker and every
 | T15 | Code-host credentials leak while fetching | Tokens in process arguments or URLs, credential helpers, protocol downgrades, error bodies echoed into logs | Token passed to Git through environment configuration; no helpers, hooks or global config; HTTPS only by default; errors carry status codes only | **Done (M5)** |
 | T16 | Identity provider over-reach | An identity provider marks someone else's address as verified to sign in to their account | Link by email only to verified addresses on accounts in no other organization; roles recomputed from groups at every sign-in | **Done (M5)** |
 | T17 | Runaway model spend | An agent loops on expensive calls, or many runs start at once | Per-run holds against a monthly limit; the gateway stops a run at its hold | **Done (M6):** holds are reserved by one conditional `UPDATE`; unknown usage is charged in full. Residual: calls in flight when a run crosses its hold (decision 0014) |
+| T18 | Agent reaches the host through its client protocol | An ACP agent asks the client to read `~/.ssh` or run a terminal command, which would happen outside the sandbox | The ACP client offers no file system, terminal or MCP servers and answers those requests "method not found"; it reads agent messages strictly, with limits on line length and nesting | **Done (M2)** |
 
 Map controls to the OWASP Top 10 for Agentic Applications when reviewing coverage.
 

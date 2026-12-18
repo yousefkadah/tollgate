@@ -171,6 +171,7 @@ impl From<&CheckResult> for StoredCheck {
                 Exit::Code(code) => format!("code:{code}"),
                 Exit::Signal => "signal".to_string(),
                 Exit::TimedOut => "timed_out".to_string(),
+                Exit::Stopped => "stopped".to_string(),
             },
             duration_ms: u64::try_from(check.duration.as_millis()).unwrap_or(u64::MAX),
             stdout: check.stdout.to_hex(),
@@ -188,6 +189,7 @@ impl TryFrom<&StoredCheck> for CheckResult {
         let exit = match stored.exit.as_str() {
             "signal" => Exit::Signal,
             "timed_out" => Exit::TimedOut,
+            "stopped" => Exit::Stopped,
             other => Exit::Code(
                 other
                     .strip_prefix("code:")
