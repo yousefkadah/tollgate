@@ -275,3 +275,13 @@ The gateway forwarded request bodies as they were, so an agent could ask its pro
 - **The Gemini image chooses its auth type.** Gemini CLI 0.74 picks a `gateway` auth type whenever `GOOGLE_GEMINI_BASE_URL` is set. Its headless mode then stops with "Invalid auth method selected", because its own check doesn't know that type; this is unfixed on Gemini CLI's main branch as of December 2026. The `gemini-api-key` type reads the same base URL, so the image sets `security.auth.selectedType` to it in `/etc/gemini-cli/settings.json`. System settings override the repository's own. Tollgate can't write files into the sandbox, so another image needs the same setting.
 
 **Trade-off:** each CLI's version is fixed until someone updates its folder, and the tests cover one tool call in each CLI's own format. A version that changes its wire format or its settings fails these tests first. A model's real behaviour, and calls that only some prompts trigger, such as compaction or web search, are not covered.
+
+## 0028 ACP agents are asked for the routed model
+
+**Decided:** December 2026.
+
+- **The client picks the routed model where the agent offers it.** ACP schema 1.39 made session config options stable: `session/new` may answer with `configOptions`, and the client sets one with `session/set_config_option`. After `session/new`, Tollgate looks for the first `select` option in the `model` category whose values, flat or grouped, include the route's model ID exactly. If that option's current value is another model, Tollgate sets it before the prompt. If the agent refuses, the run fails as for any refused request.
+- **Nothing more is guessed.** The spec says categories are for display and must not be needed for correctness. So when an agent offers no such option, or names its models differently, Tollgate leaves the agent's own choice alone. The agent still gets the route's model in its provider's usual variable, and the gateway still refuses calls to any other model.
+- **Usage waits.** Billed token counts are in ACP only as the unstable `cumulativeUsage`. Tollgate keeps to the stable schema, and the gateway meters every call.
+
+**Trade-off:** an agent whose model values aren't the provider's model IDs, such as `opus` or `default`, isn't switched. If its default is another model, the gateway refuses its calls, as before.

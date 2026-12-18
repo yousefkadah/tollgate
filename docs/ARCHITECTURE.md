@@ -74,7 +74,7 @@ Agents run inside the sandbox in one of two ways (`crates/tollgate-core/src/agen
 | Kind | How it runs | What comes back |
 | --- | --- | --- |
 | Headless CLI: Claude Code, Codex CLI, Gemini CLI | A fixed command line, the task on stdin, then the CLI runs until it exits | Final message, error and token usage from the CLI's JSON output |
-| Any ACP agent | JSON-RPC 2.0 over the agent's stdin and stdout: `initialize`, `session/new`, one `session/prompt`. Permission requests are granted once; file-system and terminal requests are refused, because they would run on the host | The agent's message chunks; no token usage |
+| Any ACP agent | JSON-RPC 2.0 over the agent's stdin and stdout: `initialize`, `session/new`, the routed model through `session/set_config_option` if the agent offers it, one `session/prompt`. Permission requests are granted once; file-system and terminal requests are refused, because they would run on the host | The agent's message chunks; no token usage |
 
 Each agent holds one secret, the routed model's key. What an agent reports about itself is its own claim; the scope check and verification decide whether its change is acceptable.
 

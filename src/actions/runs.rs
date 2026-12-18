@@ -286,6 +286,7 @@ pub async fn run_agent(run_id: u64) -> laravel::Result<bool> {
     let (gateway_host, gateway_port) = (settings().gateway_host.clone(), settings().gateway_port);
     let prompt = run.ticket.clone();
     let routed = gateway.is_some();
+    let routed_model = model.clone();
     let ran = task::spawn_blocking(move || -> laravel::Result<(Finished, &str, bool)> {
         let _dispatch = tracing::dispatcher::set_default(&dispatch);
         let _span = traced.enter();
@@ -302,7 +303,7 @@ pub async fn run_agent(run_id: u64) -> laravel::Result<bool> {
         let finished = match agent {
             Agent::Command => Finished::command(sandbox.run(&spec)?),
             Agent::Cli(cli) => Finished::report(cli.parse(sandbox.run(&spec)?)),
-            Agent::Acp => Finished::report(acp::run(sandbox.as_ref(), &spec, &prompt)?),
+            Agent::Acp => Finished::report(acp::run(sandbox.as_ref(), &spec, &prompt, routed_model.as_deref())?),
         };
         Ok((finished, sandbox.name(), sandbox.isolated()))
     })

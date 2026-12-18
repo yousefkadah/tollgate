@@ -94,7 +94,7 @@ fn an_acp_agent_runs_a_prompt_turn_over_stdio_in_the_sandbox() {
         let mut spec = spec(&work, ACP_AGENT);
         agent::give_key(&mut spec, "TEST_MODEL_KEY", Secret::new(KEY)).unwrap();
 
-        let report = acp::run(sandbox.as_ref(), &spec, PROMPT).unwrap();
+        let report = acp::run(sandbox.as_ref(), &spec, PROMPT, None).unwrap();
         let stderr = text(&report.outcome.stderr);
         assert!(report.succeeded(), "{}: {:?} {stderr}", sandbox.name(), report.error);
         assert_eq!(report.outcome.exit, Exit::Code(0), "{stderr}");
@@ -112,7 +112,7 @@ fn an_acp_agent_that_breaks_the_protocol_is_stopped() {
         // Prints something that is not JSON-RPC, then ignores its input closing.
         let spec = spec(&work, "read -r line; echo 'hello, I am an agent'; sleep 300");
 
-        let report = acp::run(sandbox.as_ref(), &spec, PROMPT).unwrap();
+        let report = acp::run(sandbox.as_ref(), &spec, PROMPT, None).unwrap();
         assert!(!report.succeeded());
         let error = report.error.unwrap();
         assert!(error.contains("not JSON"), "{}: {error}", sandbox.name());
@@ -133,7 +133,7 @@ fn an_acp_agent_that_never_answers_times_out() {
         let mut spec = spec(&work, "sleep 300");
         spec.timeout = Duration::from_secs(2);
 
-        let report = acp::run(sandbox.as_ref(), &spec, PROMPT).unwrap();
+        let report = acp::run(sandbox.as_ref(), &spec, PROMPT, None).unwrap();
         assert_eq!(report.outcome.exit, Exit::TimedOut, "{}", sandbox.name());
         assert!(report.error.unwrap().contains("timed out"));
         assert!(
@@ -157,12 +157,51 @@ fn an_acp_agent_that_refuses_a_request_fails_the_run() {
             while read -r line; do :; done"#,
         );
 
-        let report = acp::run(sandbox.as_ref(), &spec, PROMPT).unwrap();
+        let report = acp::run(sandbox.as_ref(), &spec, PROMPT, None).unwrap();
         assert_eq!(report.outcome.exit, Exit::Code(0));
         let error = report.error.unwrap();
         assert!(
             error.contains("session/new") && error.contains("Authentication required"),
             "{}: {error}",
+            sandbox.name()
+        );
+    }
+}
+
+/// Offers two models, starting on the first, and works only if the client picks the
+/// second before the prompt.
+const ACP_AGENT_WITH_MODELS: &str = r#"
+say() { printf '%s\n' "$1"; }
+expect() { read -r line || { echo "input closed before $1" >&2; exit 9; }
+  case "$line" in *"$2"*) ;; *) echo "bad $1: $line" >&2; exit 3;; esac; }
+
+expect initialize '"method":"initialize"'
+say '{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1}}'
+expect session/new '"method":"session/new"'
+say '{"jsonrpc":"2.0","id":1,"result":{"sessionId":"sess-1","configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"model-1","options":[{"value":"model-1","name":"Model 1"},{"value":"model-2","name":"Model 2"}]}]}}'
+expect session/set_config_option '"id":2,"method":"session/set_config_option","params":{"sessionId":"sess-1","configId":"model","value":"model-2"}'
+say '{"jsonrpc":"2.0","id":2,"result":{"configOptions":[]}}'
+expect session/prompt '"id":3,"method":"session/prompt"'
+say '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+while read -r line; do :; done
+"#;
+
+#[test]
+fn an_acp_agent_is_asked_for_the_routed_model_when_it_offers_it() {
+    for sandbox in sandboxes() {
+        let work = work_tree();
+        let spec = spec(&work, ACP_AGENT_WITH_MODELS);
+
+        let report = acp::run(sandbox.as_ref(), &spec, PROMPT, Some("model-2")).unwrap();
+        let stderr = text(&report.outcome.stderr);
+        assert!(report.succeeded(), "{}: {:?} {stderr}", sandbox.name(), report.error);
+
+        // A model the agent doesn't offer is never asked for: the prompt comes next.
+        let report = acp::run(sandbox.as_ref(), &spec, PROMPT, Some("model-9")).unwrap();
+        let stderr = text(&report.outcome.stderr);
+        assert!(
+            stderr.contains(r#"bad session/set_config_option: {"jsonrpc":"2.0","id":2,"method":"session/prompt""#),
+            "{}: {stderr}",
             sandbox.name()
         );
     }
@@ -179,7 +218,7 @@ fn an_acp_agent_on_another_protocol_version_is_refused() {
             while read -r line; do echo "UNEXPECTED $line" >&2; done"#,
         );
 
-        let report = acp::run(sandbox.as_ref(), &spec, PROMPT).unwrap();
+        let report = acp::run(sandbox.as_ref(), &spec, PROMPT, None).unwrap();
         assert!(report.error.unwrap().contains("version 2"));
         assert!(
             !text(&report.outcome.stderr).contains("UNEXPECTED"),
