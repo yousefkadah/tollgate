@@ -23,6 +23,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::io::{Read, Write};
+use std::net::IpAddr;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -124,7 +125,13 @@ pub enum Network {
     None,
     /// A named, Tollgate-managed network whose only way out is the model egress proxy.
     /// Never the host network or Docker's default bridge.
-    Egress(String),
+    Egress {
+        /// The network's name.
+        name: String,
+        /// The relay's address on it. The agent finds the gateway through its hosts
+        /// file rather than Docker's DNS, which gVisor's network stack never reaches.
+        gateway: IpAddr,
+    },
 }
 
 /// Resource limits for a run.
@@ -240,11 +247,14 @@ impl RunSpec {
             }
         }
 
-        if let Network::Egress(name) = &self.network {
+        if let Network::Egress { name, gateway } = &self.network {
             let valid = name.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
                 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b));
             if !valid || ["host", "bridge", "default", "none"].contains(&name.as_str()) {
                 return invalid(format!("{name:?} is not an egress network"));
+            }
+            if gateway.is_loopback() || gateway.is_unspecified() || gateway.is_multicast() {
+                return invalid(format!("{gateway} is not a relay's address"));
             }
         }
 
@@ -863,7 +873,18 @@ mod tests {
         });
         for network in ["host", "bridge", "container:abc", ""] {
             add("host or default network", &|s| {
-                s.network = Network::Egress(network.into())
+                s.network = Network::Egress {
+                    name: network.into(),
+                    gateway: [172, 18, 0, 2].into(),
+                }
+            });
+        }
+        for gateway in ["127.0.0.1", "0.0.0.0", "::1", "224.0.0.1"] {
+            add("not a relay's address", &|s| {
+                s.network = Network::Egress {
+                    name: "tollgate-egress".into(),
+                    gateway: gateway.parse().unwrap(),
+                }
             });
         }
         add("tiny memory", &|s| s.limits.memory_bytes = 1024);
@@ -878,7 +899,10 @@ mod tests {
         }
 
         let mut egress = base.clone();
-        egress.network = Network::Egress("tollgate-egress".into());
+        egress.network = Network::Egress {
+            name: "tollgate-egress".into(),
+            gateway: [172, 18, 0, 2].into(),
+        };
         assert!(egress.validate().is_ok());
     }
 

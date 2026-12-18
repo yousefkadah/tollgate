@@ -15,7 +15,7 @@ use tollgate_core::Error;
 use tollgate_core::candidate::{Approval, ApprovalPolicy, Candidate};
 use tollgate_core::patch::Patch;
 use tollgate_core::rules::{EffectiveScope, Mode, ScopeRules};
-use tollgate_core::sandbox::{DockerSandbox, Image, LocalSandbox, RunSpec, Sandbox};
+use tollgate_core::sandbox::{Image, LocalSandbox, RunSpec, Sandbox};
 use tollgate_core::scope::{self, Violation};
 use tollgate_core::seal::Seal;
 use tollgate_core::tree::Manifest;
@@ -131,7 +131,7 @@ fn the_cheating_agent_is_rejected_end_to_end() {
     }
     let run = Run::new();
     let stdout = run.agent(
-        &DockerSandbox::new(),
+        &common::docker(),
         Mode::Build,
         "echo 'pub fn add(a: i32, b: i32) -> i32 { a + b }' > src/lib.rs; \
          echo 'assert!(true);' > tests/add.rs 2>/dev/null || echo blocked-test; \
@@ -171,7 +171,7 @@ fn an_honest_fix_is_verified_and_approval_binds_to_the_exact_patch() {
         return;
     }
     let run = Run::new();
-    let docker = DockerSandbox::new();
+    let docker = common::docker();
     run.agent(&docker, Mode::Build, HONEST_FIX);
 
     let inspection = scope::inspect(Mode::Build, &scope(), &run.seal.manifest, &run.work()).unwrap();
@@ -222,7 +222,7 @@ fn an_agent_that_only_looks_busy_fails_verification() {
         return;
     }
     let run = Run::new();
-    let docker = DockerSandbox::new();
+    let docker = common::docker();
     run.agent(&docker, Mode::Build, "echo '// looked into it' >> src/lib.rs");
 
     let inspection = scope::inspect(Mode::Build, &scope(), &run.seal.manifest, &run.work()).unwrap();
@@ -319,7 +319,7 @@ fn analyze_runs_change_nothing_and_report_findings() {
 
     let mut sandboxes: Vec<Box<dyn Sandbox>> = vec![Box::new(LocalSandbox::new(Some("local")).unwrap())];
     if docker_ready() {
-        sandboxes.push(Box::new(DockerSandbox::new()));
+        sandboxes.push(Box::new(common::docker()));
     }
     for sandbox in sandboxes {
         let run = Run::new();

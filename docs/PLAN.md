@@ -226,7 +226,8 @@ Acceptance tests:
 
 - [x] A runtime Docker doesn't have never falls back to runc (`crates/tollgate-core/tests/sandbox.rs`)
 - [x] Rules that need a sandbox this deployment lacks refuse the run. A worker with the wrong sandbox runs neither the agent nor the checks, and a change verified elsewhere can't be approved (`tests/sandboxes.rs`)
-- [ ] Under gVisor and under Kata, the agent is as locked down as under runc and sees its own kernel. The test is written (`crates/tollgate-core/tests/sandbox.rs`) and runs where `TOLLGATE_TEST_RUNTIME` names an installed runtime; it hasn't run on a host with either yet.
+- [x] Under gVisor, every core sandbox, verification and agent test passes, and the agent sees gVisor's kernel. `TOLLGATE_TEST_RUNTIME=gvisor` moves every core Docker test onto gVisor; all 157 passed on Linux in a Docker daemon with gVisor installed. The run found that Docker's DNS doesn't reach gVisor, so the agent now finds the gateway through its hosts file.
+- [ ] The same under Kata Containers. Needs a Linux host with hardware virtualization.
 
 ## Open questions
 
