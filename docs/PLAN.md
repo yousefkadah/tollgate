@@ -220,7 +220,8 @@ Acceptance tests:
 - [x] gVisor and Kata Containers as runtimes of the Docker driver (`TOLLGATE_SANDBOX=gvisor` or `kata`). Rules name the sandboxes they accept, and a run stops wherever the sandbox in use isn't one of them (DECISIONS.md, 0032)
 - [ ] E2B sandbox driver
 - [ ] Coordinator plus local, private and cloud workers. Waits on the open question below: self-hosted or hosted first.
-- [ ] Bitbucket and Azure DevOps delivery
+- [x] Azure DevOps delivery as draft pull requests, with branch policies read for the reviewer and merges timed (DECISIONS.md, 0033)
+- [ ] Bitbucket delivery
 
 Acceptance tests:
 
@@ -228,6 +229,7 @@ Acceptance tests:
 - [x] Rules that need a sandbox this deployment lacks refuse the run. A worker with the wrong sandbox runs neither the agent nor the checks, and a change verified elsewhere can't be approved (`tests/sandboxes.rs`)
 - [x] Under gVisor, every core sandbox, verification and agent test passes, and the agent sees gVisor's kernel. `TOLLGATE_TEST_RUNTIME=gvisor` moves every core Docker test onto gVisor; all 157 passed on Linux in a Docker daemon with gVisor installed. The run found that Docker's DNS doesn't reach gVisor, so the agent now finds the gateway through its hosts file.
 - [ ] The same under Kata Containers. Needs a Linux host with hardware virtualization.
+- [x] An Azure DevOps run starts from the host's commit and delivers exactly the approved bytes as a draft pull request. A pushed commit whose bytes, files or parent differ is deleted again, and no pull request opens. A change to an executable file is refused before anything is sent. A completed pull request is timed to its merge and an abandoned one counts as closed (`tests/azure_devops.rs`, against a faked API)
 
 ## Open questions
 

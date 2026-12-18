@@ -1,9 +1,11 @@
-//! Reading from and delivering to GitHub and GitLab.
+//! Reading from and delivering to GitHub, GitLab and Azure DevOps.
 //!
 //! Delivery never pushes the agent's Git history. It writes the approved file contents
 //! through the host's API as one new commit on a new branch, then checks with the host
 //! that the commit differs from the base by exactly the approved paths, each with exactly
 //! the approved bytes (by Git blob ID), before opening a draft pull or merge request.
+
+mod azure_devops;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -40,6 +42,7 @@ pub async fn resolve(connection: &Connection, project: &Project, reference: &str
             let commit: Value = expect_success(response, connection.provider, "find that branch or commit")?.json()?;
             commit["id"].as_str().unwrap_or_default().to_string()
         }
+        Provider::AzureDevops => azure_devops::resolve(connection, project, reference).await?,
         _ => return Err(laravel::Error::msg("not a code host")),
     };
     if commit.len() != 40 || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -53,7 +56,10 @@ pub async fn resolve(connection: &Connection, project: &Project, reference: &str
 
 /// The clone URL for a project.
 pub fn remote_url(connection: &Connection, project: &Project) -> String {
-    format!("{}/{}.git", connection.web_url, project.repo)
+    match connection.provider {
+        Provider::AzureDevops => azure_devops::remote_url(connection, project),
+        _ => format!("{}/{}.git", connection.web_url, project.repo),
+    }
 }
 
 /// What the target branch requires before merging. Unreadable rules are reported, not
@@ -117,6 +123,7 @@ pub async fn branch_rules(connection: &Connection, project: &Project) -> laravel
             let protected: Value = response.json()?;
             rules.code_owner_review = protected["code_owner_approval_required"].as_bool().unwrap_or(false);
         }
+        Provider::AzureDevops => azure_devops::branch_rules(connection, project, &mut rules).await?,
         _ => {}
     }
     Ok(rules)
@@ -127,6 +134,8 @@ struct Upload {
     path: String,
     content: Option<Vec<u8>>,
     executable: bool,
+    /// The file was executable before the change.
+    was_executable: bool,
     blob: Option<String>,
     kind: StoredChangeKind,
 }
@@ -154,6 +163,7 @@ fn uploads(changes: &[StoredChange], patched: &Path) -> laravel::Result<Vec<Uplo
             Ok(Upload {
                 blob: content.as_deref().map(git_blob_id),
                 executable: change.after.as_ref().is_some_and(|entry| entry.kind == "exec"),
+                was_executable: change.before.as_ref().is_some_and(|entry| entry.kind == "exec"),
                 path: change.path.clone(),
                 content,
                 kind: change.kind,
@@ -171,7 +181,7 @@ pub struct Proposal<'a> {
 }
 
 /// Commits the approved change to a new branch, checks the host stored exactly it, and
-/// opens a draft pull request (GitHub) or merge request (GitLab).
+/// opens a draft pull request (GitHub, Azure DevOps) or merge request (GitLab).
 pub async fn deliver(
     connection: &Connection,
     project: &Project,
@@ -184,6 +194,7 @@ pub async fn deliver(
     match connection.provider {
         Provider::Github => deliver_to_github(connection, project, proposal, &uploads, &branch).await,
         Provider::Gitlab => deliver_to_gitlab(connection, project, proposal, &uploads, &branch).await,
+        Provider::AzureDevops => azure_devops::deliver(connection, project, proposal, &uploads, &branch).await,
         _ => Err(laravel::Error::msg("not a code host")),
     }
 }
@@ -506,6 +517,10 @@ pub async fn outcome(
                 request["sha"].clone(),
             )
         }
+        Provider::AzureDevops => {
+            let (state, closed_at, head) = azure_devops::pull_request(connection, project, &number).await?;
+            (state, closed_at.clone(), closed_at, head)
+        }
         _ => return Err(laravel::Error::msg("not a code host")),
     };
     let Some(state) = state else {
@@ -558,6 +573,9 @@ pub async fn report_status(
                 json!({ "state": "success", "name": "tollgate", "description": description, "target_url": target_url }),
             )
             .await?,
+        Provider::AzureDevops => {
+            azure_devops::report_status(connection, project, commit, description, target_url).await?
+        }
         _ => return Ok(()),
     };
     expect_success(response, connection.provider, "set the commit status")?;

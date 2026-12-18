@@ -145,7 +145,15 @@ pub async fn fetch(connection: &Connection, reference: &str) -> laravel::Result<
                 internal_id: issue["id"].as_str().map(String::from),
             })
         }
+        Provider::AzureDevops => Err(not_a_tracker(connection.provider)),
     }
+}
+
+fn not_a_tracker(provider: Provider) -> laravel::Error {
+    laravel::abort_with(
+        422,
+        format!("Tollgate doesn't read tickets from {} yet.", provider.label()),
+    )
 }
 
 /// Posts `message` as a comment on the ticket.
@@ -194,6 +202,7 @@ pub async fn comment(connection: &Connection, source: &TicketSource, message: &s
                 }))
                 .await?
         }
+        Provider::AzureDevops => return Err(not_a_tracker(connection.provider)),
     };
     expect_success(response, connection.provider, "add the comment")?;
     Ok(())

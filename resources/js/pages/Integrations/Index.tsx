@@ -85,11 +85,12 @@ export default function Index({
                             >
                                 <option value="github">GitHub</option>
                                 <option value="gitlab">GitLab</option>
+                                <option value="azure_devops">Azure DevOps</option>
                                 <option value="jira">Jira</option>
                                 <option value="linear">Linear</option>
                             </select>
                             <label className="mb-1 block text-sm" htmlFor="url">
-                                URL (for self-hosted)
+                                URL (for self-hosted, or your Azure DevOps organization)
                             </label>
                             <input
                                 id="url"

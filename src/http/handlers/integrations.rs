@@ -74,6 +74,18 @@ pub async fn store(
             laravel::validation::invalid!(url => "Use an https:// address.");
         }
     }
+    // Azure DevOps has no default address: every organization has its own.
+    let names_an_organization = form.url.as_deref().is_some_and(|url| {
+        url.trim()
+            .trim_start_matches("https://")
+            .trim_end_matches('/')
+            .split_once('/')
+            .is_some_and(|(host, organization)| !host.is_empty() && !organization.is_empty())
+            || url.trim().trim_end_matches('/').ends_with(".visualstudio.com")
+    });
+    if form.provider == Provider::AzureDevops && !names_an_organization {
+        laravel::validation::invalid!(url => "Give your organization's address, such as https://dev.azure.com/contoso.");
+    }
     let settings = json!({
         "url": form.url,
         "api_url": form.api_url,

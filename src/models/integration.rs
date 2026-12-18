@@ -41,4 +41,5 @@ pub enum Provider {
     Gitlab,
     Jira,
     Linear,
+    AzureDevops,
 }
