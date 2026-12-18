@@ -4,7 +4,13 @@
 //! line (<https://agentclientprotocol.com/protocol/overview>,
 //! <https://agentclientprotocol.com/protocol/transports>). [`run`] does one prompt turn:
 //! `initialize`, `session/new` and `session/prompt`, then closes the agent's input,
-//! which ends it. While the turn runs, the client
+//! which ends it. Between the last two it asks for the routed model, if the agent offers
+//! it: a `select` config option in the `model` category with the model's ID among its
+//! values, set with `session/set_config_option`
+//! (<https://agentclientprotocol.com/protocol/session-config-options>, stable since
+//! schema 1.39). Categories are only a hint, so an agent that offers no such option
+//! keeps its own choice, and the gateway refuses any model but the run's either way.
+//! While the turn runs, the client
 //!
 //! - collects the agent's message chunks (`session/update` with `agent_message_chunk`)
 //!   as the result, and ignores every other update;
@@ -19,8 +25,9 @@
 //!
 //! Anything else ends the turn as a failure: a line that is not JSON-RPC, an agent on
 //! another protocol version, an error answer, or a turn that stops for any reason but
-//! `end_turn`. ACP does not report billed tokens, so [`Report::usage`] is always `None`
-//! (a budget charges the full reservation). Message shapes follow
+//! `end_turn`. Stable ACP reports context size and an optional running cost, not billed
+//! tokens (token counts are still unstable in schema 1.39), so [`Report::usage`] is
+//! always `None` and the gateway's metering is what counts. Message shapes follow
 //! <https://agentclientprotocol.com/protocol/initialization>,
 //! <https://agentclientprotocol.com/protocol/session-setup>,
 //! <https://agentclientprotocol.com/protocol/prompt-turn> and
@@ -37,12 +44,13 @@ pub const PROTOCOL_VERSION: u64 = 1;
 /// JSON-RPC's code for a method the receiver does not offer.
 const METHOD_NOT_FOUND: i64 = -32601;
 
-/// Runs the ACP agent that `spec.command` starts on one `prompt`, in `sandbox`.
+/// Runs the ACP agent that `spec.command` starts on one `prompt`, in `sandbox`, asking
+/// it for `model` if it offers that model.
 ///
 /// Give the agent its model key with [`give_key`](super::give_key) first. Returns an
 /// error only if the run could not be started or supervised; everything that goes wrong
 /// with the agent is in the report.
-pub fn run(sandbox: &dyn Sandbox, spec: &RunSpec, prompt: &str) -> Result<Report> {
+pub fn run(sandbox: &dyn Sandbox, spec: &RunSpec, prompt: &str, model: Option<&str>) -> Result<Report> {
     if prompt.trim().is_empty() {
         return Err(Error::InvalidRunSpec {
             reason: "the prompt is empty".into(),
@@ -51,6 +59,7 @@ pub fn run(sandbox: &dyn Sandbox, spec: &RunSpec, prompt: &str) -> Result<Report
     let mut client = Client {
         workdir: sandbox.workdir(spec),
         prompt: prompt.to_string(),
+        model: model.map(String::from),
         next_id: 0,
         text: String::new(),
         error: None,
@@ -63,6 +72,7 @@ pub fn run(sandbox: &dyn Sandbox, spec: &RunSpec, prompt: &str) -> Result<Report
 struct Client {
     workdir: String,
     prompt: String,
+    model: Option<String>,
     next_id: u64,
     text: String,
     error: Option<String>,
@@ -120,6 +130,19 @@ impl Client {
             .and_then(Value::as_str)
             .ok_or("session/new was answered without a sessionId")?
             .to_string();
+        if let Some(model) = self.model.clone()
+            && let Some(config_id) = model_option(&session, &model)
+        {
+            self.call(
+                channel,
+                "session/set_config_option",
+                object([
+                    ("sessionId", session_id.clone().into()),
+                    ("configId", config_id.into()),
+                    ("value", model.into()),
+                ]),
+            )?;
+        }
 
         let prompt = Value::Array(vec![object([
             ("type", "text".into()),
@@ -221,6 +244,31 @@ impl Client {
             self.text.push_str(&chunk[..end]);
         }
     }
+}
+
+/// The ID of the session's model selector, if it offers `model` and has another value
+/// now: the first `select` option in the `model` category with `model` among its values,
+/// flat or in groups.
+fn model_option(session: &Value, model: &str) -> Option<String> {
+    let options = session.get("configOptions").and_then(Value::as_array)?;
+    let selector = options.iter().find(|option| {
+        option.get("category").and_then(Value::as_str) == Some("model")
+            && option.get("type").and_then(Value::as_str) == Some("select")
+            && option
+                .get("options")
+                .and_then(Value::as_array)
+                .unwrap_or_default()
+                .iter()
+                .flat_map(|entry| match entry.get("options").and_then(Value::as_array) {
+                    Some(group) => group.iter().collect(),
+                    None => vec![entry],
+                })
+                .any(|value| value.get("value").and_then(Value::as_str) == Some(model))
+    })?;
+    if selector.get("currentValue").and_then(Value::as_str) == Some(model) {
+        return None;
+    }
+    selector.get("id").and_then(Value::as_str).map(String::from)
 }
 
 /// Reads one line from the agent. Blank lines are skipped; anything that is not a
@@ -330,6 +378,30 @@ mod tests {
         ] {
             assert!(read_message(line).is_err(), "{}", String::from_utf8_lossy(line));
         }
+    }
+
+    #[test]
+    fn the_routed_model_is_chosen_only_where_the_agent_offers_it() {
+        let session =
+            |options: &str| json::parse(&format!(r#"{{"sessionId":"s","configOptions":{options}}}"#)).unwrap();
+        let flat = session(
+            r#"[{"id":"mode","name":"Mode","category":"mode","type":"select","currentValue":"ask","options":[{"value":"m-2","name":"Not a model"}]},
+                {"id":"model","name":"Model","category":"model","type":"select","currentValue":"m-1","options":[{"value":"m-1","name":"One"},{"value":"m-2","name":"Two"}]}]"#,
+        );
+        assert_eq!(model_option(&flat, "m-2").as_deref(), Some("model"));
+        assert_eq!(model_option(&flat, "m-1"), None, "already chosen");
+        assert_eq!(model_option(&flat, "m-3"), None, "not offered");
+
+        let grouped = session(
+            r#"[{"id":"pick","name":"Model","category":"model","type":"select","currentValue":"a","options":[{"group":"g","name":"G","options":[{"value":"a","name":"A"},{"value":"b","name":"B"}]}]}]"#,
+        );
+        assert_eq!(model_option(&grouped, "b").as_deref(), Some("pick"));
+
+        let uncategorised = session(
+            r#"[{"id":"model","name":"Model","type":"select","currentValue":"a","options":[{"value":"b","name":"B"}]}]"#,
+        );
+        assert_eq!(model_option(&uncategorised, "b"), None);
+        assert_eq!(model_option(&json::parse(r#"{"sessionId":"s"}"#).unwrap(), "b"), None);
     }
 
     #[test]
