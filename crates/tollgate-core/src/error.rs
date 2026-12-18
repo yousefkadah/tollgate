@@ -1,0 +1,92 @@
+//! Error type shared by the trust core.
+
+use std::fmt;
+use std::io;
+
+/// Errors returned by the trust core.
+#[derive(Debug)]
+pub enum Error {
+    /// A filesystem operation failed.
+    Io {
+        /// The path being read or written.
+        path: String,
+        /// The underlying I/O error.
+        source: io::Error,
+    },
+    /// A path pattern could not be parsed.
+    InvalidPattern {
+        /// The pattern as written.
+        pattern: String,
+        /// Why it was rejected.
+        reason: &'static str,
+    },
+    /// A path is not a clean, repo-relative path, or names an unsupported file type.
+    InvalidPath {
+        /// The offending path.
+        path: String,
+        /// Why it was rejected.
+        reason: &'static str,
+    },
+    /// The approver is the author of the change.
+    SelfApproval,
+    /// The confirmation code typed by the approver does not match the candidate.
+    ConfirmationMismatch,
+    /// The approval was given for a different candidate than the one being delivered.
+    ApprovalMismatch {
+        /// Candidate hash the approval was bound to.
+        approved: String,
+        /// Candidate hash recomputed at delivery time.
+        current: String,
+    },
+    /// A journal does not verify.
+    JournalBroken {
+        /// Sequence number of the first event that fails.
+        seq: u64,
+        /// Why it fails.
+        reason: &'static str,
+    },
+}
+
+/// Result type used across the trust core.
+pub type Result<T> = std::result::Result<T, Error>;
+
+impl Error {
+    pub(crate) fn io(path: impl Into<String>, source: io::Error) -> Self {
+        Error::Io {
+            path: path.into(),
+            source,
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Io { path, source } => write!(f, "I/O error at {path}: {source}"),
+            Error::InvalidPattern { pattern, reason } => {
+                write!(f, "invalid pattern {pattern:?}: {reason}")
+            }
+            Error::InvalidPath { path, reason } => write!(f, "invalid path {path:?}: {reason}"),
+            Error::SelfApproval => write!(f, "the author of a change cannot approve it"),
+            Error::ConfirmationMismatch => {
+                write!(f, "confirmation code does not match this candidate")
+            }
+            Error::ApprovalMismatch { approved, current } => write!(
+                f,
+                "approval was given for candidate {approved}, but the change is now {current}"
+            ),
+            Error::JournalBroken { seq, reason } => {
+                write!(f, "journal broken at event {seq}: {reason}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Error::Io { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}

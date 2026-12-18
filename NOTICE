@@ -1,0 +1,9 @@
+Tollgate
+Copyright 2026 Yousef Kadah and Tollgate contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The application skeleton (src/, resources/, database/, build and tooling files and
+.agents/skills/) is derived from the Laravel Rust starter application
+(https://github.com/laravel/rust), Copyright (c) Laravel Holdings Inc., used under
+the MIT License. The full MIT license text is in LICENSES/laravel-rust-skeleton-MIT.md.

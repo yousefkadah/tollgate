@@ -1,0 +1,16 @@
+[package]
+name = "tollgate-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "Apache-2.0"
+description = "Dependency-free trust core for Tollgate: scope rules, tree manifests, candidate hashes and hash-chained journals."
+publish = false
+
+# Intentionally no dependencies. Everything that decides whether an agent's change
+# is trusted lives here and must stay small enough to audit. See docs/decisions/0002.
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
