@@ -264,6 +264,51 @@ pub async fn awaiting_approval_in(
     project: Project,
     rules: RuleDocument,
 ) -> laravel::Result<AwaitingApproval> {
+    let verified = verified_in(organization, project, rules).await?;
+    let candidate = runs::propose_candidate(verified.run.id).await?;
+    awaiting(verified, candidate).await
+}
+
+/// A build run whose change passed its checks, without Docker, before its reviewers and
+/// its candidate.
+pub struct Verified {
+    pub organization: Organization,
+    pub engineer: User,
+    pub run: AgentRun,
+}
+
+impl Verified {
+    /// Proposes the candidate, as the run's next step does.
+    pub async fn propose(self) -> laravel::Result<AwaitingApproval> {
+        let candidate = runs::propose_candidate(self.run.id).await?;
+        awaiting(self, candidate).await
+    }
+}
+
+async fn awaiting(verified: Verified, candidate: String) -> laravel::Result<AwaitingApproval> {
+    let run = AgentRun::find_or_fail(verified.run.id).await?;
+    let code = runs::confirmation_code(&run).await?;
+    Ok(AwaitingApproval {
+        organization: verified.organization,
+        engineer: verified.engineer,
+        run,
+        candidate,
+        code,
+    })
+}
+
+pub async fn verified_under(scratch: &mut Scratch, rules: RuleDocument) -> laravel::Result<Verified> {
+    let organization = Organization::factory().create().await?;
+    let repo = demo_repo(scratch);
+    let project = project(&organization, &repo, &["true"]).await?;
+    verified_in(organization, project, rules).await
+}
+
+pub async fn verified_in(
+    organization: Organization,
+    project: Project,
+    rules: RuleDocument,
+) -> laravel::Result<Verified> {
     let engineer = member(&organization, Role::Engineer).await?;
     let version = active_rules(&organization, rules).await?;
 
@@ -307,16 +352,10 @@ pub async fn awaiting_approval_in(
         }],
     };
     assert!(runs::record_report(run.id, &report).await?);
-    let candidate = runs::propose_candidate(run.id).await?;
-
-    run = AgentRun::find_or_fail(run.id).await?;
-    let code = runs::confirmation_code(&run).await?;
-    Ok(AwaitingApproval {
+    Ok(Verified {
         organization,
         engineer,
-        run,
-        candidate,
-        code,
+        run: AgentRun::find_or_fail(run.id).await?,
     })
 }
 

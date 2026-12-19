@@ -11,7 +11,9 @@ use tollgate_core::rules::DataClass;
 use crate::actions::journal;
 use crate::actions::rules::Rules;
 use crate::config::tollgate::Tollgate;
-use crate::models::{AgentRun, Budget, GatewayRequest, ModelRoute, Organization, Project, RouteConsidered};
+use crate::models::{
+    AgentRun, Budget, GatewayRequest, ModelRoute, Organization, Project, ReviewerRun, RouteConsidered,
+};
 
 /// A run's route and the budget it holds.
 pub struct Reservation {
@@ -156,18 +158,19 @@ async fn budget_for(organization_id: u64, month: &str) -> laravel::Result<Budget
         .ok_or_else(|| laravel::Error::msg("the month's budget could not be opened"))
 }
 
-/// What the gateway has metered for a run, to settle it: the sum of every forwarded
-/// request's cost, or `None` if any one's usage is unknown, including a request still in
-/// flight.
+/// What the gateway has metered for a run's agent, to settle it: the sum of every
+/// forwarded request's cost, or `None` if any one's usage is unknown, including a
+/// request still in flight.
 pub async fn metered_cents(run_id: u64) -> laravel::Result<Option<u64>> {
-    Ok(total(&forwarded(run_id).await?))
+    Ok(total(&forwarded(run_id, None).await?))
 }
 
-/// What a run has spent so far, to decide whether the gateway forwards another request.
-/// Requests in flight aren't counted yet, so an agent's parallel calls aren't refused for
-/// each other; `None` if a finished request's usage is unknown.
-pub async fn spent_cents(run_id: u64) -> laravel::Result<Option<u64>> {
-    let finished: Vec<_> = forwarded(run_id)
+/// What a run's agent, or the reviewer `reviewer`, has spent so far, to decide whether
+/// the gateway forwards another request. Requests in flight aren't counted yet, so an
+/// agent's parallel calls aren't refused for each other; `None` if a finished request's
+/// usage is unknown.
+pub async fn spent_cents(run_id: u64, reviewer: Option<u64>) -> laravel::Result<Option<u64>> {
+    let finished: Vec<_> = forwarded(run_id, reviewer)
         .await?
         .into_iter()
         .filter(|request| request.status != GatewayRequest::IN_FLIGHT)
@@ -175,17 +178,20 @@ pub async fn spent_cents(run_id: u64) -> laravel::Result<Option<u64>> {
     Ok(total(&finished))
 }
 
-async fn forwarded(run_id: u64) -> laravel::Result<Vec<GatewayRequest>> {
-    GatewayRequest::query()
-        .filter(GatewayRequest::agent_run_id.eq(run_id) & GatewayRequest::refused.is_null())
-        .get()
-        .await
+/// The requests forwarded for a run's agent, or for one of its reviewers.
+async fn forwarded(run_id: u64, reviewer: Option<u64>) -> laravel::Result<Vec<GatewayRequest>> {
+    let sent = GatewayRequest::agent_run_id.eq(run_id) & GatewayRequest::refused.is_null();
+    let by = match reviewer {
+        Some(id) => sent & GatewayRequest::reviewer_run_id.eq(id),
+        None => sent & GatewayRequest::reviewer_run_id.is_null(),
+    };
+    GatewayRequest::query().filter(by).get().await
 }
 
-/// The tokens a run's forwarded requests used, as far as they were reported.
+/// The tokens a run's agent's forwarded requests used, as far as they were reported.
 pub async fn usage(run_id: u64) -> laravel::Result<(u64, u64)> {
     let count = |n: Option<i64>| n.and_then(|n| u64::try_from(n).ok()).unwrap_or(0);
-    Ok(forwarded(run_id)
+    Ok(forwarded(run_id, None)
         .await?
         .iter()
         .fold((0, 0), |(input, output), request| {
@@ -239,5 +245,63 @@ pub async fn settle(run: &AgentRun) -> laravel::Result<()> {
         json!({ "reserved_cents": reserved, "charged_cents": charged, "metered": metered.is_some() }),
     )
     .await?;
+    Ok(())
+}
+
+/// Settles a reviewer's reservation once, as [`settle`] does a run's agent's. Revokes its
+/// gateway token first. Safe to call more than once.
+pub async fn settle_reviewer(run: &AgentRun, reviewer: &ReviewerRun) -> laravel::Result<()> {
+    let claimed =
+        update!(ReviewerRun::query().filter(ReviewerRun::id.eq(reviewer.id) & ReviewerRun::settled_at.is_null()) {
+            settled_at: laravel::now(),
+            gateway_token_hash: None::<String>,
+        })
+        .await?;
+    let Some(month) = &reviewer.budget_month else {
+        return Ok(());
+    };
+    if claimed == 0 {
+        return Ok(());
+    }
+    let reserved = u64::try_from(reviewer.budget_reserved_cents).unwrap_or_default();
+    let metered = total(&forwarded(run.id, Some(reviewer.id)).await?);
+    let charged = routing::settlement(reserved, metered);
+    let project = Project::find_or_fail(run.project_id).await?;
+    let (reserved_i, charged_i) = (
+        i64::try_from(reserved).unwrap_or(i64::MAX),
+        i64::try_from(charged).unwrap_or(i64::MAX),
+    );
+    update!(Budget::query().filter(Budget::organization_id.eq(project.organization_id) & Budget::month.eq(month)) {
+        reserved_cents -= reserved_i,
+        spent_cents += charged_i,
+    })
+    .await?;
+    update!(ReviewerRun::query().filter(ReviewerRun::id.eq(reviewer.id)) {
+        budget_spent_cents: charged_i,
+    })
+    .await?;
+    journal::record(
+        run,
+        "budget.settled",
+        json!({
+            "reviewer": reviewer.name,
+            "reserved_cents": reserved,
+            "charged_cents": charged,
+            "metered": metered.is_some(),
+        }),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Settles every reviewer of `run` not settled yet, so a run that ends holds nothing.
+pub async fn settle_reviewers(run: &AgentRun) -> laravel::Result<()> {
+    let open = ReviewerRun::query()
+        .filter(ReviewerRun::agent_run_id.eq(run.id) & ReviewerRun::settled_at.is_null())
+        .get()
+        .await?;
+    for reviewer in open {
+        settle_reviewer(run, &reviewer).await?;
+    }
     Ok(())
 }

@@ -87,7 +87,8 @@ pub enum Error {
         /// Why they were refused.
         reason: &'static str,
     },
-    /// A review rule asks for something that can't be met as written.
+    /// A review rule asks for something that can't be met as written, or reviewers'
+    /// verdicts don't fit the rules.
     InvalidReview {
         /// Why it was refused.
         reason: String,
@@ -133,7 +134,7 @@ impl fmt::Display for Error {
             }
             Error::NotVerified { reason } => write!(f, "not verified: {reason}"),
             Error::InvalidBundle { reason } => write!(f, "not a valid bundle: {reason}"),
-            Error::InvalidReview { reason } => write!(f, "invalid review rule: {reason}"),
+            Error::InvalidReview { reason } => write!(f, "invalid review: {reason}"),
             Error::InvalidArchive { reason } => write!(f, "not a valid tar archive: {reason}"),
         }
     }

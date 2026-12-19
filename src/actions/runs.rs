@@ -27,7 +27,7 @@ use tollgate_core::tree::Manifest;
 use tollgate_core::verify::{self, Findings, Report};
 
 use crate::actions::agents::{Agent, Gateway};
-use crate::actions::{budgets, evidence, journal, rules};
+use crate::actions::{budgets, evidence, journal, reviewers, rules};
 use crate::config::tollgate::Tollgate;
 use crate::integrations::code_host::{self, Proposal};
 use crate::integrations::repository::fetch_commit;
@@ -52,6 +52,8 @@ pub struct RunDirs {
     pub work: PathBuf,
     pub scratch: PathBuf,
     pub verify: PathBuf,
+    /// Where each reviewer reads the patched tree, one at a time.
+    pub review: PathBuf,
     pub delivery: PathBuf,
 }
 
@@ -63,6 +65,7 @@ impl RunDirs {
             work: root.join("work"),
             scratch: root.join("scratch"),
             verify: root.join("verify"),
+            review: root.join("review"),
             delivery: root.join("delivery"),
             root,
         }
@@ -901,11 +904,14 @@ pub async fn rebuild_candidate(run: &AgentRun) -> laravel::Result<Candidate> {
 
 /// The candidate, as [`rebuild_candidate`] rebuilds it, and what its approval needs
 /// under the run's review rules. The trust core refuses a stored change list that isn't
-/// exactly the verified patch's, so the score can't be talked down by editing it.
+/// exactly the verified patch's, so the score can't be talked down by editing it, and
+/// the candidate binds the reviewers' verdicts, so an approval is for the findings it
+/// was shown.
 pub async fn assess(run: &AgentRun) -> laravel::Result<(Candidate, Assessment)> {
     let rules = rules::for_run(run).await?;
     let patch = stored_patch(run)?;
     let changes = rules::stored_changes(run)?;
+    let verdicts = reviewers::verdicts(run).await?;
     let Some(stored) = &run.report else {
         return Err(laravel::abort_with(409, "This run has not been verified."));
     };
@@ -923,8 +929,8 @@ pub async fn assess(run: &AgentRun) -> laravel::Result<(Candidate, Assessment)> 
         let candidate = Candidate::assemble(&seal, &patch, &report, rules.fingerprint, &agent, &requested_by)?;
         let assessment = rules
             .review
-            .assess(&seal.manifest, &changes, &patch, rules.checks.len())?;
-        Ok((candidate, assessment))
+            .assess(&seal.manifest, &changes, &patch, rules.checks.len(), &verdicts)?;
+        Ok((candidate.reviewed(assessment.verdicts()), assessment))
     })
     .await?
 }
@@ -1393,6 +1399,7 @@ pub(crate) async fn end(run: &mut AgentRun, status: RunStatus, failure: &str) ->
     .await?;
     journal::record(run, "run.ended", json!({ "status": status, "reason": failure })).await?;
     budgets::settle(run).await?;
+    budgets::settle_reviewers(run).await?;
     cleanup(run.id);
     Ok(())
 }

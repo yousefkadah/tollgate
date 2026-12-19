@@ -1,8 +1,9 @@
 //! Self-hosted workers run a run's agent and its checks away from the control plane.
 //! The control plane hands a job only to a worker allowed to take it, and takes back
 //! only what the trust core can check: changes are rebuilt on its own seal and
-//! scope-checked there, a report counts only for the run's required checks, and the
-//! checks never run on the worker that ran the agent.
+//! scope-checked there, a report counts only for the run's required checks, reviewers'
+//! answers are read by the trust core, and neither the checks nor the reviewers run on
+//! the worker that ran the agent.
 
 mod common;
 
@@ -11,8 +12,8 @@ use std::path::Path;
 
 use app::actions::runs::{self, AgentRan, Machine, NewRun};
 use app::models::{
-    AgentRun, JobKind, JobStatus, ModelProvider, ModelRoute, Organization, Project, Role, RuleDocument, RunEvent,
-    RunMode, RunStatus, User, Worker, WorkerJob, WorkerLocation,
+    AgentRun, JobKind, JobStatus, ModelProvider, ModelRoute, Organization, Project, ReviewDocument, ReviewerRun,
+    ReviewerSpec, Role, RuleDocument, RunEvent, RunMode, RunStatus, User, Worker, WorkerJob, WorkerLocation,
 };
 use app::support::artifacts::{StoredCheck, StoredReport};
 use app::workers::{Assignment, JobResult, Work, coordinator, finished, runner};
@@ -667,5 +668,95 @@ async fn a_worker_refuses_plain_http_to_another_machine(_app: Application) -> la
     let refused = runner::work(true).await.unwrap_err();
     assert!(refused.to_string().contains("https://"), "{refused}");
     http.assert_nothing_sent();
+    Ok(())
+}
+
+// The run's reviewers are a job of their own, which the worker that ran the agent never
+// gets. The control plane reads what each reviewer answered, and a reviewer the worker
+// says it ran in another sandbox than it claimed counts as giving no verdict.
+#[laravel::test(app = workers_app)]
+async fn a_review_job_goes_to_another_worker_and_counts_only_against_the_change(
+    app: Application,
+) -> laravel::Result<()> {
+    if !docker_ready() {
+        return Ok(());
+    }
+    let reviewer = |name: &str, script: &str| ReviewerSpec {
+        name: name.into(),
+        agent: "command".into(),
+        image: None,
+        command: vec!["sh".into(), "-c".into(), script.into()],
+        on: None,
+        approvals: 1,
+        role: Some(Role::ChiefEngineer),
+    };
+    let rules = RuleDocument {
+        review: Some(ReviewDocument {
+            reviewers: vec![
+                reviewer(
+                    "security",
+                    r#"grep -q 'a + b' src/lib.rs && echo '{"findings": [{"severity": "high", "message": "No overflow check."}]}'"#,
+                ),
+                reviewer("style", r#"echo '{"findings": []}'"#),
+            ],
+            ..ReviewDocument::default()
+        }),
+        ..org_rules()
+    };
+    let mut scratch = Scratch::new();
+    let fleet = fleet(&mut scratch, rules).await?;
+    let run = past_the_agent(&app, &fleet, &mut scratch).await?;
+    let checks = claim(&app, &fleet.cloud, "docker").await.expect("the checks job");
+    let honest = report(&checks, "docker", REQUIRED);
+    assert_eq!(answer(&app, &fleet.cloud, checks.job, &honest).await, 204);
+    assert_eq!(reloaded(&run).await?.status, RunStatus::Running);
+
+    assert!(
+        claim(&app, &fleet.private, "docker").await.is_none(),
+        "the reviewers never run where the agent ran"
+    );
+    let assignment = claim(&app, &fleet.cloud, "docker").await.expect("the review job");
+    let Work::Review(job) = &assignment.work else {
+        panic!("not a review job");
+    };
+    let names: Vec<&str> = job.reviewers.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, ["security", "style"]);
+    let (id, sealed) = (assignment.job, seal(&app, &fleet.cloud, assignment.job).await);
+    let machine = Machine::here()?;
+    let dir = scratch.keep(unique_dir("worker"));
+    let mut result = task::spawn_blocking(move || runner::execute(&assignment, &sealed, &dir, &machine)).await?;
+    let JobResult::Review { reviewed } = &mut result else {
+        panic!("the reviewers didn't run: {result:?}");
+    };
+    reviewed[1].ran.as_mut().expect("style ran").sandbox = "gvisor".into();
+    assert_eq!(answer(&app, &fleet.cloud, id, &result).await, 204);
+
+    let run = reloaded(&run).await?;
+    assert_eq!(run.status, RunStatus::AwaitingApproval, "{:?}", run.failure);
+    let style = ReviewerRun::first_where(ReviewerRun::agent_run_id.eq(run.id) & ReviewerRun::name.eq("style"))
+        .await?
+        .unwrap();
+    assert_eq!(
+        style.failure.as_deref(),
+        Some("the worker ran it in another sandbox than it said it had")
+    );
+    let (_, assessment) = runs::assess(&run).await?;
+    let reasons: Vec<&str> = assessment.requirements.iter().map(|r| r.reason.as_str()).collect();
+    assert_eq!(
+        reasons,
+        [
+            "every change",
+            "a high finding from the security reviewer",
+            "the style reviewer giving no verdict"
+        ]
+    );
+    let reviewed: Vec<Value> = journal(&run)
+        .await?
+        .iter()
+        .filter(|event| event.kind == "reviewed")
+        .map(payload)
+        .collect();
+    assert_eq!(reviewed.len(), 2);
+    assert!(reviewed.iter().all(|entry| entry["worker"] == "cloud-1"));
     Ok(())
 }

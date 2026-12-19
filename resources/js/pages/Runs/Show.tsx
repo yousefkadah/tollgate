@@ -2,7 +2,17 @@ import { Form, Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 import Layout, { Badge, Hash, Section } from '../../components/Layout';
-import type { AgentRun, GatewayRequest, Project, Requirement, Review, Risk, RunEvent } from '../../types';
+import type {
+    AgentRun,
+    GatewayRequest,
+    Project,
+    Requirement,
+    Review,
+    Risk,
+    RunEvent,
+    Severity,
+    Verdict,
+} from '../../types';
 import { HiddenText } from './Create';
 
 interface RuleRef {
@@ -429,6 +439,64 @@ const tierStyles: Record<Risk['tier'], string> = {
     high: 'bg-stop/10 text-stop',
 };
 
+const severityStyles: Record<Severity, string> = {
+    low: 'bg-sign/10 text-sign-deep',
+    medium: 'bg-amber/20 text-ink',
+    high: 'bg-stop/10 text-stop',
+    critical: 'bg-stop text-white',
+};
+
+function ReviewerVerdicts({ reviews }: { reviews: Verdict[] }) {
+    return (
+        <>
+            <p className="mt-4 border-t border-rule pt-3 font-medium">What the reviewers found</p>
+            <p className="text-xs text-muted">
+                AI reviewers can only add points and approvals. They never approve or lower anything.
+            </p>
+            <ul className="mt-2 space-y-3">
+                {reviews.map((verdict) => (
+                    <li key={verdict.reviewer}>
+                        <p>
+                            <span className="font-medium">{verdict.reviewer}</span>{' '}
+                            {verdict.failure ? (
+                                <span className="text-stop">gave no verdict: {verdict.failure}.</span>
+                            ) : verdict.findings.length === 0 ? (
+                                <span className="text-muted">found nothing.</span>
+                            ) : (
+                                <span className="text-muted">
+                                    found {verdict.findings.length} problem{verdict.findings.length === 1 ? '' : 's'}:
+                                </span>
+                            )}
+                        </p>
+                        {verdict.findings.length > 0 && (
+                            <ul className="mt-1 space-y-1">
+                                {verdict.findings.map((finding, index) => (
+                                    <li key={index} className="flex gap-3">
+                                        <span
+                                            className={`h-fit w-16 shrink-0 rounded px-1.5 py-0.5 text-center text-xs font-medium ${severityStyles[finding.severity]}`}
+                                        >
+                                            {finding.severity}
+                                        </span>
+                                        <span className="whitespace-pre-line">
+                                            {finding.message}
+                                            {finding.path && (
+                                                <span className="ml-1 font-mono text-xs text-muted">
+                                                    {finding.path}
+                                                    {finding.line ? `:${finding.line}` : ''}
+                                                </span>
+                                            )}
+                                        </span>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                    </li>
+                ))}
+            </ul>
+        </>
+    );
+}
+
 function RiskSection({ risk }: { risk: Risk }) {
     return (
         <Section
@@ -444,8 +512,8 @@ function RiskSection({ risk }: { risk: Risk }) {
                     <span className="text-muted">Every point comes from one of these:</span>
                 </p>
                 <ul className="mt-3 space-y-1">
-                    {risk.factors.map((factor) => (
-                        <li key={factor.name} className="flex gap-3">
+                    {risk.factors.map((factor, index) => (
+                        <li key={`${factor.name}-${index}`} className="flex gap-3">
                             <span className="w-8 shrink-0 text-right font-mono">+{factor.points}</span>
                             <span>
                                 {factor.reason}
@@ -456,6 +524,7 @@ function RiskSection({ risk }: { risk: Risk }) {
                         </li>
                     ))}
                 </ul>
+                {risk.reviews && risk.reviews.length > 0 && <ReviewerVerdicts reviews={risk.reviews} />}
                 <p className="mt-4 border-t border-rule pt-3 font-medium">Approvals the rules require</p>
                 <ul className="mt-1 space-y-1">
                     {risk.requirements.map((requirement, index) => (

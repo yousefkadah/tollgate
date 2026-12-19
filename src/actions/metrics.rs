@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::integrations::OutcomeState;
-use crate::models::{AgentRun, Approval, Organization, Project, RuleVersion, RunEvent, RunStatus, User};
+use crate::models::{AgentRun, Approval, Organization, Project, ReviewerRun, RuleVersion, RunEvent, RunStatus, User};
 
 #[derive(Debug, Serialize)]
 pub struct Metrics {
@@ -100,7 +100,7 @@ pub async fn for_organization(organization: &Organization, days: i64) -> laravel
         .get()
         .await?;
     let approvals = Approval::query()
-        .filter(Approval::agent_run_id.is_in(run_ids))
+        .filter(Approval::agent_run_id.is_in(run_ids.clone()))
         .get()
         .await?;
     let awaiting_approval = AgentRun::query()
@@ -169,7 +169,15 @@ pub async fn for_organization(organization: &Organization, days: i64) -> laravel
         .filter(|event| event.kind == "verified" && payload(event)["passed"] == Value::Bool(false))
         .count();
     let delivered = count(RunStatus::Delivered);
-    let spent_cents: i64 = runs.iter().map(|run| run.budget_spent_cents).sum();
+    let reviewers = ReviewerRun::query()
+        .filter(ReviewerRun::agent_run_id.is_in(run_ids.clone()))
+        .get()
+        .await?;
+    let spent_cents: i64 = runs.iter().map(|run| run.budget_spent_cents).sum::<i64>()
+        + reviewers
+            .iter()
+            .map(|reviewer| reviewer.budget_spent_cents)
+            .sum::<i64>();
 
     Ok(Metrics {
         days,

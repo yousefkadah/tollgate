@@ -239,13 +239,15 @@ Acceptance tests:
 ### V3 Review gate (started)
 
 - [x] Mandatory review rules and an explainable risk score. Rules say how many people must approve every change, more for changes to named paths or one with a given role, and which paths are sensitive. The trust core scores each verified change from what it touches, every point with its reason, and a score at or past the rules' threshold adds their high-risk requirement. A change is delivered only once distinct people meet every requirement, counted again at delivery (DECISIONS.md, 0038)
-- [ ] Outside AI reviewers as inputs: a reviewer reads the verified change in a sandbox, and its findings can raise the score or add a requirement, never approve or lower anything
+- [x] Outside AI reviewers as inputs: a reviewer reads the verified change in a sandbox, and its findings can raise the score or add a requirement, never approve or lower anything. A reviewer that fails or answers out of format counts as one that found a problem, and the candidate binds every verdict (DECISIONS.md, 0039)
 - [ ] Post-merge audits calibrate the score: what became of delivered changes (kept, reverted, or fixed again soon after) in each risk band, as a report the chief engineer acts on through a rule change
 
 Acceptance tests:
 
 - [x] Every point of a change's score comes from a factor with its reason and the paths behind it, and the same change always gets the same score. Every level's requirements apply, so a level can add requirements but not loosen another's. Approvals count once per person, and a role requirement counts only people with that role. A change list that isn't exactly the verified change is refused (`crates/tollgate-core/tests/review.rs`)
 - [x] A run whose rules need two approvals waits after the first and is delivered after the second, and nobody approves twice. A change to a path that needs a chief engineer waits for one. A high-risk change needs the rules' extra approvals and a small one doesn't. Delivery counts the approvals again and blocks a run whose approvals no longer meet the rules. The run page shows the score, its reasons and what is still needed, and the evidence lists every approver (`tests/reviews.rs`)
+- [x] A reviewer's findings only ever add points and requirements, and a reviewer that gives no verdict, for any reason, adds as a finding would. Its answer is read strictly: one findings object, nothing else in it. A verdict for another tree or another reviewer is refused (`crates/tollgate-core/tests/review.rs`, `random_inputs.rs`)
+- [x] A reviewer runs in Docker on the patched tree with the ticket and the patch, and its high finding makes the change wait for a chief engineer; nothing it writes is kept. A reviewer that fails or answers out of format brings on its requirement. An answer changed after it was read can't be approved or delivered. A reviewer's gateway token works only while it runs, on its own budget. With workers the reviewers never run where the agent ran. The run page and the evidence show every finding (`tests/reviewers.rs`, `tests/workers.rs`)
 
 ## Open questions
 

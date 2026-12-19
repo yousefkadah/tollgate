@@ -1,5 +1,6 @@
-//! The control plane's side: queueing a run's agent and checks as jobs, handing each to
-//! a worker allowed to take it, and taking back only what the trust core can check.
+//! The control plane's side: queueing a run's agent, checks and reviewers as jobs,
+//! handing each to a worker allowed to take it, and taking back only what the trust core
+//! can check.
 
 use std::fs;
 
@@ -16,13 +17,15 @@ use tollgate_core::rules::DataClass;
 use tollgate_core::scope;
 use tollgate_core::verify::Report;
 
+use crate::actions::reviewers;
 use crate::actions::runs::{self, AgentRan, RunDirs};
 use crate::actions::{budgets, journal, rules};
 use crate::models::{
-    AgentRun, CheckSpec, JobKind, JobStatus, Organization, Project, RunStatus, Worker, WorkerJob, WorkerLocation,
+    AgentRun, CheckSpec, JobKind, JobStatus, Organization, Project, ReviewerRun, RunStatus, Worker, WorkerJob,
+    WorkerLocation,
 };
 use crate::support::artifacts::StoredReport;
-use crate::workers::{Assignment, ChecksJob, JobDone, JobResult, Work, finished};
+use crate::workers::{Assignment, ChecksJob, JobDone, JobResult, ReviewJob, Work, finished};
 
 /// Where an agent job's changes wait between the worker's answer and the run's next step.
 const CHANGES: &str = "changes.bundle";
@@ -77,6 +80,10 @@ pub fn patience(kind: JobKind) -> Span {
     let running = match kind {
         JobKind::Agent => settings.agent_timeout_seconds,
         JobKind::Checks => settings.check_timeout_seconds,
+        JobKind::Review => {
+            let most = u64::try_from(tollgate_core::review::MAX_REVIEWERS).unwrap_or(u64::MAX);
+            settings.agent_timeout_seconds.saturating_mul(most)
+        }
     };
     let seconds = settings.worker_wait_seconds.saturating_add(running).saturating_add(60);
     i64::try_from(seconds).unwrap_or(i64::MAX).seconds()
@@ -103,7 +110,7 @@ pub async fn queue(run_id: u64, kind: JobKind) -> laravel::Result<u64> {
 
 /// Hands `worker` the oldest job it may take, if there is one. It may take a job only
 /// for its organization, for code no more sensitive than its limit, in a sandbox the
-/// run's rules accept, and never the checks of a run whose agent it ran.
+/// run's rules accept, and never the checks or the reviewers of a run whose agent it ran.
 pub async fn claim(worker: &Worker, sandbox: &str) -> laravel::Result<Option<Assignment>> {
     let mut worker = worker.clone();
     update!(worker {
@@ -146,7 +153,7 @@ pub async fn claim(worker: &Worker, sandbox: &str) -> laravel::Result<Option<Ass
             }),
         )
         .await?;
-        return Ok(Some(assign(&job, run).await?));
+        return Ok(Some(assign(&job, run, sandbox).await?));
     }
     Ok(None)
 }
@@ -162,7 +169,7 @@ async fn may_take(worker: &Worker, sandbox: &str, job: &WorkerJob, run: &AgentRu
     if rules::for_run(run).await?.sandbox_refusal(sandbox).is_some() {
         return Ok(false);
     }
-    if job.kind == JobKind::Checks {
+    if matches!(job.kind, JobKind::Checks | JobKind::Review) {
         let agent =
             WorkerJob::first_where(WorkerJob::agent_run_id.eq(run.id) & WorkerJob::kind.eq(JobKind::Agent)).await?;
         if agent.is_none_or(|agent| agent.worker_id == Some(worker.id)) {
@@ -172,7 +179,7 @@ async fn may_take(worker: &Worker, sandbox: &str, job: &WorkerJob, run: &AgentRu
     Ok(true)
 }
 
-async fn assign(job: &WorkerJob, mut run: AgentRun) -> laravel::Result<Assignment> {
+async fn assign(job: &WorkerJob, mut run: AgentRun, sandbox: &str) -> laravel::Result<Assignment> {
     let (base_commit, seal) = runs::sealed(&run)?;
     let work = match job.kind {
         JobKind::Agent => {
@@ -202,6 +209,16 @@ async fn assign(job: &WorkerJob, mut run: AgentRun) -> laravel::Result<Assignmen
                 timeout_seconds: runs::settings().check_timeout_seconds,
                 patch: STANDARD.encode(patch.bytes()),
                 patch_tree: patch.tree().to_hex(),
+            })
+        }
+        JobKind::Review => {
+            let rules = rules::for_run(&run).await?;
+            let reviewers = reviewers::jobs(&mut run, &rules, sandbox).await?;
+            let patch = runs::stored_patch(&run)?;
+            Work::Review(ReviewJob {
+                patch: STANDARD.encode(patch.bytes()),
+                patch_tree: patch.tree().to_hex(),
+                reviewers,
             })
         }
     };
@@ -247,6 +264,7 @@ pub async fn accept(worker: &Worker, job: &WorkerJob, result: JobResult) -> lara
             json!({ "ran": ran })
         }
         (JobKind::Checks, JobResult::Checks { report }) => json!({ "report": report }),
+        (JobKind::Review, JobResult::Review { reviewed }) => json!({ "reviewed": reviewed }),
         (_, JobResult::Failed { error }) => json!({ "error": error.chars().take(500).collect::<String>() }),
         _ => return Err(laravel::abort_with(422, "That is not an answer to this kind of job.")),
     };
@@ -261,9 +279,11 @@ pub async fn accept(worker: &Worker, job: &WorkerJob, result: JobResult) -> lara
     if answered == 0 {
         return Err(not_held());
     }
-    if job.kind == JobKind::Agent {
-        // The agent is done, so its gateway token stops working now.
-        budgets::settle(&run).await?;
+    match job.kind {
+        // The agent or reviewers are done, so their gateway tokens stop working now.
+        JobKind::Agent => budgets::settle(&run).await?,
+        JobKind::Review => budgets::settle_reviewers(&run).await?,
+        JobKind::Checks => {}
     }
     workflow::resume(finished(run.id, job.kind), JobDone { job: job.id }).await?;
     Ok(())
@@ -352,6 +372,56 @@ pub async fn finish_checks(run_id: u64, job_id: u64) -> laravel::Result<bool> {
         .await;
     }
     runs::record_report(run_id, &report).await
+}
+
+/// After the review job: records each reviewer the worker ran, in the sandbox it said it
+/// had. A reviewer it didn't run, or that nobody ran in time, gives no verdict, which
+/// counts against the change; reviewers never stop the run. Returns whether it is still
+/// running.
+pub async fn finish_review(run_id: u64, job_id: u64) -> laravel::Result<bool> {
+    let run = AgentRun::find_or_fail(run_id).await?;
+    let job = close(job_id).await?;
+    if run.status != RunStatus::Running {
+        budgets::settle_reviewers(&run).await?;
+        return Ok(false);
+    }
+    let worker = match job.worker_id {
+        Some(id) => Worker::find(id).await?,
+        None => None,
+    };
+    let answer = job.result.as_ref().map(|result| result.0.clone()).unwrap_or_default();
+    let reviewed: Vec<reviewers::Reviewed> = answer
+        .get("reviewed")
+        .and_then(|reviewed| serde_json::from_value(reviewed.clone()).ok())
+        .unwrap_or_default();
+    let missing = if job.status == JobStatus::Expired {
+        journal::record(&run, "job.expired", json!({ "job": job.id, "kind": job.kind })).await?;
+        "no worker reviewed the change in time".to_string()
+    } else if let Some(error) = answer.get("error").and_then(|error| error.as_str()) {
+        format!("the worker could not run it: {error}")
+    } else {
+        "the worker didn't say how it went".to_string()
+    };
+
+    let open = ReviewerRun::query()
+        .filter(ReviewerRun::agent_run_id.eq(run.id) & ReviewerRun::finished_at.is_null())
+        .order_by(ReviewerRun::id.asc())
+        .get()
+        .await?;
+    for reviewer in open {
+        let ran = match reviewed.iter().find(|r| r.id == reviewer.id) {
+            Some(reviewers::Reviewed { ran: Some(ran), .. }) if Some(&ran.sandbox) != job.sandbox.as_ref() => {
+                Err("the worker ran it in another sandbox than it said it had".to_string())
+            }
+            Some(reviewers::Reviewed { ran: Some(ran), .. }) => Ok(ran.clone()),
+            Some(reviewers::Reviewed {
+                failure: Some(failure), ..
+            }) => Err(failure.clone()),
+            _ => Err(missing.clone()),
+        };
+        reviewers::finish(&run, reviewer.id, ran, worker.as_ref()).await?;
+    }
+    Ok(true)
 }
 
 /// Marks a job that never got an answer as expired, and returns it as it now stands.

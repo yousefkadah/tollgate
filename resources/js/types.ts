@@ -85,7 +85,26 @@ export interface Risk {
     tier: 'low' | 'medium' | 'high';
     factors: { name: string; points: number; reason: string; paths: string[] }[];
     requirements: Requirement[];
+    /** What each reviewer the rules ask for said. */
+    reviews?: Verdict[];
 }
+
+/** A reviewer's verdict, as Tollgate read it: what it found, or why it gave none. */
+export interface Verdict {
+    reviewer: string;
+    findings: Finding[];
+    failure: string | null;
+    hash: string;
+}
+
+export interface Finding {
+    severity: Severity;
+    path: string | null;
+    line: number | null;
+    message: string;
+}
+
+export type Severity = 'low' | 'medium' | 'high' | 'critical';
 
 export interface Requirement {
     level: string;

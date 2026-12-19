@@ -1,0 +1,304 @@
+//! AI reviewers: each one reads a run's verified change in a sandbox, after the checks
+//! pass and before anyone is asked to approve.
+//!
+//! A reviewer is one of Tollgate's agents, given a fresh copy of the sealed tree with the
+//! patch applied, the ticket and the patch, its own gateway token and its own budget.
+//! What it answers is kept as it came; the trust core reads it (`review::Verdict::read`)
+//! whenever the run's approvals are counted, and nothing it says can do more than add to
+//! what the change needs. A reviewer that can't run, fails or answers out of format gives
+//! no verdict, which counts against the change, never for it.
+
+use std::path::Path;
+
+use laravel::model::{create, update};
+use laravel::task;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tollgate_core::hash::{Digest, sha256};
+use tollgate_core::patch::Patch;
+use tollgate_core::review::{MAX_ANSWER, Verdict, reviewer_task};
+use tollgate_core::sandbox::Exit;
+use tollgate_core::seal::Seal;
+
+use crate::actions::agents::Agent;
+use crate::actions::rules::Rules;
+use crate::actions::runs::{self, AgentJob, AgentRan, GatewayGrant, Machine, RunDirs};
+use crate::actions::{budgets, journal, rules};
+use crate::models::{AgentRun, ModelRoute, Project, ReviewerRun, RunMode, RunStatus, Worker};
+
+/// What one reviewer is given, wherever it runs. Not `Debug`: it holds the reviewer's
+/// gateway token.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ReviewerJob {
+    /// The reviewer run it is for.
+    pub id: u64,
+    pub name: String,
+    pub agent: AgentJob,
+}
+
+/// How one reviewer ended, as a worker reports it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Reviewed {
+    /// The reviewer run.
+    pub id: u64,
+    /// How it ran, if it started.
+    pub ran: Option<AgentRan>,
+    /// Why it didn't run, if it didn't.
+    pub failure: Option<String>,
+}
+
+/// Whether the run's rules ask for any reviewer.
+pub async fn needed(run_id: u64) -> laravel::Result<bool> {
+    let run = AgentRun::find_or_fail(run_id).await?;
+    Ok(!rules::for_run(&run).await?.reviewers.is_empty())
+}
+
+/// Runs every reviewer the rules ask for, here, one after another. Reviewers never stop
+/// a run; returns whether it is still running.
+pub async fn review(run_id: u64) -> laravel::Result<bool> {
+    let mut run = AgentRun::find_or_fail(run_id).await?;
+    let rules = rules::for_run(&run).await?;
+    if rules.reviewers.is_empty() {
+        return Ok(true);
+    }
+    if run.status != RunStatus::Running {
+        return Ok(false);
+    }
+    let sandbox = Machine::here()?.sandbox.name().to_string();
+    for job in jobs(&mut run, &rules, &sandbox).await? {
+        let patch = runs::stored_patch(&run)?;
+        let dirs = RunDirs::of(run.id);
+        let (base_commit, seal_hash) = runs::sealed(&run)?;
+        let ran = task::spawn_blocking(move || -> laravel::Result<AgentRan> {
+            let seal = runs::load_seal(&dirs, &base_commit, &seal_hash)?;
+            run_one(&Machine::here()?, &job.agent, &seal, &patch, &dirs.review)
+        })
+        .await?
+        .map_err(|error| error.to_string());
+        finish(&run, job.id, ran, None).await?;
+    }
+    Ok(AgentRun::find_or_fail(run_id).await?.status == RunStatus::Running)
+}
+
+/// Opens a reviewer run for each reviewer not reviewed yet, with its budget and gateway,
+/// and returns what each is given. A reviewer that can't be given what it needs is
+/// finished at once, with no verdict and the reason.
+pub async fn jobs(run: &mut AgentRun, rules: &Rules, sandbox: &str) -> laravel::Result<Vec<ReviewerJob>> {
+    let project = Project::find_or_fail(run.project_id).await?;
+    let patch = runs::stored_patch(run)?;
+    let changes = rules::stored_changes(run)?;
+    let task = reviewer_task(&run.ticket, &patch, &changes);
+    let mut jobs = Vec::new();
+    for spec in &rules.reviewers {
+        let existing =
+            ReviewerRun::first_where(ReviewerRun::agent_run_id.eq(run.id) & ReviewerRun::name.eq(&spec.name)).await?;
+        let reviewer = match existing {
+            Some(reviewer) if reviewer.finished_at.is_some() => continue,
+            // A step cut short leaves a reviewer started and never finished.
+            Some(reviewer) => {
+                finish(run, reviewer.id, Err("it was interrupted".into()), None).await?;
+                continue;
+            }
+            None => {
+                create!(ReviewerRun {
+                    agent_run_id: run.id,
+                    name: &spec.name,
+                    agent: &spec.agent,
+                    tree: patch.tree().to_hex(),
+                })
+                .await?
+            }
+        };
+        if let Some(refusal) = rules.sandbox_refusal(sandbox) {
+            finish(run, reviewer.id, Err(refusal), None).await?;
+            continue;
+        }
+        let Some(agent) = Agent::named(&spec.agent) else {
+            finish(
+                run,
+                reviewer.id,
+                Err(format!("Tollgate has no agent named {:?}", spec.agent)),
+                None,
+            )
+            .await?;
+            continue;
+        };
+        let gateway = match budgets::route_and_reserve(&project, rules, agent.provider()).await {
+            Ok(Some(reservation)) => {
+                let mut reviewer = reviewer.clone();
+                update!(reviewer {
+                    route: Some(reservation.route.clone()),
+                    budget_month: Some(reservation.month.clone()),
+                    budget_reserved_cents: i64::try_from(reservation.cents).unwrap_or(i64::MAX),
+                })
+                .await?;
+                Some(open_gateway(run, &mut reviewer, &project, &reservation.route).await?)
+            }
+            Ok(None) => None,
+            Err(error) => {
+                finish(run, reviewer.id, Err(error.to_string()), None).await?;
+                continue;
+            }
+        };
+        jobs.push(ReviewerJob {
+            id: reviewer.id,
+            name: spec.name.clone(),
+            agent: AgentJob {
+                agent: spec.agent.clone(),
+                image: spec.image.clone().unwrap_or_else(|| project.image.clone()),
+                command: spec.command.clone(),
+                ticket: task.clone(),
+                mode: RunMode::Analyze,
+                read_only: Vec::new(),
+                timeout_seconds: runs::settings().agent_timeout_seconds,
+                gateway,
+            },
+        });
+    }
+    Ok(jobs)
+}
+
+/// Runs one reviewer on a fresh copy of `seal` with `patch` applied, in `dir`, which is
+/// removed afterwards. Nothing it changes is kept.
+pub fn run_one(machine: &Machine, job: &AgentJob, seal: &Seal, patch: &Patch, dir: &Path) -> laravel::Result<AgentRan> {
+    runs::remove(dir)?;
+    patch.apply(seal, dir)?;
+    let ran = (|| {
+        let task = job.task(&machine.gateway_url())?;
+        let mut spec = task
+            .spec(dir)
+            .map_err(|error| laravel::Error::msg(runs::not_started(&error)))?;
+        spec.discard_changes = true;
+        machine.run_agent(&task, spec)
+    })();
+    runs::remove(dir)?;
+    ran
+}
+
+/// Records how a reviewer ended and settles its budget, so its token stops working.
+/// `worker` is where it ran, if not here.
+pub async fn finish(
+    run: &AgentRun,
+    reviewer_id: u64,
+    ran: Result<AgentRan, String>,
+    worker: Option<&Worker>,
+) -> laravel::Result<()> {
+    let mut reviewer = ReviewerRun::find_or_fail(reviewer_id).await?;
+    budgets::settle_reviewer(run, &reviewer).await?;
+    let (answer, failure, ran) = match ran {
+        Ok(ran) => {
+            let failure = match ran.exit() {
+                Some(Exit::Code(0)) => ran.failure.as_deref().map(|failure| {
+                    let why = failure.strip_prefix("The agent failed: ").unwrap_or(failure);
+                    format!("it failed: {why}")
+                }),
+                Some(exit) => Some(format!("it {}", runs::exit_text(exit))),
+                None => Some("its exit status is malformed".into()),
+            };
+            (ran.answer.clone(), failure, Some(ran))
+        }
+        Err(failure) => (None, Some(failure), None),
+    };
+    let (answer, failure) = match answer {
+        Some(answer) if answer.len() > MAX_ANSWER => (
+            None,
+            Some(failure.unwrap_or_else(|| format!("its answer is longer than {} KiB", MAX_ANSWER / 1024))),
+        ),
+        answer => (answer, failure),
+    };
+    let failure = failure.map(|failure| failure.chars().take(500).collect::<String>());
+    update!(reviewer {
+        answer: answer.clone(),
+        failure: failure.clone(),
+        sandbox: ran.as_ref().map(|ran| ran.sandbox.clone()),
+        exit: ran.as_ref().map(|ran| ran.exit.clone()),
+        duration_ms: ran
+            .as_ref()
+            .map(|ran| i64::try_from(ran.duration_ms).unwrap_or(i64::MAX)),
+        finished_at: Some(laravel::now()),
+    })
+    .await?;
+
+    let verdict = Verdict::read(
+        &reviewer.name,
+        tree_of(&reviewer)?,
+        answer.as_deref(),
+        failure.as_deref(),
+    );
+    let mut entry = json!({
+        "reviewer": reviewer.name,
+        "agent": reviewer.agent,
+        "verdict": verdict.hash().to_hex(),
+        "findings": verdict.findings().len(),
+        "no_verdict": verdict.failure(),
+        "answer": answer.as_deref().map(|answer| sha256(answer.as_bytes()).to_hex()),
+    });
+    if let Some(ran) = &ran {
+        entry["sandbox"] = json!(ran.sandbox);
+        entry["exit"] = json!(ran.exit);
+        entry["duration_ms"] = json!(ran.duration_ms);
+    }
+    if let Some(worker) = worker {
+        entry["worker"] = json!(worker.name);
+        entry["location"] = json!(worker.location);
+    }
+    journal::record(run, "reviewed", entry).await?;
+    Ok(())
+}
+
+/// The verdict of every reviewer of `run` that finished, as the trust core reads the
+/// answers kept for them. One that never finished has none: the core counts it as no
+/// verdict.
+pub async fn verdicts(run: &AgentRun) -> laravel::Result<Vec<Verdict>> {
+    let finished = ReviewerRun::query()
+        .filter(ReviewerRun::agent_run_id.eq(run.id) & ReviewerRun::finished_at.is_not_null())
+        .order_by(ReviewerRun::id.asc())
+        .get()
+        .await?;
+    finished
+        .iter()
+        .map(|reviewer| {
+            Ok(Verdict::read(
+                &reviewer.name,
+                tree_of(reviewer)?,
+                reviewer.answer.as_deref(),
+                reviewer.failure.as_deref(),
+            ))
+        })
+        .collect()
+}
+
+fn tree_of(reviewer: &ReviewerRun) -> laravel::Result<Digest> {
+    Digest::from_hex(&reviewer.tree).ok_or_else(|| laravel::Error::msg("a reviewer's tree hash is malformed"))
+}
+
+/// Opens the model gateway for one reviewer: a token that works only until it is
+/// settled, and only for its route.
+async fn open_gateway(
+    run: &AgentRun,
+    reviewer: &mut ReviewerRun,
+    project: &Project,
+    route_name: &str,
+) -> laravel::Result<GatewayGrant> {
+    let route = ModelRoute::first_where(
+        ModelRoute::organization_id.eq(project.organization_id) & ModelRoute::name.eq(route_name),
+    )
+    .await?
+    .ok_or_else(|| laravel::Error::msg(format!("the model route {route_name:?} no longer exists")))?;
+    let token = format!("tgw_{}", laravel::str::random(40));
+    update!(reviewer {
+        gateway_token_hash: Some(sha256(token.as_bytes()).to_hex())
+    })
+    .await?;
+    journal::record(
+        run,
+        "gateway.opened",
+        json!({ "reviewer": reviewer.name, "route": route.name, "model": route.model }),
+    )
+    .await?;
+    Ok(GatewayGrant {
+        provider: route.provider,
+        model: route.model,
+        token,
+    })
+}

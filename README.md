@@ -96,6 +96,8 @@ To run agents and checks on other machines, set `TOLLGATE_EXECUTION=workers` on 
 
 Rules say who must approve in `review`. `{"review": {"approvals": 2, "sensitive": ["src/billing/**"], "require": [{"paths": ["migrations/**"], "role": "chief_engineer"}], "high_risk": {"approvals": 3}}}` asks two people to approve every change, a chief engineer to approve any migration, and three people once the change's risk score reaches 50. The run page shows the score, the reason for every point and what is still needed; delivery counts the approvals again ([DECISIONS.md](docs/DECISIONS.md), 0038).
 
+AI reviewers are inputs to that gate, never approvers. `{"review": {"reviewers": [{"name": "security", "agent": "claude-code", "role": "chief_engineer"}]}}` has Claude Code read every verified change in its own sandbox and answer with its findings; a high finding, or no usable answer at all, means a chief engineer must approve too. Findings add to the score with their reasons and show on the run page, but nothing a reviewer says can approve a change or lower what it needs (0039).
+
 `.env.example` sets `QUEUE_CONNECTION=sync`, which runs each workflow inside the command or request that starts or approves it. With a queue worker (`cargo run -- queue:work`), set it to `database`. `AGENTS.md` lists the development commands.
 
 ## Contributing

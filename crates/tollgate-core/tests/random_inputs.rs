@@ -1,7 +1,8 @@
-//! Thousands of generated hostile inputs for the parts that read untrusted paths:
-//! path normalization, path patterns, the manifest scanner, the scope check, bundles and tar archives. Each
-//! checks invariants, not examples, and must never panic. Dependency-free, so it runs on stable in CI; the
-//! coverage-guided fuzz targets in `fuzz/` run nightly in CI.
+//! Thousands of generated hostile inputs for the parts that read untrusted input:
+//! path normalization, path patterns, the manifest scanner, the scope check, bundles, tar
+//! archives and reviewers' answers. Each checks invariants, not examples, and must never
+//! panic. Dependency-free, so it runs on stable in CI; the coverage-guided fuzz targets in
+//! `fuzz/` run nightly in CI.
 //!
 //! `TOLLGATE_FUZZ_SEED` and `TOLLGATE_FUZZ_ITERATIONS` replay or widen a run.
 
@@ -13,6 +14,8 @@ use std::path::{Path, PathBuf};
 use tollgate_core::bundle::Bundle;
 use tollgate_core::glob::{Pattern, fold_path, normalize_path};
 use tollgate_core::hash::sha256;
+use tollgate_core::patch::Patch;
+use tollgate_core::review::{Review, ReviewRules, ReviewerRule, Severity, Verdict};
 use tollgate_core::rules::{ALWAYS_PROTECTED, EffectiveScope, ScopeRules};
 use tollgate_core::scope::{self, Violation};
 use tollgate_core::seal::Seal;
@@ -686,4 +689,91 @@ fn trees_survive_tar_and_hostile_archives_unpack_to_what_they_promise_or_nothing
     }
     eprintln!("tars: {carried} carried, {parsed_hostile} hostile ones read and unpacked");
     assert!(carried >= 10, "seed {seed}: the cases ran out before testing much");
+}
+
+/// Pieces of a reviewer's answer, valid and not.
+const ANSWER_PIECES: &[&str] = &[
+    r#"{"findings": ["#,
+    r#"{"severity": "low", "message": "a"}"#,
+    r#"{"severity": "critical", "path": "src/lib.rs", "line": 7, "message": "b"}"#,
+    r#""severity""#,
+    r#""high""#,
+    r#""path": "../x""#,
+    r#""approved": true"#,
+    r#""score": 0"#,
+    "]}",
+    "}",
+    "{",
+    "[",
+    ",",
+    ":",
+    "\"",
+    "\\u0000",
+    "```json\n",
+    "\n```",
+    "Looks fine. ",
+    "\u{feff}",
+    "é",
+];
+
+// Whatever a reviewer answers, reading it never panics, reads the same twice, and can
+// only add to what the change needs.
+#[test]
+fn a_reviewers_answer_only_ever_adds_to_what_a_change_needs() {
+    let (mut rng, seed) = Rng::from_env();
+    let mut seal = Manifest::default();
+    let file = |text: &str| Entry {
+        kind: EntryKind::File { executable: false },
+        digest: sha256(text.as_bytes()),
+        size: text.len() as u64,
+    };
+    seal.insert("src/lib.rs", file("a - b")).unwrap();
+    let mut after = seal.clone();
+    after.insert("src/lib.rs", file("a + b")).unwrap();
+    let changes = seal.diff(&after);
+    let patch = Patch::new(b"+a + b".to_vec(), after.tree_hash());
+    let org = || ReviewRules::new("org");
+    let base = Review::resolve(vec![org()])
+        .unwrap()
+        .assess(&seal, &changes, &patch, 1, &[])
+        .unwrap();
+    let review = Review::resolve(vec![
+        org().reviewer(ReviewerRule::new("security", Some(Severity::High), 2, None).unwrap()),
+    ])
+    .unwrap();
+
+    for _ in 0..iterations() / 10 {
+        let mut text = String::new();
+        for _ in 0..rng.below(12) {
+            text.push_str(rng.pick(ANSWER_PIECES));
+        }
+        let verdict = Verdict::read("security", patch.tree(), Some(&text), None);
+        assert_eq!(
+            verdict,
+            Verdict::read("security", patch.tree(), Some(&text), None),
+            "seed {seed}: {text:?}"
+        );
+        let assessment = review
+            .assess(&seal, &changes, &patch, 1, std::slice::from_ref(&verdict))
+            .unwrap_or_else(|e| panic!("seed {seed}: {text:?}: {e}"));
+        assert!(assessment.score >= base.score, "seed {seed}: {text:?}");
+        for factor in &base.factors {
+            assert!(assessment.factors.contains(factor), "seed {seed}: {text:?}");
+        }
+        for requirement in &base.requirements {
+            assert!(assessment.requirements.contains(requirement), "seed {seed}: {text:?}");
+        }
+        let flagged = verdict.failure().is_some() || verdict.findings().iter().any(|f| f.severity >= Severity::High);
+        assert_eq!(
+            assessment.requirements.len(),
+            base.requirements.len() + usize::from(flagged),
+            "seed {seed}: {text:?}"
+        );
+        for finding in verdict.findings() {
+            assert!(!finding.message.trim().is_empty() && finding.message.chars().count() <= 1000);
+            if let Some(path) = &finding.path {
+                assert_eq!(normalize_path(path).ok().as_deref(), Some(path.as_str()), "seed {seed}");
+            }
+        }
+    }
 }

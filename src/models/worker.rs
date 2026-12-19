@@ -62,7 +62,7 @@ impl WorkerLocation {
     }
 }
 
-/// One piece of a run that a worker does: running the agent, or running the checks.
+/// One piece of a run that a worker does: running the agent, the checks or the reviewers.
 #[model]
 pub struct WorkerJob {
     pub id: u64,
@@ -89,6 +89,7 @@ pub struct WorkerJob {
 pub enum JobKind {
     Agent,
     Checks,
+    Review,
 }
 
 impl JobKind {
@@ -96,6 +97,7 @@ impl JobKind {
         match self {
             JobKind::Agent => "agent",
             JobKind::Checks => "checks",
+            JobKind::Review => "review",
         }
     }
 }

@@ -185,6 +185,10 @@ pub struct ReviewDocument {
     /// What a change needs once its risk score reaches a threshold.
     #[serde(default)]
     pub high_risk: Option<HighRiskReview>,
+    /// AI reviewers that read every verified change. Their findings can only add to what
+    /// it needs. Left out of the fingerprint when empty, so older versions keep theirs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reviewers: Vec<ReviewerSpec>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -205,6 +209,29 @@ pub struct HighRiskReview {
     pub score: Option<u32>,
     pub approvals: u32,
     #[serde(default)]
+    pub role: Option<Role>,
+}
+
+/// An AI reviewer: which agent reads the change, where, and what its findings need.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewerSpec {
+    /// What its findings are known by, such as `security`.
+    pub name: String,
+    /// The agent that reviews, by the name a run gives one, such as `codex`.
+    pub agent: String,
+    /// The image it runs in, pinned by digest. The project's image when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    /// What it runs: required for `command` and `acp` agents; for a CLI, what starts it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub command: Vec<String>,
+    /// The least serious finding that brings on its requirement: `high` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<String>,
+    #[serde(default = "one")]
+    pub approvals: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<Role>,
 }
 
