@@ -509,3 +509,24 @@ The Runs list was a table of statuses, and a run's page showed its journal as ra
 
 **Trade-off:** the list still shows the latest 100 runs, and its filters work only on those. Refreshing reloads the page's props, which costs a query for each count and one for the steps' journal entries, while someone has the page open.
 
+## 0046 Contributions are signed off under the DCO, with no CLA
+
+The plan left open whether contributors sign off under the Developer Certificate of Origin or sign a contributor license agreement. They sign off: every commit carries a `Signed-off-by` line (`git commit -s`), as `CONTRIBUTING.md` asks.
+
+- **Why not a CLA.** A CLA asks contributors to sign an agreement with the project before their first change and needs a bot or a person to collect signatures. The DCO asks only that each contributor certify, commit by commit, that they have the right to submit the change under the project's license, which is enough for an Apache-2.0 project that doesn't plan to relicense.
+- **What it rules out.** Without a CLA the project can't relicense contributed code without each contributor's agreement.
+
+**Trade-off:** a sign-off is a statement, not a check: nothing proves the person signing had the right to. That is the same for a CLA.
+
+## 0047 The console's other pages show state the way the runs pages do
+
+After the runs pages (0045), the Proposals, Rules, Models and Integrations pages were still tables or plain lists. They now use the same pieces: count tiles that filter, filter tabs, a status dot and a strip of steps.
+
+- **Proposals.** Each proposal's way from proposed through started and merged to followed up, with where it stands in words: waiting for a person, its run in progress or waiting for approval, merged with the follow-up due, stayed away or came back, dismissed, or its run stopped. The list now carries each proposal's run status, whether its change merged, and its outcome.
+- **Rules.** Rule sets drawn by level, organization, team and repository, each with the version in force and how many versions wait for a second admin or run in shadow. A set's versions show as a timeline, newest first.
+- **Models.** The month's spend and reservations as one bar against the limit, warning from 80%, and each route as a card with its prices, the most sensitive code it may see and whether its key is set on this server. Routes are sorted by price, but the page doesn't say which one a run gets: that depends on the run's rules, data class and estimate.
+- **Integrations.** Every provider as a tile, grouped as code hosts, trackers and production signals, showing whether it is connected, with a button that picks it in the form.
+- **Display only.** These read what is stored and decide nothing. The new list data is scoped to the person's own organizations, like the lists themselves.
+
+**Trade-off:** the Proposals counts cover only the latest 200 proposals, the ones listed.
+

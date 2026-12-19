@@ -1,7 +1,7 @@
 import { Link } from '@inertiajs/react';
 
-import Layout, { Badge, Hash } from '../../components/Layout';
-import type { RuleSet, RuleVersion } from '../../types';
+import Layout, { Hash } from '../../components/Layout';
+import type { RuleSet, RuleStatus, RuleVersion } from '../../types';
 
 interface Props {
     ruleSet: RuleSet;
@@ -9,10 +9,34 @@ interface Props {
     canPropose: boolean;
 }
 
+const statuses: Record<RuleStatus, { label: string; node: string; icon: string; card: string }> = {
+    active: {
+        label: 'In force',
+        node: 'bg-sign text-white',
+        icon: '✓',
+        card: 'border-sign/60 ring-2 ring-sign/10',
+    },
+    pending: {
+        label: 'Waiting for a second admin',
+        node: 'border-2 border-amber bg-white text-ink',
+        icon: '⋯',
+        card: 'border-amber/60',
+    },
+    shadow: {
+        label: 'In shadow: checked on every run and reported, not enforced',
+        node: 'border-2 border-dashed border-muted bg-white text-muted',
+        icon: '◐',
+        card: 'border-dashed border-rule',
+    },
+    retired: { label: 'Replaced', node: 'bg-rule text-muted', icon: '·', card: 'border-rule opacity-80' },
+};
+
+const day = (at: string) => new Date(at).toLocaleDateString([], { dateStyle: 'medium' });
+
 export default function Show({ ruleSet, versions, canPropose }: Props) {
     return (
         <Layout title={ruleSet.name}>
-            <div className="mb-6 flex items-center justify-between">
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
                 <div>
                     <p className="text-sm text-muted">
                         <Link href="/rule-sets" className="hover:underline">
@@ -25,44 +49,69 @@ export default function Show({ ruleSet, versions, canPropose }: Props) {
                 {canPropose && (
                     <Link
                         href={`/rule-sets/${ruleSet.id}/versions/create`}
-                        className="rounded bg-sign px-4 py-2 text-sm font-medium text-white hover:bg-sign-deep"
+                        className="rounded-md bg-sign px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-sign-deep"
                     >
                         Propose a new version
                     </Link>
                 )}
             </div>
-            <table className="w-full rounded-lg border border-rule bg-white text-sm">
-                <thead className="bg-paper text-left text-xs text-muted uppercase">
-                    <tr>
-                        <th className="px-4 py-2">Version</th>
-                        <th className="px-4 py-2">Status</th>
-                        <th className="px-4 py-2">Fingerprint</th>
-                        <th className="px-4 py-2">Activated</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {versions.map((version) => (
-                        <tr key={version.id} className="border-t border-rule">
-                            <td className="px-4 py-2">
+
+            {versions.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-rule bg-white p-8 text-center text-muted">
+                    No versions yet. A proposed version takes effect once a second admin approves it.
+                </p>
+            ) : (
+                <ol className="relative space-y-3" aria-label="Versions, newest first">
+                    {versions.map((version, index) => {
+                        const status = statuses[version.status];
+                        return (
+                            <li key={version.id} className="relative grid grid-cols-[2rem_1fr] gap-4">
+                                {index < versions.length - 1 && (
+                                    <span
+                                        className="absolute top-8 -bottom-3 left-4 w-0.5 -translate-x-1/2 bg-rule"
+                                        aria-hidden="true"
+                                    />
+                                )}
+                                <span
+                                    className={`relative z-10 mt-2 flex size-8 items-center justify-center rounded-full text-sm font-semibold ${status.node}`}
+                                    aria-hidden="true"
+                                >
+                                    {status.icon}
+                                    {version.status === 'pending' && (
+                                        <span className="absolute inset-0 animate-ping rounded-full border-2 border-amber opacity-40" />
+                                    )}
+                                </span>
                                 <Link
                                     href={`/rule-versions/${version.id}`}
-                                    className="font-medium text-sign hover:underline"
+                                    className={`block rounded-xl border bg-white px-4 py-3 shadow-sm hover:shadow ${status.card}`}
                                 >
-                                    v{version.number}
+                                    <span className="flex flex-wrap items-baseline justify-between gap-2">
+                                        <span className="flex items-baseline gap-2">
+                                            <span className="text-lg font-semibold text-sign">v{version.number}</span>
+                                            {version.shadow && version.status === 'pending' && (
+                                                <span className="text-xs text-muted">runs in shadow once approved</span>
+                                            )}
+                                        </span>
+                                        <span className="text-sm font-medium">{status.label}</span>
+                                    </span>
+                                    <span className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+                                        <span>Proposed {day(version.created_at)}</span>
+                                        {version.activated_at && (
+                                            <span>
+                                                {version.status === 'shadow' ? 'In shadow since' : 'Approved'}{' '}
+                                                {day(version.activated_at)}
+                                            </span>
+                                        )}
+                                        <span>
+                                            Fingerprint <Hash value={version.fingerprint} />
+                                        </span>
+                                    </span>
                                 </Link>
-                                {version.shadow && <span className="ml-2 text-xs text-muted">shadow</span>}
-                            </td>
-                            <td className="px-4 py-2">
-                                <Badge value={version.status} />
-                            </td>
-                            <td className="px-4 py-2">
-                                <Hash value={version.fingerprint} />
-                            </td>
-                            <td className="px-4 py-2 text-muted">{version.activated_at ?? '—'}</td>
-                        </tr>
-                    ))}
-                </tbody>
-            </table>
+                            </li>
+                        );
+                    })}
+                </ol>
+            )}
         </Layout>
     );
 }

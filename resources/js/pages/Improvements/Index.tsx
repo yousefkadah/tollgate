@@ -1,8 +1,19 @@
 import { Link } from '@inertiajs/react';
+import { useState } from 'react';
 
-import Layout, { Badge } from '../../components/Layout';
+import Layout from '../../components/Layout';
+import { Dot, FilterTabs, StatTile } from '../../components/overview';
+import { StepStrip, ago } from '../../components/progress';
 import { kindLabels, signalName } from '../../components/proposals';
-import type { ImprovementKind, ImprovementState, Provider } from '../../types';
+import type {
+    ImprovementKind,
+    ImprovementOutcome,
+    ImprovementState,
+    Provider,
+    RunStatus,
+    RunStep,
+    StepState,
+} from '../../types';
 
 interface Listed {
     id: number;
@@ -14,10 +25,96 @@ interface Listed {
     state: ImprovementState;
     hidden: number;
     agent_run_id: number | null;
+    run_status: RunStatus | null;
+    merged: boolean;
+    outcome: ImprovementOutcome | null;
     created_at: string;
 }
 
+type Group = 'waiting' | 'in_progress' | 'merged' | 'closed';
+
+const stopped: (RunStatus | null)[] = ['rejected', 'failed', 'blocked'];
+
+/** Where a proposal stands, for the tiles and tabs. */
+function groupOf(improvement: Listed): Group {
+    if (improvement.state === 'proposed') return 'waiting';
+    if (improvement.state === 'dismissed' || stopped.includes(improvement.run_status)) return 'closed';
+    return improvement.merged ? 'merged' : 'in_progress';
+}
+
+const groups: { key: Group; label: string; icon: string; color: string; note: string }[] = [
+    {
+        key: 'waiting',
+        label: 'Waiting for a person',
+        icon: '⋯',
+        color: 'bg-amber',
+        note: 'Read one and start or dismiss it',
+    },
+    { key: 'in_progress', label: 'In progress', icon: '↻', color: 'bg-sign', note: 'Started, not merged yet' },
+    { key: 'merged', label: 'Merged', icon: '✓', color: 'bg-sign-deep', note: 'Followed up two weeks after merging' },
+    {
+        key: 'closed',
+        label: 'Dismissed or stopped',
+        icon: '✕',
+        color: 'bg-stop',
+        note: 'Dismissed, or its run stopped',
+    },
+];
+
+/** A proposal's way from proposed to followed up, for the strip on its row. */
+function stepsOf(improvement: Listed): (RunStep & { warn?: boolean })[] {
+    const started = improvement.state === 'started';
+    const runStopped = stopped.includes(improvement.run_status);
+    const step = (key: string, label: string, state: StepState): RunStep => ({ key, label, state, at: null });
+    return [
+        step('proposed', 'Proposed', 'done'),
+        step('started', 'Started', started ? 'done' : improvement.state === 'dismissed' ? 'failed' : 'current'),
+        step('merged', 'Merged', improvement.merged ? 'done' : runStopped ? 'failed' : started ? 'current' : 'waiting'),
+        {
+            ...step(
+                'followed_up',
+                'Followed up',
+                improvement.outcome ? 'done' : improvement.merged ? 'current' : 'waiting',
+            ),
+            warn: improvement.outcome === 'came_back',
+        },
+    ];
+}
+
+/** Where a proposal is now, in a few words. */
+function whereItIs(improvement: Listed): { text: string; tone: string } {
+    if (improvement.outcome === 'came_back') return { text: '↺ Came back', tone: 'text-ink' };
+    if (improvement.outcome === 'stayed_away') return { text: '✓ Stayed away', tone: 'text-sign-deep' };
+    if (improvement.state === 'proposed') return { text: 'Waiting for a person', tone: 'text-ink' };
+    if (improvement.state === 'dismissed') return { text: 'Dismissed', tone: 'text-muted' };
+    if (stopped.includes(improvement.run_status)) return { text: 'Run stopped', tone: 'text-stop' };
+    if (improvement.merged) return { text: 'Merged, follow-up due', tone: 'text-ink' };
+    if (improvement.run_status === 'awaiting_approval') return { text: 'Run waiting for approval', tone: 'text-ink' };
+    if (improvement.run_status === 'delivered') return { text: 'Delivered, not merged', tone: 'text-ink' };
+    return { text: 'Run in progress', tone: 'text-ink' };
+}
+
+const kindStyles: Record<ImprovementKind, string> = {
+    test: 'bg-sign/10 text-sign-deep',
+    alert: 'bg-amber/25 text-ink',
+    doc: 'bg-paper text-ink border border-rule',
+};
+
 export default function Index({ improvements }: { improvements: Listed[] }) {
+    const [filter, setFilter] = useState<Group | 'all'>('all');
+    const [kind, setKind] = useState<ImprovementKind | 'all'>('all');
+    const count = (group: Group) => improvements.filter((improvement) => groupOf(improvement) === group).length;
+    const merged = improvements.filter((improvement) => improvement.merged);
+    const cameBack = merged.filter((improvement) => improvement.outcome === 'came_back').length;
+    const stayedAway = merged.filter((improvement) => improvement.outcome === 'stayed_away').length;
+    const shown = improvements.filter(
+        (improvement) =>
+            (filter === 'all' || groupOf(improvement) === filter) && (kind === 'all' || improvement.kind === kind),
+    );
+    const kinds = (Object.keys(kindLabels) as ImprovementKind[]).filter((k) =>
+        improvements.some((improvement) => improvement.kind === k),
+    );
+
     return (
         <Layout title="Proposals">
             <h1 className="mb-2 text-2xl font-semibold">Proposals</h1>
@@ -29,60 +126,121 @@ export default function Index({ improvements }: { improvements: Listed[] }) {
                 that kind of proposal.
             </p>
             {improvements.length === 0 ? (
-                <p className="rounded border border-dashed border-rule bg-white p-8 text-center text-muted">
+                <p className="rounded-xl border border-dashed border-rule bg-white p-10 text-center text-muted">
                     No proposals yet. A project needs a source, set with{' '}
                     <code className="font-mono">tollgate:signals</code>, and rules that turn that kind of proposal on
                     under &ldquo;Proposals from production&rdquo;.
                 </p>
             ) : (
-                <table className="w-full overflow-hidden rounded-lg border border-rule bg-white text-sm">
-                    <thead className="bg-paper text-left text-xs text-muted uppercase">
-                        <tr>
-                            <th className="px-4 py-2">Proposal</th>
-                            <th className="px-4 py-2">Signal</th>
-                            <th className="px-4 py-2">Project</th>
-                            <th className="px-4 py-2">State</th>
-                            <th className="px-4 py-2">Run</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {improvements.map((improvement) => (
-                            <tr key={improvement.id} className="border-t border-rule">
-                                <td className="px-4 py-2">
-                                    <Link
-                                        href={`/improvements/${improvement.id}`}
-                                        className="font-medium text-sign hover:underline"
-                                    >
-                                        {kindLabels[improvement.kind]} for{' '}
-                                        {signalName(improvement.provider, improvement.reference)}
-                                    </Link>
-                                    {improvement.hidden > 0 && (
-                                        <span className="ml-2 rounded bg-stop/10 px-1.5 py-0.5 text-xs whitespace-nowrap text-stop">
-                                            hidden text
-                                        </span>
-                                    )}
-                                </td>
-                                <td className="max-w-md truncate px-4 py-2">{improvement.title}</td>
-                                <td className="px-4 py-2">{improvement.project ?? '—'}</td>
-                                <td className="px-4 py-2">
-                                    <Badge value={improvement.state} />
-                                </td>
-                                <td className="px-4 py-2">
-                                    {improvement.agent_run_id ? (
+                <>
+                    <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                        {groups.map((group) => {
+                            const active = filter === group.key;
+                            return (
+                                <StatTile
+                                    key={group.key}
+                                    icon={group.icon}
+                                    color={group.color}
+                                    label={group.label}
+                                    value={count(group.key)}
+                                    note={
+                                        group.key === 'merged' && cameBack + stayedAway > 0
+                                            ? `${stayedAway} stayed away, ${cameBack} came back`
+                                            : group.note
+                                    }
+                                    active={active}
+                                    onClick={() => setFilter(active ? 'all' : group.key)}
+                                />
+                            );
+                        })}
+                    </div>
+
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                        <FilterTabs
+                            tabs={[
+                                { key: 'all' as const, label: 'All', count: improvements.length },
+                                ...groups.map((g) => ({ key: g.key, label: g.label, count: count(g.key) })),
+                            ]}
+                            value={filter}
+                            onChange={setFilter}
+                        />
+                        {kinds.length > 1 && (
+                            <FilterTabs
+                                tabs={[
+                                    { key: 'all' as const, label: 'Every kind', count: improvements.length },
+                                    ...kinds.map((k) => ({
+                                        key: k,
+                                        label: kindLabels[k],
+                                        count: improvements.filter((improvement) => improvement.kind === k).length,
+                                    })),
+                                ]}
+                                value={kind}
+                                onChange={setKind}
+                            />
+                        )}
+                    </div>
+
+                    {shown.length === 0 ? (
+                        <p className="rounded-xl border border-dashed border-rule bg-white p-8 text-center text-sm text-muted">
+                            No proposals here among the latest {improvements.length}.
+                        </p>
+                    ) : (
+                        <ul className="divide-y divide-rule overflow-hidden rounded-xl border border-rule bg-white shadow-sm">
+                            {shown.map((improvement) => {
+                                const group = groups.find((g) => g.key === groupOf(improvement))!;
+                                const where = whereItIs(improvement);
+                                return (
+                                    <li key={improvement.id}>
                                         <Link
-                                            href={`/runs/${improvement.agent_run_id}`}
-                                            className="text-sign hover:underline"
+                                            href={`/improvements/${improvement.id}`}
+                                            className="grid gap-x-4 gap-y-2 px-4 py-3 hover:bg-paper/60 sm:grid-cols-[1fr_auto] sm:items-center"
                                         >
-                                            #{improvement.agent_run_id}
+                                            <span className="flex min-w-0 items-start gap-3">
+                                                <span className="mt-1.5">
+                                                    <Dot
+                                                        color={group.color}
+                                                        pulse={group.key === 'in_progress' || group.key === 'waiting'}
+                                                    />
+                                                </span>
+                                                <span className="min-w-0">
+                                                    <span className="flex flex-wrap items-center gap-2">
+                                                        <span
+                                                            className={`rounded px-1.5 py-0.5 text-xs font-medium ${kindStyles[improvement.kind]}`}
+                                                        >
+                                                            {kindLabels[improvement.kind]}
+                                                        </span>
+                                                        <span className="truncate font-medium">
+                                                            {improvement.title}
+                                                        </span>
+                                                        {improvement.hidden > 0 && (
+                                                            <span className="rounded bg-stop/10 px-1.5 py-0.5 text-xs whitespace-nowrap text-stop">
+                                                                hidden text
+                                                            </span>
+                                                        )}
+                                                    </span>
+                                                    <span className="mt-0.5 block truncate text-xs text-muted">
+                                                        {signalName(improvement.provider, improvement.reference)} ·{' '}
+                                                        {improvement.project ?? '—'}
+                                                        {improvement.agent_run_id &&
+                                                            ` · run #${improvement.agent_run_id}`}{' '}
+                                                        · {ago(improvement.created_at)}
+                                                    </span>
+                                                </span>
+                                            </span>
+                                            <span className="flex flex-col gap-1.5 pl-5.5 sm:items-end sm:pl-0">
+                                                <StepStrip steps={stepsOf(improvement)} />
+                                                <span className={`text-xs font-medium ${where.tone}`}>
+                                                    <span className="sr-only">{group.label}: </span>
+                                                    {where.text}
+                                                </span>
+                                            </span>
                                         </Link>
-                                    ) : (
-                                        '—'
-                                    )}
-                                </td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </table>
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    )}
+                </>
             )}
         </Layout>
     );

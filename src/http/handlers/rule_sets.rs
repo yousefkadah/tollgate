@@ -1,8 +1,11 @@
+use std::collections::BTreeMap;
+
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use serde_json::json;
 
 use crate::actions::rule_packs;
-use crate::models::{Membership, Organization, RuleSet, RuleSetPolicy, RuleVersion, User};
+use crate::models::{Membership, Organization, RuleSet, RuleSetPolicy, RuleStatus, RuleVersion, User};
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let memberships = Membership::of(&user).await?;
@@ -13,6 +16,31 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         .order_by(RuleSet::name.asc())
         .get()
         .await?;
+    let versions = RuleVersion::query()
+        .filter(
+            RuleVersion::rule_set_id.is_in(rule_sets.iter().map(|set| set.id).collect::<Vec<_>>())
+                & RuleVersion::status.is_in(vec![RuleStatus::Active, RuleStatus::Pending, RuleStatus::Shadow]),
+        )
+        .get()
+        .await?;
+    // For each set: the version in force, and how many wait for a second admin or run in shadow.
+    let standing: BTreeMap<u64, _> = rule_sets
+        .iter()
+        .map(|set| {
+            let of = |status| {
+                versions
+                    .iter()
+                    .filter(move |v| v.rule_set_id == set.id && v.status == status)
+            };
+            let active = of(RuleStatus::Active).map(|v| v.number).max();
+            let standing = json!({
+                "active": active,
+                "pending": of(RuleStatus::Pending).count(),
+                "shadow": of(RuleStatus::Shadow).count(),
+            });
+            (set.id, standing)
+        })
+        .collect();
     // Where this person may propose rules, and so add a pack.
     let proposing: Vec<u64> = memberships
         .iter()
@@ -31,7 +59,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 
     Ok(inertia::render(
         "RuleSets/Index",
-        props! { ruleSets => rule_sets, packs => rule_packs::all()?, organizations },
+        props! { ruleSets => rule_sets, standing, packs => rule_packs::all()?, organizations },
     ))
 }
 

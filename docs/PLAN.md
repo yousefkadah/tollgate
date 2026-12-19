@@ -268,4 +268,4 @@ Acceptance tests:
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).
-- [ ] DCO sign-off or a CLA for contributions? (DCO assumed for now.)
+- [x] DCO sign-off or a CLA for contributions? DCO sign-off (DECISIONS.md, 0046).

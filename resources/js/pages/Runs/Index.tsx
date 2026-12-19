@@ -2,6 +2,7 @@ import { Link, usePoll } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
 import Layout from '../../components/Layout';
+import { Dot, FilterTabs, StatTile } from '../../components/overview';
 import { type RunGroup, StepStrip, ago, groupOf, groups, whereItIs } from '../../components/progress';
 import type { AgentRun, Project, RunStep } from '../../types';
 
@@ -54,10 +55,7 @@ export default function Index({ runs, projects, steps, summary }: Props) {
                     <h1 className="text-2xl font-semibold">Runs</h1>
                     {live && (
                         <span className="flex items-center gap-1.5 rounded-full bg-sign/10 px-2.5 py-0.5 text-xs font-medium text-sign-deep">
-                            <span className="relative flex size-2">
-                                <span className="absolute inline-flex size-full animate-ping rounded-full bg-sign opacity-60" />
-                                <span className="relative inline-flex size-2 rounded-full bg-sign" />
-                            </span>
+                            <Dot color="bg-sign" pulse size="size-2" />
                             Live
                         </span>
                     )}
@@ -75,29 +73,16 @@ export default function Index({ runs, projects, steps, summary }: Props) {
                     const group = groups.find((g) => g.key === tile.group)!;
                     const active = filter === tile.group;
                     return (
-                        <button
+                        <StatTile
                             key={tile.group}
-                            type="button"
+                            icon={group.icon}
+                            color={group.dot}
+                            label={group.label}
+                            value={tile.value(summary)}
+                            note={tile.note}
+                            active={active}
                             onClick={() => setFilter(active ? 'all' : tile.group)}
-                            aria-pressed={active}
-                            className={`flex flex-col items-start rounded-xl border bg-white p-4 text-left shadow-sm transition hover:shadow ${
-                                active ? 'border-sign ring-2 ring-sign/20' : 'border-rule'
-                            }`}
-                        >
-                            <span className="flex items-center gap-2 text-xs text-muted">
-                                <span
-                                    className={`flex size-5 items-center justify-center rounded-full text-[0.7rem] text-white ${group.dot} ${
-                                        group.key === 'awaiting_approval' ? 'text-ink' : ''
-                                    }`}
-                                    aria-hidden="true"
-                                >
-                                    {group.icon}
-                                </span>
-                                {group.label}
-                            </span>
-                            <span className="mt-2 block text-3xl font-semibold">{tile.value(summary)}</span>
-                            <span className="mt-1 block text-xs text-muted">{tile.note}</span>
-                        </button>
+                        />
                     );
                 })}
             </div>
@@ -109,27 +94,14 @@ export default function Index({ runs, projects, steps, summary }: Props) {
                 </p>
             ) : (
                 <>
-                    <div className="mb-3 flex flex-wrap gap-1 rounded-lg border border-rule bg-white p-1 text-sm sm:inline-flex">
-                        {[
+                    <FilterTabs
+                        tabs={[
                             { key: 'all' as const, label: 'All', count: runs.length },
-                            ...groups.map((g) => ({ ...g, count: listed(g.key) })),
-                        ].map((tab) => (
-                            <button
-                                key={tab.key}
-                                type="button"
-                                onClick={() => setFilter(tab.key)}
-                                aria-pressed={filter === tab.key}
-                                className={`rounded-md px-3 py-1.5 ${filter === tab.key ? 'bg-sign text-white' : 'text-muted hover:bg-paper hover:text-ink'}`}
-                            >
-                                {tab.label}
-                                <span
-                                    className={`ml-1.5 tabular-nums ${filter === tab.key ? 'text-white/80' : 'text-muted'}`}
-                                >
-                                    {tab.count}
-                                </span>
-                            </button>
-                        ))}
-                    </div>
+                            ...groups.map((g) => ({ key: g.key, label: g.label, count: listed(g.key) })),
+                        ]}
+                        value={filter}
+                        onChange={setFilter}
+                    />
 
                     {shown.length === 0 ? (
                         <p className="rounded-xl border border-dashed border-rule bg-white p-8 text-center text-sm text-muted">
@@ -147,16 +119,8 @@ export default function Index({ runs, projects, steps, summary }: Props) {
                                             className="grid gap-x-4 gap-y-2 px-4 py-3 hover:bg-paper/60 sm:grid-cols-[1fr_auto] sm:items-center"
                                         >
                                             <span className="flex min-w-0 items-start gap-3">
-                                                <span
-                                                    className="relative mt-1.5 flex size-2.5 shrink-0"
-                                                    aria-hidden="true"
-                                                >
-                                                    {group.key === 'in_progress' && (
-                                                        <span className="absolute inline-flex size-full animate-ping rounded-full bg-sign opacity-60" />
-                                                    )}
-                                                    <span
-                                                        className={`relative inline-flex size-2.5 rounded-full ${group.dot}`}
-                                                    />
+                                                <span className="mt-1.5">
+                                                    <Dot color={group.dot} pulse={group.key === 'in_progress'} />
                                                 </span>
                                                 <span className="min-w-0">
                                                     <span className="block truncate font-medium">

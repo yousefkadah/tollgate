@@ -82,8 +82,8 @@ const bar: Record<StepState, string> = {
     waiting: 'bg-rule/70',
 };
 
-/** A run's steps as a strip of short bars, for a row in a list. */
-export function StepStrip({ steps }: { steps: RunStep[] }) {
+/** A run's steps as a strip of short bars, for a row in a list. A done step with `warn` shows amber. */
+export function StepStrip({ steps }: { steps: (RunStep & { warn?: boolean })[] }) {
     return (
         <div
             className="flex gap-0.5"
@@ -94,7 +94,9 @@ export function StepStrip({ steps }: { steps: RunStep[] }) {
                 <span
                     key={step.key}
                     title={`${step.label}: ${stateNames[step.state]}`}
-                    className={`h-1.5 w-5 first:rounded-l-full last:rounded-r-full ${bar[step.state]}`}
+                    className={`h-1.5 w-5 first:rounded-l-full last:rounded-r-full ${
+                        step.warn && step.state === 'done' ? 'bg-amber' : bar[step.state]
+                    }`}
                 />
             ))}
         </div>
