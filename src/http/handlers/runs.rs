@@ -1,9 +1,13 @@
+use std::collections::BTreeMap;
+
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::time::{Timestamp, ToSpan};
 use laravel::validation::invalid;
 use serde::Serialize;
 use serde_json::json;
 
+use crate::actions::progress;
 use crate::actions::runs::{self as stages, NewRun};
 use crate::integrations::{Connection, TicketSource, tickets};
 use crate::models::{
@@ -52,14 +56,43 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         .order_by(Project::name.asc())
         .get()
         .await?;
+    let project_ids: Vec<u64> = projects.iter().map(|p| p.id).collect();
     let runs = AgentRun::query()
-        .filter(AgentRun::project_id.is_in(projects.iter().map(|p| p.id).collect::<Vec<_>>()))
+        .filter(AgentRun::project_id.is_in(project_ids.clone()))
         .latest(AgentRun::created_at)
         .limit(100)
         .get()
         .await?;
+    let events = RunEvent::query()
+        .filter(
+            RunEvent::agent_run_id.is_in(runs.iter().map(|run| run.id).collect::<Vec<_>>())
+                & RunEvent::kind.is_in(progress::KINDS),
+        )
+        .get()
+        .await?;
+    let steps: BTreeMap<u64, Vec<progress::Step>> =
+        runs.iter().map(|run| (run.id, progress::of(run, &events))).collect();
 
-    Ok(inertia::render("Runs/Index", props! { runs, projects }))
+    use RunStatus::*;
+    let week = (laravel::now() - 7.days()).timestamp();
+    let summary = json!({
+        "in_progress": count(&project_ids, &[Queued, Running, Approved], None).await?,
+        "awaiting_approval": count(&project_ids, &[AwaitingApproval], None).await?,
+        "done_this_week": count(&project_ids, &[Delivered, Completed], Some(week)).await?,
+        "stopped_this_week": count(&project_ids, &[Rejected, Failed, Blocked], Some(week)).await?,
+    });
+
+    Ok(inertia::render("Runs/Index", props! { runs, projects, steps, summary }))
+}
+
+/// Runs of `projects` in one of `statuses`, last changed since `since` if given.
+async fn count(projects: &[u64], statuses: &[RunStatus], since: Option<Timestamp>) -> laravel::Result<usize> {
+    let mut query = AgentRun::query()
+        .filter(AgentRun::project_id.is_in(projects.to_vec()) & AgentRun::status.is_in(statuses.to_vec()));
+    if let Some(since) = since {
+        query = query.filter(AgentRun::updated_at.ge(since));
+    }
+    Ok(query.count().await? as usize)
 }
 
 pub async fn create(
@@ -203,6 +236,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
         .limit(200)
         .get()
         .await?;
+    let steps = progress::of(&agent_run, &events);
 
     Ok(inertia::render(
         "Runs/Show",
@@ -219,6 +253,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             approvedByYou => approved_by_you,
             stillNeeded => still_needed,
             gateway,
+            steps,
         },
     ))
 }

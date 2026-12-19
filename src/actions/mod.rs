@@ -6,6 +6,7 @@ pub mod improvements;
 pub mod journal;
 pub mod merges;
 pub mod metrics;
+pub mod progress;
 pub mod reviewers;
 pub mod rule_packs;
 pub mod rules;

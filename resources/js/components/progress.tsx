@@ -1,0 +1,172 @@
+import type { AgentRun, RunStatus, RunStep, StepState } from '../types';
+
+/** One step of a stepper: what it is, a line under it, and how far it got. */
+export interface StepperItem {
+    label: string;
+    detail: string;
+    state: StepState;
+    /** Shown in a done step's circle instead of a check. */
+    icon?: string;
+    /** A done step that needs attention, such as a signal that came back. */
+    warn?: boolean;
+}
+
+const circle: Record<StepState, string> = {
+    done: 'bg-sign text-white',
+    current: 'border-2 border-amber bg-white text-ink',
+    failed: 'bg-stop text-white',
+    waiting: 'border-2 border-rule bg-white text-muted',
+};
+
+const line = (state: StepState) => (state === 'waiting' ? 'bg-rule' : state === 'failed' ? 'bg-stop/60' : 'bg-sign');
+
+/** Steps joined by a line, green as far as the work has got: a row, or a column on a narrow screen. */
+export function Stepper({ items }: { items: StepperItem[] }) {
+    return (
+        <ol className="flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-0">
+            {items.map((step, index) => {
+                const next = items[index + 1];
+                return (
+                    <li
+                        key={step.label}
+                        className="relative flex min-w-0 items-start gap-3 sm:flex-1 sm:flex-col sm:items-center sm:gap-0 sm:text-center"
+                    >
+                        {index > 0 && (
+                            <span
+                                className={`absolute top-3.5 right-1/2 hidden h-0.5 w-full -translate-y-1/2 sm:block ${line(step.state)}`}
+                                aria-hidden="true"
+                            />
+                        )}
+                        {next && (
+                            <span
+                                className={`absolute top-7 -bottom-3 left-3.5 w-0.5 -translate-x-1/2 sm:hidden ${line(next.state)}`}
+                                aria-hidden="true"
+                            />
+                        )}
+                        <span
+                            className={`relative z-10 flex size-7 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${
+                                step.warn && step.state === 'done' ? 'bg-amber text-ink' : circle[step.state]
+                            }`}
+                            aria-hidden="true"
+                        >
+                            {step.state === 'done' ? (step.icon ?? '✓') : step.state === 'failed' ? '✕' : index + 1}
+                            {step.state === 'current' && (
+                                <span className="absolute inset-0 animate-ping rounded-full border-2 border-amber opacity-40" />
+                            )}
+                        </span>
+                        <span className="flex min-w-0 flex-col pt-0.5 sm:items-center sm:pt-0">
+                            <span className="text-sm font-medium sm:mt-2 sm:px-1">
+                                {step.label}
+                                <span className="sr-only">: {stateNames[step.state]}</span>
+                            </span>
+                            <span className="text-xs text-muted sm:px-1">{step.detail}</span>
+                        </span>
+                    </li>
+                );
+            })}
+        </ol>
+    );
+}
+
+const stateNames: Record<StepState, string> = {
+    done: 'done',
+    current: 'in progress',
+    failed: 'stopped here',
+    waiting: 'not reached',
+};
+
+const bar: Record<StepState, string> = {
+    done: 'bg-sign',
+    current: 'bg-amber animate-pulse',
+    failed: 'bg-stop',
+    waiting: 'bg-rule/70',
+};
+
+/** A run's steps as a strip of short bars, for a row in a list. */
+export function StepStrip({ steps }: { steps: RunStep[] }) {
+    return (
+        <div
+            className="flex gap-0.5"
+            role="img"
+            aria-label={steps.map((step) => `${step.label}: ${stateNames[step.state]}`).join(', ')}
+        >
+            {steps.map((step) => (
+                <span
+                    key={step.key}
+                    title={`${step.label}: ${stateNames[step.state]}`}
+                    className={`h-1.5 w-5 first:rounded-l-full last:rounded-r-full ${bar[step.state]}`}
+                />
+            ))}
+        </div>
+    );
+}
+
+/** Where a run is now, in a few words: the step it is on or stopped at, or that it ended. */
+export function whereItIs(run: Pick<AgentRun, 'status'>, steps: RunStep[]): string {
+    const current = steps.find((step) => step.state === 'current');
+    const failed = steps.find((step) => step.state === 'failed');
+    if (failed) {
+        if (failed.key === 'merged') return 'Closed without merging';
+        if (failed.key === 'delivered') return 'Delivery refused';
+        if (failed.key === 'scope') return 'Stopped by the scope rules';
+        if (failed.key === 'verified') return 'Checks failed';
+        return `${failed.label} failed`;
+    }
+    if (current) {
+        if (run.status === 'queued') return 'Queued';
+        if (current.key === 'approved') return 'Waiting for approval';
+        if (current.key === 'merged') return 'Open for review';
+        if (current.key === 'agent') return 'Agent at work';
+        return `${current.label}…`;
+    }
+    const last = steps[steps.length - 1];
+    return last?.key === 'merged' ? 'Merged' : 'Finished';
+}
+
+/** A step's line under its name on the run page. */
+export function stepDetail(run: Pick<AgentRun, 'status'>, step: RunStep): string {
+    if (step.state === 'done' || step.state === 'failed') {
+        const at = step.at ? new Date(step.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '';
+        if (step.state === 'failed') return step.key === 'merged' ? `Closed ${at}` : `Stopped ${at}`;
+        return at;
+    }
+    if (step.state === 'current') {
+        if (run.status === 'queued') return 'Queued';
+        if (step.key === 'approved') return 'Waiting for approval';
+        if (step.key === 'merged') return 'Open for review';
+        return 'In progress';
+    }
+    return '';
+}
+
+/** Runs grouped by what a person needs to know about them. */
+export type RunGroup = 'in_progress' | 'awaiting_approval' | 'done' | 'stopped';
+
+export const groupOf: Record<RunStatus, RunGroup> = {
+    queued: 'in_progress',
+    running: 'in_progress',
+    approved: 'in_progress',
+    awaiting_approval: 'awaiting_approval',
+    delivered: 'done',
+    completed: 'done',
+    rejected: 'stopped',
+    failed: 'stopped',
+    blocked: 'stopped',
+};
+
+export const groups: { key: RunGroup; label: string; icon: string; dot: string }[] = [
+    { key: 'in_progress', label: 'In progress', icon: '↻', dot: 'bg-sign' },
+    { key: 'awaiting_approval', label: 'Waiting for approval', icon: '⋯', dot: 'bg-amber' },
+    { key: 'done', label: 'Done', icon: '✓', dot: 'bg-sign-deep' },
+    { key: 'stopped', label: 'Stopped', icon: '✕', dot: 'bg-stop' },
+];
+
+/** How long ago `at` was, such as `5 min ago`. */
+export function ago(at: string): string {
+    const seconds = Math.max(0, (Date.now() - new Date(at).getTime()) / 1000);
+    if (seconds < 60) return 'just now';
+    if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
+    if (seconds < 86400) return `${Math.floor(seconds / 3600)} h ago`;
+    if (seconds < 7 * 86400) return `${Math.floor(seconds / 86400)} d ago`;
+    return new Date(at).toLocaleDateString();
+}

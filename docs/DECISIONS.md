@@ -496,3 +496,16 @@ V4's last item: the metrics page shows whether the signals behind merged proposa
 - **Read the same way.** `tollgate:follow-up-proposals` runs daily with the same read-only credentials. It reads only times, incident keys, titles and whether a person opened an incident, and nothing it reads reaches an agent. The decision is made in the app: it judges nothing that gets delivered.
 
 **Trade-off:** "stayed away" means not seen again in the source within the window, not proved fixed: an error can stop because traffic changed, and a service can be quieter for other reasons. The alert measure is service-wide. A monitor no longer under its project's tag, or a Sentry issue that was deleted, can't be followed up: it is reported each day until its merge is 90 days old. Tested against faked APIs, not live accounts.
+
+## 0045 The runs pages show each run's steps, read from its journal
+
+The Runs list was a table of statuses, and a run's page showed its journal as raw entries. Neither showed at a glance what is running, what waits for a person and where a run stopped.
+
+- **Steps from the journal.** Each run's steps follow its mode: sealed, agent, scope check, then for assist runs verification and finished, and for build runs verification, approval, delivery and merge. An analyze run ends after the scope check. A step is done when the journal records it: `sealed`, `agent.finished`, `scope.checked`, `verified`, `approved` and `delivered`, with the run's merge outcome for the last step. An entry with `passed: false` marks where the run stopped. So does a run that was rejected, failed or blocked, at the first step not done. Otherwise the first step not done is the one the run is on or waiting for.
+- **The agent's entry says whether it passed.** `agent.finished` now records `passed`, so a run whose agent failed shows that step as where it stopped. Older entries have no `passed`, and a run that failed shows as stopped at its first step not done either way.
+- **Display only.** `actions::progress` reads what the workflow recorded and decides nothing. Approvals, scope checks and delivery stay where they are.
+- **What the list counts.** Runs queued, running or approved and delivering, and runs waiting for approval, right now; runs delivered or finished, and runs rejected, failed or blocked, whose status changed in the last seven days. Only the person's own organizations' runs are counted.
+- **Live while something runs.** The list refreshes every 4 seconds while any run on it is in progress, and a run's page every 3 seconds while that run is. They stop when nothing is.
+
+**Trade-off:** the list still shows the latest 100 runs, and its filters work only on those. Refreshing reloads the page's props, which costs a query for each count and one for the steps' journal entries, while someone has the page open.
+

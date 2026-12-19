@@ -363,6 +363,7 @@ pub async fn agent_finished(run: &mut AgentRun, ran: &AgentRan, worker: Option<&
         "isolated": ran.isolated,
         "command": ran.command,
         "exit": exit_text(exit),
+        "passed": ran.failure.is_none(),
         "duration_ms": ran.duration_ms,
         "stdout": ran.stdout,
         "stderr": ran.stderr,
