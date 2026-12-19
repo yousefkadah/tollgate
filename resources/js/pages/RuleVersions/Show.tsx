@@ -1,8 +1,16 @@
 import { Form, Link } from '@inertiajs/react';
 
-import Layout, { Badge, Hash, Section } from '../../components/Layout';
+import Layout, { Hash, Section } from '../../components/Layout';
+import { Icon, type IconName } from '../../components/icons';
 import { ChangeList, RulesSummary, changes as settingChanges } from '../../components/rules/summary';
-import type { RuleDocument, RuleSet, RuleVersion } from '../../types';
+import type { RuleDocument, RuleSet, RuleStatus, RuleVersion } from '../../types';
+
+const looks: Record<RuleStatus, { icon: IconName | null; mark: string; label: string }> = {
+    active: { icon: 'check', mark: 'bg-sign text-white', label: 'In force' },
+    pending: { icon: 'waiting', mark: 'bg-amber text-ink', label: 'Waiting for a second admin' },
+    shadow: { icon: 'shadow', mark: 'border-2 border-dashed border-muted bg-white text-muted', label: 'In shadow' },
+    retired: { icon: null, mark: 'bg-rule text-muted', label: 'Replaced' },
+};
 
 interface Props {
     ruleSet: RuleSet;
@@ -34,10 +42,11 @@ export default function Show({
     shadow,
 }: Props) {
     const changed = settingChanges(before, after);
+    const look = looks[version.status];
 
     return (
         <Layout title={`${ruleSet.name} v${version.number}`}>
-            <div className="mb-6 flex items-start justify-between gap-4">
+            <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
                 <div>
                     <p className="text-sm text-muted">
                         <Link href={`/rule-sets/${ruleSet.id}`} className="hover:underline">
@@ -45,34 +54,61 @@ export default function Show({
                         </Link>{' '}
                         / v{version.number}
                     </p>
-                    <h1 className="mt-1 text-2xl font-semibold">
-                        Version {version.number}{' '}
-                        {version.shadow && <span className="text-base text-muted">(shadow)</span>}
+                    <h1 className="mt-1 flex items-center gap-3 text-2xl font-semibold">
+                        <span
+                            className={`flex size-9 items-center justify-center rounded-full ${look.mark}`}
+                            aria-hidden="true"
+                        >
+                            {look.icon ? <Icon name={look.icon} className="size-5" /> : '·'}
+                        </span>
+                        Version {version.number}
+                        {version.shadow && <span className="text-base font-normal text-muted">(shadow)</span>}
                     </h1>
                     <p className="mt-1 text-sm text-muted">
                         Fingerprint <Hash value={version.fingerprint} length={16} />
                     </p>
                 </div>
-                <Badge value={version.status} />
+                <span className="rounded-full border border-rule bg-white px-3 py-1 text-sm">{look.label}</span>
             </div>
 
             {!intact && (
-                <p className="mb-6 rounded border border-stop/40 bg-stop/10 px-4 py-3 text-sm text-stop">
+                <p className="mb-6 flex items-center gap-2 rounded-xl border border-stop/40 bg-stop/10 px-4 py-3 text-sm text-stop">
+                    <Icon name="warning" />
                     This version no longer matches its fingerprint: it was edited after it was proposed. Runs refuse it.
                 </p>
             )}
 
             {shadow && (
                 <Section title="In shadow mode">
-                    <div className="rounded-lg border border-rule bg-white p-4 text-sm">
-                        <p>
-                            Checked against <strong>{shadow.checked}</strong> run{shadow.checked === 1 ? '' : 's'} so
-                            far. It would have stopped <strong>{shadow.would_block}</strong>.
-                        </p>
+                    <div className="rounded-xl border border-dashed border-rule bg-white p-4 text-sm shadow-sm">
+                        <div className="flex flex-wrap items-baseline justify-between gap-2">
+                            <p>
+                                Checked against <strong>{shadow.checked}</strong> run{shadow.checked === 1 ? '' : 's'}{' '}
+                                so far. It would have stopped <strong>{shadow.would_block}</strong>.
+                            </p>
+                            <p className="text-xs text-muted">
+                                {shadow.checked === 0
+                                    ? 'Nothing checked yet'
+                                    : `${Math.round((shadow.would_block * 100) / shadow.checked)}% would have stopped`}
+                            </p>
+                        </div>
+                        <div
+                            className="mt-2 h-2.5 rounded-full bg-paper"
+                            role="img"
+                            aria-label={`Would have stopped ${shadow.would_block} of ${shadow.checked} runs`}
+                        >
+                            <div
+                                className="h-2.5 rounded-full bg-stop"
+                                style={{
+                                    width: `${shadow.checked === 0 ? 0 : (shadow.would_block * 100) / shadow.checked}%`,
+                                }}
+                            />
+                        </div>
                         {shadow.examples.length > 0 && (
                             <ul className="mt-2 space-y-1 border-t border-rule pt-2 text-xs">
                                 {shadow.examples.map(([run, violations]) => (
-                                    <li key={run}>
+                                    <li key={run} className="flex items-start gap-1.5">
+                                        <Icon name="blocked" className="mt-0.5 size-3.5 text-stop" />
                                         <Link href={`/runs/${run}`} className="font-medium hover:underline">
                                             Run #{run}
                                         </Link>
@@ -89,19 +125,23 @@ export default function Show({
                 <Form
                     action={`/rule-versions/${version.id}/approval`}
                     method="post"
-                    className="mb-8 rounded-lg border-2 border-amber bg-white p-5"
+                    className="mb-8 rounded-xl border-2 border-amber bg-white p-5 shadow-sm"
                 >
                     {({ processing }) => (
-                        <div className="flex items-center justify-between gap-4">
-                            <p className="text-sm">
+                        <div className="flex flex-wrap items-center justify-between gap-4">
+                            <p className="flex items-center gap-3 text-sm">
+                                <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-amber text-ink">
+                                    <Icon name="waiting" />
+                                </span>
                                 You are the second admin. Approving makes this version{' '}
                                 {version.shadow ? 'run in shadow mode' : 'the one in force'}.
                             </p>
                             <button
                                 type="submit"
                                 disabled={processing}
-                                className="rounded bg-sign px-4 py-2 font-medium text-white hover:bg-sign-deep disabled:opacity-60"
+                                className="flex items-center gap-1.5 rounded-lg bg-sign px-4 py-2 font-medium text-white hover:bg-sign-deep disabled:opacity-60"
                             >
+                                <Icon name="check" />
                                 Approve
                             </button>
                         </div>
@@ -112,8 +152,12 @@ export default function Show({
             <Section
                 title={comparedWith ? `Changes from v${comparedWith}` : 'First version'}
                 aside={
-                    <Link href={`/rule-versions/${version.id}/replay`} className="text-sm text-sign hover:underline">
-                        Replay against the last 30 days →
+                    <Link
+                        href={`/rule-versions/${version.id}/replay`}
+                        className="flex items-center gap-1.5 rounded-lg border border-rule bg-white px-3 py-1.5 text-sm text-sign hover:border-sign"
+                    >
+                        <Icon name="reverted" className="size-3.5" />
+                        Replay against the last 30 days
                     </Link>
                 }
             >

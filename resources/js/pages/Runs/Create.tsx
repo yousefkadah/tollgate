@@ -1,7 +1,9 @@
 import { Form, Link, router } from '@inertiajs/react';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 
 import Layout, { Section } from '../../components/Layout';
+import { Icon, type IconName } from '../../components/icons';
+import { Logo } from '../../components/logos';
 import type { Project, Provider, TicketSource } from '../../types';
 
 interface Props {
@@ -12,12 +14,71 @@ interface Props {
     previewError: string | null;
 }
 
-const providers: { value: Provider; label: string; example: string }[] = [
-    { value: 'github', label: 'GitHub issue', example: 'owner/repo#12' },
-    { value: 'gitlab', label: 'GitLab issue', example: 'group/project#12' },
-    { value: 'jira', label: 'Jira issue', example: 'ABC-12' },
-    { value: 'linear', label: 'Linear issue', example: 'ENG-12' },
+const providers: { value: Provider; label: string; name: string; example: string }[] = [
+    { value: 'github', label: 'GitHub issue', name: 'GitHub', example: 'owner/repo#12' },
+    { value: 'gitlab', label: 'GitLab issue', name: 'GitLab', example: 'group/project#12' },
+    { value: 'jira', label: 'Jira issue', name: 'Jira', example: 'ABC-12' },
+    { value: 'linear', label: 'Linear issue', name: 'Linear', example: 'ENG-12' },
 ];
+
+const modes: { value: string; label: string; note: string; icon: IconName }[] = [
+    { value: 'analyze', label: 'Analyze', note: 'Report findings, change nothing', icon: 'analyze' },
+    { value: 'assist', label: 'Assist', note: 'Change and verify, deliver nothing', icon: 'assist' },
+    { value: 'build', label: 'Build', note: 'Change, verify, and deliver after approval', icon: 'build' },
+];
+
+/** The agents a run can use, each with the logo of whoever makes it or an icon for the project's own. */
+const agents: { value: string; label: string; note: string; logo?: string; icon?: IconName }[] = [
+    { value: 'command', label: "The project's own command", note: 'Whatever the project runs', icon: 'terminal' },
+    { value: 'claude-code', label: 'Claude Code', note: 'Anthropic route', logo: 'claude' },
+    { value: 'codex', label: 'Codex CLI', note: 'OpenAI route', logo: 'openai' },
+    { value: 'gemini', label: 'Gemini CLI', note: 'Google route', logo: 'google' },
+    {
+        value: 'acp',
+        label: 'ACP agent',
+        note: "The project's command, over the Agent Client Protocol",
+        icon: 'protocol',
+    },
+];
+
+/** A choice drawn as a card: a radio button that keeps its name and value for the form. */
+function Choice({
+    name,
+    value,
+    defaultChecked,
+    mark,
+    label,
+    note,
+}: {
+    name: string;
+    value: string;
+    defaultChecked: boolean;
+    mark: ReactNode;
+    label: string;
+    note: string;
+}) {
+    return (
+        <label className="block cursor-pointer">
+            <input type="radio" name={name} value={value} defaultChecked={defaultChecked} className="peer sr-only" />
+            <span className="flex h-full items-start gap-3 rounded-xl border border-rule bg-white p-3 transition peer-checked:border-sign peer-checked:ring-2 peer-checked:ring-sign/20 peer-focus-visible:outline-3 peer-focus-visible:outline-amber hover:border-sign/50">
+                {mark}
+                <span className="min-w-0">
+                    <span className="block text-sm font-medium">{label}</span>
+                    <span className="block text-xs text-muted">{note}</span>
+                </span>
+            </span>
+        </label>
+    );
+}
+
+/** An icon in the same tile a logo sits in. */
+function IconTile({ name }: { name: IconName }) {
+    return (
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-rule bg-white text-sign">
+            <Icon name={name} className="size-5" />
+        </span>
+    );
+}
 
 export default function Create({ projects, preview, ticket, agentText, previewError }: Props) {
     const [projectId, setProjectId] = useState<number | undefined>(preview.project_id ?? projects[0]?.id);
@@ -51,71 +112,88 @@ export default function Create({ projects, preview, ticket, agentText, previewEr
                 </Link>{' '}
                 / new
             </p>
-            <h1 className="mt-1 mb-6 text-2xl font-semibold">Start a run</h1>
+            <h1 className="mt-1 text-2xl font-semibold">Start a run</h1>
+            <p className="mt-1 mb-6 text-sm text-muted">
+                Give the agent a ticket or a task. It runs in a sandbox under your rules, Tollgate checks the result
+                itself, and nothing is delivered until a person approves the exact change.
+            </p>
 
             <Section title="From a ticket">
-                <div className="flex flex-wrap items-end gap-3 rounded-lg border border-rule bg-white p-4">
+                <div className="space-y-4 rounded-xl border border-rule bg-white p-4 shadow-sm">
                     <div>
-                        <label htmlFor="preview_project" className="mb-1 block text-sm">
-                            Project
-                        </label>
-                        <select
-                            id="preview_project"
-                            value={projectId}
-                            onChange={(e) => setProjectId(Number(e.target.value))}
-                            className="rounded border border-rule px-3 py-2"
-                        >
-                            {projects.map((project) => (
-                                <option key={project.id} value={project.id}>
-                                    {project.name}
-                                </option>
-                            ))}
-                        </select>
-                    </div>
-                    <div>
-                        <label htmlFor="provider" className="mb-1 block text-sm">
+                        <p className="mb-1.5 text-sm" id="tracker-label">
                             Tracker
-                        </label>
-                        <select
-                            id="provider"
-                            value={provider}
-                            onChange={(e) => setProvider(e.target.value as Provider)}
-                            className="rounded border border-rule px-3 py-2"
-                        >
+                        </p>
+                        <div className="flex flex-wrap gap-2" role="group" aria-labelledby="tracker-label">
                             {providers.map((p) => (
-                                <option key={p.value} value={p.value}>
-                                    {p.label}
-                                </option>
+                                <button
+                                    key={p.value}
+                                    type="button"
+                                    onClick={() => setProvider(p.value)}
+                                    aria-pressed={provider === p.value}
+                                    className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm ${
+                                        provider === p.value
+                                            ? 'border-sign bg-tint font-medium text-sign'
+                                            : 'border-rule hover:bg-paper'
+                                    }`}
+                                >
+                                    <Logo service={p.value} name={p.name} bare size="size-4" />
+                                    {p.name}
+                                </button>
                             ))}
-                        </select>
+                        </div>
                     </div>
-                    <div className="grow">
-                        <label htmlFor="reference" className="mb-1 block text-sm">
-                            Ticket
-                        </label>
-                        <input
-                            id="reference"
-                            value={reference}
-                            onChange={(e) => setReference(e.target.value)}
-                            placeholder={providers.find((p) => p.value === provider)?.example}
-                            className="w-full rounded border border-rule px-3 py-2 font-mono"
-                        />
+                    <div className="flex flex-wrap items-end gap-3">
+                        <div>
+                            <label htmlFor="preview_project" className="mb-1 block text-sm">
+                                Project
+                            </label>
+                            <select
+                                id="preview_project"
+                                value={projectId}
+                                onChange={(e) => setProjectId(Number(e.target.value))}
+                                className="rounded-lg border border-rule px-3 py-2"
+                            >
+                                {projects.map((project) => (
+                                    <option key={project.id} value={project.id}>
+                                        {project.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                        <div className="grow">
+                            <label htmlFor="reference" className="mb-1 block text-sm">
+                                {providers.find((p) => p.value === provider)?.label}
+                            </label>
+                            <div className="flex items-center gap-2 rounded-lg border border-rule px-3 focus-within:border-sign">
+                                <Icon name="ticket" className="size-4 text-muted" />
+                                <input
+                                    id="reference"
+                                    value={reference}
+                                    onChange={(e) => setReference(e.target.value)}
+                                    placeholder={providers.find((p) => p.value === provider)?.example}
+                                    className="w-full py-2 font-mono outline-none"
+                                />
+                            </div>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={loadTicket}
+                            className="flex items-center gap-1.5 rounded-lg border border-rule px-4 py-2 hover:bg-paper"
+                        >
+                            Load ticket
+                            <Icon name="arrow" className="size-4" />
+                        </button>
                     </div>
-                    <button
-                        type="button"
-                        onClick={loadTicket}
-                        className="rounded border border-rule px-4 py-2 hover:bg-paper"
-                    >
-                        Load ticket
-                    </button>
                 </div>
                 {previewError && <p className="mt-2 text-sm text-stop">{previewError}</p>}
             </Section>
 
             {ticket && (
                 <Section title="What the agent will read">
-                    <div className="rounded-lg border border-rule bg-white p-4">
-                        <p className="mb-2 text-sm text-muted">
+                    <div className="rounded-xl border border-rule bg-white p-4 shadow-sm">
+                        <p className="mb-2 flex items-center gap-2 text-sm text-muted">
+                            <Logo service={ticket.provider} name={ticket.provider} bare size="size-4" />
                             <a href={ticket.url} className="text-sign hover:underline" target="_blank" rel="noreferrer">
                                 {ticket.reference}
                             </a>
@@ -127,7 +205,7 @@ export default function Create({ projects, preview, ticket, agentText, previewEr
                 </Section>
             )}
 
-            <Form action="/runs" method="post" className="rounded-lg border border-rule bg-white p-5">
+            <Form action="/runs" method="post" className="rounded-xl border border-rule bg-white p-5 shadow-sm">
                 {({ errors, processing }) => (
                     <>
                         <input type="hidden" name="project_id" value={projectId ?? ''} />
@@ -146,54 +224,65 @@ export default function Create({ projects, preview, ticket, agentText, previewEr
                                     id="ticket"
                                     name="ticket"
                                     rows={6}
-                                    className="mb-1 w-full rounded border border-rule p-3 text-sm"
+                                    placeholder="What should the agent do?"
+                                    className="mb-1 w-full rounded-lg border border-rule p-3 text-sm"
                                 />
                             </>
                         )}
                         {errors.ticket && <p className="text-sm text-stop">{errors.ticket}</p>}
                         {errors.ticket_reference && <p className="text-sm text-stop">{errors.ticket_reference}</p>}
 
-                        <div className="mt-4 flex flex-wrap gap-4">
-                            <div>
-                                <label htmlFor="mode" className="mb-1 block text-sm">
-                                    Mode
-                                </label>
-                                <select
-                                    id="mode"
-                                    name="mode"
-                                    defaultValue="build"
-                                    className="rounded border border-rule px-3 py-2"
-                                >
-                                    <option value="analyze">Analyze: report findings, change nothing</option>
-                                    <option value="assist">Assist: change and verify, deliver nothing</option>
-                                    <option value="build">Build: change, verify, and deliver after approval</option>
-                                </select>
+                        <fieldset className="mt-5">
+                            <legend className="mb-2 text-sm font-medium">Mode</legend>
+                            <div className="grid gap-2 sm:grid-cols-3">
+                                {modes.map((mode) => (
+                                    <Choice
+                                        key={mode.value}
+                                        name="mode"
+                                        value={mode.value}
+                                        defaultChecked={mode.value === 'build'}
+                                        mark={<IconTile name={mode.icon} />}
+                                        label={mode.label}
+                                        note={mode.note}
+                                    />
+                                ))}
                             </div>
-                            <div>
-                                <label htmlFor="agent" className="mb-1 block text-sm">
-                                    Agent
-                                </label>
-                                <select
-                                    id="agent"
-                                    name="agent"
-                                    defaultValue="command"
-                                    className="rounded border border-rule px-3 py-2"
-                                >
-                                    <option value="command">The project's own command</option>
-                                    <option value="claude-code">Claude Code (Anthropic route)</option>
-                                    <option value="codex">Codex CLI (OpenAI route)</option>
-                                    <option value="gemini">Gemini CLI (Google route)</option>
-                                    <option value="acp">ACP agent (the project's command)</option>
-                                </select>
+                        </fieldset>
+
+                        <fieldset className="mt-5">
+                            <legend className="mb-2 text-sm font-medium">Agent</legend>
+                            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                                {agents.map((agent) => (
+                                    <Choice
+                                        key={agent.value}
+                                        name="agent"
+                                        value={agent.value}
+                                        defaultChecked={agent.value === 'command'}
+                                        mark={
+                                            agent.logo ? (
+                                                <Logo service={agent.logo} name={agent.label} />
+                                            ) : (
+                                                <IconTile name={agent.icon ?? 'terminal'} />
+                                            )
+                                        }
+                                        label={agent.label}
+                                        note={agent.note}
+                                    />
+                                ))}
                             </div>
-                            <div>
-                                <label htmlFor="base_ref" className="mb-1 block text-sm">
-                                    Start from (default branch if empty)
-                                </label>
+                        </fieldset>
+
+                        <div className="mt-5 max-w-sm">
+                            <label htmlFor="base_ref" className="mb-1 block text-sm font-medium">
+                                Start from
+                            </label>
+                            <div className="flex items-center gap-2 rounded-lg border border-rule px-3 focus-within:border-sign">
+                                <Icon name="branch" className="size-4 text-muted" />
                                 <input
                                     id="base_ref"
                                     name="base_ref"
-                                    className="rounded border border-rule px-3 py-2 font-mono"
+                                    placeholder="The default branch"
+                                    className="w-full py-2 font-mono outline-none"
                                 />
                             </div>
                         </div>
@@ -219,8 +308,9 @@ export default function Create({ projects, preview, ticket, agentText, previewEr
                         <button
                             type="submit"
                             disabled={processing}
-                            className="mt-5 rounded bg-sign px-4 py-2 font-medium text-white hover:bg-sign-deep disabled:opacity-60"
+                            className="mt-5 flex items-center gap-2 rounded-lg bg-sign px-5 py-2.5 font-medium text-white shadow-sm hover:bg-sign-deep disabled:opacity-60"
                         >
+                            <Icon name="runs" />
                             Start run
                         </button>
                     </>

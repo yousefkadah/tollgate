@@ -17,6 +17,7 @@ import type {
     Severity,
     Verdict,
 } from '../../types';
+import { Logo, agentLogos } from '../../components/logos';
 import { HiddenText } from './Create';
 
 interface RuleRef {
@@ -195,7 +196,12 @@ export default function Show({
             <dl className="mb-8 grid grid-cols-2 gap-x-8 gap-y-3 rounded-lg border border-rule bg-white p-5 text-sm md:grid-cols-4">
                 <Fact label="Project">{project.name}</Fact>
                 <Fact label="Mode">{run.mode}</Fact>
-                <Fact label="Agent">{run.agent}</Fact>
+                <Fact label="Agent">
+                    {agentLogos[run.agent] && (
+                        <Logo service={agentLogos[run.agent]} name={run.agent} bare size="mr-1.5 size-4 align-[-3px]" />
+                    )}
+                    {run.agent}
+                </Fact>
                 <Fact label="Requested by">{requester.name}</Fact>
                 <Fact label="Base">
                     {run.base_ref} <Hash value={run.base_commit} length={10} />
