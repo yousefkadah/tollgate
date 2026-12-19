@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tollgate_core::evidence::{Claims, PAYLOAD_TYPE, PREDICATE_TYPE, STATEMENT_TYPE, pae};
 use tollgate_core::hash::sha256;
+use tollgate_core::review::Assessment;
 
 use crate::actions::journal;
 use crate::actions::runs::{RunDirs, run_url};
@@ -133,11 +134,17 @@ pub fn open(envelope: &Envelope, public_key: &[u8]) -> Result<Value, String> {
 }
 
 /// Issues the evidence for a delivered run, after its `delivered` event, and journals
-/// the statement's digest.
-pub async fn issue(run_id: u64, approval: &Approval) -> laravel::Result<()> {
+/// the statement's digest. `approval` is the one that completed the approvals, and
+/// `approvals` every one delivery counted.
+pub async fn issue(
+    run_id: u64,
+    approval: &Approval,
+    approvals: &[Approval],
+    review: &Assessment,
+) -> laravel::Result<()> {
     let mut run = AgentRun::find_or_fail(run_id).await?;
     let key = SigningKey::configured()?;
-    let statement = statement(&run, approval).await?;
+    let statement = statement(&run, approval, approvals, review).await?;
     let envelope = envelope(&statement, key.as_ref());
     update!(run {
         evidence: laravel::db::Json(envelope.clone())
@@ -152,10 +159,23 @@ pub async fn issue(run_id: u64, approval: &Approval) -> laravel::Result<()> {
     Ok(())
 }
 
-async fn statement(run: &AgentRun, approval: &Approval) -> laravel::Result<Value> {
+async fn statement(
+    run: &AgentRun,
+    approval: &Approval,
+    approvals: &[Approval],
+    review: &Assessment,
+) -> laravel::Result<Value> {
     let project = Project::find_or_fail(run.project_id).await?;
     let requester = User::find_or_fail(run.requested_by_id).await?;
     let approver = User::find_or_fail(approval.approver_id).await?;
+    let mut approved = Vec::new();
+    for each in approvals {
+        let by = User::find_or_fail(each.approver_id).await?;
+        approved.push(json!({
+            "by": { "id": by.id, "name": by.name },
+            "at": each.created_at.map(|at| at.to_string()),
+        }));
+    }
     let head = journal_head(run.id).await?;
     let route = match &run.route {
         Some(name) => {
@@ -213,6 +233,17 @@ async fn statement(run: &AgentRun, approval: &Approval) -> laravel::Result<Value
             "approval": {
                 "by": { "id": approver.id, "name": approver.name },
                 "at": approval.created_at.map(|at| at.to_string()),
+            },
+            "approvals": approved,
+            "review": {
+                "model": review.model,
+                "score": review.score,
+                "requirements": review.requirements.iter().map(|requirement| json!({
+                    "level": requirement.level,
+                    "reason": requirement.reason,
+                    "approvals": requirement.approvals,
+                    "role": requirement.role,
+                })).collect::<Vec<_>>(),
             },
             "delivery": run.delivery.as_ref().map(|delivery| &delivery.0),
             "journal": head,

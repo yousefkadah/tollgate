@@ -162,6 +162,54 @@ pub struct RuleDocument {
     /// no wins, and saying nothing anywhere means no.
     #[serde(default)]
     pub requester_may_approve: Option<bool>,
+    /// Who must approve a change: more people, or a role, for some paths or for a risky
+    /// change. Left out of the fingerprint when absent, like `sandboxes`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<ReviewDocument>,
+}
+
+/// A level's review rules. Every level's apply together, so a level can only add to
+/// what a change needs.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewDocument {
+    /// How many people must approve every change. One when no level says.
+    #[serde(default)]
+    pub approvals: Option<u32>,
+    /// Paths whose change adds to the risk score.
+    #[serde(default)]
+    pub sensitive: Vec<String>,
+    /// More approvals, or one from a role, for changes to some paths.
+    #[serde(default)]
+    pub require: Vec<PathReview>,
+    /// What a change needs once its risk score reaches a threshold.
+    #[serde(default)]
+    pub high_risk: Option<HighRiskReview>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PathReview {
+    pub paths: Vec<String>,
+    #[serde(default = "one")]
+    pub approvals: u32,
+    #[serde(default)]
+    pub role: Option<Role>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HighRiskReview {
+    /// The threshold: the high band (50) when absent.
+    #[serde(default)]
+    pub score: Option<u32>,
+    pub approvals: u32,
+    #[serde(default)]
+    pub role: Option<Role>,
+}
+
+fn one() -> u32 {
+    1
 }
 
 impl RuleDocument {

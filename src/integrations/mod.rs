@@ -201,6 +201,9 @@ pub struct Review {
     pub owners: Vec<OwnedPath>,
     pub problems: Vec<String>,
     pub branch_rules: Option<BranchRules>,
+    /// The change's risk score and what its approval needs, from Tollgate's own rules.
+    #[serde(default)]
+    pub risk: Option<crate::support::artifacts::StoredAssessment>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

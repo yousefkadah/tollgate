@@ -45,7 +45,7 @@ flowchart TB
 
 | Component | Where | Responsibility |
 | --- | --- | --- |
-| Trust core | `crates/tollgate-core` | Paths and patterns, scope rules, manifests and diffs, scope checks, candidate and approval binding, hash-chained journal, sealing, sandbox drivers (Docker; E2B, over a transport the app provides; local for development), agent adapters (headless CLIs, ACP), what the model gateway may forward, exact patches, bundles that carry trees to and from workers, and as tar archives to and from hosted sandboxes, and independent verification. No third-party crates. |
+| Trust core | `crates/tollgate-core` | Paths and patterns, scope rules, manifests and diffs, scope checks, candidate and approval binding, hash-chained journal, review requirements and the explainable risk score, sealing, sandbox drivers (Docker; E2B, over a transport the app provides; local for development), agent adapters (headless CLIs, ACP), what the model gateway may forward, exact patches, bundles that carry trees to and from workers, and as tar archives to and from hosted sandboxes, and independent verification. No third-party crates. |
 | Control plane | repo root (`src/`, `resources/js/`) | Organizations and roles, rule versions, projects, runs, approvals, API tokens, integrations, the run workflow, the console UI (Inertia + React) |
 | Worker | The control plane's own machine (`TOLLGATE_EXECUTION=local`), or registered machines running `tollgate:worker` (`workers`), each local, private or cloud | Runs the agent or the checks for a job it is handed, in its own sandbox, and returns the agent's changes as a bundle or the checks' report (decision 0036) |
 | Agent sandbox | Docker, under runc, gVisor or Kata Containers, or E2B's hosted microVMs where the rules name `e2b` (decision 0037) | Runs Claude Code, Codex, Gemini CLI or any ACP agent with only the access the rules allow |
@@ -63,8 +63,8 @@ flowchart TB
 | Execute | Agent runs in the sandbox. Protected paths mounted read-only, egress closed except the model proxy, timeout enforced. | Agent and image digest, duration, usage |
 | Scope check | Manifest diff of sealed tree vs work tree, checked against the rules | Changed paths, violations |
 | Verify | Patch applied to a fresh copy of the sealed tree; required checks run in a new sandbox without network | Report hash, per-check results |
-| Approve | Human types the confirmation code for the candidate hash | Approver, candidate hash |
-| Deliver | Candidate recomputed from stored artifacts; must match the approval; draft PR or MR opened | PR link, commit |
+| Approve | Humans type the confirmation code for the candidate hash, until distinct approvers meet every requirement of the review rules and the change's risk score | Approvers, candidate hash, risk score and requirements |
+| Deliver | Candidate and approvals recomputed from stored artifacts; must match and still meet the review rules; draft PR or MR opened | PR link, commit |
 | Settle | Actual spend recorded; evidence statement signed | Spend, evidence digest |
 
 ## Running an agent
@@ -126,6 +126,8 @@ Approval is bound to a single hash over:
 - requester
 
 See `crates/tollgate-core/src/candidate.rs`. Delivery rebuilds the candidate from stored artifacts and refuses to deliver if the hash changed.
+
+How many people must approve, and who, is not in the hash: it is worked out by `crates/tollgate-core/src/review.rs` from the run's rule versions and the verified change, at approval and again at delivery ([DECISIONS.md](DECISIONS.md), 0038).
 
 ## Laravel Rust notes
 

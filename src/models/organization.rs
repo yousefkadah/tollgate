@@ -44,6 +44,28 @@ impl Role {
         matches!(self, Role::ChiefEngineer | Role::Engineer)
     }
 
+    /// The name rules use for the role, such as `chief_engineer`.
+    pub fn label(self) -> &'static str {
+        match self {
+            Role::ChiefEngineer => "chief_engineer",
+            Role::RuleApprover => "rule_approver",
+            Role::Engineer => "engineer",
+            Role::Viewer => "viewer",
+            Role::Auditor => "auditor",
+        }
+    }
+
+    /// The roles an approval from this role counts as. A chief engineer may do everything
+    /// an engineer may, so counts toward a requirement for an engineer too; a role that
+    /// can't approve changes counts toward nothing.
+    pub fn counts_as(self) -> &'static [&'static str] {
+        match self {
+            Role::ChiefEngineer => &["chief_engineer", "engineer"],
+            Role::Engineer => &["engineer"],
+            _ => &[],
+        }
+    }
+
     pub fn starts_runs(self) -> bool {
         matches!(self, Role::ChiefEngineer | Role::Engineer)
     }

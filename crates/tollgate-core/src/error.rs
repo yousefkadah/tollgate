@@ -87,6 +87,11 @@ pub enum Error {
         /// Why they were refused.
         reason: &'static str,
     },
+    /// A review rule asks for something that can't be met as written.
+    InvalidReview {
+        /// Why it was refused.
+        reason: String,
+    },
 }
 
 /// Result type used across the trust core.
@@ -128,6 +133,7 @@ impl fmt::Display for Error {
             }
             Error::NotVerified { reason } => write!(f, "not verified: {reason}"),
             Error::InvalidBundle { reason } => write!(f, "not a valid bundle: {reason}"),
+            Error::InvalidReview { reason } => write!(f, "invalid review rule: {reason}"),
             Error::InvalidArchive { reason } => write!(f, "not a valid tar archive: {reason}"),
         }
     }

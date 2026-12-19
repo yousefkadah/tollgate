@@ -236,6 +236,17 @@ Acceptance tests:
 - [x] A private worker runs the agent and a cloud worker the checks, each in Docker, and the run waits for approval with the exact change. The worker that ran the agent is never given its checks. Changes to protected paths are rejected and changes that don't give their promised tree are refused, on the control plane. A passing report for other checks, or from another sandbox, stops the run. A worker takes no job from another organization, above its data class or in a sandbox the rules refuse; worker and API tokens open only their own routes. A job nobody finishes stops its run and closes its gateway (`tests/workers.rs`)
 - [x] A Bitbucket run delivers exactly the approved bytes as a draft pull request. A commit whose bytes, files, parent or file modes differ is deleted again, and no pull request opens. A path the upload can't name exactly is refused before anything is sent. A merged pull request is timed to its merge with its full head commit, and a declined or superseded one counts as closed (`tests/bitbucket.rs`, against a faked API)
 
+### V3 Review gate (started)
+
+- [x] Mandatory review rules and an explainable risk score. Rules say how many people must approve every change, more for changes to named paths or one with a given role, and which paths are sensitive. The trust core scores each verified change from what it touches, every point with its reason, and a score at or past the rules' threshold adds their high-risk requirement. A change is delivered only once distinct people meet every requirement, counted again at delivery (DECISIONS.md, 0038)
+- [ ] Outside AI reviewers as inputs: a reviewer reads the verified change in a sandbox, and its findings can raise the score or add a requirement, never approve or lower anything
+- [ ] Post-merge audits calibrate the score: what became of delivered changes (kept, reverted, or fixed again soon after) in each risk band, as a report the chief engineer acts on through a rule change
+
+Acceptance tests:
+
+- [x] Every point of a change's score comes from a factor with its reason and the paths behind it, and the same change always gets the same score. Every level's requirements apply, so a level can add requirements but not loosen another's. Approvals count once per person, and a role requirement counts only people with that role. A change list that isn't exactly the verified change is refused (`crates/tollgate-core/tests/review.rs`)
+- [x] A run whose rules need two approvals waits after the first and is delivered after the second, and nobody approves twice. A change to a path that needs a chief engineer waits for one. A high-risk change needs the rules' extra approvals and a small one doesn't. Delivery counts the approvals again and blocks a run whose approvals no longer meet the rules. The run page shows the score, its reasons and what is still needed, and the evidence lists every approver (`tests/reviews.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

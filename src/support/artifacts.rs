@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tollgate_core::hash::Digest;
+use tollgate_core::review::{Assessment, Requirement, Shortfall};
 use tollgate_core::sandbox::Exit;
 use tollgate_core::tree::{Change, ChangeKind, Entry, EntryKind};
 use tollgate_core::verify::{CheckResult, Report};
@@ -56,6 +57,81 @@ pub struct StoredCheck {
     pub stderr: String,
     pub truncated: bool,
     pub passed: bool,
+}
+
+/// A change's risk score and what its approval needs, kept for the run page. Never read
+/// back to decide anything: approval and delivery work it out again from the seal.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredAssessment {
+    pub model: String,
+    pub score: u32,
+    /// `low`, `medium` or `high`.
+    pub tier: String,
+    pub factors: Vec<StoredFactor>,
+    pub requirements: Vec<StoredRequirement>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredFactor {
+    pub name: String,
+    pub points: u32,
+    pub reason: String,
+    pub paths: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredRequirement {
+    pub level: String,
+    pub reason: String,
+    pub approvals: u32,
+    pub role: Option<String>,
+    pub paths: Vec<String>,
+    /// How many approvals count toward it, where that is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub have: Option<u32>,
+}
+
+impl From<&Assessment> for StoredAssessment {
+    fn from(assessment: &Assessment) -> Self {
+        StoredAssessment {
+            model: assessment.model.to_string(),
+            score: assessment.score,
+            tier: assessment.tier().as_str().to_string(),
+            factors: assessment
+                .factors
+                .iter()
+                .map(|factor| StoredFactor {
+                    name: factor.name.to_string(),
+                    points: factor.points,
+                    reason: factor.reason.clone(),
+                    paths: factor.paths.clone(),
+                })
+                .collect(),
+            requirements: assessment.requirements.iter().map(StoredRequirement::from).collect(),
+        }
+    }
+}
+
+impl From<&Requirement> for StoredRequirement {
+    fn from(requirement: &Requirement) -> Self {
+        StoredRequirement {
+            level: requirement.level.clone(),
+            reason: requirement.reason.clone(),
+            approvals: requirement.approvals,
+            role: requirement.role.clone(),
+            paths: requirement.paths.clone(),
+            have: None,
+        }
+    }
+}
+
+impl From<&Shortfall> for StoredRequirement {
+    fn from(shortfall: &Shortfall) -> Self {
+        StoredRequirement {
+            have: Some(shortfall.have),
+            ..StoredRequirement::from(&shortfall.requirement)
+        }
+    }
 }
 
 /// A stored artifact that no longer converts back to the value it came from.
