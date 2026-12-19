@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tollgate_core::hash::Digest;
-use tollgate_core::review::{Assessment, Requirement, Shortfall};
+use tollgate_core::review::{Assessment, Requirement, Shortfall, Verdict};
 use tollgate_core::sandbox::Exit;
 use tollgate_core::tree::{Change, ChangeKind, Entry, EntryKind};
 use tollgate_core::verify::{CheckResult, Report};
@@ -69,6 +69,28 @@ pub struct StoredAssessment {
     pub tier: String,
     pub factors: Vec<StoredFactor>,
     pub requirements: Vec<StoredRequirement>,
+    /// What each reviewer the rules ask for said.
+    #[serde(default)]
+    pub reviews: Vec<StoredVerdict>,
+}
+
+/// One reviewer's verdict, as the trust core read it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredVerdict {
+    pub reviewer: String,
+    pub findings: Vec<StoredFinding>,
+    /// Why it gave no verdict, if it didn't.
+    pub failure: Option<String>,
+    pub hash: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredFinding {
+    /// `low`, `medium`, `high` or `critical`.
+    pub severity: String,
+    pub path: Option<String>,
+    pub line: Option<u32>,
+    pub message: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +130,27 @@ impl From<&Assessment> for StoredAssessment {
                 })
                 .collect(),
             requirements: assessment.requirements.iter().map(StoredRequirement::from).collect(),
+            reviews: assessment.reviews.iter().map(StoredVerdict::from).collect(),
+        }
+    }
+}
+
+impl From<&Verdict> for StoredVerdict {
+    fn from(verdict: &Verdict) -> Self {
+        StoredVerdict {
+            reviewer: verdict.reviewer().to_string(),
+            findings: verdict
+                .findings()
+                .iter()
+                .map(|finding| StoredFinding {
+                    severity: finding.severity.as_str().to_string(),
+                    path: finding.path.clone(),
+                    line: finding.line,
+                    message: finding.message.clone(),
+                })
+                .collect(),
+            failure: verdict.failure().map(String::from),
+            hash: verdict.hash().to_hex(),
         }
     }
 }

@@ -5,6 +5,7 @@ mod integration;
 mod model_route;
 pub(crate) mod organization;
 mod project;
+mod reviewer_run;
 mod rule;
 mod user;
 mod worker;
@@ -16,9 +17,10 @@ pub use integration::{Integration, IntegrationPolicy, Provider};
 pub use model_route::{ModelProvider, ModelRoute, ModelRoutePolicy, RouteConsidered};
 pub use organization::{Membership, Organization, OrganizationFactory, OrganizationPolicy, Role};
 pub use project::{CodeHost, Project, ProjectFactory, ProjectPolicy};
+pub use reviewer_run::ReviewerRun;
 pub use rule::{
-    CheckSpec, HighRiskReview, PathReview, ReviewDocument, RuleDocument, RuleLevel, RuleSet, RuleSetFactory,
-    RuleSetPolicy, RuleStatus, RuleVersion, RuleVersionFactory, RuleVersionPolicy,
+    CheckSpec, HighRiskReview, PathReview, ReviewDocument, ReviewerSpec, RuleDocument, RuleLevel, RuleSet,
+    RuleSetFactory, RuleSetPolicy, RuleStatus, RuleVersion, RuleVersionFactory, RuleVersionPolicy,
 };
 pub use user::{User, UserFactory};
 pub use worker::{JobKind, JobStatus, Worker, WorkerJob, WorkerLocation};

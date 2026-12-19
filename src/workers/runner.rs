@@ -1,5 +1,6 @@
 //! The worker's side: ask the control plane for a job, unpack the seal it sends, run the
-//! agent or the checks in this machine's sandbox, and send back what came of it.
+//! agent, the checks or the reviewers in this machine's sandbox, and send back what came
+//! of it.
 
 use std::path::Path;
 use std::time::Duration;
@@ -16,10 +17,11 @@ use tollgate_core::sandbox::Image;
 use tollgate_core::seal::Seal;
 use tollgate_core::verify::{self, Checks, RequiredCheck};
 
+use crate::actions::reviewers::{self, Reviewed};
 use crate::actions::runs::{self, Machine};
 use crate::config::tollgate::Tollgate;
 use crate::support::artifacts::StoredReport;
-use crate::workers::{Assignment, ChecksJob, Claim, JobResult, Work};
+use crate::workers::{Assignment, Claim, JobResult, Work};
 
 /// Does one job in `dir`, which must not exist yet and is removed afterwards. Never
 /// fails: whatever goes wrong is the job's answer, so the run stops with the reason.
@@ -69,8 +71,8 @@ fn run(assignment: &Assignment, seal: &[u8], dir: &Path, machine: &Machine) -> l
                 machine.sandbox.as_ref(),
                 &Image::pinned(&job.image)?,
                 &seal,
-                &patch(job)?,
-                &checks(job)?,
+                &patch(&job.patch, &job.patch_tree)?,
+                &checks(&job.checks)?,
                 &dir.join("verify"),
                 Duration::from_secs(job.timeout_seconds),
             )?;
@@ -78,20 +80,47 @@ fn run(assignment: &Assignment, seal: &[u8], dir: &Path, machine: &Machine) -> l
                 report: StoredReport::from(&report),
             })
         }
+        Work::Review(job) => {
+            let seal = Seal {
+                base_commit: assignment.base_commit.clone(),
+                included: Vec::new(),
+                manifest,
+                dir: tree,
+            };
+            let patch = patch(&job.patch, &job.patch_tree)?;
+            let reviewed = job
+                .reviewers
+                .iter()
+                .map(|reviewer| {
+                    match reviewers::run_one(machine, &reviewer.agent, &seal, &patch, &dir.join("review")) {
+                        Ok(ran) => Reviewed {
+                            id: reviewer.id,
+                            ran: Some(ran),
+                            failure: None,
+                        },
+                        Err(error) => Reviewed {
+                            id: reviewer.id,
+                            ran: None,
+                            failure: Some(error.to_string()),
+                        },
+                    }
+                })
+                .collect();
+            Ok(JobResult::Review { reviewed })
+        }
     }
 }
 
-fn patch(job: &ChecksJob) -> laravel::Result<Patch> {
+fn patch(bytes: &str, tree: &str) -> laravel::Result<Patch> {
     let bytes = STANDARD
-        .decode(job.patch.as_bytes())
+        .decode(bytes.as_bytes())
         .map_err(|_| laravel::Error::msg("the patch is not base64"))?;
-    let tree = Digest::from_hex(&job.patch_tree).ok_or_else(|| laravel::Error::msg("the patch tree is malformed"))?;
+    let tree = Digest::from_hex(tree).ok_or_else(|| laravel::Error::msg("the patch tree is malformed"))?;
     Ok(Patch::new(bytes, tree))
 }
 
-fn checks(job: &ChecksJob) -> laravel::Result<Checks> {
-    let required = job
-        .checks
+fn checks(checks: &[crate::models::CheckSpec]) -> laravel::Result<Checks> {
+    let required = checks
         .iter()
         .map(|check| {
             let command: Vec<&str> = check.command.iter().map(String::as_str).collect();

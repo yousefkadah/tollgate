@@ -1,9 +1,10 @@
 //! The model gateway: the only place an agent's model traffic can reach.
 //!
-//! An agent calls it with its run's token instead of a provider key. The gateway forwards
-//! the request to the run's route, with the route's real key, only for that route's model
-//! and its model endpoints, never with a tool that runs at the provider (the trust core
-//! decides, in `tollgate_core::gateway`), and only while the run has budget left. It
+//! An agent calls it with its run's token instead of a provider key, and a run's reviewer
+//! with its own. The gateway forwards the request to the caller's route, with the route's
+//! real key, only for that route's model and its model endpoints, never with a tool that
+//! runs at the provider (the trust core decides, in `tollgate_core::gateway`), and only
+//! while the caller has budget left. It
 //! meters each response and logs every request, forwarded or refused. Responses are read in full,
 //! metered and recorded before they are returned, so a dropped connection can't skip
 //! the accounting.
@@ -18,7 +19,7 @@ use tollgate_core::routing::{self, Usage};
 use tracing::Instrument;
 
 use crate::actions::budgets;
-use crate::models::{AgentRun, GatewayRequest, ModelProvider, ModelRoute, Project, RunStatus};
+use crate::models::{AgentRun, GatewayRequest, ModelProvider, ModelRoute, Project, ReviewerRun, RunStatus};
 use crate::telemetry;
 
 pub async fn forward(Params(path): Params<String>, request: Request) -> laravel::Result<Response> {
@@ -30,24 +31,22 @@ pub async fn forward(Params(path): Params<String>, request: Request) -> laravel:
             "No Tollgate run token.",
         ));
     };
-    let hash = sha256(token.as_bytes()).to_hex();
-    let run = AgentRun::first_where(AgentRun::gateway_token_hash.eq(&hash) & AgentRun::settled_at.is_null()).await?;
-    let Some(run) = run.filter(|run| run.status == RunStatus::Running) else {
+    let Some(caller) = Caller::holding(&token).await? else {
         return Ok(error(
             StatusCode::UNAUTHORIZED,
             "authentication_error",
             "This run token is not valid now.",
         ));
     };
-    let project = Project::find_or_fail(run.project_id).await?;
-    let route_name = run.route.clone().unwrap_or_default();
+    let project = Project::find_or_fail(caller.run.project_id).await?;
+    let route_name = caller.route().unwrap_or_default();
     let Some(route) = ModelRoute::first_where(
         ModelRoute::organization_id.eq(project.organization_id) & ModelRoute::name.eq(&route_name),
     )
     .await?
     else {
         return refuse(
-            &run,
+            &caller,
             &request,
             &path,
             None,
@@ -78,24 +77,24 @@ pub async fn forward(Params(path): Params<String>, request: Request) -> laravel:
                 Refusal::UnusableModel { .. } => (StatusCode::SERVICE_UNAVAILABLE, None),
                 _ => (StatusCode::FORBIDDEN, None),
             };
-            return refuse(&run, &request, &path, model, status, &refusal.to_string()).await;
+            return refuse(&caller, &request, &path, model, status, &refusal.to_string()).await;
         }
     };
     let Ok(mut body) = serde_json::from_slice::<Value>(&content) else {
         let message = Refusal::NotJson.to_string();
-        return refuse(&run, &request, &path, None, StatusCode::BAD_REQUEST, &message).await;
+        return refuse(&caller, &request, &path, None, StatusCode::BAD_REQUEST, &message).await;
     };
     let model = Some(call.model.clone());
 
-    let reserved = u64::try_from(run.budget_reserved_cents).unwrap_or_default();
-    match budgets::spent_cents(run.id).await? {
+    let reserved = caller.reserved_cents();
+    match budgets::spent_cents(caller.run.id, caller.reviewer_id()).await? {
         None => {
             let message = "The usage of an earlier request is unknown, so the run's budget can't be tracked.";
-            return refuse(&run, &request, &path, model, StatusCode::PAYMENT_REQUIRED, message).await;
+            return refuse(&caller, &request, &path, model, StatusCode::PAYMENT_REQUIRED, message).await;
         }
         Some(spent) if !routing::may_forward(spent, reserved) => {
             let message = format!("The run has spent its {reserved}¢ budget.");
-            return refuse(&run, &request, &path, model, StatusCode::PAYMENT_REQUIRED, &message).await;
+            return refuse(&caller, &request, &path, model, StatusCode::PAYMENT_REQUIRED, &message).await;
         }
         Some(_) => {}
     }
@@ -104,7 +103,15 @@ pub async fn forward(Params(path): Params<String>, request: Request) -> laravel:
             "The route's credential, {}, is not set on this server.",
             route.credential
         );
-        return refuse(&run, &request, &path, model, StatusCode::SERVICE_UNAVAILABLE, &message).await;
+        return refuse(
+            &caller,
+            &request,
+            &path,
+            model,
+            StatusCode::SERVICE_UNAVAILABLE,
+            &message,
+        )
+        .await;
     };
     // Without this, OpenAI leaves usage out of streamed chat completions.
     if route.provider == ModelProvider::Openai && path == "/v1/chat/completions" && body["stream"] == json!(true) {
@@ -112,7 +119,8 @@ pub async fn forward(Params(path): Params<String>, request: Request) -> laravel:
     }
 
     let mut logged = create!(GatewayRequest {
-        agent_run_id: run.id,
+        agent_run_id: caller.run.id,
+        reviewer_run_id: caller.reviewer_id(),
         method: "POST",
         path: &path,
         model: model.clone(),
@@ -144,7 +152,7 @@ pub async fn forward(Params(path): Params<String>, request: Request) -> laravel:
         .next()
         .unwrap_or_default()
         .to_string();
-    let span = telemetry::chat(run.id, route.provider.as_str(), &route.model, &server);
+    let span = telemetry::chat(caller.run.id, route.provider.as_str(), &route.model, &server);
     let response = match upstream
         .post(&call.upstream)
         .json(&body)
@@ -216,8 +224,57 @@ fn token_of(request: &Request) -> Option<String> {
     token.starts_with("tgw_").then(|| token.to_string())
 }
 
+/// Whose token a request carries: a running run's agent, or one of its reviewers while
+/// that reviewer runs. Each spends from its own reservation, on its own route.
+struct Caller {
+    run: AgentRun,
+    reviewer: Option<ReviewerRun>,
+}
+
+impl Caller {
+    async fn holding(token: &str) -> laravel::Result<Option<Caller>> {
+        let hash = sha256(token.as_bytes()).to_hex();
+        let running = |run: &AgentRun| run.status == RunStatus::Running;
+        if let Some(run) =
+            AgentRun::first_where(AgentRun::gateway_token_hash.eq(&hash) & AgentRun::settled_at.is_null()).await?
+        {
+            return Ok(running(&run).then_some(Caller { run, reviewer: None }));
+        }
+        let Some(reviewer) =
+            ReviewerRun::first_where(ReviewerRun::gateway_token_hash.eq(&hash) & ReviewerRun::settled_at.is_null())
+                .await?
+        else {
+            return Ok(None);
+        };
+        let run = AgentRun::find_or_fail(reviewer.agent_run_id).await?;
+        Ok(running(&run).then_some(Caller {
+            run,
+            reviewer: Some(reviewer),
+        }))
+    }
+
+    fn route(&self) -> Option<String> {
+        match &self.reviewer {
+            Some(reviewer) => reviewer.route.clone(),
+            None => self.run.route.clone(),
+        }
+    }
+
+    fn reserved_cents(&self) -> u64 {
+        let reserved = match &self.reviewer {
+            Some(reviewer) => reviewer.budget_reserved_cents,
+            None => self.run.budget_reserved_cents,
+        };
+        u64::try_from(reserved).unwrap_or_default()
+    }
+
+    fn reviewer_id(&self) -> Option<u64> {
+        self.reviewer.as_ref().map(|reviewer| reviewer.id)
+    }
+}
+
 async fn refuse(
-    run: &AgentRun,
+    caller: &Caller,
     request: &Request,
     path: &str,
     model: Option<String>,
@@ -227,7 +284,8 @@ async fn refuse(
     let method: String = request.method().as_str().chars().take(8).collect();
     let path: String = path.chars().take(255).collect();
     create!(GatewayRequest {
-        agent_run_id: run.id,
+        agent_run_id: caller.run.id,
+        reviewer_run_id: caller.reviewer_id(),
         method,
         path,
         model,

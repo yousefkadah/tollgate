@@ -1,12 +1,13 @@
 use laravel::queue::Queueable;
 use laravel::workflow::{Run, workflow};
 
-use crate::actions::runs;
+use crate::actions::{reviewers, runs};
 use crate::models::{JobKind, RunMode};
 use crate::workers::{coordinator, finished};
 
 /// One agent run, start to finish: seal, run the agent once, check scope, verify
-/// independently, wait for a human to approve the exact candidate, then deliver.
+/// independently, have the rules' reviewers read the change, wait for people to approve
+/// the exact candidate, then deliver.
 #[derive(Queueable)]
 pub struct RunAgent {
     pub agent_run_id: u64,
@@ -66,6 +67,26 @@ impl RunAgent {
 
         if self.mode == RunMode::Assist {
             return run.step("complete", Box::pin(runs::complete(id))).await;
+        }
+
+        // Reviewers only ever add to what the change needs, so they never stop the run.
+        let reviewed = if !self.on_workers {
+            run.step("review", Box::pin(reviewers::review(id))).tries(1).await?
+        } else if run.step("reviewers", Box::pin(reviewers::needed(id))).await? {
+            let job = run
+                .step("review job", Box::pin(coordinator::queue(id, JobKind::Review)))
+                .await?;
+            run.wait_for(finished(id, JobKind::Review))
+                .timeout(coordinator::patience(JobKind::Review))
+                .await?;
+            run.step("review", Box::pin(coordinator::finish_review(id, job)))
+                .tries(1)
+                .await?
+        } else {
+            true
+        };
+        if !reviewed {
+            return Ok(());
         }
 
         let candidate = run.step("candidate", Box::pin(runs::propose_candidate(id))).await?;

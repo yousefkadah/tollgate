@@ -4,6 +4,7 @@ pub mod evidence;
 pub mod journal;
 pub mod merges;
 pub mod metrics;
+pub mod reviewers;
 pub mod rule_packs;
 pub mod rules;
 pub mod runs;

@@ -1,7 +1,7 @@
 mod common;
 
 use app::actions::journal;
-use app::models::{AgentRun, Project, Role, RuleStatus, RuleVersion, RunMode, RunStatus};
+use app::models::{AgentRun, Project, ReviewerRun, Role, RuleStatus, RuleVersion, RunMode, RunStatus};
 use app::workflows::RunAgent;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
@@ -57,6 +57,15 @@ async fn metrics_count_what_the_gate_did_and_name_what_they_cannot_measure(app: 
     ended(&project, requester, RunStatus::Blocked, 0).await?;
     let failed = ended(&project, requester, RunStatus::Failed, 30).await?;
     journal::record(&failed, "verified", json!({ "passed": false })).await?;
+    // What a run's reviewers spent is charged apart from its agent, and counts too.
+    create!(ReviewerRun {
+        agent_run_id: delivered.id,
+        name: "security",
+        agent: "codex",
+        tree: "0".repeat(64),
+        budget_spent_cents: 25_i64,
+    })
+    .await?;
 
     let chief = member(&fixture.organization, Role::ChiefEngineer).await?;
     let metrics = "organizations.0.metrics";
@@ -74,8 +83,8 @@ async fn metrics_count_what_the_gate_did_and_name_what_they_cannot_measure(app: 
         .equals(&format!("{metrics}.self_approvals"), 1)
         .equals(&format!("{metrics}.time_to_delivery.count"), 1)
         .equals(&format!("{metrics}.review_wait.count"), 1)
-        .equals(&format!("{metrics}.spent_cents"), 150)
-        .equals(&format!("{metrics}.cost_per_delivered_change_cents"), 150)
+        .equals(&format!("{metrics}.spent_cents"), 175)
+        .equals(&format!("{metrics}.cost_per_delivered_change_cents"), 175)
         .equals(
             &format!("{metrics}.approvals_by_reviewer.0.0"),
             fixture.engineer.name.as_str(),

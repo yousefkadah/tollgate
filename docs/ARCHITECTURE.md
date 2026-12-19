@@ -45,7 +45,7 @@ flowchart TB
 
 | Component | Where | Responsibility |
 | --- | --- | --- |
-| Trust core | `crates/tollgate-core` | Paths and patterns, scope rules, manifests and diffs, scope checks, candidate and approval binding, hash-chained journal, review requirements and the explainable risk score, sealing, sandbox drivers (Docker; E2B, over a transport the app provides; local for development), agent adapters (headless CLIs, ACP), what the model gateway may forward, exact patches, bundles that carry trees to and from workers, and as tar archives to and from hosted sandboxes, and independent verification. No third-party crates. |
+| Trust core | `crates/tollgate-core` | Paths and patterns, scope rules, manifests and diffs, scope checks, candidate and approval binding, hash-chained journal, review requirements, the explainable risk score and AI reviewers' verdicts, sealing, sandbox drivers (Docker; E2B, over a transport the app provides; local for development), agent adapters (headless CLIs, ACP), what the model gateway may forward, exact patches, bundles that carry trees to and from workers, and as tar archives to and from hosted sandboxes, and independent verification. No third-party crates. |
 | Control plane | repo root (`src/`, `resources/js/`) | Organizations and roles, rule versions, projects, runs, approvals, API tokens, integrations, the run workflow, the console UI (Inertia + React) |
 | Worker | The control plane's own machine (`TOLLGATE_EXECUTION=local`), or registered machines running `tollgate:worker` (`workers`), each local, private or cloud | Runs the agent or the checks for a job it is handed, in its own sandbox, and returns the agent's changes as a bundle or the checks' report (decision 0036) |
 | Agent sandbox | Docker, under runc, gVisor or Kata Containers, or E2B's hosted microVMs where the rules name `e2b` (decision 0037) | Runs Claude Code, Codex, Gemini CLI or any ACP agent with only the access the rules allow |
@@ -63,6 +63,7 @@ flowchart TB
 | Execute | Agent runs in the sandbox. Protected paths mounted read-only, egress closed except the model proxy, timeout enforced. | Agent and image digest, duration, usage |
 | Scope check | Manifest diff of sealed tree vs work tree, checked against the rules | Changed paths, violations |
 | Verify | Patch applied to a fresh copy of the sealed tree; required checks run in a new sandbox without network | Report hash, per-check results |
+| Review | Each AI reviewer the rules name reads the verified change in its own sandbox, on a fresh copy of the tree; the trust core reads its findings, which can only add points and requirements | Each verdict's hash, findings, answer hash |
 | Approve | Humans type the confirmation code for the candidate hash, until distinct approvers meet every requirement of the review rules and the change's risk score | Approvers, candidate hash, risk score and requirements |
 | Deliver | Candidate and approvals recomputed from stored artifacts; must match and still meet the review rules; draft PR or MR opened | PR link, commit |
 | Settle | Actual spend recorded; evidence statement signed | Spend, evidence digest |
@@ -99,17 +100,22 @@ sequenceDiagram
     B->>CP: download the seal
     B->>B: run the checks, offline
     B->>CP: report
-    CP->>CP: report must answer the required checks; candidate; wait for approval
+    CP->>CP: report must answer the required checks; queue the review job if the rules name reviewers
+    B->>CP: claim
+    CP-->>B: review job, patch, a gateway token per reviewer
+    B->>B: run each reviewer on the patched tree
+    B->>CP: each reviewer's answer
+    CP->>CP: the trust core reads each answer; candidate; wait for approval
 ```
 
-A worker is handed a job only for its own organization, for code no more sensitive than its limit, in a sandbox the run's rules accept, and never the checks of a run whose agent it ran. A job nobody finishes in time stops its run and closes its gateway.
+A worker is handed a job only for its own organization, for code no more sensitive than its limit, in a sandbox the run's rules accept, and never the checks or the reviewers of a run whose agent it ran. A reviewer the worker didn't run, or ran in another sandbox than it said, gives no verdict. A job nobody finishes in time stops its run and closes its gateway.
 
 ## Trust boundaries
 
 1. **Agents are untrusted.** Everything they produce is data until scope check, verification and a human approval say otherwise. They never hold push, deploy or long-lived credentials.
 2. **Repository content is untrusted.** Tickets, issues, PR titles, comments, `AGENTS.md` and config files can carry injected instructions. Rules come from the org console and the base branch only, never from the candidate branch.
 3. **API tokens are not people.** Tokens can submit runs and read status. Approvals, rule changes and integration secrets require a browser session with a human role.
-4. **Workers are trusted to run sandboxes, not to say what happened.** A worker sees the code it is sent and holds the run's gateway token while its agent runs. Everything it sends back is checked by the control plane: changes are rebuilt on the control plane's own seal and scope-checked, and a report counts only for the run's required checks, the exact seal and patch, and the sandbox the worker claimed. The checks run on another worker than the agent.
+4. **Workers are trusted to run sandboxes, not to say what happened.** A worker sees the code it is sent and holds the run's gateway token while its agent runs. Everything it sends back is checked by the control plane: changes are rebuilt on the control plane's own seal and scope-checked, and a report counts only for the run's required checks, the exact seal and patch, and the sandbox the worker claimed. The checks and the reviewers run on another worker than the agent.
 5. **A hosted sandbox sees the code.** E2B is trusted like a worker to run what it is asked, with the network it is given, and is sent the code, the ticket and the run's gateway token. Rules must name it, and what it sends back is checked as a worker's is.
 6. **The control plane is a high-value target.** It holds repo access and model keys for a whole company, so integration tokens are encrypted at rest and every state change is in the chained journal.
 
@@ -124,10 +130,11 @@ Approval is bound to a single hash over:
 - rule fingerprint
 - agent identity
 - requester
+- the AI reviewers' verdicts, where the rules name reviewers
 
 See `crates/tollgate-core/src/candidate.rs`. Delivery rebuilds the candidate from stored artifacts and refuses to deliver if the hash changed.
 
-How many people must approve, and who, is not in the hash: it is worked out by `crates/tollgate-core/src/review.rs` from the run's rule versions and the verified change, at approval and again at delivery ([DECISIONS.md](DECISIONS.md), 0038).
+How many people must approve, and who, is not in the hash: it is worked out by `crates/tollgate-core/src/review.rs` from the run's rule versions and the verified change, at approval and again at delivery ([DECISIONS.md](DECISIONS.md), 0038). The reviewers' verdicts are in it, so an answer changed after anyone saw it blocks the run (0039).
 
 ## Laravel Rust notes
 

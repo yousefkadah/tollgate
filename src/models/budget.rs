@@ -25,11 +25,13 @@ pub struct Budget {
     pub organization: BelongsTo<Organization>,
 }
 
-/// One request an agent sent through the model gateway, forwarded or refused.
+/// One request an agent or reviewer sent through the model gateway, forwarded or refused.
 #[model]
 pub struct GatewayRequest {
     pub id: u64,
     pub agent_run_id: u64,
+    /// The reviewer that sent it, if not the run's agent.
+    pub reviewer_run_id: Option<u64>,
     pub method: String,
     pub path: String,
     pub model: Option<String>,

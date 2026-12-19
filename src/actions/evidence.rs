@@ -244,6 +244,18 @@ async fn statement(
                     "approvals": requirement.approvals,
                     "role": requirement.role,
                 })).collect::<Vec<_>>(),
+                "verdicts": review.verdicts().map(|digest| digest.to_hex()),
+                "reviewers": review.reviews.iter().map(|verdict| json!({
+                    "name": verdict.reviewer(),
+                    "verdict": verdict.hash().to_hex(),
+                    "findings": verdict.findings().iter().map(|finding| json!({
+                        "severity": finding.severity.as_str(),
+                        "path": finding.path,
+                        "line": finding.line,
+                        "message": finding.message,
+                    })).collect::<Vec<_>>(),
+                    "no_verdict": verdict.failure(),
+                })).collect::<Vec<_>>(),
             },
             "delivery": run.delivery.as_ref().map(|delivery| &delivery.0),
             "journal": head,

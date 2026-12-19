@@ -1,7 +1,8 @@
 //! Binding an approval to the exact change that was reviewed.
 //!
 //! A [`Candidate`] is everything a human is asked to approve: the sealed source, the
-//! patch, the verification results, the rules in force and who or what produced it.
+//! patch, the verification results, the rules in force, who or what produced it and,
+//! where the rules ask for reviewers, their verdicts.
 //! Its hash is what the approval is bound to. At delivery time the candidate is
 //! rebuilt from the stored artifacts; if a single byte of the patch, the checks or the
 //! rules differs, [`Approval::check`] fails and nothing is delivered.
@@ -29,6 +30,9 @@ pub struct Candidate {
     pub agent: String,
     /// The person or service that requested the run, such as `user:42`.
     pub requested_by: String,
+    /// The digest of the reviewers' verdicts (`review::Assessment::verdicts`), when the
+    /// rules ask for reviewers.
+    pub reviews: Option<Digest>,
 }
 
 impl Candidate {
@@ -68,12 +72,23 @@ impl Candidate {
             rules,
             agent: agent.to_string(),
             requested_by: requested_by.to_string(),
+            reviews: None,
         })
     }
 
-    /// The hash every approval is bound to.
+    /// The same candidate, with the reviewers' verdicts it was shown with.
+    pub fn reviewed(self, reviews: Option<Digest>) -> Candidate {
+        Candidate { reviews, ..self }
+    }
+
+    /// The hash every approval is bound to. A candidate without reviewers hashes as it
+    /// always has; one with them is a new version that binds their verdicts too.
     pub fn hash(&self) -> Digest {
-        let mut hasher = FieldHasher::new("tollgate.candidate.v1");
+        let domain = match self.reviews {
+            None => "tollgate.candidate.v1",
+            Some(_) => "tollgate.candidate.v2",
+        };
+        let mut hasher = FieldHasher::new(domain);
         hasher
             .text(&self.base_commit)
             .digest(&self.seal)
@@ -82,6 +97,9 @@ impl Candidate {
             .digest(&self.rules)
             .text(&self.agent)
             .text(&self.requested_by);
+        if let Some(reviews) = &self.reviews {
+            hasher.digest(reviews);
+        }
         hasher.finish()
     }
 
@@ -185,6 +203,7 @@ mod tests {
             rules: sha256(b"rules v3"),
             agent: "agent:claude-code".into(),
             requested_by: "user:42".into(),
+            reviews: None,
         }
     }
 
@@ -205,6 +224,30 @@ mod tests {
         let mut new_rules = c.clone();
         new_rules.rules = sha256(b"rules v4");
         assert!(approval.check(&new_rules).is_err());
+    }
+
+    // Candidates without reviewers hash exactly as before reviewers existed, so approvals
+    // already given still check. With reviewers, the approval binds their verdicts.
+    #[test]
+    fn an_approval_binds_the_reviewers_verdicts() {
+        let c = candidate();
+        let mut v1 = FieldHasher::new("tollgate.candidate.v1");
+        v1.text(&c.base_commit)
+            .digest(&c.seal)
+            .digest(&c.patch)
+            .digest(&c.verification)
+            .digest(&c.rules)
+            .text(&c.agent)
+            .text(&c.requested_by);
+        assert_eq!(c.hash(), v1.finish());
+
+        let reviewed = c.clone().reviewed(Some(sha256(b"no findings")));
+        let approval = Approval::grant(&reviewed, "user:7", &reviewed.confirmation_code(), 1, OPEN).unwrap();
+        assert!(approval.check(&reviewed).is_ok());
+        assert_ne!(reviewed.hash(), c.hash());
+        for other in [c.clone(), c.clone().reviewed(Some(sha256(b"one high finding")))] {
+            assert!(matches!(approval.check(&other), Err(Error::ApprovalMismatch { .. })));
+        }
     }
 
     #[test]

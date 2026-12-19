@@ -2,14 +2,17 @@ use laravel::model::{create, update};
 use laravel::time::ToSpan;
 use serde::Serialize;
 use tollgate_core::hash::Digest;
-use tollgate_core::review::{HighRisk, PathRule, Review, ReviewRules};
+use tollgate_core::review::{HighRisk, PathRule, Review, ReviewRules, ReviewerRule, Severity};
 use tollgate_core::rules::{DataClass, EffectiveScope, ScopeRules};
+use tollgate_core::sandbox::Image;
 use tollgate_core::scope;
 use tollgate_core::tree::Change;
 use tollgate_core::verify::{self, Checks, RequiredCheck};
 
+use crate::actions::agents::Agent;
 use crate::models::{
-    AgentRun, Organization, Project, Role, RuleDocument, RuleLevel, RuleSet, RuleStatus, RuleVersion, User,
+    AgentRun, Organization, Project, ReviewerSpec, Role, RuleDocument, RuleLevel, RuleSet, RuleStatus, RuleVersion,
+    User,
 };
 
 /// The rules in force for one run, combined across every level by the trust core.
@@ -29,6 +32,8 @@ pub struct Rules {
     /// Who must approve a change. Not in the fingerprint: it is worked out again from
     /// the run's rule versions, which can't change, at approval and at delivery.
     pub review: Review,
+    /// The reviewers every change goes to, in the order of `review.reviewers()`.
+    pub reviewers: Vec<ReviewerSpec>,
     /// What the candidate binds: scope rules and checks.
     pub fingerprint: Digest,
 }
@@ -86,6 +91,7 @@ fn combine_documents(levels: &[(String, &RuleDocument)]) -> laravel::Result<Rule
     let mut scopes = Vec::new();
     let mut checks = Vec::new();
     let mut reviews = Vec::new();
+    let mut reviewers = Vec::new();
     let mut agents: Option<Vec<String>> = None;
     let mut models: Option<Vec<String>> = None;
     let mut sandboxes: Option<Vec<String>> = None;
@@ -96,7 +102,9 @@ fn combine_documents(levels: &[(String, &RuleDocument)]) -> laravel::Result<Rule
     for (label, document) in levels {
         scopes.push(scope_rules(label, document)?);
         checks.push((label.clone(), required_checks(document)?));
-        reviews.push(review_rules(label, document)?);
+        let (review, specs) = review_rules(label, document)?;
+        reviews.push(review);
+        reviewers.extend(specs);
 
         if !document.agents.is_empty() {
             agents = Some(match agents {
@@ -134,8 +142,9 @@ fn combine_documents(levels: &[(String, &RuleDocument)]) -> laravel::Result<Rule
     let labelled: Vec<(&str, Vec<RequiredCheck>)> = checks.iter().map(|(l, c)| (l.as_str(), c.clone())).collect();
     let checks = Checks::resolve(&labelled).map_err(invalid_rules)?;
     let fingerprint = verify::rules_fingerprint(&scope, &checks);
+    let review = Review::resolve(reviews).map_err(invalid_rules)?;
 
-    Ok(Rules {
+    let rules = Rules {
         scope,
         checks,
         agents,
@@ -144,9 +153,21 @@ fn combine_documents(levels: &[(String, &RuleDocument)]) -> laravel::Result<Rule
         max_data_class,
         requester_may_approve: requester_may_approve.unwrap_or(false),
         budget_cents,
-        review: Review::resolve(reviews),
+        review,
+        reviewers,
         fingerprint,
-    })
+    };
+    // A reviewer is an agent on the code like any other.
+    if let Some(reviewer) = rules.reviewers.iter().find(|r| !rules.allows_agent(&r.agent)) {
+        return Err(laravel::abort_with(
+            422,
+            format!(
+                "The {} reviewer runs {}, an agent the rules don't allow.",
+                reviewer.name, reviewer.agent
+            ),
+        ));
+    }
+    Ok(rules)
 }
 
 /// The active rule versions for a project: organization, then team, then repository.
@@ -350,10 +371,10 @@ fn scope_rules(label: &str, document: &RuleDocument) -> laravel::Result<ScopeRul
     ScopeRules::new(label, writable.as_deref(), &protected, document.max_changed_files).map_err(invalid_rules)
 }
 
-fn review_rules(label: &str, document: &RuleDocument) -> laravel::Result<ReviewRules> {
+fn review_rules(label: &str, document: &RuleDocument) -> laravel::Result<(ReviewRules, Vec<ReviewerSpec>)> {
     let mut rules = ReviewRules::new(label);
     let Some(review) = &document.review else {
-        return Ok(rules);
+        return Ok((rules, Vec::new()));
     };
     if let Some(approvals) = review.approvals {
         rules = rules.approvals(approvals).map_err(invalid_rules)?;
@@ -369,7 +390,48 @@ fn review_rules(label: &str, document: &RuleDocument) -> laravel::Result<ReviewR
         let role = approving_role(high.role)?;
         rules = rules.high_risk(HighRisk::new(high.score, high.approvals, role).map_err(invalid_rules)?);
     }
-    Ok(rules)
+    for reviewer in &review.reviewers {
+        rules = rules.reviewer(reviewer_rule(reviewer)?);
+    }
+    Ok((rules, review.reviewers.clone()))
+}
+
+/// The trust core's rule for a reviewer, once Tollgate can run it as written.
+fn reviewer_rule(reviewer: &ReviewerSpec) -> laravel::Result<ReviewerRule> {
+    let refuse = |why: String| {
+        Err(laravel::abort_with(
+            422,
+            format!("The {} reviewer {why}", reviewer.name),
+        ))
+    };
+    let Some(agent) = Agent::named(&reviewer.agent) else {
+        return refuse(format!(
+            "names {:?}, which is not an agent. Use one of {}.",
+            reviewer.agent,
+            Agent::NAMES.join(", ")
+        ));
+    };
+    if matches!(agent, Agent::Command | Agent::Acp) && reviewer.command.is_empty() {
+        return refuse(format!("needs a command to run as a {} agent.", reviewer.agent));
+    }
+    if let Some(image) = &reviewer.image
+        && Image::pinned(image).is_err()
+    {
+        return refuse(format!("runs in {image:?}, which is not an image pinned by digest."));
+    }
+    let at = match reviewer.on.as_deref() {
+        None => None,
+        Some(on) => match Severity::parse(on) {
+            Some(severity) => Some(severity),
+            None => {
+                return refuse(format!(
+                    "asks for its requirement on {on:?}. Use low, medium, high or critical."
+                ));
+            }
+        },
+    };
+    let role = approving_role(reviewer.role)?;
+    ReviewerRule::new(&reviewer.name, at, reviewer.approvals, role).map_err(invalid_rules)
 }
 
 /// A review rule may only ask for a role whose holders approve changes, or nobody could
