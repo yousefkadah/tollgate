@@ -1,6 +1,7 @@
 import { Form, Link } from '@inertiajs/react';
 
 import Layout, { Badge, Section } from '../../components/Layout';
+import { Stepper, type StepperItem } from '../../components/progress';
 import { followUp, kindLabels, kindPaths, seenIn, signalName, whatWasRead } from '../../components/proposals';
 import type { Improvement } from '../../types';
 import { HiddenText } from '../Runs/Create';
@@ -16,18 +17,10 @@ interface Props {
     followUpDays: number;
 }
 
-interface Step {
-    label: string;
-    detail: string;
-    state: 'done' | 'current' | 'waiting';
-    icon?: string;
-    warn?: boolean;
-}
-
 const day = (at: string) => new Date(at).toLocaleDateString();
 
 /** Where a started proposal is, from its proposal to the follow-up after its merge. */
-function steps(improvement: Improvement, mergedAt: string | null, followUpDays: number): Step[] {
+function steps(improvement: Improvement, mergedAt: string | null, followUpDays: number): StepperItem[] {
     const due = mergedAt ? new Date(new Date(mergedAt).getTime() + followUpDays * 86_400_000).toISOString() : null;
     return [
         { label: 'Proposed', detail: day(improvement.created_at), state: 'done' },
@@ -53,41 +46,6 @@ function steps(improvement: Improvement, mergedAt: string | null, followUpDays: 
                   warn: improvement.outcome === 'came_back',
               },
     ];
-}
-
-function Stepper({ items }: { items: Step[] }) {
-    return (
-        <ol className="flex items-start">
-            {items.map((step, index) => (
-                <li key={step.label} className="relative flex flex-1 flex-col items-center text-center">
-                    {index > 0 && (
-                        <span
-                            className={`absolute top-3.5 right-1/2 h-0.5 w-full -translate-y-1/2 ${step.state === 'waiting' ? 'bg-rule' : 'bg-sign'}`}
-                            aria-hidden="true"
-                        />
-                    )}
-                    <span
-                        className={`relative z-10 flex size-7 items-center justify-center rounded-full text-sm font-semibold ${
-                            step.state === 'done'
-                                ? step.warn
-                                    ? 'bg-amber text-ink'
-                                    : 'bg-sign text-white'
-                                : step.state === 'current'
-                                  ? 'border-2 border-sign bg-white text-sign'
-                                  : 'border-2 border-rule bg-white text-muted'
-                        }`}
-                    >
-                        {step.state === 'done' ? (step.icon ?? '✓') : index + 1}
-                        {step.state === 'current' && (
-                            <span className="absolute inset-0 animate-ping rounded-full border-2 border-sign opacity-30" />
-                        )}
-                    </span>
-                    <span className="mt-2 text-sm font-medium">{step.label}</span>
-                    <span className="text-xs text-muted">{step.detail}</span>
-                </li>
-            ))}
-        </ol>
-    );
 }
 
 const agentLabels: Record<string, string> = {

@@ -24,6 +24,17 @@ export type RunStatus =
     | 'delivered'
     | 'blocked';
 
+/** How far a run got on one step. */
+export type StepState = 'done' | 'current' | 'failed' | 'waiting';
+
+/** One step of a run, as the journal recorded it. */
+export interface RunStep {
+    key: string;
+    label: string;
+    state: StepState;
+    at: string | null;
+}
+
 export interface StoredCheck {
     name: string;
     command: string[];

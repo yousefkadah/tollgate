@@ -1,7 +1,8 @@
-import { Form, Link } from '@inertiajs/react';
-import type { ReactNode } from 'react';
+import { Form, Link, usePoll } from '@inertiajs/react';
+import { type ReactNode, useEffect } from 'react';
 
 import Layout, { Badge, Hash, Section } from '../../components/Layout';
+import { Stepper, groupOf, stepDetail, whereItIs } from '../../components/progress';
 import { kindPaths } from '../../components/proposals';
 import type {
     AgentRun,
@@ -12,6 +13,7 @@ import type {
     Review,
     Risk,
     RunEvent,
+    RunStep,
     Severity,
     Verdict,
 } from '../../types';
@@ -45,7 +47,11 @@ interface Props {
     approvedByYou: boolean;
     stillNeeded: Requirement[];
     gateway: GatewayRequest[];
+    steps: RunStep[];
 }
+
+/** How often the page refreshes while the run is in progress. */
+const REFRESH_MS = 3000;
 
 export default function Show({
     run,
@@ -60,7 +66,16 @@ export default function Show({
     approvedByYou,
     stillNeeded,
     gateway,
+    steps,
 }: Props) {
+    const live = groupOf[run.status] === 'in_progress';
+    const { start, stop } = usePoll(REFRESH_MS, {}, { autoStart: false });
+    useEffect(() => {
+        if (live) start();
+        else stop();
+        return stop;
+    }, [live, start, stop]);
+
     return (
         <Layout title={`Run #${run.id}`}>
             <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
@@ -96,6 +111,33 @@ export default function Show({
                 </div>
                 <Badge value={run.status} />
             </div>
+
+            <section
+                aria-label="Progress"
+                className={`mb-6 rounded-xl border bg-white p-5 shadow-sm ${
+                    steps.some((step) => step.state === 'failed') ? 'border-stop/40' : 'border-rule'
+                }`}
+            >
+                <div className="mb-4 flex items-center justify-between gap-4">
+                    <p className="text-sm font-medium">{whereItIs(run, steps)}</p>
+                    {live && (
+                        <span className="flex items-center gap-1.5 text-xs text-muted">
+                            <span className="relative flex size-2">
+                                <span className="absolute inline-flex size-full animate-ping rounded-full bg-sign opacity-60" />
+                                <span className="relative inline-flex size-2 rounded-full bg-sign" />
+                            </span>
+                            Updating live
+                        </span>
+                    )}
+                </div>
+                <Stepper
+                    items={steps.map((step) => ({
+                        label: step.key === 'merged' && step.state === 'failed' ? 'Closed' : step.label,
+                        detail: stepDetail(run, step),
+                        state: step.state,
+                    }))}
+                />
+            </section>
 
             {run.failure && (
                 <p className="mb-6 rounded border border-stop/40 bg-stop/10 px-4 py-3 text-sm text-stop">
