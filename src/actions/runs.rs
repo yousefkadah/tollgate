@@ -17,6 +17,7 @@ use tollgate_core::agent::{Report as AgentReport, acp};
 use tollgate_core::candidate::{Approval as Grant, ApprovalPolicy, Candidate};
 use tollgate_core::hash::sha256;
 use tollgate_core::patch::Patch;
+use tollgate_core::review::{Approver, Assessment, Shortfall};
 use tollgate_core::sandbox::{
     DockerSandbox, Exit, GATEWAY_HOST, GATEWAY_PORT, Image, LocalSandbox, Outcome, RunSpec, Runtime, Sandbox,
 };
@@ -32,9 +33,12 @@ use crate::integrations::code_host::{self, Proposal};
 use crate::integrations::repository::fetch_commit;
 use crate::integrations::{BranchRules, Connection, OwnedPath, Review, TicketSource, tickets};
 use crate::models::{
-    AgentRun, Approval, CodeHost, JobKind, ModelProvider, ModelRoute, Project, RunMode, RunStatus, User, Worker,
+    AgentRun, Approval, CodeHost, JobKind, Membership, ModelProvider, ModelRoute, Project, Role, RunMode, RunStatus,
+    User, Worker,
 };
-use crate::support::artifacts::{StoredChange, StoredReport, digest, exit_code, parse_exit};
+use crate::support::artifacts::{
+    StoredAssessment, StoredChange, StoredReport, StoredRequirement, digest, exit_code, parse_exit,
+};
 use crate::support::e2b;
 use crate::telemetry;
 use crate::workers::{self, coordinator};
@@ -809,9 +813,12 @@ pub async fn record_report(run_id: u64, report: &Report) -> laravel::Result<bool
 /// Builds the candidate a human will approve, and returns its hash.
 pub async fn propose_candidate(run_id: u64) -> laravel::Result<String> {
     let mut run = AgentRun::find_or_fail(run_id).await?;
-    let candidate = rebuild_candidate(&run).await?;
+    let (candidate, assessment) = assess(&run).await?;
     let hash = candidate.hash().to_hex();
-    let review = review(&run).await?;
+    let review = Review {
+        risk: Some(StoredAssessment::from(&assessment)),
+        ..review(&run).await?
+    };
 
     update!(run {
         candidate_hash: &hash,
@@ -889,8 +896,16 @@ pub async fn complete(run_id: u64) -> laravel::Result<()> {
 /// Rebuilds the candidate from what is stored now: the sealed tree on disk, the patch
 /// bytes, the verification report and the rule versions the run recorded.
 pub async fn rebuild_candidate(run: &AgentRun) -> laravel::Result<Candidate> {
+    Ok(assess(run).await?.0)
+}
+
+/// The candidate, as [`rebuild_candidate`] rebuilds it, and what its approval needs
+/// under the run's review rules. The trust core refuses a stored change list that isn't
+/// exactly the verified patch's, so the score can't be talked down by editing it.
+pub async fn assess(run: &AgentRun) -> laravel::Result<(Candidate, Assessment)> {
     let rules = rules::for_run(run).await?;
     let patch = stored_patch(run)?;
+    let changes = rules::stored_changes(run)?;
     let Some(stored) = &run.report else {
         return Err(laravel::abort_with(409, "This run has not been verified."));
     };
@@ -903,16 +918,13 @@ pub async fn rebuild_candidate(run: &AgentRun) -> laravel::Result<Candidate> {
     let agent = agent_identity(run);
     let requested_by = requester_identity(run);
 
-    task::spawn_blocking(move || -> laravel::Result<Candidate> {
+    task::spawn_blocking(move || -> laravel::Result<(Candidate, Assessment)> {
         let seal = load_seal(&dirs, &base_commit, &seal_hash)?;
-        Ok(Candidate::assemble(
-            &seal,
-            &patch,
-            &report,
-            rules.fingerprint,
-            &agent,
-            &requested_by,
-        )?)
+        let candidate = Candidate::assemble(&seal, &patch, &report, rules.fingerprint, &agent, &requested_by)?;
+        let assessment = rules
+            .review
+            .assess(&seal.manifest, &changes, &patch, rules.checks.len())?;
+        Ok((candidate, assessment))
     })
     .await?
 }
@@ -922,15 +934,17 @@ pub async fn confirmation_code(run: &AgentRun) -> laravel::Result<String> {
     Ok(rebuild_candidate(run).await?.confirmation_code())
 }
 
-/// Records a human approval of the exact candidate and resumes the waiting run.
-/// Callers authorize; this checks the typed code and who may approve.
-/// Whether the core would let `user` approve this run's change, before a code is typed.
-/// Role checks are the policy's job; this answers the separation-of-duties question.
+/// Whether the core would let `user` approve this run's change, before a code is typed,
+/// and they haven't approved it already. Role checks are the policy's job; this answers
+/// the separation-of-duties question.
 pub async fn may_approve(run: &AgentRun, user: &User) -> laravel::Result<bool> {
-    let policy = ApprovalPolicy {
-        requester_may_approve: rules::for_run(run).await?.requester_may_approve,
-    };
-    Ok(policy
+    if let Some(hash) = &run.candidate_hash
+        && has_approved(run, hash, user).await?
+    {
+        return Ok(false);
+    }
+    Ok(approval_policy(run)
+        .await?
         .permits(
             &user_identity(user.id),
             &user_identity(run.requested_by_id),
@@ -939,11 +953,99 @@ pub async fn may_approve(run: &AgentRun, user: &User) -> laravel::Result<bool> {
         .is_ok())
 }
 
-pub async fn approve(run: &AgentRun, approver: &User, typed_code: &str) -> laravel::Result<Approval> {
+async fn approval_policy(run: &AgentRun) -> laravel::Result<ApprovalPolicy> {
+    Ok(ApprovalPolicy {
+        requester_may_approve: rules::for_run(run).await?.requester_may_approve,
+    })
+}
+
+async fn has_approved(run: &AgentRun, candidate: &str, user: &User) -> laravel::Result<bool> {
+    let approvals = Approval::query()
+        .filter(
+            Approval::agent_run_id.eq(run.id)
+                & Approval::candidate_hash.eq(candidate)
+                & Approval::approver_id.eq(user.id),
+        )
+        .count()
+        .await?;
+    Ok(approvals > 0)
+}
+
+/// The approvals of `candidate` that count, oldest first, with who gave them. Someone
+/// who no longer approves changes in the organization, or whom the rules don't let
+/// approve this run, counts toward nothing. Roles are read as they are now, not as
+/// they were when the approval was given.
+async fn counted_approvals(
+    run: &AgentRun,
+    candidate: &str,
+    policy: ApprovalPolicy,
+) -> laravel::Result<(Vec<Approval>, Vec<Approver>)> {
+    let project = Project::find_or_fail(run.project_id).await?;
+    let approvals = Approval::query()
+        .filter(Approval::agent_run_id.eq(run.id) & Approval::candidate_hash.eq(candidate))
+        .order_by(Approval::id.asc())
+        .get()
+        .await?;
+    let (mut counted, mut approvers) = (Vec::new(), Vec::new());
+    for approval in approvals {
+        let identity = user_identity(approval.approver_id);
+        let roles = Membership::role_of(project.organization_id, approval.approver_id)
+            .await?
+            .map(Role::counts_as)
+            .unwrap_or_default();
+        let permitted = policy
+            .permits(&identity, &requester_identity(run), &agent_identity(run))
+            .is_ok();
+        if roles.is_empty() || !permitted {
+            continue;
+        }
+        approvers.push(Approver {
+            id: identity,
+            roles: roles.iter().map(|role| role.to_string()).collect(),
+        });
+        counted.push(approval);
+    }
+    Ok((counted, approvers))
+}
+
+/// The requirements this run's change doesn't meet yet, for the run page. Empty once it
+/// is no longer waiting for approval.
+pub async fn still_needed(run: &AgentRun, assessment: &Assessment) -> laravel::Result<Vec<Shortfall>> {
+    let Some(hash) = run.candidate_hash.as_deref() else {
+        return Ok(Vec::new());
+    };
+    let (_, approvers) = counted_approvals(run, hash, approval_policy(run).await?).await?;
+    Ok(assessment.shortfalls(&approvers))
+}
+
+/// What is still needed, in words: "1 more approval from a chief engineer, for changes
+/// to migrations/**".
+pub fn describe(shortfalls: &[Shortfall]) -> String {
+    let parts: Vec<String> = shortfalls
+        .iter()
+        .map(|shortfall| {
+            let requirement = &shortfall.requirement;
+            let more = requirement.approvals - shortfall.have;
+            let approvals = if more == 1 { "approval" } else { "approvals" };
+            let from = requirement
+                .role
+                .as_deref()
+                .map(|role| format!(" from a {}", role.replace('_', " ")))
+                .unwrap_or_default();
+            format!("{more} more {approvals}{from}, for {}", requirement.reason)
+        })
+        .collect();
+    parts.join("; ")
+}
+
+/// Records a human approval of the exact candidate. Once the approvals meet every
+/// requirement of the run's review rules, the run is approved and resumed. Returns what
+/// is still needed. Callers authorize; this checks the typed code and who may approve.
+pub async fn approve(run: &AgentRun, approver: &User, typed_code: &str) -> laravel::Result<Vec<Shortfall>> {
     if run.status != RunStatus::AwaitingApproval {
         return Err(laravel::abort_with(409, "This run is not waiting for approval."));
     }
-    let candidate = rebuild_candidate(run).await?;
+    let (candidate, assessment) = assess(run).await?;
     let hash = candidate.hash().to_hex();
     if run.candidate_hash.as_deref() != Some(hash.as_str()) {
         return Err(laravel::abort_with(
@@ -956,9 +1058,11 @@ pub async fn approve(run: &AgentRun, approver: &User, typed_code: &str) -> larav
         return Err(laravel::abort_with(409, "No run is waiting for this approval."));
     }
 
-    let policy = ApprovalPolicy {
-        requester_may_approve: rules::for_run(run).await?.requester_may_approve,
-    };
+    if has_approved(run, &hash, approver).await? {
+        return Err(laravel::abort_with(409, "You have already approved this change."));
+    }
+
+    let policy = approval_policy(run).await?;
     let approved_at = u64::try_from(laravel::now().timestamp().as_second()).unwrap_or(0);
     let grant = match Grant::grant(&candidate, &user_identity(approver.id), typed_code, approved_at, policy) {
         Ok(grant) => grant,
@@ -981,27 +1085,42 @@ pub async fn approve(run: &AgentRun, approver: &User, typed_code: &str) -> larav
         created_at: laravel::now(),
     })
     .await?;
-    let mut run = AgentRun::find_or_fail(run.id).await?;
-    update!(run {
-        status: RunStatus::Approved
-    })
-    .await?;
+
+    // Counted after this approval is saved, so of two people approving at once at least
+    // one sees both approvals.
+    let (_, approvers) = counted_approvals(run, &hash, policy).await?;
+    let still_needed = assessment.shortfalls(&approvers);
+    // Only the approval that moves the run on resumes it.
+    let moved = if still_needed.is_empty() {
+        let waiting =
+            AgentRun::query().filter(AgentRun::id.eq(run.id) & AgentRun::status.eq(RunStatus::AwaitingApproval));
+        update!(waiting {
+            status: RunStatus::Approved
+        })
+        .await?
+            > 0
+    } else {
+        false
+    };
+    let remaining: Vec<StoredRequirement> = still_needed.iter().map(StoredRequirement::from).collect();
     journal::record(
-        &run,
-        "approved",
-        json!({ "approver": grant.approver, "candidate": hash, "approval": approval.id }),
+        run,
+        if moved { "approved" } else { "approval.recorded" },
+        json!({ "approver": grant.approver, "candidate": hash, "approval": approval.id, "still_needed": remaining }),
     )
     .await?;
 
-    workflow::resume(
-        token,
-        ApprovalGranted {
-            approval_id: approval.id,
-        },
-    )
-    .await?;
+    if moved {
+        workflow::resume(
+            token,
+            ApprovalGranted {
+                approval_id: approval.id,
+            },
+        )
+        .await?;
+    }
 
-    Ok(approval)
+    Ok(still_needed)
 }
 
 /// Delivers an approved change after rebuilding its candidate from stored artifacts.
@@ -1020,21 +1139,27 @@ pub async fn deliver(run_id: u64, approval_id: u64) -> laravel::Result<bool> {
         approved_at: 0,
     };
 
-    let checked = match rebuild_candidate(&run).await {
-        Ok(current) => grant.check(&current).map_err(laravel::Error::from),
+    let checked = match assess(&run).await {
+        Ok((current, assessment)) => match grant.check(&current) {
+            Ok(()) => approvals_to_deliver(&run, &current, &assessment).await,
+            Err(error) => Err(error.into()),
+        },
         Err(error) => Err(error),
     };
-    if let Err(error) = checked {
-        let reason = error.to_string();
-        update!(run {
-            status: RunStatus::Blocked,
-            failure: &reason
-        })
-        .await?;
-        journal::record(&run, "delivery.refused", json!({ "reason": reason })).await?;
-        cleanup(run_id);
-        return Ok(false);
-    }
+    let (approvals, assessment) = match checked {
+        Ok(checked) => checked,
+        Err(error) => {
+            let reason = error.to_string();
+            update!(run {
+                status: RunStatus::Blocked,
+                failure: &reason
+            })
+            .await?;
+            journal::record(&run, "delivery.refused", json!({ "reason": reason })).await?;
+            cleanup(run_id);
+            return Ok(false);
+        }
+    };
 
     let patch = stored_patch(&run)?;
     let dirs = RunDirs::of(run_id);
@@ -1099,7 +1224,7 @@ pub async fn deliver(run_id: u64, approval_id: u64) -> laravel::Result<bool> {
     )
     .await?;
     // The change is delivered either way; a run without evidence says why.
-    if let Err(error) = evidence::issue(run_id, &approval).await {
+    if let Err(error) = evidence::issue(run_id, &approval, &approvals, &assessment).await {
         journal::record(&run, "evidence.failed", json!({ "reason": error.to_string() })).await?;
     }
     cleanup(run_id);
@@ -1115,6 +1240,33 @@ pub async fn deliver(run_id: u64, approval_id: u64) -> laravel::Result<bool> {
     }
 
     Ok(true)
+}
+
+/// Every approval of the current candidate, checked again by the core, once together
+/// they still meet the review rules: delivery doesn't take the approval step's word.
+async fn approvals_to_deliver(
+    run: &AgentRun,
+    current: &Candidate,
+    assessment: &Assessment,
+) -> laravel::Result<(Vec<Approval>, Assessment)> {
+    let hash = current.hash().to_hex();
+    let (approvals, approvers) = counted_approvals(run, &hash, approval_policy(run).await?).await?;
+    for approval in &approvals {
+        let grant = Grant {
+            candidate: digest(&approval.candidate_hash, "approval")?,
+            approver: user_identity(approval.approver_id),
+            approved_at: 0,
+        };
+        grant.check(current)?;
+    }
+    let short = assessment.shortfalls(&approvers);
+    if !short.is_empty() {
+        return Err(laravel::Error::msg(format!(
+            "The approvals no longer meet the review rules. Still needed: {}.",
+            describe(&short)
+        )));
+    }
+    Ok((approvals, assessment.clone()))
 }
 
 async fn deliver_to_code_host(

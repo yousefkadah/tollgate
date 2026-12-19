@@ -2,7 +2,7 @@ import { Form, Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 import Layout, { Badge, Hash, Section } from '../../components/Layout';
-import type { AgentRun, GatewayRequest, Project, Review, RunEvent } from '../../types';
+import type { AgentRun, GatewayRequest, Project, Requirement, Review, Risk, RunEvent } from '../../types';
 import { HiddenText } from './Create';
 
 interface RuleRef {
@@ -30,6 +30,8 @@ interface Props {
     patch: string | null;
     code: string | null;
     canApprove: boolean;
+    approvedByYou: boolean;
+    stillNeeded: Requirement[];
     gateway: GatewayRequest[];
 }
 
@@ -43,6 +45,8 @@ export default function Show({
     patch,
     code,
     canApprove,
+    approvedByYou,
+    stillNeeded,
     gateway,
 }: Props) {
     return (
@@ -116,7 +120,13 @@ export default function Show({
             )}
 
             {run.status === 'awaiting_approval' && code && (
-                <ApprovalPanel runId={run.id} code={code} canApprove={canApprove} />
+                <ApprovalPanel
+                    runId={run.id}
+                    code={code}
+                    canApprove={canApprove}
+                    approvedByYou={approvedByYou}
+                    stillNeeded={stillNeeded}
+                />
             )}
 
             <dl className="mb-8 grid grid-cols-2 gap-x-8 gap-y-3 rounded-lg border border-rule bg-white p-5 text-sm md:grid-cols-4">
@@ -206,6 +216,8 @@ export default function Show({
 
             {run.routing && <ModelSection run={run} gateway={gateway} />}
 
+            {run.review?.risk && <RiskSection risk={run.review.risk} />}
+
             {run.review && <ReviewSection review={run.review} />}
 
             {run.ticket_source && run.ticket_source.acceptance_criteria.length > 0 && (
@@ -286,7 +298,21 @@ export default function Show({
     );
 }
 
-function ApprovalPanel({ runId, code, canApprove }: { runId: number; code: string; canApprove: boolean }) {
+function ApprovalPanel({
+    runId,
+    code,
+    canApprove,
+    approvedByYou,
+    stillNeeded,
+}: {
+    runId: number;
+    code: string;
+    canApprove: boolean;
+    approvedByYou: boolean;
+    stillNeeded: Requirement[];
+}) {
+    const [last] = stillNeeded;
+    const delivers = stillNeeded.length === 1 && !last.role && last.approvals - (last.have ?? 0) === 1;
     return (
         <section aria-labelledby="approve" className="mb-8 rounded-lg border-2 border-amber bg-white p-5">
             <h2 id="approve" className="text-lg font-semibold">
@@ -296,6 +322,18 @@ function ApprovalPanel({ runId, code, canApprove }: { runId: number; code: strin
                 Read the diff and the verification below. Approval binds to this candidate only: any later change to the
                 patch, the report or the rules voids it.
             </p>
+            {stillNeeded.length > 0 && (
+                <div className="mt-3 text-sm">
+                    <p className="font-medium">Still needed before delivery:</p>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-5">
+                        {stillNeeded.map((requirement, index) => (
+                            <li key={index}>
+                                <NeededApprovals requirement={requirement} />
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            )}
             {canApprove ? (
                 <Form action={`/runs/${runId}/approval`} method="post" className="mt-4 flex flex-wrap items-end gap-3">
                     {({ errors, processing }) => (
@@ -322,13 +360,17 @@ function ApprovalPanel({ runId, code, canApprove }: { runId: number; code: strin
                                 disabled={processing}
                                 className="rounded bg-sign px-4 py-2 font-medium text-white hover:bg-sign-deep disabled:opacity-60"
                             >
-                                Approve and deliver
+                                {delivers ? 'Approve and deliver' : 'Approve'}
                             </button>
                         </>
                     )}
                 </Form>
             ) : (
-                <p className="mt-3 text-sm">Your role cannot approve changes.</p>
+                <p className="mt-3 text-sm">
+                    {approvedByYou
+                        ? 'You approved this change. It waits for the approvals above.'
+                        : 'You cannot approve this change.'}
+                </p>
             )}
         </section>
     );
@@ -361,6 +403,71 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
             <dt className="text-xs text-muted">{label}</dt>
             <dd className="mt-0.5">{children}</dd>
         </div>
+    );
+}
+
+function roleName(role: string) {
+    return role.replace('_', ' ');
+}
+
+function NeededApprovals({ requirement }: { requirement: Requirement }) {
+    const more = requirement.approvals - (requirement.have ?? 0);
+    return (
+        <>
+            {more} more approval{more === 1 ? '' : 's'}
+            {requirement.role && <> from a {roleName(requirement.role)}</>}, for {requirement.reason}{' '}
+            <span className="text-muted">
+                ({requirement.have ?? 0} of {requirement.approvals}, {requirement.level} rules)
+            </span>
+        </>
+    );
+}
+
+const tierStyles: Record<Risk['tier'], string> = {
+    low: 'bg-sign/10 text-sign-deep',
+    medium: 'bg-amber/20 text-ink',
+    high: 'bg-stop/10 text-stop',
+};
+
+function RiskSection({ risk }: { risk: Risk }) {
+    return (
+        <Section
+            title="Risk and required approvals"
+            aside={<span className="font-mono text-xs text-muted">{risk.model}</span>}
+        >
+            <div className="rounded-lg border border-rule bg-white p-4 text-sm">
+                <p className="flex flex-wrap items-baseline gap-2">
+                    <span className="text-2xl font-semibold">{risk.score}</span>
+                    <span className={`rounded px-2 py-0.5 text-xs font-medium ${tierStyles[risk.tier]}`}>
+                        {risk.tier} risk
+                    </span>
+                    <span className="text-muted">Every point comes from one of these:</span>
+                </p>
+                <ul className="mt-3 space-y-1">
+                    {risk.factors.map((factor) => (
+                        <li key={factor.name} className="flex gap-3">
+                            <span className="w-8 shrink-0 text-right font-mono">+{factor.points}</span>
+                            <span>
+                                {factor.reason}
+                                {factor.paths.length > 0 && (
+                                    <span className="ml-1 font-mono text-xs text-muted">{factor.paths.join(', ')}</span>
+                                )}
+                            </span>
+                        </li>
+                    ))}
+                </ul>
+                <p className="mt-4 border-t border-rule pt-3 font-medium">Approvals the rules require</p>
+                <ul className="mt-1 space-y-1">
+                    {risk.requirements.map((requirement, index) => (
+                        <li key={index}>
+                            {requirement.approvals} approval{requirement.approvals === 1 ? '' : 's'}
+                            {requirement.role && <> from a {roleName(requirement.role)}</>}, for {requirement.reason}{' '}
+                            <span className="text-muted">({requirement.level} rules)</span>
+                        </li>
+                    ))}
+                </ul>
+            </div>
+        </Section>
     );
 }
 

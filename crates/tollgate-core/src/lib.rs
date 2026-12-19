@@ -8,7 +8,8 @@
 //! - [`rules`]: code-scope rules per level (org, team, repo) that can only tighten.
 //! - [`tree`]: content manifests of a source tree and the changes between two of them.
 //! - [`seal`]: the exact source an agent starts from: one commit plus named uncommitted paths.
-//! - [`sandbox`]: running an agent under the rules, in Docker or (for development) locally.
+//! - [`sandbox`]: running an agent under the rules, in Docker, in E2B or (for development)
+//!   locally.
 //! - [`agent`]: Claude Code, Codex CLI and Gemini CLI in headless mode, and any Agent
 //!   Client Protocol agent, run inside a sandbox with only the routed model's key.
 //! - [`patch`]: the exact patch, built from manifests rather than the agent's `.git`.
@@ -17,6 +18,8 @@
 //! - [`verify`]: required checks rerun on the patched seal in a fresh, offline sandbox.
 //! - [`scope`]: checks a set of changes against the effective scope rules.
 //! - [`candidate`]: binds an approval to the exact sealed source, diff, checks and rules.
+//! - [`review`]: how many people must approve a change and who, with its risk score and
+//!   the reason for every point.
 //! - [`routing`]: the cheapest model route the rules allow, and what a run may spend.
 //! - [`gateway`]: which model calls the gateway may forward: the run's model and
 //!   endpoints only, and no tool that runs at the provider.
@@ -46,6 +49,7 @@ pub mod hash;
 pub mod journal;
 mod json;
 pub mod patch;
+pub mod review;
 pub mod routing;
 pub mod rules;
 pub mod sandbox;

@@ -17,8 +17,8 @@ pub use model_route::{ModelProvider, ModelRoute, ModelRoutePolicy, RouteConsider
 pub use organization::{Membership, Organization, OrganizationFactory, OrganizationPolicy, Role};
 pub use project::{CodeHost, Project, ProjectFactory, ProjectPolicy};
 pub use rule::{
-    CheckSpec, RuleDocument, RuleLevel, RuleSet, RuleSetFactory, RuleSetPolicy, RuleStatus, RuleVersion,
-    RuleVersionFactory, RuleVersionPolicy,
+    CheckSpec, HighRiskReview, PathReview, ReviewDocument, RuleDocument, RuleLevel, RuleSet, RuleSetFactory,
+    RuleSetPolicy, RuleStatus, RuleVersion, RuleVersionFactory, RuleVersionPolicy,
 };
 pub use user::{User, UserFactory};
 pub use worker::{JobKind, JobStatus, Worker, WorkerJob, WorkerLocation};

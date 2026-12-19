@@ -16,7 +16,12 @@ pub async fn store(
     agent_run: AgentRun,
     Valid(form): Valid<ApproveRun>,
 ) -> laravel::Result<Redirect> {
-    stages::approve(&agent_run, &user, &form.code).await?;
+    let still_needed = stages::approve(&agent_run, &user, &form.code).await?;
+    let status = if still_needed.is_empty() {
+        "Approved. Tollgate is delivering the change.".to_string()
+    } else {
+        format!("Approved. The change waits for {}.", stages::describe(&still_needed))
+    };
 
-    Ok(redirect!(runs::show, &agent_run).with("status", "Approved. Tollgate is delivering the change."))
+    Ok(redirect!(runs::show, &agent_run).with("status", status))
 }

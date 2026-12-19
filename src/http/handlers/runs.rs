@@ -10,6 +10,7 @@ use crate::models::{
     AgentRun, AgentRunPolicy, Approval, GatewayRequest, Membership, Project, ProjectPolicy, Provider, RuleSet,
     RuleVersion, RunEvent, RunMode, RunStatus, User,
 };
+use crate::support::artifacts::StoredRequirement;
 
 /// Which tracker ticket to preview on the start-run page.
 #[laravel::query]
@@ -177,14 +178,23 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
     }
 
     let awaiting = agent_run.status == RunStatus::AwaitingApproval;
-    let code = if awaiting {
-        Some(stages::confirmation_code(&agent_run).await?)
+    let (code, still_needed) = if awaiting {
+        let (candidate, assessment) = stages::assess(&agent_run).await?;
+        let still_needed: Vec<StoredRequirement> = stages::still_needed(&agent_run, &assessment)
+            .await?
+            .iter()
+            .map(StoredRequirement::from)
+            .collect();
+        (Some(candidate.confirmation_code()), still_needed)
     } else {
-        None
+        (None, Vec::new())
     };
     let can_approve = awaiting
         && user.can(AgentRunPolicy::approve, &agent_run).await?
         && stages::may_approve(&agent_run, &user).await?;
+    let approved_by_you = approvals.iter().any(|approval| {
+        approval.approver_id == user.id && agent_run.candidate_hash.as_ref() == Some(&approval.candidate_hash)
+    });
     let patch = agent_run.patch_text();
     let gateway = GatewayRequest::query()
         .filter(GatewayRequest::agent_run_id.eq(agent_run.id))
@@ -205,6 +215,8 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             patch,
             code,
             canApprove => can_approve,
+            approvedByYou => approved_by_you,
+            stillNeeded => still_needed,
             gateway,
         },
     ))

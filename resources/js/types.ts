@@ -75,6 +75,26 @@ export interface Review {
         required_checks: string[];
         note: string | null;
     } | null;
+    risk?: Risk | null;
+}
+
+/** A change's risk score, every reason for it, and the approvals it needs. */
+export interface Risk {
+    model: string;
+    score: number;
+    tier: 'low' | 'medium' | 'high';
+    factors: { name: string; points: number; reason: string; paths: string[] }[];
+    requirements: Requirement[];
+}
+
+export interface Requirement {
+    level: string;
+    reason: string;
+    approvals: number;
+    role: string | null;
+    paths: string[];
+    /** How many approvals count toward it so far, where that is known. */
+    have?: number;
 }
 
 export interface Delivery {

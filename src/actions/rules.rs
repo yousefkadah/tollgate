@@ -2,6 +2,7 @@ use laravel::model::{create, update};
 use laravel::time::ToSpan;
 use serde::Serialize;
 use tollgate_core::hash::Digest;
+use tollgate_core::review::{HighRisk, PathRule, Review, ReviewRules};
 use tollgate_core::rules::{DataClass, EffectiveScope, ScopeRules};
 use tollgate_core::scope;
 use tollgate_core::tree::Change;
@@ -25,6 +26,9 @@ pub struct Rules {
     pub max_data_class: Option<DataClass>,
     pub requester_may_approve: bool,
     pub budget_cents: Option<u64>,
+    /// Who must approve a change. Not in the fingerprint: it is worked out again from
+    /// the run's rule versions, which can't change, at approval and at delivery.
+    pub review: Review,
     /// What the candidate binds: scope rules and checks.
     pub fingerprint: Digest,
 }
@@ -81,6 +85,7 @@ pub fn combine(levels: &[(RuleSet, RuleVersion)]) -> laravel::Result<Rules> {
 fn combine_documents(levels: &[(String, &RuleDocument)]) -> laravel::Result<Rules> {
     let mut scopes = Vec::new();
     let mut checks = Vec::new();
+    let mut reviews = Vec::new();
     let mut agents: Option<Vec<String>> = None;
     let mut models: Option<Vec<String>> = None;
     let mut sandboxes: Option<Vec<String>> = None;
@@ -91,6 +96,7 @@ fn combine_documents(levels: &[(String, &RuleDocument)]) -> laravel::Result<Rule
     for (label, document) in levels {
         scopes.push(scope_rules(label, document)?);
         checks.push((label.clone(), required_checks(document)?));
+        reviews.push(review_rules(label, document)?);
 
         if !document.agents.is_empty() {
             agents = Some(match agents {
@@ -138,6 +144,7 @@ fn combine_documents(levels: &[(String, &RuleDocument)]) -> laravel::Result<Rule
         max_data_class,
         requester_may_approve: requester_may_approve.unwrap_or(false),
         budget_cents,
+        review: Review::resolve(reviews),
         fingerprint,
     })
 }
@@ -341,6 +348,43 @@ fn scope_rules(label: &str, document: &RuleDocument) -> laravel::Result<ScopeRul
         .map(|w| w.iter().map(String::as_str).collect());
     let protected: Vec<&str> = document.protected.iter().map(String::as_str).collect();
     ScopeRules::new(label, writable.as_deref(), &protected, document.max_changed_files).map_err(invalid_rules)
+}
+
+fn review_rules(label: &str, document: &RuleDocument) -> laravel::Result<ReviewRules> {
+    let mut rules = ReviewRules::new(label);
+    let Some(review) = &document.review else {
+        return Ok(rules);
+    };
+    if let Some(approvals) = review.approvals {
+        rules = rules.approvals(approvals).map_err(invalid_rules)?;
+    }
+    let sensitive: Vec<&str> = review.sensitive.iter().map(String::as_str).collect();
+    rules = rules.sensitive(&sensitive).map_err(invalid_rules)?;
+    for rule in &review.require {
+        let paths: Vec<&str> = rule.paths.iter().map(String::as_str).collect();
+        let role = approving_role(rule.role)?;
+        rules = rules.require(PathRule::new(&paths, rule.approvals, role).map_err(invalid_rules)?);
+    }
+    if let Some(high) = &review.high_risk {
+        let role = approving_role(high.role)?;
+        rules = rules.high_risk(HighRisk::new(high.score, high.approvals, role).map_err(invalid_rules)?);
+    }
+    Ok(rules)
+}
+
+/// A review rule may only ask for a role whose holders approve changes, or nobody could
+/// ever meet it.
+fn approving_role(role: Option<Role>) -> laravel::Result<Option<&'static str>> {
+    match role {
+        Some(role) if !role.approves_changes() => Err(laravel::abort_with(
+            422,
+            format!(
+                "A review rule can't ask for a {}: only chief engineers and engineers approve changes.",
+                role.label()
+            ),
+        )),
+        role => Ok(role.map(Role::label)),
+    }
 }
 
 fn required_checks(document: &RuleDocument) -> laravel::Result<Vec<RequiredCheck>> {

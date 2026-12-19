@@ -18,7 +18,7 @@ Tollgate is a neutral layer that works across code hosts and agents, and you run
 2. **Seal.** The exact source the agent starts from is recorded and hashed.
 3. **Execute.** The agent (Claude Code, Codex CLI, Gemini CLI or any ACP agent) runs in a sandbox. Protected files are read-only, network access is closed except to the model, and it holds no push or deploy credentials.
 4. **Verify.** Tollgate diffs the result itself and checks it against the rules. It then reruns the base branch's tests in a fresh sandbox the agent never touched.
-5. **Approve.** A person approves one candidate hash covering the source, patch, checks and rules, by typing its confirmation code.
+5. **Approve.** People approve one candidate hash covering the source, patch, checks and rules, by typing its confirmation code. Rules can ask for more than one person, or a chief engineer, for some paths or for a change the trust core scores as risky; every point of the score comes with its reason.
 6. **Deliver.** Tollgate recomputes the hash. If anything changed, nothing ships; otherwise it opens a draft PR and records signed evidence.
 
 ## Repository
@@ -93,6 +93,8 @@ Agents run in Docker containers under runc by default. To keep them away from th
 To run agents and checks in [E2B](https://e2b.dev)'s hosted microVMs instead, set `TOLLGATE_SANDBOX=e2b`, `TOLLGATE_E2B_API_KEY`, `TOLLGATE_E2B_TEMPLATES` (each pinned image and the E2B template built from exactly it) and `TOLLGATE_E2B_GATEWAY_URL`, the control plane's public `https://` address, which is the only place a sandbox may reach. A run there sends E2B the code, so only rules that name `e2b` among their sandboxes accept it. Agents run as a user without `sudo`, made if the template lacks it; ACP agents can't run there yet ([DECISIONS.md](docs/DECISIONS.md), 0037).
 
 To run agents and checks on other machines, set `TOLLGATE_EXECUTION=workers` on the control plane and register each machine with `./tollgate tollgate:add-worker <organization> --name build-1 --location private --max-data-class internal`, which prints its token once. On the machine, set `TOLLGATE_COORDINATOR_URL`, `TOLLGATE_WORKER_TOKEN` and, so its agents reach the model gateway, `TOLLGATE_GATEWAY_HOST` and `TOLLGATE_GATEWAY_PORT`, then run `./tollgate tollgate:worker`. Workers ask for jobs; nothing connects to them. A run's checks never run on the worker that ran its agent, so register at least two. The control plane scope-checks every change a worker sends back on its own seal, and counts a report only for the run's required checks ([DECISIONS.md](docs/DECISIONS.md), 0036).
+
+Rules say who must approve in `review`. `{"review": {"approvals": 2, "sensitive": ["src/billing/**"], "require": [{"paths": ["migrations/**"], "role": "chief_engineer"}], "high_risk": {"approvals": 3}}}` asks two people to approve every change, a chief engineer to approve any migration, and three people once the change's risk score reaches 50. The run page shows the score, the reason for every point and what is still needed; delivery counts the approvals again ([DECISIONS.md](docs/DECISIONS.md), 0038).
 
 `.env.example` sets `QUEUE_CONNECTION=sync`, which runs each workflow inside the command or request that starts or approves it. With a queue worker (`cargo run -- queue:work`), set it to `database`. `AGENTS.md` lists the development commands.
 
