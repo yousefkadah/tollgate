@@ -13,7 +13,7 @@ use base64::engine::general_purpose::STANDARD;
 use laravel::http::client::Response;
 use serde_json::{Value, json};
 
-use super::{Proposal, Upload, check_delivered};
+use super::{Proposal, Upload, check_delivered, segment};
 use crate::integrations::{BranchRules, Connection, DeliveryRecord, OutcomeState, expect_success};
 use crate::models::Project;
 use crate::support::artifacts::StoredChangeKind;
@@ -49,16 +49,6 @@ fn names(project: &Project) -> laravel::Result<Names<'_>> {
 pub(super) fn remote_url(connection: &Connection, project: &Project) -> String {
     let (name, repo) = project.repo.split_once('/').unwrap_or((project.repo.as_str(), ""));
     format!("{}/{}/_git/{}", connection.web_url, segment(name), segment(repo))
-}
-
-/// `text` as one URL path segment: project and repository names may have spaces.
-fn segment(text: &str) -> String {
-    text.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
 }
 
 fn path(suffix: &str) -> String {
@@ -401,14 +391,7 @@ fn description(body: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{description, segment};
-
-    #[test]
-    fn names_with_spaces_are_one_path_segment_each() {
-        assert_eq!(segment("Fabrikam Fiber"), "Fabrikam%20Fiber");
-        assert_eq!(segment("a/b?c#d"), "a%2Fb%3Fc%23d");
-        assert_eq!(segment("web-app_1.0"), "web-app_1.0");
-    }
+    use super::description;
 
     #[test]
     fn long_descriptions_are_cut_to_what_azure_devops_accepts() {

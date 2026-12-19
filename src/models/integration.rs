@@ -42,4 +42,5 @@ pub enum Provider {
     Jira,
     Linear,
     AzureDevops,
+    Bitbucket,
 }

@@ -19,6 +19,9 @@ pub const GITHUB_LOCATIONS: [&str; 3] = [".github/CODEOWNERS", "CODEOWNERS", "do
 /// Where GitLab looks for the file, in order.
 pub const GITLAB_LOCATIONS: [&str; 3] = ["CODEOWNERS", "docs/CODEOWNERS", ".gitlab/CODEOWNERS"];
 
+/// Where Bitbucket Cloud looks for the file.
+pub const BITBUCKET_LOCATIONS: [&str; 1] = [".bitbucket/CODEOWNERS"];
+
 /// A parsed CODEOWNERS file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CodeOwners {
@@ -420,6 +423,12 @@ mod tests {
         assert_eq!(owners(&file, "x"), ["@github"]);
         let (location, _) = CodeOwners::find(&root, &GITLAB_LOCATIONS).unwrap();
         assert_eq!(location, "CODEOWNERS");
+        assert!(CodeOwners::find(&root, &BITBUCKET_LOCATIONS).is_none());
+        fs::create_dir_all(root.join(".bitbucket")).unwrap();
+        fs::write(root.join(".bitbucket/CODEOWNERS"), "* @bitbucket\n").unwrap();
+        let (location, file) = CodeOwners::find(&root, &BITBUCKET_LOCATIONS).unwrap();
+        assert_eq!(location, ".bitbucket/CODEOWNERS");
+        assert_eq!(owners(&file, "x"), ["@bitbucket"]);
         crate::tree::remove_tree(&root).unwrap();
         assert!(CodeOwners::find(&root, &GITHUB_LOCATIONS).is_none());
     }

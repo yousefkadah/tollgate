@@ -86,6 +86,7 @@ export default function Index({
                                 <option value="github">GitHub</option>
                                 <option value="gitlab">GitLab</option>
                                 <option value="azure_devops">Azure DevOps</option>
+                                <option value="bitbucket">Bitbucket Cloud</option>
                                 <option value="jira">Jira</option>
                                 <option value="linear">Linear</option>
                             </select>

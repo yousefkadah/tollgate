@@ -75,6 +75,8 @@ impl Connection {
             Provider::Linear => "https://api.linear.app/graphql".into(),
             // The organization's address, such as `https://dev.azure.com/contoso`.
             Provider::AzureDevops => web_url.clone(),
+            // Bitbucket Cloud's; Bitbucket Data Center has another API.
+            Provider::Bitbucket => "https://api.bitbucket.org/2.0".into(),
         });
         Connection {
             provider,
@@ -98,7 +100,8 @@ impl Connection {
                 .token(token)
                 .header("accept", "application/vnd.github+json")
                 .header("x-github-api-version", "2022-11-28"),
-            Provider::Gitlab => request.token(token),
+            // An access token, or an API token, which Bitbucket also takes as a bearer token.
+            Provider::Gitlab | Provider::Bitbucket => request.token(token),
             Provider::Jira => match &self.email {
                 Some(email) => request.basic_auth(email, token),
                 None => request.token(token),
@@ -115,6 +118,7 @@ impl Connection {
         let user = match self.provider {
             Provider::Github => "x-access-token",
             Provider::AzureDevops => "",
+            Provider::Bitbucket => "x-token-auth",
             _ => "oauth2",
         };
         Some(format!("Basic {}", STANDARD.encode(format!("{user}:{token}"))))
@@ -129,6 +133,7 @@ impl Provider {
             Provider::Jira => "Jira",
             Provider::Linear => "Linear",
             Provider::AzureDevops => "Azure DevOps",
+            Provider::Bitbucket => "Bitbucket",
         }
     }
 
@@ -139,6 +144,7 @@ impl Provider {
             Provider::Jira => "https://jira.invalid",
             Provider::Linear => "https://linear.app",
             Provider::AzureDevops => "https://dev.azure.com",
+            Provider::Bitbucket => "https://bitbucket.org",
         }
     }
 }
@@ -151,6 +157,7 @@ impl CodeHost {
             CodeHost::Github => Some(Provider::Github),
             CodeHost::Gitlab => Some(Provider::Gitlab),
             CodeHost::AzureDevops => Some(Provider::AzureDevops),
+            CodeHost::Bitbucket => Some(Provider::Bitbucket),
         }
     }
 }

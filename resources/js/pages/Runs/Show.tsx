@@ -407,7 +407,7 @@ function ReviewSection({ review }: { review: Review }) {
                                 {rules.required_checks.length > 0 && (
                                     <> and the checks {rules.required_checks.join(', ')}</>
                                 )}
-                                .
+                                .{rules.note && <span className="text-muted"> {rules.note}.</span>}
                             </>
                         ) : (
                             <span className="text-muted">
