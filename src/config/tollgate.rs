@@ -9,7 +9,8 @@ pub struct Tollgate {
     pub work_dir: Option<String>,
 
     /// `docker`, `gvisor` or `kata`, which run agents in Docker under runc, gVisor or
-    /// Kata Containers. `local` is for development only: local runs are never isolated,
+    /// Kata Containers, or `e2b`, which runs them in E2B's cloud and so only where the
+    /// rules name it. `local` is for development only: local runs are never isolated,
     /// so their changes can never be approved.
     #[env("TOLLGATE_SANDBOX", default = "docker")]
     pub sandbox: String,
@@ -18,6 +19,29 @@ pub struct Tollgate {
     /// `io.containerd.kata.v2`.
     #[env("TOLLGATE_SANDBOX_RUNTIME")]
     pub sandbox_runtime: Option<String>,
+
+    /// With `TOLLGATE_SANDBOX=e2b`: the E2B API key.
+    #[env("TOLLGATE_E2B_API_KEY")]
+    pub e2b_api_key: Option<Hidden>,
+
+    /// E2B's domain: `e2b.app` for E2B's own cloud.
+    #[env("TOLLGATE_E2B_DOMAIN", default = "e2b.app")]
+    pub e2b_domain: String,
+
+    /// The E2B template that runs each image, as `image=template` pairs separated by
+    /// commas. Each template must be built from exactly that image.
+    #[env("TOLLGATE_E2B_TEMPLATES")]
+    pub e2b_templates: Option<String>,
+
+    /// The user agents run as in E2B sandboxes, made if the template lacks it. Never
+    /// root, nor a user that can become root, such as E2B's own `user`.
+    #[env("TOLLGATE_E2B_USER", default = "tollgate")]
+    pub e2b_user: String,
+
+    /// The control plane's public `https://` address, where agents in E2B reach the
+    /// model gateway.
+    #[env("TOLLGATE_E2B_GATEWAY_URL")]
+    pub e2b_gateway_url: Option<String>,
 
     #[env("TOLLGATE_AGENT_TIMEOUT_SECONDS", default = 1800)]
     pub agent_timeout_seconds: u64,

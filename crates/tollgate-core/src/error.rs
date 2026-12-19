@@ -81,6 +81,12 @@ pub enum Error {
         /// Why they were refused.
         reason: &'static str,
     },
+    /// Bytes that should be a tar archive of a tree are not exactly one well-formed
+    /// archive.
+    InvalidArchive {
+        /// Why they were refused.
+        reason: &'static str,
+    },
 }
 
 /// Result type used across the trust core.
@@ -122,6 +128,7 @@ impl fmt::Display for Error {
             }
             Error::NotVerified { reason } => write!(f, "not verified: {reason}"),
             Error::InvalidBundle { reason } => write!(f, "not a valid bundle: {reason}"),
+            Error::InvalidArchive { reason } => write!(f, "not a valid tar archive: {reason}"),
         }
     }
 }

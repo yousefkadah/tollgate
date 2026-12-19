@@ -47,3 +47,10 @@ path = "fuzz_targets/bundle.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "tar"
+path = "fuzz_targets/tar.rs"
+test = false
+doc = false
+bench = false

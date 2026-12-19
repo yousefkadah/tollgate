@@ -3,7 +3,6 @@ use laravel::time::ToSpan;
 use serde::Serialize;
 use tollgate_core::hash::Digest;
 use tollgate_core::rules::{DataClass, EffectiveScope, ScopeRules};
-use tollgate_core::sandbox::Runtime;
 use tollgate_core::scope;
 use tollgate_core::tree::Change;
 use tollgate_core::verify::{self, Checks, RequiredCheck};
@@ -37,10 +36,12 @@ impl Rules {
             .is_none_or(|agents| agents.iter().any(|a| a == agent))
     }
 
+    /// A sandbox on another company's machines is accepted only where the rules name it.
     pub fn allows_sandbox(&self, sandbox: &str) -> bool {
-        self.sandboxes
-            .as_ref()
-            .is_none_or(|sandboxes| sandboxes.iter().any(|s| s == sandbox))
+        match &self.sandboxes {
+            None => !tollgate_core::sandbox::hosted(sandbox),
+            Some(sandboxes) => sandboxes.iter().any(|s| s == sandbox),
+        }
     }
 
     /// Why nothing may run in `sandbox` under these rules, if it may not.
@@ -48,9 +49,12 @@ impl Rules {
         if self.allows_sandbox(sandbox) {
             return None;
         }
-        Some(match self.sandboxes.as_deref().unwrap_or_default() {
-            [] => format!("The rules' levels share no sandbox, so nothing may run, not even in {sandbox}."),
-            accepted => format!(
+        Some(match self.sandboxes.as_deref() {
+            None => format!(
+                "A run in {sandbox} hands the code to another company's machines, so the rules must name {sandbox} among the sandboxes they accept."
+            ),
+            Some([]) => format!("The rules' levels share no sandbox, so nothing may run, not even in {sandbox}."),
+            Some(accepted) => format!(
                 "The rules accept only {} sandboxes, not {sandbox}.",
                 accepted.join(" or ")
             ),
@@ -325,10 +329,10 @@ fn scope_rules(label: &str, document: &RuleDocument) -> laravel::Result<ScopeRul
     {
         return Err(laravel::abort_with(422, format!("{class:?} is not a data class.")));
     }
-    if let Some(sandbox) = document.sandboxes.iter().find(|s| Runtime::parse(s).is_none()) {
+    if let Some(sandbox) = document.sandboxes.iter().find(|s| !tollgate_core::sandbox::known(s)) {
         return Err(laravel::abort_with(
             422,
-            format!("{sandbox:?} is not a sandbox. Use docker, gvisor or kata."),
+            format!("{sandbox:?} is not a sandbox. Use docker, gvisor, kata or e2b."),
         ));
     }
     let writable: Option<Vec<&str>> = document
