@@ -1,4 +1,4 @@
-//! Fetching the exact revision a run starts from.
+//! Fetching the exact revision a run starts from, and the branch a post-merge audit reads.
 //!
 //! Each run fetches one commit, shallowly, into a bare repository inside its own run
 //! directory, which is removed with the run. The token travels in Git's environment
@@ -19,6 +19,69 @@ pub fn fetch_commit(
     if commit.len() != 40 || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(laravel::Error::msg(format!("`{commit}` is not a full commit ID")));
     }
+    fetch(
+        dest,
+        remote,
+        &format!("+{commit}:refs/tollgate/base"),
+        authorization,
+        protocols,
+    )?;
+
+    let check = git(dest, protocols)
+        .args(["cat-file", "-e", &format!("{commit}^{{commit}}")])
+        .output()?;
+    if !check.status.success() {
+        return Err(laravel::Error::msg(format!(
+            "the code host did not return commit {commit}"
+        )));
+    }
+    Ok(())
+}
+
+/// Fetches the tip of `branch` from `remote` into a new bare repository at `dest`, and
+/// returns its commit ID. Post-merge audits read a branch this way.
+pub fn fetch_branch(
+    dest: &Path,
+    remote: &str,
+    branch: &str,
+    authorization: Option<&str>,
+    protocols: &str,
+) -> laravel::Result<String> {
+    let reference = format!("refs/heads/{branch}");
+    let valid = git(dest.parent().unwrap_or(dest), protocols)
+        .args(["check-ref-format", &reference])
+        .output()?;
+    if branch.starts_with('-') || !valid.status.success() {
+        return Err(laravel::Error::msg(format!("`{branch}` is not a branch name")));
+    }
+    fetch(
+        dest,
+        remote,
+        &format!("+{reference}:refs/tollgate/tip"),
+        authorization,
+        protocols,
+    )?;
+
+    let tip = git(dest, protocols)
+        .args(["rev-parse", "--verify", "--quiet", "refs/tollgate/tip^{commit}"])
+        .output()?;
+    let tip = String::from_utf8_lossy(&tip.stdout).trim().to_string();
+    if tip.len() != 40 || !tip.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(laravel::Error::msg(format!(
+            "the code host did not return branch {branch}"
+        )));
+    }
+    Ok(tip)
+}
+
+/// One shallow fetch of `refspec` into a new bare repository at `dest`.
+fn fetch(
+    dest: &Path,
+    remote: &str,
+    refspec: &str,
+    authorization: Option<&str>,
+    protocols: &str,
+) -> laravel::Result<()> {
     if remote.starts_with('-') {
         return Err(laravel::Error::msg("the remote URL is not valid"));
     }
@@ -47,18 +110,8 @@ pub fn fetch_commit(
             "--",
         ])
         .arg(remote)
-        .arg(format!("+{commit}:refs/tollgate/base"));
-    run(&mut fetch, "fetch the commit")?;
-
-    let check = git(dest, protocols)
-        .args(["cat-file", "-e", &format!("{commit}^{{commit}}")])
-        .output()?;
-    if !check.status.success() {
-        return Err(laravel::Error::msg(format!(
-            "the code host did not return commit {commit}"
-        )));
-    }
-    Ok(())
+        .arg(refspec);
+    run(&mut fetch, "fetch from the code host")
 }
 
 fn git(dir: &Path, protocols: &str) -> Command {

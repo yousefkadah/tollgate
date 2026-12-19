@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use tollgate_core::audit::Audit;
 use tollgate_core::hash::Digest;
 use tollgate_core::review::{Assessment, Requirement, Shortfall, Verdict};
 use tollgate_core::sandbox::Exit;
@@ -72,6 +73,54 @@ pub struct StoredAssessment {
     /// What each reviewer the rules ask for said.
     #[serde(default)]
     pub reviews: Vec<StoredVerdict>,
+}
+
+/// What a post-merge audit found: the change's fate, and each file's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredAudit {
+    /// `kept`, `reworked` or `reverted`.
+    pub fate: String,
+    pub files: Vec<StoredAuditedFile>,
+    /// The branch the change merged into, and the commit of it the audit read.
+    pub branch: String,
+    pub tip: String,
+    /// How long after the merge the audit read it.
+    pub days_after_merge: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredAuditedFile {
+    pub path: String,
+    /// `kept`, `changed` or `undone`.
+    pub fate: String,
+}
+
+impl StoredAudit {
+    pub fn new(audit: &Audit, branch: &str, tip: &str, days_after_merge: i64) -> StoredAudit {
+        StoredAudit {
+            fate: audit.fate.as_str().to_string(),
+            files: audit
+                .files
+                .iter()
+                .map(|file| StoredAuditedFile {
+                    path: file.path.clone(),
+                    fate: file.fate.as_str().to_string(),
+                })
+                .collect(),
+            branch: branch.to_string(),
+            tip: tip.to_string(),
+            days_after_merge,
+        }
+    }
+
+    /// The paths not as the change left them.
+    pub fn not_kept(&self) -> Vec<String> {
+        self.files
+            .iter()
+            .filter(|file| file.fate != "kept")
+            .map(|file| file.path.clone())
+            .collect()
+    }
 }
 
 /// One reviewer's verdict, as the trust core read it.

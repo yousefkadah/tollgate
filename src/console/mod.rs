@@ -8,4 +8,5 @@ fn schedule(schedule: &mut Schedule) {
     schedule.command("workflow:recover").every_five_minutes();
     schedule.command("workflow:prune").daily();
     schedule.command("tollgate:check-merges").every_fifteen_minutes();
+    schedule.command("tollgate:audit-deliveries").daily();
 }

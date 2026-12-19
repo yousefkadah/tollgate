@@ -20,6 +20,7 @@
 //! - [`candidate`]: binds an approval to the exact sealed source, diff, checks and rules.
 //! - [`review`]: how many people must approve a change and who, with its risk score and
 //!   the reason for every point.
+//! - [`audit`]: what became of a merged change on its branch: kept, reworked or reverted.
 //! - [`routing`]: the cheapest model route the rules allow, and what a run may spend.
 //! - [`gateway`]: which model calls the gateway may forward: the run's model and
 //!   endpoints only, and no tool that runs at the provider.
@@ -37,6 +38,7 @@
 //! (`task::spawn_blocking` in the app).
 
 pub mod agent;
+pub mod audit;
 pub mod bundle;
 pub mod candidate;
 pub mod codeowners;

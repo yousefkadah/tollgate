@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import Layout, { Badge, Hash, Section } from '../../components/Layout';
 import type {
     AgentRun,
+    Audit,
     GatewayRequest,
     Project,
     Requirement,
@@ -124,6 +125,8 @@ export default function Show({
                     delivered commit.
                 </p>
             )}
+
+            {run.audit && <AuditNote audit={run.audit} />}
 
             {run.ticket_source && run.ticket_source.hidden.length > 0 && (
                 <HiddenText items={run.ticket_source.hidden} />
@@ -595,6 +598,48 @@ function ReviewSection({ review }: { review: Review }) {
                 )}
             </div>
         </Section>
+    );
+}
+
+const fileFates = { kept: 'kept', changed: 'changed again', undone: 'undone' } as const;
+
+function AuditNote({ audit }: { audit: Audit }) {
+    const notKept = audit.files.filter((file) => file.fate !== 'kept');
+    const when = `${audit.days_after_merge} days after the merge`;
+    return (
+        <div
+            className={`mb-6 rounded border px-4 py-3 text-sm ${audit.fate === 'kept' ? 'border-rule bg-white' : 'border-amber/60 bg-amber/10'}`}
+        >
+            {audit.fate === 'kept' && (
+                <p>
+                    Still on <code className="font-mono">{audit.branch}</code> as approved, {when}.
+                </p>
+            )}
+            {audit.fate === 'reverted' && (
+                <p>
+                    Reverted: every file was back as it was on <code className="font-mono">{audit.branch}</code>, {when}
+                    .
+                </p>
+            )}
+            {audit.fate === 'reworked' && (
+                <p>
+                    Reworked on <code className="font-mono">{audit.branch}</code> within {audit.days_after_merge} days
+                    of the merge:
+                </p>
+            )}
+            {audit.fate === 'reworked' && (
+                <ul className="mt-1 list-disc pl-5 font-mono text-xs">
+                    {notKept.map((file) => (
+                        <li key={file.path}>
+                            {file.path} <span className="font-sans text-muted">{fileFates[file.fate]}</span>
+                        </li>
+                    ))}
+                </ul>
+            )}
+            <p className="mt-1 text-xs text-muted">
+                Read at <Hash value={audit.tip} length={10} />. Audits only report; they never change the rules.
+            </p>
+        </div>
     );
 }
 

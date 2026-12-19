@@ -1,12 +1,14 @@
 //! What a chief engineer needs to judge a rollout, computed from Tollgate's own records
-//! over a window of days. Metrics that need outside data are named, not guessed.
+//! over a window of days, and what post-merge audits found. Metrics that need outside
+//! data are named, not guessed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use laravel::time::{Dates, Timestamp, ToSpan};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::actions::audits;
 use crate::integrations::OutcomeState;
 use crate::models::{AgentRun, Approval, Organization, Project, ReviewerRun, RuleVersion, RunEvent, RunStatus, User};
 
@@ -43,8 +45,64 @@ pub struct Metrics {
     pub spent_cents: i64,
     /// Everything spent in the window, failed runs included, per delivered change.
     pub cost_per_delivered_change_cents: Option<i64>,
+    /// What became of merged changes, by risk, from audits made in the window.
+    pub audits: Calibration,
     pub not_measured: Vec<&'static str>,
 }
+
+/// Post-merge audits set against the risk each change was scored at, for a chief
+/// engineer to judge whether the review rules ask for the right people.
+#[derive(Debug, Serialize)]
+pub struct Calibration {
+    /// How long after its merge a change is audited.
+    pub after_days: i64,
+    /// Low, medium and high, then changes delivered without a score, if any.
+    pub bands: Vec<BandOutcome>,
+    /// Each risk factor, with how many audited changes had it and how many weren't kept.
+    pub factors: Vec<FactorOutcome>,
+    /// The most recent changes not kept.
+    pub not_kept: Vec<NotKept>,
+    /// What the audits say about the score, when there are enough of them to say it.
+    pub signal: Option<String>,
+}
+
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub struct BandOutcome {
+    pub band: String,
+    pub audited: usize,
+    pub kept: usize,
+    pub reworked: usize,
+    pub reverted: usize,
+}
+
+impl BandOutcome {
+    fn not_kept(&self) -> usize {
+        self.reworked + self.reverted
+    }
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct FactorOutcome {
+    pub factor: String,
+    pub audited: usize,
+    pub not_kept: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct NotKept {
+    pub run_id: u64,
+    pub ticket: String,
+    pub score: Option<u32>,
+    pub band: String,
+    pub fate: String,
+    /// The files not as the change left them.
+    pub paths: Vec<String>,
+    pub audited_at: Option<Timestamp>,
+}
+
+/// Fewer audited changes than this in a band are too few to compare.
+const COMPARABLE: usize = 10;
+const LISTED: usize = 20;
 
 /// Median and 90th percentile, in seconds.
 #[derive(Debug, Default, PartialEq, Serialize)]
@@ -70,8 +128,8 @@ impl Spread {
 }
 
 const NOT_MEASURED: [&str; 3] = [
-    "Escaped defects: needs reverts and incidents traced back to delivered changes.",
-    "Gate accuracy: needs those post-merge outcomes to say which verdicts were right.",
+    "Incidents: audits see a change reworked or reverted, not an outage or a bug report traced back to it.",
+    "Gate accuracy: audits follow the changes people approved, not the ones the gate stopped.",
     "Bypasses: changes that reached protected branches without Tollgate are only visible on the code host.",
 ];
 
@@ -104,7 +162,7 @@ pub async fn for_organization(organization: &Organization, days: i64) -> laravel
         .get()
         .await?;
     let awaiting_approval = AgentRun::query()
-        .filter(AgentRun::project_id.is_in(projects) & AgentRun::status.eq(RunStatus::AwaitingApproval))
+        .filter(AgentRun::project_id.is_in(projects.clone()) & AgentRun::status.eq(RunStatus::AwaitingApproval))
         .count()
         .await? as usize;
 
@@ -198,8 +256,104 @@ pub async fn for_organization(organization: &Organization, days: i64) -> laravel
         self_approvals,
         spent_cents,
         cost_per_delivered_change_cents: (delivered > 0).then(|| spent_cents / delivered as i64),
+        audits: calibration(&projects, since).await?,
         not_measured: NOT_MEASURED.to_vec(),
     })
+}
+
+async fn calibration(projects: &[u64], since: Timestamp) -> laravel::Result<Calibration> {
+    let mut audited = AgentRun::query()
+        .filter(
+            AgentRun::project_id.is_in(projects.to_vec())
+                & AgentRun::audit.is_not_null()
+                & AgentRun::audited_at.ge(since),
+        )
+        .get()
+        .await?;
+    audited.sort_by_key(|run| std::cmp::Reverse((run.audited_at, run.id)));
+
+    let mut bands: Vec<BandOutcome> = ["low", "medium", "high", "unscored"]
+        .into_iter()
+        .map(|band| BandOutcome {
+            band: band.into(),
+            ..BandOutcome::default()
+        })
+        .collect();
+    let mut factors: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    let mut not_kept = Vec::new();
+    for run in &audited {
+        let Some(audit) = run.audit.as_ref().map(|audit| &audit.0) else {
+            continue;
+        };
+        let risk = run.review.as_ref().and_then(|review| review.0.risk.as_ref());
+        let band_name = risk.map_or("unscored", |risk| risk.tier.as_str());
+        let Some(band) = bands.iter_mut().find(|band| band.band == band_name) else {
+            continue;
+        };
+        band.audited += 1;
+        let kept = audit.fate == "kept";
+        match audit.fate.as_str() {
+            "kept" => band.kept += 1,
+            "reverted" => band.reverted += 1,
+            _ => band.reworked += 1,
+        }
+        let named: BTreeSet<&str> = risk
+            .map(|risk| risk.factors.iter().map(|factor| factor.name.as_str()).collect())
+            .unwrap_or_default();
+        for name in named {
+            let entry = factors.entry(name.to_string()).or_default();
+            entry.0 += 1;
+            entry.1 += usize::from(!kept);
+        }
+        if !kept && not_kept.len() < LISTED {
+            not_kept.push(NotKept {
+                run_id: run.id,
+                ticket: run.ticket.clone(),
+                score: risk.map(|risk| risk.score),
+                band: band_name.to_string(),
+                fate: audit.fate.clone(),
+                paths: audit.not_kept(),
+                audited_at: run.audited_at,
+            });
+        }
+    }
+    if bands[3].audited == 0 {
+        bands.pop();
+    }
+
+    Ok(Calibration {
+        after_days: audits::AFTER_DAYS,
+        signal: signal(&bands[0], &bands[2]),
+        bands,
+        factors: factors
+            .into_iter()
+            .map(|(factor, (audited, not_kept))| FactorOutcome {
+                factor,
+                audited,
+                not_kept,
+            })
+            .collect(),
+        not_kept,
+    })
+}
+
+/// Says so when low-risk changes fare no better than high-risk ones, once there are
+/// enough of each to compare.
+fn signal(low: &BandOutcome, high: &BandOutcome) -> Option<String> {
+    if low.audited < COMPARABLE || high.audited < COMPARABLE || low.not_kept() == 0 {
+        return None;
+    }
+    if low.not_kept() * high.audited < high.not_kept() * low.audited {
+        return None;
+    }
+    let percent = |band: &BandOutcome| (band.not_kept() * 100 + band.audited / 2) / band.audited;
+    Some(format!(
+        "Low-risk changes were reworked or reverted at least as often as high-risk ones ({}% against {}%), \
+         so the score isn't telling them apart. The changes below show which paths to mark sensitive or give \
+         a reviewer or a path requirement.",
+        percent(low),
+        percent(high)
+    ))
 }
 
 /// How a shadow rule version would have judged the runs it watched.
