@@ -4,6 +4,7 @@ use app::models::{AgentRun, Organization, Role, RuleLevel, RuleSet, RuleStatus, 
 use app::support::artifacts::{StoredChange, StoredChangeKind, StoredEntry};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
+use serde_json::Value;
 
 use common::member;
 
@@ -203,5 +204,77 @@ async fn rule_pages_show_the_diff_and_replay_recent_runs(app: Application) -> la
         .acting_as(&outsider)
         .await
         .assert_not_found();
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_rules_editor_works_on_the_document_and_keeps_refusals_on_the_form(
+    app: Application,
+) -> laravel::Result<()> {
+    let organization = Organization::factory().create().await?;
+    let chief = member(&organization, Role::ChiefEngineer).await?;
+    let approver = member(&organization, Role::RuleApprover).await?;
+    let set = org_rule_set(&organization).await?;
+    let first = app::actions::rules::propose(&set, &chief, serde_json::from_str(&document())?, false).await?;
+    app.post(format!("/rule-versions/{}/approval", first.id))
+        .acting_as(&approver)
+        .await
+        .assert_redirect();
+
+    let create = format!("/rule-sets/{}/versions/create", set.id);
+    app.get(&create)
+        .acting_as(&chief)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("RuleVersions/Create")
+        .equals("document.protected", json!(["tests/**", "migrations/**"]))
+        .equals("document.max_changed_files", 20)
+        .equals("document.budget_cents", Value::Null)
+        .equals(
+            "options.agents",
+            json!(["command", "claude-code", "codex", "gemini", "acp"]),
+        )
+        .equals("options.sandboxes", json!(["docker", "gvisor", "kata", "e2b"]))
+        .equals(
+            "options.data_classes",
+            json!(["public", "internal", "confidential", "restricted"]),
+        )
+        .equals("options.approving_roles", json!(["chief_engineer", "engineer"]))
+        .equals("options.severities", json!(["low", "medium", "high", "critical"]))
+        .has("options.models");
+
+    for refused in [
+        r#"{"sandboxes": ["vm"]}"#,
+        r#"{"review": {"require": [{"paths": ["db/**"], "role": "viewer"}]}}"#,
+        r#"{"improvements": {"tests": []}}"#,
+    ] {
+        app.post(format!("/rule-sets/{}/versions", set.id))
+            .acting_as(&chief)
+            .from(&create)
+            .form([("document", refused)])
+            .await
+            .assert_redirect_back_with_errors(&["document"]);
+    }
+    assert_eq!(
+        RuleVersion::query()
+            .filter(RuleVersion::rule_set_id.eq(set.id))
+            .count()
+            .await?,
+        1
+    );
+
+    let mut changed: Value = serde_json::from_str(&document())?;
+    changed["protected"] = json!(["tests/**"]);
+    let second = app::actions::rules::propose(&set, &chief, serde_json::from_value(changed)?, false).await?;
+    app.get(format!("/rule-versions/{}", second.id))
+        .acting_as(&chief)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("RuleVersions/Show")
+        .equals("before.protected", json!(["tests/**", "migrations/**"]))
+        .equals("after.protected", json!(["tests/**"]))
+        .has("changes");
     Ok(())
 }

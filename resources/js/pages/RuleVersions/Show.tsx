@@ -1,12 +1,15 @@
 import { Form, Link } from '@inertiajs/react';
 
 import Layout, { Badge, Hash, Section } from '../../components/Layout';
-import type { RuleSet, RuleVersion } from '../../types';
+import { ChangeList, RulesSummary, changes as settingChanges } from '../../components/rules/summary';
+import type { RuleDocument, RuleSet, RuleVersion } from '../../types';
 
 interface Props {
     ruleSet: RuleSet;
     version: RuleVersion;
     comparedWith: number | null;
+    before: RuleDocument | null;
+    after: RuleDocument;
     changes: { op: ' ' | '-' | '+'; text: string }[];
     intact: boolean;
     canApprove: boolean;
@@ -19,7 +22,19 @@ interface ShadowReport {
     examples: [number, string[]][];
 }
 
-export default function Show({ ruleSet, version, comparedWith, changes, intact, canApprove, shadow }: Props) {
+export default function Show({
+    ruleSet,
+    version,
+    comparedWith,
+    before,
+    after,
+    changes,
+    intact,
+    canApprove,
+    shadow,
+}: Props) {
+    const changed = settingChanges(before, after);
+
     return (
         <Layout title={`${ruleSet.name} v${version.number}`}>
             <div className="mb-6 flex items-start justify-between gap-4">
@@ -102,16 +117,37 @@ export default function Show({ ruleSet, version, comparedWith, changes, intact, 
                     </Link>
                 }
             >
-                <pre className="overflow-x-auto rounded-lg border border-rule bg-white py-2 font-mono text-xs leading-5">
-                    {changes.map((line, index) => (
-                        <div
-                            key={index}
-                            className={`px-4 ${line.op === '+' ? 'bg-sign/10 text-sign-deep' : line.op === '-' ? 'bg-stop/10 text-stop' : ''}`}
-                        >
-                            {line.op} {line.text}
-                        </div>
-                    ))}
-                </pre>
+                <div className="rounded-xl border border-rule bg-white px-5 py-2">
+                    <ChangeList
+                        items={changed}
+                        empty={
+                            comparedWith
+                                ? 'No setting changed. The exact differences are in the document below.'
+                                : 'This version adds no rules.'
+                        }
+                    />
+                </div>
+                <details className="mt-3 text-sm">
+                    <summary className="cursor-pointer text-muted hover:text-ink">
+                        The exact document, line by line
+                    </summary>
+                    <pre className="mt-2 overflow-x-auto rounded-lg border border-rule bg-white py-2 font-mono text-xs leading-5">
+                        {changes.map((line, index) => (
+                            <div
+                                key={index}
+                                className={`px-4 ${line.op === '+' ? 'bg-sign/10 text-sign-deep' : line.op === '-' ? 'bg-stop/10 text-stop' : ''}`}
+                            >
+                                {line.op} {line.text}
+                            </div>
+                        ))}
+                    </pre>
+                </details>
+            </Section>
+
+            <Section title="All the rules in this version">
+                <div className="rounded-xl border border-rule bg-white px-5 py-2">
+                    <RulesSummary document={after} />
+                </div>
             </Section>
         </Layout>
     );

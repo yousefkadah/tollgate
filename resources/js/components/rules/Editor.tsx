@@ -1,0 +1,829 @@
+import { Link } from '@inertiajs/react';
+import type { ReactNode } from 'react';
+
+import type { CheckSpec, PathReview, ReviewDocument, ReviewerSpec, RuleDocument, RuleOptions } from '../../types';
+import {
+    EditorSection,
+    Field,
+    PathList,
+    PillGroup,
+    Segmented,
+    Stepper,
+    Switch,
+    inputClass,
+    selectClass,
+} from './fields';
+import { agentLabels, commandText, dataClassLabels, roleLabels, sandboxLabels } from './summary';
+
+export const editorSections = [
+    { id: 'scope', title: 'Where agents may work' },
+    { id: 'checks', title: 'Checks' },
+    { id: 'approvals', title: 'Approvals' },
+    { id: 'agents', title: 'Agents and models' },
+    { id: 'budget', title: 'Budget' },
+    { id: 'proposals', title: 'Proposals from production' },
+];
+
+const emptyReview: ReviewDocument = { approvals: null, sensitive: [], require: [], high_risk: null };
+
+const isEmptyReview = (review: ReviewDocument) =>
+    review.approvals === null &&
+    review.sensitive.length === 0 &&
+    review.require.length === 0 &&
+    review.high_risk === null &&
+    (review.reviewers ?? []).length === 0;
+
+const nameProblem = (name: string) =>
+    /^[a-z0-9][a-z0-9._-]{0,63}$/.test(name) ? null : 'Use lowercase letters, digits, dots, dashes or underscores.';
+
+/** A command typed as one line runs in a shell, as a person would expect. */
+const shellCommand = (text: string) => (text.trim() === '' ? [] : ['sh', '-c', text]);
+
+const isList = (value: unknown, item: (entry: unknown) => boolean) => Array.isArray(value) && value.every(item);
+const isText = (value: unknown) => typeof value === 'string';
+const isWhole = (value: unknown) => typeof value === 'number' && Number.isInteger(value) && value >= 0;
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+    value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * JSON typed by hand, as a document the form can show: missing settings take the values
+ * the server gives them, and a setting of the wrong kind is refused with the reason.
+ * Fields the form doesn't know are kept for the server to judge.
+ */
+export function readDocument(value: unknown): RuleDocument | string {
+    if (!isRecord(value)) return 'The rules must be one JSON object, in braces.';
+    const document = {
+        writable: null,
+        protected: [],
+        max_changed_files: null,
+        checks: [],
+        agents: [],
+        models: [],
+        data_class: null,
+        budget_cents: null,
+        requester_may_approve: null,
+        ...value,
+    } as RuleDocument;
+    const paths = (entry: unknown) => isList(entry, isText);
+    if (document.writable !== null && !paths(document.writable)) return '“writable” must be null or a list of paths.';
+    for (const key of ['protected', 'agents', 'models'] as const) {
+        if (!paths(document[key])) return `“${key}” must be a list of text.`;
+    }
+    if (document.sandboxes !== undefined && !paths(document.sandboxes)) return '“sandboxes” must be a list of text.';
+    for (const key of ['max_changed_files', 'budget_cents'] as const) {
+        if (document[key] !== null && !isWhole(document[key])) return `“${key}” must be null or a whole number.`;
+    }
+    if (document.data_class !== null && !isText(document.data_class)) return '“data_class” must be null or text.';
+    if (document.requester_may_approve !== null && typeof document.requester_may_approve !== 'boolean') {
+        return '“requester_may_approve” must be null, true or false.';
+    }
+    const isCheck = (entry: unknown) => isRecord(entry) && isText(entry.name) && paths(entry.command);
+    if (!isList(document.checks, isCheck)) return 'Each check needs a “name” and a “command” list.';
+    if (document.improvements != null) {
+        if (!isRecord(document.improvements)) return '“improvements” must be null or an object.';
+        if (document.improvements.tests !== undefined && !paths(document.improvements.tests)) {
+            return '“improvements.tests” must be a list of paths.';
+        }
+    }
+    if (document.review != null) {
+        if (!isRecord(document.review)) return '“review” must be null or an object.';
+        const review = { ...emptyReview, ...document.review } as ReviewDocument;
+        if (review.approvals !== null && !isWhole(review.approvals))
+            return '“review.approvals” must be null or a whole number.';
+        if (!paths(review.sensitive)) return '“review.sensitive” must be a list of paths.';
+        const isRule = (entry: unknown) => isRecord(entry) && paths(entry.paths) && isWhole(entry.approvals ?? 1);
+        if (!isList(review.require, isRule))
+            return 'Each rule in “review.require” needs “paths” and whole-number “approvals”.';
+        if (review.high_risk !== null && !(isRecord(review.high_risk) && isWhole(review.high_risk.approvals))) {
+            return '“review.high_risk” must be null or have whole-number “approvals”.';
+        }
+        const isReviewer = (entry: unknown) =>
+            isRecord(entry) &&
+            isText(entry.name) &&
+            isText(entry.agent) &&
+            (entry.command === undefined || paths(entry.command)) &&
+            isWhole(entry.approvals ?? 1);
+        if (review.reviewers !== undefined && !isList(review.reviewers, isReviewer)) {
+            return 'Each AI reviewer needs a “name” and an “agent”.';
+        }
+        document.review = {
+            ...review,
+            require: review.require.map((rule: Partial<PathReview>) => ({
+                paths: [],
+                approvals: 1,
+                role: null,
+                ...rule,
+            })),
+            reviewers: review.reviewers?.map((reviewer) => ({ ...reviewer, approvals: reviewer.approvals ?? 1 })),
+        };
+        if (document.review.reviewers === undefined) delete document.review.reviewers;
+    }
+    return document;
+}
+
+/** Mistakes the form can see before the server checks the whole document. */
+export function problems(document: RuleDocument): string[] {
+    const found: string[] = [];
+    if (document.writable && document.writable.length === 0) {
+        found.push('Where agents may work: add a path, or choose “Any file”.');
+    }
+    document.checks.forEach((check, index) => {
+        const label = check.name || `check ${index + 1}`;
+        if (nameProblem(check.name)) found.push(`Checks: give ${label} a name in lowercase letters and digits.`);
+        if (check.command.length === 0) found.push(`Checks: give ${label} a command.`);
+    });
+    (document.review?.require ?? []).forEach((rule, index) => {
+        if (rule.paths.length === 0) found.push(`Approvals: path rule ${index + 1} needs at least one path.`);
+    });
+    (document.review?.reviewers ?? []).forEach((reviewer, index) => {
+        const label = reviewer.name || `reviewer ${index + 1}`;
+        if (nameProblem(reviewer.name))
+            found.push(`AI reviewers: give ${label} a name in lowercase letters and digits.`);
+        if ((reviewer.agent === 'command' || reviewer.agent === 'acp') && (reviewer.command ?? []).length === 0) {
+            found.push(`AI reviewers: ${label} needs a command to run.`);
+        }
+    });
+    if (document.improvements && (document.improvements.tests ?? []).length === 0) {
+        found.push('Proposals: give test proposals at least one path, or turn them off.');
+    }
+    return found;
+}
+
+interface Props {
+    document: RuleDocument;
+    onChange: (document: RuleDocument) => void;
+    options: RuleOptions;
+}
+
+export default function RulesEditor({ document, onChange, options }: Props) {
+    const set = (patch: Partial<RuleDocument>) => onChange({ ...document, ...patch });
+    const review = document.review ?? null;
+    const setReview = (patch: Partial<ReviewDocument>) => {
+        const next = { ...emptyReview, ...review, ...patch };
+        set({ review: isEmptyReview(next) ? null : next });
+    };
+
+    const roleOptions = [
+        { value: '', label: 'Anyone who approves changes' },
+        ...options.approving_roles.map((role) => ({ value: role, label: `Only ${roleLabels[role]?.many ?? role}` })),
+    ];
+
+    return (
+        <div className="space-y-6">
+            <EditorSection
+                id="scope"
+                title="Where agents may work"
+                description="Which files an agent may change. Levels below this one can narrow it, never widen it."
+            >
+                <Field label="Agents may change" hint="Protected paths stay off limits either way.">
+                    <Segmented
+                        label="Agents may change"
+                        value={document.writable == null ? 'any' : 'some'}
+                        options={[
+                            { value: 'any', label: 'Any file' },
+                            { value: 'some', label: 'Only some paths' },
+                        ]}
+                        onChange={(choice) => set({ writable: choice === 'any' ? null : (document.writable ?? []) })}
+                    />
+                    {document.writable != null && (
+                        <div className="mt-3">
+                            <PathList
+                                label="Paths agents may change"
+                                value={document.writable}
+                                onChange={(writable) => set({ writable })}
+                                placeholder="src/**"
+                                suggestions={['src/**', 'tests/**', 'docs/**']}
+                            />
+                        </div>
+                    )}
+                </Field>
+                <Field
+                    label="Never change"
+                    htmlFor="protected"
+                    hint={
+                        <>
+                            <code className="font-mono">**</code> matches any folders,{' '}
+                            <code className="font-mono">*</code> part of a name. A folder covers everything in it.
+                        </>
+                    }
+                >
+                    <PathList
+                        id="protected"
+                        value={document.protected}
+                        onChange={(paths) => set({ protected: paths })}
+                        placeholder=".github/**"
+                        suggestions={['.github/**', 'tests/**', 'migrations/**', '**/*.lock']}
+                    />
+                </Field>
+                <Field label="Files one change may touch" hint="A larger change is stopped before anyone reviews it.">
+                    <div className="flex flex-wrap items-center gap-3">
+                        <Segmented
+                            label="Limit the files one change may touch"
+                            value={document.max_changed_files == null ? 'none' : 'limit'}
+                            options={[
+                                { value: 'none', label: 'No limit here' },
+                                { value: 'limit', label: 'Limit' },
+                            ]}
+                            onChange={(choice) =>
+                                set({
+                                    max_changed_files: choice === 'none' ? null : (document.max_changed_files ?? 30),
+                                })
+                            }
+                        />
+                        {document.max_changed_files != null && (
+                            <Stepper
+                                label="files per change"
+                                value={document.max_changed_files}
+                                min={1}
+                                onChange={(max_changed_files) => set({ max_changed_files })}
+                                unit="files"
+                            />
+                        )}
+                    </div>
+                </Field>
+            </EditorSection>
+
+            <EditorSection
+                id="checks"
+                title="Checks"
+                description="Commands that must pass on the agent’s change, run again by Tollgate in a fresh sandbox. A run needs at least one check from some level."
+            >
+                <div className="py-4">
+                    <Checks checks={document.checks} onChange={(checks) => set({ checks })} />
+                </div>
+            </EditorSection>
+
+            <EditorSection
+                id="approvals"
+                title="Approvals"
+                description="Who must say yes before a change is delivered. Every level’s rules apply together, so a level can only ask for more."
+            >
+                <Field
+                    label="The person who started a run may approve it"
+                    hint="Any level that says never wins. If no level says, they may not."
+                >
+                    <Segmented
+                        label="The person who started a run may approve it"
+                        value={
+                            document.requester_may_approve == null
+                                ? 'unset'
+                                : document.requester_may_approve
+                                  ? 'yes'
+                                  : 'no'
+                        }
+                        options={[
+                            { value: 'unset', label: 'Leave to other levels' },
+                            { value: 'yes', label: 'Allow' },
+                            { value: 'no', label: 'Never' },
+                        ]}
+                        onChange={(choice) =>
+                            set({ requester_may_approve: choice === 'unset' ? null : choice === 'yes' })
+                        }
+                    />
+                </Field>
+                <Field label="Approvals every change needs" hint="One when no level says.">
+                    <div className="flex flex-wrap items-center gap-3">
+                        <Segmented
+                            label="Set the approvals every change needs"
+                            value={review?.approvals == null ? 'unset' : 'set'}
+                            options={[
+                                { value: 'unset', label: 'Not set here' },
+                                { value: 'set', label: 'Set' },
+                            ]}
+                            onChange={(choice) =>
+                                setReview({ approvals: choice === 'unset' ? null : (review?.approvals ?? 2) })
+                            }
+                        />
+                        {review?.approvals != null && (
+                            <Stepper
+                                label="approvals per change"
+                                value={review.approvals}
+                                min={1}
+                                max={10}
+                                onChange={(approvals) => setReview({ approvals })}
+                                unit={review.approvals === 1 ? 'person' : 'people'}
+                            />
+                        )}
+                    </div>
+                </Field>
+                <Field
+                    label="Sensitive paths"
+                    htmlFor="sensitive"
+                    hint="A change that touches these scores higher on risk."
+                >
+                    <PathList
+                        id="sensitive"
+                        value={review?.sensitive ?? []}
+                        onChange={(sensitive) => setReview({ sensitive })}
+                        placeholder="src/auth/**"
+                        suggestions={['src/auth/**', 'migrations/**', 'infra/**']}
+                    />
+                </Field>
+                <Field
+                    label="Paths that need more"
+                    hint="More approvals, or approvals from a role, for changes to some paths."
+                >
+                    <PathRules
+                        rules={review?.require ?? []}
+                        onChange={(require) => setReview({ require })}
+                        roleOptions={roleOptions}
+                    />
+                </Field>
+                <Field
+                    label="Risky changes"
+                    hint="Each change gets a risk score from 0 to 100, explained on its run page."
+                >
+                    <Switch
+                        checked={review?.high_risk != null}
+                        onChange={(on) =>
+                            setReview({ high_risk: on ? { score: null, approvals: 2, role: null } : null })
+                        }
+                        label="Ask more of risky changes"
+                    />
+                    {review?.high_risk && (
+                        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-paper p-3 text-sm">
+                            <span>A score of</span>
+                            <Stepper
+                                label="risk score threshold"
+                                value={review.high_risk.score ?? 50}
+                                min={1}
+                                max={100}
+                                onChange={(score) => setReview({ high_risk: { ...review.high_risk!, score } })}
+                            />
+                            <span>or more needs</span>
+                            <Stepper
+                                label="approvals for risky changes"
+                                value={review.high_risk.approvals}
+                                min={1}
+                                max={10}
+                                onChange={(approvals) => setReview({ high_risk: { ...review.high_risk!, approvals } })}
+                            />
+                            <span>approvals from</span>
+                            <select
+                                aria-label="Who approves risky changes"
+                                value={review.high_risk.role ?? ''}
+                                onChange={(event) =>
+                                    setReview({ high_risk: { ...review.high_risk!, role: event.target.value || null } })
+                                }
+                                className={selectClass}
+                            >
+                                {roleOptions.map((option) => (
+                                    <option key={option.value} value={option.value}>
+                                        {option.value ? roleLabels[option.value]?.many : 'anyone who approves'}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    )}
+                </Field>
+                <Field
+                    label="AI reviewers"
+                    hint="An agent reads every verified change. Its findings can only add to what the change needs, never approve it."
+                >
+                    <Reviewers
+                        reviewers={review?.reviewers ?? []}
+                        onChange={(reviewers) => setReview({ reviewers })}
+                        options={options}
+                        roleOptions={roleOptions}
+                    />
+                </Field>
+            </EditorSection>
+
+            <EditorSection
+                id="agents"
+                title="Agents and models"
+                description="Which agents and models runs may use, and where they run. Leave a choice empty to leave it to other levels."
+            >
+                <Field label="Agents" hint="None picked: any agent, unless another level limits them.">
+                    <PillGroup
+                        label="Agents"
+                        value={document.agents}
+                        options={options.agents.map((agent) => ({ value: agent, label: agentLabels[agent] ?? agent }))}
+                        onChange={(agents) => set({ agents })}
+                    />
+                </Field>
+                <Field label="Models" htmlFor="models" hint="Model names as the organization’s model routes give them.">
+                    <PathList
+                        id="models"
+                        value={document.models}
+                        onChange={(models) => set({ models })}
+                        placeholder={options.models[0] ?? 'Any model'}
+                        suggestions={options.models}
+                        validate={() => null}
+                    />
+                </Field>
+                <Field label="Sandboxes" hint="None picked: any sandbox the run’s worker offers.">
+                    <PillGroup
+                        label="Sandboxes"
+                        value={document.sandboxes ?? []}
+                        options={options.sandboxes.map((sandbox) => ({
+                            value: sandbox,
+                            label: sandboxLabels[sandbox] ?? sandbox,
+                        }))}
+                        onChange={(sandboxes) => set({ sandboxes })}
+                    />
+                </Field>
+                <Field
+                    label="Most sensitive code"
+                    hint="Runs are refused on a project whose code is more sensitive than this."
+                >
+                    <Segmented
+                        label="Most sensitive code"
+                        value={document.data_class ?? ''}
+                        options={[
+                            { value: '', label: 'Not set' },
+                            ...options.data_classes.map((data_class) => ({
+                                value: data_class,
+                                label: dataClassLabels[data_class]?.label ?? data_class,
+                            })),
+                        ]}
+                        onChange={(data_class) => set({ data_class: data_class || null })}
+                    />
+                    {document.data_class && dataClassLabels[document.data_class] && (
+                        <p className="mt-2 text-sm text-muted">{dataClassLabels[document.data_class].meaning}</p>
+                    )}
+                </Field>
+            </EditorSection>
+
+            <EditorSection
+                id="budget"
+                title="Budget"
+                description="What one run may spend on models. Runs hold this amount before they start."
+            >
+                <Field label="Most one run may spend">
+                    <div className="flex flex-wrap items-center gap-3">
+                        <Segmented
+                            label="Limit spending per run"
+                            value={document.budget_cents == null ? 'none' : 'limit'}
+                            options={[
+                                { value: 'none', label: 'No limit here' },
+                                { value: 'limit', label: 'Limit' },
+                            ]}
+                            onChange={(choice) =>
+                                set({ budget_cents: choice === 'none' ? null : (document.budget_cents ?? 500) })
+                            }
+                        />
+                        {document.budget_cents != null && (
+                            <Money cents={document.budget_cents} onChange={(budget_cents) => set({ budget_cents })} />
+                        )}
+                    </div>
+                </Field>
+            </EditorSection>
+
+            <EditorSection
+                id="proposals"
+                title="Proposals from production"
+                description="Tollgate can read errors your error tracker resolved and propose a regression test for each. A person reads every proposal before it runs."
+            >
+                <div className="py-4">
+                    <Switch
+                        checked={document.improvements != null}
+                        onChange={(on) =>
+                            set({ improvements: on ? { tests: document.improvements?.tests ?? ['tests/**'] } : null })
+                        }
+                        label="Propose regression tests for errors Sentry resolved"
+                        description="Needs a Sentry integration, and each project’s Sentry project set."
+                    />
+                    {document.improvements != null && (
+                        <div className="mt-4 md:pl-12">
+                            <p className="mb-1 text-sm font-medium">Tests may be written to</p>
+                            <p className="mb-2 text-xs text-muted">
+                                A proposal may change only these paths, where every level allows it. Protected paths
+                                stay protected.
+                            </p>
+                            <PathList
+                                label="Paths test proposals may write"
+                                value={document.improvements.tests ?? []}
+                                onChange={(tests) => set({ improvements: { ...document.improvements, tests } })}
+                                placeholder="tests/**"
+                                suggestions={['tests/**', 'spec/**']}
+                            />
+                            <p className="mt-3 text-xs text-muted">
+                                Connect Sentry on the{' '}
+                                <Link href="/integrations" className="text-sign hover:underline">
+                                    integrations page
+                                </Link>
+                                .
+                            </p>
+                        </div>
+                    )}
+                </div>
+            </EditorSection>
+        </div>
+    );
+}
+
+function RowCard({
+    children,
+    onRemove,
+    removeLabel,
+}: {
+    children: ReactNode;
+    onRemove: () => void;
+    removeLabel: string;
+}) {
+    return (
+        <div className="relative rounded-lg border border-rule bg-paper/50 p-3 pr-11">
+            {children}
+            <button
+                type="button"
+                aria-label={removeLabel}
+                onClick={onRemove}
+                className="absolute top-2 right-2 rounded-md px-2 py-1 text-muted hover:bg-stop/10 hover:text-stop"
+            >
+                ×
+            </button>
+        </div>
+    );
+}
+
+function AddButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            className="rounded-lg border border-dashed border-rule px-3 py-1.5 text-sm text-sign hover:border-sign hover:bg-sign/5"
+        >
+            + {children}
+        </button>
+    );
+}
+
+function Checks({ checks, onChange }: { checks: CheckSpec[]; onChange: (checks: CheckSpec[]) => void }) {
+    const update = (index: number, patch: Partial<CheckSpec>) =>
+        onChange(checks.map((check, i) => (i === index ? { ...check, ...patch } : check)));
+
+    return (
+        <div className="space-y-3">
+            {checks.length === 0 && (
+                <p className="rounded-lg border border-dashed border-rule px-4 py-5 text-center text-sm text-muted">
+                    No checks at this level yet.
+                </p>
+            )}
+            {checks.map((check, index) => {
+                const problem = check.name ? nameProblem(check.name) : null;
+                return (
+                    <RowCard
+                        key={index}
+                        onRemove={() => onChange(checks.filter((_, i) => i !== index))}
+                        removeLabel={`Remove check ${check.name || index + 1}`}
+                    >
+                        <div className="grid gap-3 sm:grid-cols-[12rem_1fr]">
+                            <label className="block text-xs text-muted">
+                                Name
+                                <input
+                                    value={check.name}
+                                    onChange={(event) => update(index, { name: event.target.value })}
+                                    placeholder="tests"
+                                    spellCheck={false}
+                                    autoCapitalize="off"
+                                    className={`${inputClass} mt-1 font-mono ${problem ? 'border-stop' : ''}`}
+                                />
+                            </label>
+                            <label className="block text-xs text-muted">
+                                Command
+                                <input
+                                    value={commandText(check.command)}
+                                    onChange={(event) => update(index, { command: shellCommand(event.target.value) })}
+                                    placeholder="make test"
+                                    spellCheck={false}
+                                    autoCapitalize="off"
+                                    className={`${inputClass} mt-1 font-mono`}
+                                />
+                            </label>
+                        </div>
+                        {problem && <p className="mt-1 text-xs text-stop">{problem}</p>}
+                    </RowCard>
+                );
+            })}
+            <AddButton onClick={() => onChange([...checks, { name: checks.length === 0 ? 'tests' : '', command: [] }])}>
+                Add a check
+            </AddButton>
+        </div>
+    );
+}
+
+function PathRules({
+    rules,
+    onChange,
+    roleOptions,
+}: {
+    rules: PathReview[];
+    onChange: (rules: PathReview[]) => void;
+    roleOptions: { value: string; label: string }[];
+}) {
+    const update = (index: number, patch: Partial<PathReview>) =>
+        onChange(rules.map((rule, i) => (i === index ? { ...rule, ...patch } : rule)));
+
+    return (
+        <div className="space-y-3">
+            {rules.map((rule, index) => (
+                <RowCard
+                    key={index}
+                    onRemove={() => onChange(rules.filter((_, i) => i !== index))}
+                    removeLabel={`Remove path rule ${index + 1}`}
+                >
+                    <PathList
+                        label={`Paths for rule ${index + 1}`}
+                        value={rule.paths}
+                        onChange={(paths) => update(index, { paths })}
+                        placeholder="migrations/**"
+                    />
+                    <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
+                        <span>need</span>
+                        <Stepper
+                            label={`approvals for rule ${index + 1}`}
+                            value={rule.approvals}
+                            min={1}
+                            max={10}
+                            onChange={(approvals) => update(index, { approvals })}
+                            unit={rule.approvals === 1 ? 'approval' : 'approvals'}
+                        />
+                        <select
+                            aria-label={`Who approves rule ${index + 1}`}
+                            value={rule.role ?? ''}
+                            onChange={(event) => update(index, { role: event.target.value || null })}
+                            className={selectClass}
+                        >
+                            {roleOptions.map((option) => (
+                                <option key={option.value} value={option.value}>
+                                    {option.value
+                                        ? `from ${roleLabels[option.value]?.many}`
+                                        : 'from anyone who approves'}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+                </RowCard>
+            ))}
+            <AddButton onClick={() => onChange([...rules, { paths: [], approvals: 2, role: null }])}>
+                Add a path rule
+            </AddButton>
+        </div>
+    );
+}
+
+function Reviewers({
+    reviewers,
+    onChange,
+    options,
+    roleOptions,
+}: {
+    reviewers: ReviewerSpec[];
+    onChange: (reviewers: ReviewerSpec[]) => void;
+    options: RuleOptions;
+    roleOptions: { value: string; label: string }[];
+}) {
+    const update = (index: number, patch: Partial<ReviewerSpec>) =>
+        onChange(reviewers.map((reviewer, i) => (i === index ? { ...reviewer, ...patch } : reviewer)));
+
+    return (
+        <div className="space-y-3">
+            {reviewers.map((reviewer, index) => {
+                const problem = reviewer.name ? nameProblem(reviewer.name) : null;
+                const needsCommand = reviewer.agent === 'command' || reviewer.agent === 'acp';
+                return (
+                    <RowCard
+                        key={index}
+                        onRemove={() => onChange(reviewers.filter((_, i) => i !== index))}
+                        removeLabel={`Remove reviewer ${reviewer.name || index + 1}`}
+                    >
+                        <div className="grid gap-3 sm:grid-cols-2">
+                            <label className="block text-xs text-muted">
+                                Name
+                                <input
+                                    value={reviewer.name}
+                                    onChange={(event) => update(index, { name: event.target.value })}
+                                    placeholder="security"
+                                    spellCheck={false}
+                                    autoCapitalize="off"
+                                    className={`${inputClass} mt-1 font-mono ${problem ? 'border-stop' : ''}`}
+                                />
+                            </label>
+                            <label className="block text-xs text-muted">
+                                Agent
+                                <select
+                                    value={reviewer.agent}
+                                    onChange={(event) => update(index, { agent: event.target.value })}
+                                    className={`${selectClass} mt-1 w-full`}
+                                >
+                                    {options.agents.map((agent) => (
+                                        <option key={agent} value={agent}>
+                                            {agentLabels[agent] ?? agent}
+                                        </option>
+                                    ))}
+                                </select>
+                            </label>
+                        </div>
+                        {problem && <p className="mt-1 text-xs text-stop">{problem}</p>}
+                        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+                            <span>A finding at</span>
+                            <select
+                                aria-label={`Finding level for reviewer ${reviewer.name || index + 1}`}
+                                value={reviewer.on ?? 'high'}
+                                onChange={(event) =>
+                                    update(index, { on: event.target.value === 'high' ? null : event.target.value })
+                                }
+                                className={selectClass}
+                            >
+                                {options.severities.map((severity) => (
+                                    <option key={severity} value={severity}>
+                                        {severity}
+                                    </option>
+                                ))}
+                            </select>
+                            <span>or worse needs</span>
+                            <Stepper
+                                label={`approvals for reviewer ${reviewer.name || index + 1}`}
+                                value={reviewer.approvals}
+                                min={1}
+                                max={10}
+                                onChange={(approvals) => update(index, { approvals })}
+                            />
+                            <select
+                                aria-label={`Who approves after reviewer ${reviewer.name || index + 1}`}
+                                value={reviewer.role ?? ''}
+                                onChange={(event) => update(index, { role: event.target.value || null })}
+                                className={selectClass}
+                            >
+                                {roleOptions.map((option) => (
+                                    <option key={option.value} value={option.value}>
+                                        {option.value
+                                            ? `approvals from ${roleLabels[option.value]?.many}`
+                                            : 'approvals from anyone'}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                        <details className="mt-3 text-sm" open={needsCommand || Boolean(reviewer.image)}>
+                            <summary className="cursor-pointer text-xs text-muted">Image and command</summary>
+                            <div className="mt-2 grid gap-3 sm:grid-cols-2">
+                                <label className="block text-xs text-muted">
+                                    Image, pinned by digest (the project’s when empty)
+                                    <input
+                                        value={reviewer.image ?? ''}
+                                        onChange={(event) =>
+                                            update(index, { image: event.target.value.trim() || null })
+                                        }
+                                        placeholder="ghcr.io/org/reviewer@sha256:…"
+                                        spellCheck={false}
+                                        className={`${inputClass} mt-1 font-mono`}
+                                    />
+                                </label>
+                                <label className="block text-xs text-muted">
+                                    Command{needsCommand ? '' : ' (optional)'}
+                                    <input
+                                        value={commandText(reviewer.command)}
+                                        onChange={(event) =>
+                                            update(index, { command: shellCommand(event.target.value) })
+                                        }
+                                        placeholder={needsCommand ? 'review-change' : 'What starts the CLI'}
+                                        spellCheck={false}
+                                        className={`${inputClass} mt-1 font-mono`}
+                                    />
+                                </label>
+                            </div>
+                        </details>
+                    </RowCard>
+                );
+            })}
+            <AddButton
+                onClick={() =>
+                    onChange([
+                        ...reviewers,
+                        {
+                            name: reviewers.length === 0 ? 'security' : '',
+                            agent: options.agents.includes('codex') ? 'codex' : options.agents[0],
+                            approvals: 1,
+                        },
+                    ])
+                }
+            >
+                Add an AI reviewer
+            </AddButton>
+        </div>
+    );
+}
+
+function Money({ cents, onChange }: { cents: number; onChange: (cents: number) => void }) {
+    return (
+        <span className="inline-flex items-center overflow-hidden rounded-lg border border-rule bg-white focus-within:outline-3 focus-within:outline-offset-2 focus-within:outline-amber">
+            <span className="border-r border-rule bg-paper px-3 py-1.5 text-sm text-muted">$</span>
+            <input
+                type="number"
+                inputMode="decimal"
+                aria-label="Most one run may spend, in dollars"
+                min={0}
+                step={0.5}
+                defaultValue={(cents / 100).toFixed(2)}
+                onChange={(event) => {
+                    const amount = Number.parseFloat(event.target.value);
+                    if (!Number.isNaN(amount) && amount >= 0) onChange(Math.round(amount * 100));
+                }}
+                style={{ outline: 'none' }}
+                className="w-28 px-3 py-1.5 text-sm tabular-nums"
+            />
+            <span className="pr-3 text-sm text-muted">per run</span>
+        </span>
+    );
+}

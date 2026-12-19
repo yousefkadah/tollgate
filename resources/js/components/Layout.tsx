@@ -21,12 +21,12 @@ export default function Layout({ title, children }: { title: string; children: R
             <Head title={title} />
             <div className="min-h-screen bg-paper font-sans text-ink">
                 <header className="border-b border-rule bg-white">
-                    <div className="mx-auto flex max-w-6xl items-center gap-8 px-6 py-3">
+                    <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-8 gap-y-2 px-6 py-3">
                         <Link href="/runs" className="flex items-center gap-2 font-semibold tracking-tight text-sign">
                             <span aria-hidden className="inline-block h-3 w-3 rounded-sm bg-sign" />
                             Tollgate
                         </Link>
-                        <nav className="flex gap-1 text-sm">
+                        <nav className="-mx-1 order-last flex w-full gap-1 overflow-x-auto px-1 text-sm whitespace-nowrap [scrollbar-width:none] sm:order-none sm:w-auto">
                             {nav.map((item) => (
                                 <Link
                                     key={item.href}
