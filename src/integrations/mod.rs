@@ -1,4 +1,5 @@
-//! Code hosts and ticket systems, reached with each organization's own integration.
+//! Code hosts, ticket systems and error trackers, reached with each organization's own
+//! integration.
 //!
 //! Every call goes through [`Connection`], which holds the decrypted token only in memory
 //! and never puts it in a URL, a log line or an error message.
@@ -6,6 +7,7 @@
 pub mod code_host;
 pub mod github_app;
 pub mod repository;
+pub mod sentry;
 pub mod tickets;
 
 use base64::Engine;
@@ -26,6 +28,8 @@ pub struct Connection {
     pub api_url: String,
     token: Option<String>,
     email: Option<String>,
+    /// The organization's slug, for services that put it in every path (Sentry).
+    pub organization: Option<String>,
 }
 
 impl Connection {
@@ -77,6 +81,7 @@ impl Connection {
             Provider::AzureDevops => web_url.clone(),
             // Bitbucket Cloud's; Bitbucket Data Center has another API.
             Provider::Bitbucket => "https://api.bitbucket.org/2.0".into(),
+            Provider::Sentry => format!("{web_url}/api/0"),
         });
         Connection {
             provider,
@@ -84,6 +89,7 @@ impl Connection {
             api_url,
             token,
             email: setting("email"),
+            organization: setting("organization"),
         }
     }
 
@@ -102,6 +108,8 @@ impl Connection {
                 .header("x-github-api-version", "2022-11-28"),
             // An access token, or an API token, which Bitbucket also takes as a bearer token.
             Provider::Gitlab | Provider::Bitbucket => request.token(token),
+            // An internal integration's or a user's auth token, read-only.
+            Provider::Sentry => request.token(token),
             Provider::Jira => match &self.email {
                 Some(email) => request.basic_auth(email, token),
                 None => request.token(token),
@@ -134,6 +142,7 @@ impl Provider {
             Provider::Linear => "Linear",
             Provider::AzureDevops => "Azure DevOps",
             Provider::Bitbucket => "Bitbucket",
+            Provider::Sentry => "Sentry",
         }
     }
 
@@ -145,7 +154,16 @@ impl Provider {
             Provider::Linear => "https://linear.app",
             Provider::AzureDevops => "https://dev.azure.com",
             Provider::Bitbucket => "https://bitbucket.org",
+            Provider::Sentry => "https://sentry.io",
         }
+    }
+
+    /// Whether Tollgate posts a run's progress on tickets from this provider.
+    pub fn takes_comments(self) -> bool {
+        matches!(
+            self,
+            Provider::Github | Provider::Gitlab | Provider::Jira | Provider::Linear
+        )
     }
 }
 

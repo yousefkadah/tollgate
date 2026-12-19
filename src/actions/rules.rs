@@ -11,8 +11,8 @@ use tollgate_core::verify::{self, Checks, RequiredCheck};
 
 use crate::actions::agents::Agent;
 use crate::models::{
-    AgentRun, Organization, Project, ReviewerSpec, Role, RuleDocument, RuleLevel, RuleSet, RuleStatus, RuleVersion,
-    User,
+    AgentRun, ImprovementKind, Organization, Project, ReviewerSpec, Role, RuleDocument, RuleLevel, RuleSet, RuleStatus,
+    RuleVersion, User,
 };
 
 /// The rules in force for one run, combined across every level by the trust core.
@@ -34,11 +34,21 @@ pub struct Rules {
     pub review: Review,
     /// The reviewers every change goes to, in the order of `review.reviewers()`.
     pub reviewers: Vec<ReviewerSpec>,
+    /// Each level that gives test proposals paths, with its paths.
+    pub test_paths: Vec<(String, Vec<String>)>,
     /// What the candidate binds: scope rules and checks.
     pub fingerprint: Digest,
 }
 
 impl Rules {
+    /// Each level that gives proposals of `kind` paths, with its paths. Empty when the
+    /// rules propose nothing of that kind.
+    pub fn improvement_paths(&self, kind: ImprovementKind) -> &[(String, Vec<String>)] {
+        match kind {
+            ImprovementKind::Test => &self.test_paths,
+        }
+    }
+
     pub fn allows_agent(&self, agent: &str) -> bool {
         self.agents
             .as_ref()
@@ -74,6 +84,12 @@ impl Rules {
 /// Combines rule versions, most general first. Fails if a version was edited after it
 /// was proposed, or if the levels contradict each other.
 pub fn combine(levels: &[(RuleSet, RuleVersion)]) -> laravel::Result<Rules> {
+    combine_for(levels, None)
+}
+
+/// [`combine`] for a run proposed as `improvement`, if it was: its writable paths are
+/// narrowed to the ones every level gives that kind. Fails as well if no level does.
+pub fn combine_for(levels: &[(RuleSet, RuleVersion)], improvement: Option<ImprovementKind>) -> laravel::Result<Rules> {
     let mut documents = Vec::new();
     for (set, version) in levels {
         if !version.is_intact() {
@@ -84,10 +100,13 @@ pub fn combine(levels: &[(RuleSet, RuleVersion)]) -> laravel::Result<Rules> {
         }
         documents.push((set.label(), &version.document));
     }
-    combine_documents(&documents)
+    combine_documents(&documents, improvement)
 }
 
-fn combine_documents(levels: &[(String, &RuleDocument)]) -> laravel::Result<Rules> {
+fn combine_documents(
+    levels: &[(String, &RuleDocument)],
+    improvement: Option<ImprovementKind>,
+) -> laravel::Result<Rules> {
     let mut scopes = Vec::new();
     let mut checks = Vec::new();
     let mut reviews = Vec::new();
@@ -98,9 +117,13 @@ fn combine_documents(levels: &[(String, &RuleDocument)]) -> laravel::Result<Rule
     let mut max_data_class: Option<DataClass> = None;
     let mut requester_may_approve = None;
     let mut budget_cents: Option<u64> = None;
+    let mut test_paths = Vec::new();
 
     for (label, document) in levels {
         scopes.push(scope_rules(label, document)?);
+        if let Some(tests) = improvement_paths(label, document)? {
+            test_paths.push((label.clone(), tests));
+        }
         checks.push((label.clone(), required_checks(document)?));
         let (review, specs) = review_rules(label, document)?;
         reviews.push(review);
@@ -138,6 +161,22 @@ fn combine_documents(levels: &[(String, &RuleDocument)]) -> laravel::Result<Rule
         }
     }
 
+    if let Some(kind) = improvement {
+        let named = match kind {
+            ImprovementKind::Test => &test_paths,
+        };
+        let borrowed: Vec<(&str, Vec<&str>)> = named
+            .iter()
+            .map(|(label, paths)| (label.as_str(), paths.iter().map(String::as_str).collect()))
+            .collect();
+        let narrowed = tollgate_core::improvement::scope_levels(kind.core(), &borrowed).map_err(|_| {
+            laravel::abort_with(
+                422,
+                format!("The rules give {} proposals no paths.", kind.core().as_str()),
+            )
+        })?;
+        scopes.extend(narrowed);
+    }
     let scope = EffectiveScope::resolve(&scopes).map_err(invalid_rules)?;
     let labelled: Vec<(&str, Vec<RequiredCheck>)> = checks.iter().map(|(l, c)| (l.as_str(), c.clone())).collect();
     let checks = Checks::resolve(&labelled).map_err(invalid_rules)?;
@@ -155,6 +194,7 @@ fn combine_documents(levels: &[(String, &RuleDocument)]) -> laravel::Result<Rule
         budget_cents,
         review,
         reviewers,
+        test_paths,
         fingerprint,
     };
     // A reviewer is an agent on the code like any other.
@@ -188,12 +228,12 @@ pub async fn for_run(run: &AgentRun) -> laravel::Result<Rules> {
         let set = RuleSet::find_or_fail(version.rule_set_id).await?;
         levels.push((set, version));
     }
-    combine(&levels)
+    combine_for(&levels, run.improvement)
 }
 
 /// Proposes a new version of a rule set. It changes nothing until a second admin approves it.
 pub async fn propose(set: &RuleSet, user: &User, document: RuleDocument, shadow: bool) -> laravel::Result<RuleVersion> {
-    combine_documents(&[(set.label(), &document)])?;
+    combine_documents(&[(set.label(), &document)], None)?;
 
     let number = RuleVersion::query()
         .filter(RuleVersion::rule_set_id.eq(set.id))
@@ -288,7 +328,7 @@ pub async fn replay(version: &RuleVersion) -> laravel::Result<Vec<Replay>> {
         levels.push((set.clone(), version.clone()));
         levels.sort_by_key(|(set, _)| set.level);
 
-        let rules = combine(&levels)?;
+        let rules = combine_for(&levels, run.improvement)?;
         let changes = stored_changes(&run)?;
         let report = scope::check(&rules.scope, &changes);
 
@@ -369,6 +409,23 @@ fn scope_rules(label: &str, document: &RuleDocument) -> laravel::Result<ScopeRul
         .map(|w| w.iter().map(String::as_str).collect());
     let protected: Vec<&str> = document.protected.iter().map(String::as_str).collect();
     ScopeRules::new(label, writable.as_deref(), &protected, document.max_changed_files).map_err(invalid_rules)
+}
+
+/// The paths a level gives test proposals, checked as patterns the trust core accepts.
+fn improvement_paths(label: &str, document: &RuleDocument) -> laravel::Result<Option<Vec<String>>> {
+    let Some(improvements) = &document.improvements else {
+        return Ok(None);
+    };
+    if improvements.tests.is_empty() {
+        return Err(laravel::abort_with(
+            422,
+            "`improvements` must give `tests` at least one path. Leave `improvements` out to propose nothing.",
+        ));
+    }
+    let paths: Vec<&str> = improvements.tests.iter().map(String::as_str).collect();
+    tollgate_core::improvement::scope_levels(tollgate_core::improvement::Kind::Test, &[(label, paths)])
+        .map_err(invalid_rules)?;
+    Ok(Some(improvements.tests.clone()))
 }
 
 fn review_rules(label: &str, document: &RuleDocument) -> laravel::Result<(ReviewRules, Vec<ReviewerSpec>)> {

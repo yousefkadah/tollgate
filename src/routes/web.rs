@@ -2,9 +2,9 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    integrations, metrics, model_routes, organization_budgets, organization_rule_packs, rule_sets,
-    rule_version_approvals, rule_version_replays, rule_versions, run_approvals, run_evidence, runs, sessions,
-    single_sign_on,
+    improvement_dismissals, improvement_runs, improvements, integrations, metrics, model_routes, organization_budgets,
+    organization_rule_packs, rule_sets, rule_version_approvals, rule_version_replays, rule_versions, run_approvals,
+    run_evidence, runs, sessions, single_sign_on,
 };
 use crate::http::middleware::require_browser_session;
 
@@ -29,6 +29,11 @@ pub fn routes(route: &mut Router) {
             route.get("/runs/{agent_run}", runs::show);
             route.post("/runs/{agent_run}/approval", run_approvals::store);
             route.get("/runs/{agent_run}/evidence", run_evidence::show);
+
+            route.get("/improvements", improvements::index);
+            route.get("/improvements/{improvement}", improvements::show);
+            route.post("/improvements/{improvement}/run", improvement_runs::store);
+            route.post("/improvements/{improvement}/dismissal", improvement_dismissals::store);
 
             route.get("/rule-sets", rule_sets::index);
             route.get("/rule-sets/{rule_set}", rule_sets::show);

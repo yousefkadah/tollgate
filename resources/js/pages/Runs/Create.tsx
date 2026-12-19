@@ -230,10 +230,10 @@ export default function Create({ projects, preview, ticket, agentText, previewEr
     );
 }
 
-export function HiddenText({ items }: { items: string[] }) {
+export function HiddenText({ items, subject = 'ticket' }: { items: string[]; subject?: string }) {
     return (
         <div role="alert" className="mt-3 rounded-lg border-2 border-stop/50 bg-stop/5 p-4">
-            <p className="font-semibold text-stop">This ticket contains text a reader would not see</p>
+            <p className="font-semibold text-stop">This {subject} contains text a reader would not see</p>
             <p className="mt-1 text-sm text-muted">
                 Hidden text is a common way to slip instructions to an agent. Tollgate removes it, but read it: it may
                 tell you who is trying what.

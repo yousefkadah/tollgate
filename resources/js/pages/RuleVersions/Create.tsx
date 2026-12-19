@@ -18,8 +18,9 @@ export default function Create({ ruleSet, document }: { ruleSet: RuleSet; docume
                 <code className="font-mono">max_changed_files</code>, <code className="font-mono">checks</code>,{' '}
                 <code className="font-mono">agents</code>, <code className="font-mono">models</code>,{' '}
                 <code className="font-mono">data_class</code>, <code className="font-mono">sandboxes</code>,{' '}
-                <code className="font-mono">budget_cents</code> and{' '}
-                <code className="font-mono">requester_may_approve</code>. Nothing changes until a second admin approves.
+                <code className="font-mono">budget_cents</code>,{' '}
+                <code className="font-mono">requester_may_approve</code>, <code className="font-mono">review</code> and{' '}
+                <code className="font-mono">improvements</code>. Nothing changes until a second admin approves.
             </p>
             <Form action={`/rule-sets/${ruleSet.id}/versions`} method="post">
                 {({ errors, processing }) => (

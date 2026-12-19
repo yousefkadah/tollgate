@@ -296,6 +296,7 @@ fn build(agent: &str) -> NewRun {
         agent: agent.into(),
         base_ref: None,
         ticket_source: None,
+        improvement: None,
     }
 }
 

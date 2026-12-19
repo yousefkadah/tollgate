@@ -45,7 +45,7 @@ flowchart TB
 
 | Component | Where | Responsibility |
 | --- | --- | --- |
-| Trust core | `crates/tollgate-core` | Paths and patterns, scope rules, manifests and diffs, scope checks, candidate and approval binding, hash-chained journal, review requirements, the explainable risk score and AI reviewers' verdicts, post-merge audits of an approved patch against its branch, sealing, sandbox drivers (Docker; E2B, over a transport the app provides; local for development), agent adapters (headless CLIs, ACP), what the model gateway may forward, exact patches, bundles that carry trees to and from workers, and as tar archives to and from hosted sandboxes, and independent verification. No third-party crates. |
+| Trust core | `crates/tollgate-core` | Paths and patterns, scope rules, manifests and diffs, scope checks, candidate and approval binding, hash-chained journal, review requirements, the explainable risk score and AI reviewers' verdicts, post-merge audits of an approved patch against its branch, the task proposed from a production signal and the narrower scope it runs under, sealing, sandbox drivers (Docker; E2B, over a transport the app provides; local for development), agent adapters (headless CLIs, ACP), what the model gateway may forward, exact patches, bundles that carry trees to and from workers, and as tar archives to and from hosted sandboxes, and independent verification. No third-party crates. |
 | Control plane | repo root (`src/`, `resources/js/`) | Organizations and roles, rule versions, projects, runs, approvals, API tokens, integrations, the run workflow, the console UI (Inertia + React) |
 | Worker | The control plane's own machine (`TOLLGATE_EXECUTION=local`), or registered machines running `tollgate:worker` (`workers`), each local, private or cloud | Runs the agent or the checks for a job it is handed, in its own sandbox, and returns the agent's changes as a bundle or the checks' report (decision 0036) |
 | Agent sandbox | Docker, under runc, gVisor or Kata Containers, or E2B's hosted microVMs where the rules name `e2b` (decision 0037) | Runs Claude Code, Codex, Gemini CLI or any ACP agent with only the access the rules allow |
@@ -57,7 +57,8 @@ flowchart TB
 | Step | What happens | Recorded in the journal |
 | --- | --- | --- |
 | Admit | A ticket arrives from a tracker, the console or the API. Hidden text is flagged. | Ticket source, requester |
-| Resolve rules | Org, team and repo rule versions combine; lower levels can only tighten | Rule version ids and fingerprint |
+| Propose (optional) | Hourly, Tollgate reads the errors a project's Sentry project resolved, where its rules give tests paths, and the trust core drafts a regression-test task from a few capped fields. A person reads it and starts the run | Signal reference, task digest, hidden text, who started it |
+| Resolve rules | Org, team and repo rule versions combine; lower levels can only tighten. A proposed run's writable paths narrow to the ones every level gives its kind | Rule version ids and fingerprint |
 | Seal | The base commit is exported; selected uncommitted changes applied; manifest and tree hash recorded | Base commit, tree hash |
 | Route and reserve | Cheapest model route allowed for the repo's data class; budget reserved atomically | Route, rejected routes and why, reservation |
 | Execute | Agent runs in the sandbox. Protected paths mounted read-only, egress closed except the model proxy, timeout enforced. | Agent and image digest, duration, usage |

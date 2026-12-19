@@ -1,0 +1,82 @@
+use laravel::auth::{Access, policy};
+use laravel::db::Json;
+use laravel::model::{BelongsTo, model};
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use crate::models::organization::access;
+use crate::models::{Project, Provider, Role, User};
+
+/// An improvement Tollgate proposes from a production signal, such as a regression test
+/// for an error that was resolved. Its task is what the agent will read, written by the
+/// trust core; it is never edited, and a person starts or dismisses it once.
+#[model]
+pub struct Improvement {
+    pub id: u64,
+    pub project_id: u64,
+    pub kind: ImprovementKind,
+    /// The service the signal came from.
+    pub provider: Provider,
+    /// The signal's ID there, which is proposed once per project.
+    pub external_id: String,
+    /// Its reference there, such as `API-3F`.
+    pub reference: String,
+    pub url: String,
+    pub title: String,
+    /// The task, exactly as the agent will receive it.
+    pub task: String,
+    /// Hidden text removed from the signal, described for the person reading it.
+    pub hidden: Json<Vec<String>>,
+    /// The trust core's digest of the task and its hidden parts.
+    pub digest: String,
+    pub state: ImprovementState,
+    pub agent_run_id: Option<u64>,
+    /// Who started or dismissed it.
+    pub decided_by_id: Option<u64>,
+    pub decided_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[belongs_to]
+    pub project: BelongsTo<Project>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum ImprovementKind {
+    Test,
+}
+
+impl ImprovementKind {
+    pub fn core(self) -> tollgate_core::improvement::Kind {
+        match self {
+            ImprovementKind::Test => tollgate_core::improvement::Kind::Test,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum ImprovementState {
+    Proposed,
+    Started,
+    Dismissed,
+}
+
+pub struct ImprovementPolicy;
+
+#[policy]
+impl ImprovementPolicy {
+    /// Anyone in the project's organization may read a proposal.
+    pub async fn view(user: &User, improvement: &Improvement) -> laravel::Result<Access> {
+        let project = Project::find_or_fail(improvement.project_id).await?;
+        access(user, project.organization_id, |_| true).await
+    }
+
+    /// Starting or dismissing one is for people who start runs.
+    pub async fn decide(user: &User, improvement: &Improvement) -> laravel::Result<Access> {
+        let project = Project::find_or_fail(improvement.project_id).await?;
+        access(user, project.organization_id, Role::starts_runs).await
+    }
+}

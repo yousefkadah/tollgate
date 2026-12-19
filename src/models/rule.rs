@@ -166,6 +166,21 @@ pub struct RuleDocument {
     /// change. Left out of the fingerprint when absent, like `sandboxes`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<ReviewDocument>,
+    /// Where improvements Tollgate proposes from production signals may write. Left out
+    /// of the fingerprint when absent, like `sandboxes`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub improvements: Option<ImprovementsDocument>,
+}
+
+/// A level's paths for each kind of proposal. A run proposed as one kind may change only
+/// paths every level that names that kind gives it, on top of the level's own writable
+/// paths. A kind no level names is never proposed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImprovementsDocument {
+    /// Where a regression test proposed from a resolved error may be written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tests: Vec<String>,
 }
 
 /// A level's review rules. Every level's apply together, so a level can only add to

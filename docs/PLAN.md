@@ -251,6 +251,17 @@ Acceptance tests:
 - [x] An approved change is kept while its files are as it left them, whatever else changes around it, reverted once every file is back as before, and reworked when any file was changed again or only some were undone. The audit reads one commit, never a work tree, and refuses anything that isn't a full commit ID or a patch (`crates/tollgate-core/tests/audit.rs`)
 - [x] A change merged two weeks ago is audited once on the branch it merged into, and a newer, older, closed or unreadable one is not; the journal records each audit with the commit it read. The metrics page shows the outcomes in each risk band and with each factor, lists the changes not kept, and says when low-risk changes fare no better than high-risk ones (`tests/audits.rs`)
 
+### V4 Continuous improvement (in progress)
+
+- [x] Production signals propose improvements, Sentry first. Tollgate reads the errors each project's Sentry project resolved and proposes a regression test for each. Rules opt in by naming where a test proposal may write, which only narrows a run's scope. A person reads exactly what the agent will read and starts the run, which goes through the same gate (DECISIONS.md, 0041)
+- [ ] Incidents and monitors: PagerDuty incidents and Datadog monitors propose alerts and runbook docs, under the paths the rules give each kind
+- [ ] Whether it helped: what became of each signal after its improvement merged, such as an error that came back, on the metrics page
+
+Acceptance tests:
+
+- [x] A test proposal can change only paths every level gives tests, whatever the rules' writable paths allow, and protected paths stay protected. The agent reads only the error, where it happened, how often, and the application's own frames, each on one capped line, with hidden text removed and reported (`crates/tollgate-core/tests/improvement.rs`)
+- [x] Resolved Sentry errors become proposals once, only for projects whose rules name test paths, and the agent's text leaves out variables and source lines. Starting one needs a person who may start runs, the text they read and their word on any hidden part; it starts once, as a build run whose scope is narrowed to the test paths, so a change outside them is rejected. A dismissed proposal can't be started (`tests/improvements.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

@@ -5,6 +5,7 @@ pub mod bitbucket;
 pub mod gateway;
 pub mod github;
 pub mod gitlab;
+pub mod sentry;
 pub mod spans;
 
 use std::fs;

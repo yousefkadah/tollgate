@@ -25,6 +25,9 @@ pub struct Project {
     /// What starts the agent: the whole command for `command` and `acp` runs, and the
     /// CLI's program, in place of its own name, for `claude-code` and `codex` runs.
     pub agent_command: Json<Vec<String>>,
+    /// The project's slug in the organization's Sentry, whose resolved errors Tollgate
+    /// reads to propose regression tests.
+    pub sentry_project: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

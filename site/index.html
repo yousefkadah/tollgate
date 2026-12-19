@@ -596,8 +596,9 @@
                     <div class="advisory">
                         Early preview:
                         <a href="https://github.com/yousefkadah/tollgate/releases/tag/v0.1.0">v0.1.0</a> is out, and the
-                        main branch has since added self-hosted workers and a review gate. Integrations are tested
-                        against faked services, and it isn't ready for production use.
+                        main branch has since added self-hosted workers, a review gate and test proposals from
+                        production errors. Integrations are tested against faked services, and it isn't ready for
+                        production use.
                     </div>
                 </div>
             </div>
@@ -748,6 +749,13 @@
                         </dd>
                     </div>
                     <div>
+                        <dt>Proposals from production</dt>
+                        <dd>
+                            Rules name where proposals may write. Tollgate proposes a regression test for each error
+                            Sentry resolved; a person starts it, and its run changes only those paths.
+                        </dd>
+                    </div>
+                    <div>
                         <dt>Rule changes</dt>
                         <dd>
                             Every change needs a second admin, keeps its history, and can run in shadow mode before it
@@ -785,6 +793,11 @@
                         scope-checked on the control plane, and the checks never run where the agent ran.
                     </li>
                     <li>
+                        <strong>Production text is read by a person first.</strong> A proposal from an error shows
+                        exactly what the agent will read, without variables or request data, and nothing runs until
+                        someone starts it.
+                    </li>
+                    <li>
                         <strong>The record can't be quietly edited.</strong> Every run event is hash-chained, so
                         changing one breaks every event after it.
                     </li>
@@ -814,6 +827,7 @@
                             <li>GitHub and GitLab</li>
                             <li>Bitbucket Cloud and Azure DevOps</li>
                             <li>Tickets from Jira, Linear, GitHub and GitLab</li>
+                            <li>Resolved errors from Sentry, for proposals</li>
                         </ul>
                     </div>
                     <div>
@@ -903,12 +917,12 @@
                         >
                     </li>
                     <li>
-                        <span class="state next">Next</span
+                        <span class="state next">Started</span
                         ><span
                             ><span class="name">Continuous improvement</span
                             ><span class="desc"
-                                >Propose missing tests, alerts and docs from production signals, through the same
-                                gate</span
+                                >Regression tests proposed from errors Sentry resolved, started by a person through the
+                                same gate. Alerts and docs from PagerDuty and Datadog come next</span
                             ></span
                         >
                     </li>
