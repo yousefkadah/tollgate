@@ -3,7 +3,8 @@
 //!
 //! Only what a proposal may use is read from each monitor: its ID, name, type, query,
 //! status and when it last fired. Its message, which holds notification handles, its
-//! notifications, creator and tags are in the answer too, and are never read.
+//! notifications, creator and tags are in the answer too, and are never read. A follow-up
+//! reads only when a monitor last fired.
 
 use std::cmp::Reverse;
 
@@ -72,6 +73,40 @@ pub async fn recovered_monitors(connection: &Connection, tag: &str) -> laravel::
         .collect();
     recovered.sort_by_key(|monitor| Reverse(monitor.triggered));
     Ok(recovered)
+}
+
+/// Pages of monitors one follow-up reads at most.
+const PAGES: u64 = 10;
+
+/// When the monitor `id` tagged `tag` last fired, if it ever has.
+pub async fn last_triggered(connection: &Connection, tag: &str, id: &str) -> laravel::Result<Option<Timestamp>> {
+    if !is_tag(tag) {
+        return Err(laravel::Error::msg(format!("{tag:?} is not a Datadog tag")));
+    }
+    let query = format!("tag:\"{tag}\"");
+    for page in 0..PAGES {
+        let number = page.to_string();
+        let response = connection
+            .api()
+            .get("/api/v1/monitor/search")
+            .query([("query", query.as_str()), ("page", number.as_str()), ("per_page", PAGE)])
+            .await?;
+        let found: Value = expect_success(response, Provider::Datadog, "search the monitors")?.json()?;
+        let monitors = found["monitors"]
+            .as_array()
+            .ok_or_else(|| laravel::Error::msg("Datadog answered the monitor search with something else"))?;
+        if let Some(monitor) = monitors
+            .iter()
+            .find(|monitor| monitor["id"].as_u64().is_some_and(|found| found.to_string() == id))
+        {
+            return Ok(triggered_at(&monitor["last_triggered_ts"]));
+        }
+        let pages = found["metadata"]["page_count"].as_u64().unwrap_or(1);
+        if monitors.is_empty() || page + 1 >= pages {
+            break;
+        }
+    }
+    Err(laravel::Error::msg(format!("Datadog has no monitor {id} tagged {tag}")))
 }
 
 /// The API's address for the Datadog site at `site`, such as `https://api.datadoghq.eu`

@@ -367,5 +367,13 @@ export interface Improvement {
     agent_run_id: number | null;
     decided_by_id: number | null;
     decided_at: string | null;
+    outcome: ImprovementOutcome | null;
+    followed_up_at: string | null;
+    came_back_at: string | null;
+    resolve_minutes_before: number | null;
+    resolve_minutes_after: number | null;
     created_at: string;
 }
+
+/** Whether a proposal's signal came back after its change merged. */
+export type ImprovementOutcome = 'came_back' | 'stayed_away';

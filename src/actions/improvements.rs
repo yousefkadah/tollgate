@@ -1,5 +1,6 @@
-//! Improvements proposed from production signals: reading the signals, and starting or
-//! dismissing a proposal.
+//! Improvements proposed from production signals: reading the signals, starting or
+//! dismissing a proposal, and following up whether its signal came back once the change
+//! merged.
 //!
 //! Nothing is read for a project until its rules give a kind of proposal paths, and a
 //! proposal only becomes a run when a person who may start runs starts it, after reading
@@ -7,12 +8,17 @@
 //! on a scope narrowed to the kind's paths.
 
 use laravel::model::{create, update};
+use laravel::time::{Timestamp, ToSpan};
+use serde_json::json;
 use tollgate_core::improvement::{self, Signal};
 
+use crate::actions::journal;
 use crate::actions::rules::{self, Rules};
 use crate::actions::runs::{self as stages, NewRun};
-use crate::integrations::{Connection, TicketSource, datadog, pagerduty, sentry};
-use crate::models::{AgentRun, Improvement, ImprovementKind, ImprovementState, Project, Provider, RunMode, User};
+use crate::integrations::{Connection, OutcomeState, TicketSource, datadog, pagerduty, sentry};
+use crate::models::{
+    AgentRun, Improvement, ImprovementKind, ImprovementOutcome, ImprovementState, Project, Provider, RunMode, User,
+};
 
 /// The most proposals one check makes for one project from one source. The rest wait for
 /// the next.
@@ -266,6 +272,156 @@ pub async fn start(improvement: &Improvement, user: &User, agent: String) -> lar
     })
     .await?;
     Ok(run)
+}
+
+/// How long after its change merged a proposal is followed up.
+pub const FOLLOW_UP_DAYS: i64 = 14;
+
+/// Merges older than this aren't followed up: by then too much else has changed to say
+/// what kept a signal away.
+const FOLLOW_UP_UNTIL_DAYS: i64 = 90;
+
+/// What one follow-up did.
+#[derive(Debug, Default)]
+pub struct FollowedUp {
+    pub followed_up: usize,
+    pub came_back: usize,
+    /// One line per proposal whose source couldn't be read, naming it. Asked again next
+    /// time.
+    pub failed: Vec<String>,
+}
+
+/// What a source said about a signal after its change merged.
+#[derive(Default)]
+struct Since {
+    came_back_at: Option<Timestamp>,
+    resolve_minutes_before: Option<i64>,
+    resolve_minutes_after: Option<i64>,
+}
+
+/// Asks the source of every started proposal whose change merged at least
+/// [`FOLLOW_UP_DAYS`] ago, once, whether its signal came back after the merge.
+pub async fn follow_up() -> laravel::Result<FollowedUp> {
+    let due = (laravel::now() - FOLLOW_UP_DAYS.days()).timestamp();
+    let oldest = (laravel::now() - FOLLOW_UP_UNTIL_DAYS.days()).timestamp();
+    let started = Improvement::query()
+        .filter(
+            Improvement::state.eq(ImprovementState::Started)
+                & Improvement::outcome.is_null()
+                & Improvement::agent_run_id.is_not_null(),
+        )
+        .order_by(Improvement::id.asc())
+        .get()
+        .await?;
+
+    let mut followed = FollowedUp::default();
+    for improvement in started {
+        let Some(run) = AgentRun::find(improvement.agent_run_id.unwrap_or_default()).await? else {
+            continue;
+        };
+        let merged = match run.outcome.as_ref().map(|outcome| &outcome.0) {
+            Some(outcome) if outcome.state == OutcomeState::Merged => outcome.at,
+            _ => continue,
+        };
+        if merged > due || merged < oldest {
+            continue;
+        }
+        let project = Project::find_or_fail(improvement.project_id).await?;
+        let since = match since_merge(&project, &improvement, merged).await {
+            Ok(since) => since,
+            Err(error) => {
+                tracing::warn!(improvement = improvement.id, %error, "could not follow up a proposal");
+                followed
+                    .failed
+                    .push(format!("{}: {}: {error}", project.name, title(&improvement)));
+                continue;
+            }
+        };
+        let outcome = if since.came_back_at.is_some() {
+            ImprovementOutcome::CameBack
+        } else {
+            ImprovementOutcome::StayedAway
+        };
+        let recorded = update!(Improvement::query().filter(
+            Improvement::id.eq(improvement.id) & Improvement::outcome.is_null()
+        ) {
+            outcome: Some(outcome),
+            followed_up_at: Some(laravel::now().timestamp()),
+            came_back_at: since.came_back_at,
+            resolve_minutes_before: since.resolve_minutes_before,
+            resolve_minutes_after: since.resolve_minutes_after,
+        })
+        .await?;
+        if recorded != 1 {
+            continue;
+        }
+        followed.followed_up += 1;
+        followed.came_back += usize::from(outcome == ImprovementOutcome::CameBack);
+        journal::record(
+            &run,
+            "improvement.followed_up",
+            json!({
+                "improvement": improvement.id,
+                "provider": improvement.provider,
+                "reference": improvement.reference,
+                "outcome": outcome,
+                "merged_at": merged,
+                "came_back_at": since.came_back_at,
+                "resolve_minutes_before": since.resolve_minutes_before,
+                "resolve_minutes_after": since.resolve_minutes_after,
+            }),
+        )
+        .await?;
+    }
+    Ok(followed)
+}
+
+/// Whether `improvement`'s signal came back after `merged`, by its kind: the error seen
+/// again, another incident a person reported on the service, or the same incident or
+/// monitor firing again.
+async fn since_merge(project: &Project, improvement: &Improvement, merged: Timestamp) -> laravel::Result<Since> {
+    let connection = Connection::for_organization(project.organization_id, improvement.provider).await?;
+    let came_back_at = |at: Option<Timestamp>| Since {
+        came_back_at: at.filter(|at| *at > merged),
+        ..Since::default()
+    };
+    match improvement.provider {
+        Provider::Sentry => {
+            let seen = sentry::last_seen(&connection, &improvement.external_id).await?;
+            Ok(came_back_at(Some(seen)))
+        }
+        Provider::Pagerduty => {
+            let service = project
+                .pagerduty_service
+                .as_deref()
+                .ok_or_else(|| laravel::Error::msg("the project no longer reads a PagerDuty service"))?;
+            let later = pagerduty::opened_since(&connection, service, merged).await?;
+            if improvement.kind == ImprovementKind::Alert {
+                let reported = later.iter().find(|incident| incident.by_person);
+                return Ok(came_back_at(reported.map(|incident| incident.opened)));
+            }
+            let original = pagerduty::incident(&connection, &improvement.external_id).await?;
+            let again = later.iter().find(|incident| original.recurs_as(incident));
+            Ok(Since {
+                came_back_at: again.map(|incident| incident.opened),
+                resolve_minutes_before: original.resolve_minutes(),
+                resolve_minutes_after: again.and_then(pagerduty::Opened::resolve_minutes),
+            })
+        }
+        Provider::Datadog => {
+            let tag = project
+                .datadog_monitor_tag
+                .as_deref()
+                .ok_or_else(|| laravel::Error::msg("the project no longer reads Datadog monitors"))?;
+            Ok(came_back_at(
+                datadog::last_triggered(&connection, tag, &improvement.external_id).await?,
+            ))
+        }
+        provider => Err(laravel::Error::msg(format!(
+            "{} signals aren't followed up",
+            provider.label()
+        ))),
+    }
 }
 
 /// Dismisses `improvement`, once. Callers authorize.

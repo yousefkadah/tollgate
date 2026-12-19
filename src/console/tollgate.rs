@@ -372,6 +372,23 @@ pub async fn audit_deliveries(console: &mut Console) -> laravel::Result<u8> {
     Ok(0)
 }
 
+/// Ask the source of each started proposal, two weeks after its change merged, whether
+/// its signal came back. The scheduler runs this daily.
+#[command("tollgate:follow-up-proposals")]
+pub async fn follow_up_proposals(console: &mut Console) -> laravel::Result<u8> {
+    let followed = improvements::follow_up().await?;
+    for failure in &followed.failed {
+        console.error(failure);
+    }
+    console.line(format!(
+        "Followed up {} proposals: {} came back, {} could not be read.",
+        followed.followed_up,
+        followed.came_back,
+        followed.failed.len()
+    ));
+    Ok(0)
+}
+
 /// Say where a project's production signals come from. A source left out is no longer
 /// read for the project. Proposals still need rules that give their kind paths.
 #[command("tollgate:signals")]

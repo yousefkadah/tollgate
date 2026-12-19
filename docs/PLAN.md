@@ -251,17 +251,18 @@ Acceptance tests:
 - [x] An approved change is kept while its files are as it left them, whatever else changes around it, reverted once every file is back as before, and reworked when any file was changed again or only some were undone. The audit reads one commit, never a work tree, and refuses anything that isn't a full commit ID or a patch (`crates/tollgate-core/tests/audit.rs`)
 - [x] A change merged two weeks ago is audited once on the branch it merged into, and a newer, older, closed or unreadable one is not; the journal records each audit with the commit it read. The metrics page shows the outcomes in each risk band and with each factor, lists the changes not kept, and says when low-risk changes fare no better than high-risk ones (`tests/audits.rs`)
 
-### V4 Continuous improvement (in progress)
+### V4 Continuous improvement (done)
 
 - [x] Production signals propose improvements, Sentry first. Tollgate reads the errors each project's Sentry project resolved and proposes a regression test for each. Rules opt in by naming where a test proposal may write, which only narrows a run's scope. A person reads exactly what the agent will read and starts the run, which goes through the same gate (DECISIONS.md, 0041)
 - [x] Incidents and monitors: PagerDuty incidents and Datadog monitors propose alerts and runbook docs, under the paths the rules give each kind. An incident a person opened proposes an alert; one an integration opened, or a monitor that fired and recovered, proposes a runbook (DECISIONS.md, 0043)
-- [ ] Whether it helped: what became of each signal after its improvement merged, such as an error that came back, on the metrics page
+- [x] Whether it helped: what became of each signal after its improvement merged, such as an error that came back, on the metrics page (DECISIONS.md, 0044)
 
 Acceptance tests:
 
 - [x] A test proposal can change only paths every level gives tests, whatever the rules' writable paths allow, and protected paths stay protected. The agent reads only the error, where it happened, how often, and the application's own frames, each on one capped line, with hidden text removed and reported (`crates/tollgate-core/tests/improvement.rs`)
 - [x] An incident a person opened proposes an alert, and one an integration raised, or a monitor that fired and recovered, proposes a runbook. Each reads only the incident's title, service, urgency and times, or the monitor's name, type, query and time, on capped lines with hidden text removed, and may change only the paths every level gives its kind (`crates/tollgate-core/tests/improvement.rs`)
 - [x] Resolved PagerDuty incidents and recovered Datadog monitors become alert and runbook proposals once, only where the rules give that kind paths, and never read incident descriptions, alert details, assignees or monitor messages. A started alert or runbook proposal may change only its kind's paths (`tests/improvements.rs`)
+- [x] Two weeks after a proposal's change merges, Tollgate asks its source once whether the signal came back: the error seen again, another incident a person reported on the service, the same incident or monitor firing again. It records how long a recurring incident took to resolve against the original, journals the outcome on the run, and shows it on the proposal and metrics pages. Proposals not started, not merged, merged too recently or too long ago aren't followed up (`tests/proposal_outcomes.rs`)
 - [x] Resolved Sentry errors become proposals once, only for projects whose rules name test paths, and the agent's text leaves out variables and source lines. Starting one needs a person who may start runs, the text they read and their word on any hidden part; it starts once, as a build run whose scope is narrowed to the test paths, so a change outside them is rejected. A dismissed proposal can't be started (`tests/improvements.rs`)
 
 ## Open questions

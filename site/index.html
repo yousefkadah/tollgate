@@ -754,7 +754,8 @@
                             Rules name where each kind of proposal may write. Tollgate proposes a regression test for
                             each error Sentry resolved, an alert for each PagerDuty incident a person reported, and a
                             runbook for each incident monitoring raised or Datadog monitor that fired. A person starts
-                            it, and its run changes only those paths.
+                            it, and its run changes only those paths. Two weeks after the merge, Tollgate checks whether
+                            the error, incident or monitor came back.
                         </dd>
                     </div>
                     <div>
@@ -921,13 +922,13 @@
                         >
                     </li>
                     <li>
-                        <span class="state next">Started</span
+                        <span class="state done">Done</span
                         ><span
                             ><span class="name">Continuous improvement</span
                             ><span class="desc"
                                 >Regression tests from Sentry errors, and alerts and runbooks from PagerDuty incidents
-                                and Datadog monitors, each started by a person through the same gate. Showing whether
-                                each one helped comes next</span
+                                and Datadog monitors, each started by a person through the same gate, and a check two
+                                weeks after each merges on whether its signal came back</span
                             ></span
                         >
                     </li>
