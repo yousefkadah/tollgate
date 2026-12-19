@@ -55,8 +55,8 @@ export default function Index({ runs, projects, steps, summary }: Props) {
                 <div className="flex items-center gap-3">
                     <h1 className="text-2xl font-semibold">Runs</h1>
                     {live && (
-                        <span className="flex items-center gap-1.5 rounded-full bg-teal/15 px-2.5 py-0.5 text-xs font-medium text-teal-deep">
-                            <Dot color="bg-teal" pulse size="size-2" />
+                        <span className="flex items-center gap-1.5 rounded-full bg-live/15 px-2.5 py-0.5 text-xs font-medium text-live-deep">
+                            <Dot color="bg-live" pulse size="size-2" />
                             Live
                         </span>
                     )}

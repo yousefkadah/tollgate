@@ -14,7 +14,7 @@ export interface StepperItem {
 
 const circle: Record<StepState, string> = {
     done: 'bg-sign text-white',
-    current: 'border-2 border-teal bg-white text-teal-deep',
+    current: 'border-2 border-live bg-white text-live-deep',
     failed: 'bg-stop text-white',
     waiting: 'border-2 border-rule bg-white text-muted',
 };
@@ -62,7 +62,7 @@ export function Stepper({ items }: { items: StepperItem[] }) {
                                 index + 1
                             )}
                             {step.state === 'current' && (
-                                <span className="absolute inset-0 animate-ping rounded-full border-2 border-teal opacity-40" />
+                                <span className="absolute inset-0 animate-ping rounded-full border-2 border-live opacity-40" />
                             )}
                         </span>
                         <span className="flex min-w-0 flex-col pt-0.5 sm:items-center sm:pt-0">
@@ -88,7 +88,7 @@ const stateNames: Record<StepState, string> = {
 
 const bar: Record<StepState, string> = {
     done: 'bg-sign',
-    current: 'bg-teal animate-pulse',
+    current: 'bg-live animate-pulse',
     failed: 'bg-stop',
     waiting: 'bg-rule/70',
 };
@@ -168,7 +168,7 @@ export const groupOf: Record<RunStatus, RunGroup> = {
 };
 
 export const groups: { key: RunGroup; label: string; icon: IconName; dot: string }[] = [
-    { key: 'in_progress', label: 'In progress', icon: 'progress', dot: 'bg-teal' },
+    { key: 'in_progress', label: 'In progress', icon: 'progress', dot: 'bg-live' },
     { key: 'awaiting_approval', label: 'Waiting for approval', icon: 'waiting', dot: 'bg-amber' },
     { key: 'done', label: 'Done', icon: 'check', dot: 'bg-sign' },
     { key: 'stopped', label: 'Stopped', icon: 'stop', dot: 'bg-stop' },

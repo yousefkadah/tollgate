@@ -25,7 +25,7 @@ export default function Layout({ title, children }: { title: string; children: R
                     <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-8 gap-y-2 px-6 py-3">
                         <Link href="/runs" className="flex items-center gap-2 font-semibold tracking-tight text-sign">
                             <svg viewBox="0 0 32 32" aria-hidden="true" className="size-6">
-                                <rect width="32" height="32" rx="7" fill="#123458" />
+                                <rect width="32" height="32" rx="7" fill="#1B2CC1" />
                                 <rect x="5" y="20" width="4" height="8" fill="#fff" />
                                 <rect x="7" y="15" width="22" height="5" rx="1" fill="#F2B705" />
                             </svg>
@@ -36,7 +36,7 @@ export default function Layout({ title, children }: { title: string; children: R
                                 <Link
                                     key={item.href}
                                     href={item.href}
-                                    className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 ${page.url.startsWith(item.href) ? 'bg-lime font-medium text-sign' : 'text-muted hover:bg-paper hover:text-ink'}`}
+                                    className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 ${page.url.startsWith(item.href) ? 'bg-tint font-medium text-sign' : 'text-muted hover:bg-paper hover:text-ink'}`}
                                 >
                                     <Icon name={item.icon} />
                                     {item.label}
@@ -65,7 +65,7 @@ export default function Layout({ title, children }: { title: string; children: R
                     {status && (
                         <p
                             role="status"
-                            className="mb-6 flex items-center gap-2 rounded-lg border border-leaf bg-leaf/25 px-4 py-2 text-sm text-ink"
+                            className="mb-6 flex items-center gap-2 rounded-lg border border-good bg-good/40 px-4 py-2 text-sm text-ink"
                         >
                             <Icon name="connected" className="size-4 text-sign" />
                             {status}
@@ -89,13 +89,13 @@ export function Hash({ value, length = 12 }: { value: string | null | undefined;
 
 const statusStyles: Record<string, string> = {
     queued: 'bg-rule/50 text-muted',
-    running: 'bg-teal/15 text-teal-deep',
+    running: 'bg-live/15 text-live-deep',
     awaiting_approval: 'bg-amber text-ink',
-    approved: 'bg-leaf/35 text-ink',
+    approved: 'bg-good/60 text-ink',
     delivered: 'bg-sign text-white',
-    completed: 'bg-leaf/35 text-ink',
-    passed: 'bg-leaf/35 text-ink',
-    allowed: 'bg-leaf/35 text-ink',
+    completed: 'bg-good/60 text-ink',
+    passed: 'bg-good/60 text-ink',
+    allowed: 'bg-good/60 text-ink',
     rejected: 'bg-stop/15 text-stop',
     failed: 'bg-stop/15 text-stop',
     blocked: 'bg-stop text-white',
@@ -104,7 +104,7 @@ const statusStyles: Record<string, string> = {
     shadow: 'bg-rule/50 text-ink',
     retired: 'bg-rule/30 text-muted',
     proposed: 'bg-amber/25 text-ink',
-    started: 'bg-teal/15 text-teal-deep',
+    started: 'bg-live/15 text-live-deep',
     dismissed: 'bg-rule/30 text-muted',
 };
 

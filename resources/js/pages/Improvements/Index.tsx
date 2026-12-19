@@ -52,7 +52,7 @@ const groups: { key: Group; label: string; icon: IconName; color: string; note: 
         color: 'bg-amber',
         note: 'Read one and start or dismiss it',
     },
-    { key: 'in_progress', label: 'In progress', icon: 'progress', color: 'bg-teal', note: 'Started, not merged yet' },
+    { key: 'in_progress', label: 'In progress', icon: 'progress', color: 'bg-live', note: 'Started, not merged yet' },
     { key: 'merged', label: 'Merged', icon: 'merged', color: 'bg-sign', note: 'Followed up two weeks after merging' },
     {
         key: 'closed',
@@ -97,7 +97,7 @@ function whereItIs(improvement: Listed): { text: string; tone: string } {
 }
 
 const kindStyles: Record<ImprovementKind, string> = {
-    test: 'bg-teal/15 text-teal-deep',
+    test: 'bg-live/15 text-live-deep',
     alert: 'bg-amber/25 text-ink',
     doc: 'bg-paper text-ink border border-rule',
 };

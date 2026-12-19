@@ -22,9 +22,9 @@ interface Props {
 const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 const perMillion = (microDollars: number) => `$${(microDollars / 1_000_000).toFixed(2)}`;
 
-/** Spent in navy, reserved in green: the darker one is money already gone. */
+/** Spent in royal blue, reserved in light blue: the darker one is money already gone. */
 const SPENT = 'bg-sign';
-const RESERVED = 'bg-leaf';
+const RESERVED = 'bg-good';
 
 /** This month's spend and reservations against the limit, as one bar. */
 function BudgetMeter({ budget }: { budget: Budget | undefined }) {

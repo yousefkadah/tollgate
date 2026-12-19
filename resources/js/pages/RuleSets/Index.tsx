@@ -82,7 +82,7 @@ export default function Index({
                             >
                                 <div>
                                     <p className="flex items-center gap-2 font-medium">
-                                        <span className="flex size-6 items-center justify-center rounded-full bg-lime text-xs font-semibold text-sign">
+                                        <span className="flex size-6 items-center justify-center rounded-full bg-tint text-xs font-semibold text-sign">
                                             {index + 1}
                                         </span>
                                         {level.label}

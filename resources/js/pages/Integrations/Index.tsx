@@ -182,7 +182,7 @@ export default function Index({
                                     <li
                                         key={key}
                                         className={`flex flex-col rounded-xl border bg-white p-4 shadow-sm ${
-                                            on ? 'border-leaf ring-1 ring-leaf/50' : 'border-rule'
+                                            on ? 'border-good ring-1 ring-good/50' : 'border-rule'
                                         }`}
                                     >
                                         <div className="flex items-center gap-3">

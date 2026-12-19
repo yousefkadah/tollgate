@@ -10,21 +10,22 @@
     --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
     --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
-    /* Navy #123458, teal #4e8d9c, green #85c79a and lime #edf7bd, with amber and red for waiting and stopped. */
-    --color-paper: #f6fbde;
-    --color-sign: #123458;
-    --color-sign-deep: #0b2440;
-    --color-ink: #0f2238;
-    --color-muted: #4f6478;
+    /* Navy #091540, royal blue #1b2cc1, periwinkle #7692ff and light blue #abd2fa (DECISIONS.md, 0048). */
+    --color-paper: #edf5fe;
+    --color-sign: #1b2cc1;
+    --color-sign-deep: #1421a0;
+    --color-ink: #091540;
+    --color-muted: #4b5678;
     --color-amber: #f2b705;
     --color-stop: #b3261e;
-    --color-rule: #d3dfd0;
-    /* Work in progress. Teal marks pass 3:1 on white; teal text uses the deeper step for 4.5:1. */
-    --color-teal: #4e8d9c;
-    --color-teal-deep: #3a7584;
+    --color-rule: #d2dff0;
+    /* Work in progress. Its marks always sit beside words; its text uses the deeper step for 4.5:1. */
+    --color-live: #7692ff;
+    --color-live-deep: #3f57d9;
     /* Success fills and reserved spend, always with dark text. */
-    --color-leaf: #85c79a;
-    --color-lime: #edf7bd;
+    --color-good: #abd2fa;
+    /* The page's accent tint, behind the current navigation tab. */
+    --color-tint: #dde9fc;
 }
 
 :focus-visible {

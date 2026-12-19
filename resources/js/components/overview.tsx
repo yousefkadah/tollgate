@@ -38,7 +38,7 @@ export function StatTile({
             <span className="flex items-center gap-2 text-xs text-muted">
                 <span
                     className={`flex size-6 items-center justify-center rounded-full ${color} ${
-                        color === 'bg-amber' || color === 'bg-leaf' ? 'text-ink' : 'text-white'
+                        color === 'bg-amber' || color === 'bg-good' ? 'text-ink' : 'text-white'
                     }`}
                     aria-hidden="true"
                 >
