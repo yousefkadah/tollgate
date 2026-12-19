@@ -1,6 +1,6 @@
 //! What a chief engineer needs to judge a rollout, computed from Tollgate's own records
-//! over a window of days, and what post-merge audits found. Metrics that need outside
-//! data are named, not guessed.
+//! over a window of days, what post-merge audits found, and whether the signals behind
+//! merged proposals came back. Metrics that need outside data are named, not guessed.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,9 +8,12 @@ use laravel::time::{Dates, Timestamp, ToSpan};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::actions::audits;
+use crate::actions::{audits, improvements};
 use crate::integrations::OutcomeState;
-use crate::models::{AgentRun, Approval, Organization, Project, ReviewerRun, RuleVersion, RunEvent, RunStatus, User};
+use crate::models::{
+    AgentRun, Approval, Improvement, ImprovementKind, ImprovementOutcome, ImprovementState, Organization, Project,
+    Provider, ReviewerRun, RuleVersion, RunEvent, RunStatus, User,
+};
 
 #[derive(Debug, Serialize)]
 pub struct Metrics {
@@ -47,7 +50,49 @@ pub struct Metrics {
     pub cost_per_delivered_change_cents: Option<i64>,
     /// What became of merged changes, by risk, from audits made in the window.
     pub audits: Calibration,
+    /// What became of the proposals made in the window, and whether their signals came
+    /// back.
+    pub proposals: ProposalOutcomes,
     pub not_measured: Vec<&'static str>,
+}
+
+/// Proposals from production signals and what became of their signals after the change
+/// merged, by kind.
+#[derive(Debug, Serialize)]
+pub struct ProposalOutcomes {
+    /// How long after its merge a proposal is followed up.
+    pub after_days: i64,
+    pub kinds: Vec<KindOutcome>,
+    /// The proposals whose signal came back, the most recently followed up first.
+    pub came_back: Vec<CameBack>,
+}
+
+/// What became of the proposals of one kind made in the window: dismissed or started,
+/// merged, and once followed up, whether the signal came back or stayed away.
+#[derive(Debug, Serialize)]
+pub struct KindOutcome {
+    pub kind: ImprovementKind,
+    pub proposed: usize,
+    pub dismissed: usize,
+    pub started: usize,
+    pub merged: usize,
+    pub came_back: usize,
+    pub stayed_away: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CameBack {
+    pub improvement_id: u64,
+    pub run_id: Option<u64>,
+    pub kind: ImprovementKind,
+    pub provider: Provider,
+    pub reference: String,
+    pub title: String,
+    pub came_back_at: Option<Timestamp>,
+    /// For a runbook from an incident, minutes to resolve the original and the first
+    /// incident like it after the merge.
+    pub resolve_minutes_before: Option<i64>,
+    pub resolve_minutes_after: Option<i64>,
 }
 
 /// Post-merge audits set against the risk each change was scored at, for a chief
@@ -257,6 +302,7 @@ pub async fn for_organization(organization: &Organization, days: i64) -> laravel
         spent_cents,
         cost_per_delivered_change_cents: (delivered > 0).then(|| spent_cents / delivered as i64),
         audits: calibration(&projects, since).await?,
+        proposals: proposal_outcomes(&projects, since).await?,
         not_measured: NOT_MEASURED.to_vec(),
     })
 }
@@ -334,6 +380,71 @@ async fn calibration(projects: &[u64], since: Timestamp) -> laravel::Result<Cali
             })
             .collect(),
         not_kept,
+    })
+}
+
+async fn proposal_outcomes(projects: &[u64], since: Timestamp) -> laravel::Result<ProposalOutcomes> {
+    let proposed = Improvement::query()
+        .filter(Improvement::project_id.is_in(projects.to_vec()) & Improvement::created_at.ge(since))
+        .get()
+        .await?;
+    let run_ids: Vec<u64> = proposed
+        .iter()
+        .filter_map(|improvement| improvement.agent_run_id)
+        .collect();
+    let merged: BTreeSet<u64> = AgentRun::query()
+        .filter(AgentRun::id.is_in(run_ids))
+        .get()
+        .await?
+        .into_iter()
+        .filter(|run| matches!(&run.outcome, Some(outcome) if outcome.0.state == OutcomeState::Merged))
+        .map(|run| run.id)
+        .collect();
+    let kinds = ImprovementKind::ALL
+        .into_iter()
+        .map(|kind| {
+            let made: Vec<&Improvement> = proposed.iter().filter(|improvement| improvement.kind == kind).collect();
+            let count =
+                |keep: &dyn Fn(&Improvement) -> bool| made.iter().filter(|improvement| keep(improvement)).count();
+            let outcomes = |outcome| count(&|improvement| improvement.outcome == Some(outcome));
+            KindOutcome {
+                kind,
+                proposed: made.len(),
+                dismissed: count(&|improvement| improvement.state == ImprovementState::Dismissed),
+                started: count(&|improvement| improvement.state == ImprovementState::Started),
+                merged: count(&|improvement| {
+                    improvement.state == ImprovementState::Started
+                        && improvement.agent_run_id.is_some_and(|run| merged.contains(&run))
+                }),
+                came_back: outcomes(ImprovementOutcome::CameBack),
+                stayed_away: outcomes(ImprovementOutcome::StayedAway),
+            }
+        })
+        .collect();
+    let mut came_back: Vec<Improvement> = proposed
+        .into_iter()
+        .filter(|improvement| improvement.outcome == Some(ImprovementOutcome::CameBack))
+        .collect();
+    came_back.sort_by_key(|improvement| std::cmp::Reverse((improvement.followed_up_at, improvement.id)));
+    let came_back = came_back
+        .into_iter()
+        .take(LISTED)
+        .map(|improvement| CameBack {
+            improvement_id: improvement.id,
+            run_id: improvement.agent_run_id,
+            kind: improvement.kind,
+            provider: improvement.provider,
+            reference: improvement.reference,
+            title: improvement.title,
+            came_back_at: improvement.came_back_at,
+            resolve_minutes_before: improvement.resolve_minutes_before,
+            resolve_minutes_after: improvement.resolve_minutes_after,
+        })
+        .collect();
+    Ok(ProposalOutcomes {
+        after_days: improvements::FOLLOW_UP_DAYS,
+        kinds,
+        came_back,
     })
 }
 

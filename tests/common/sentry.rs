@@ -45,10 +45,22 @@ pub fn respond(sentry: &Sentry, request: &Request) -> FakeResponse {
     match path {
         "/api/0/projects/acme/demo-api/" => ok(json!({ "id": "42", "slug": "demo-api" })),
         "/api/0/organizations/acme/issues/" if url.contains("project=42") => ok(json!([issue(1), issue(2)])),
+        // The first error was seen again three days ago; the second not for 20 days.
+        "/api/0/organizations/acme/issues/1001/" => {
+            ok(json!({ "id": "1001", "status": "unresolved", "lastSeen": ago(3) }))
+        }
+        "/api/0/organizations/acme/issues/1002/" => {
+            ok(json!({ "id": "1002", "status": "resolved", "lastSeen": ago(20) }))
+        }
         "/api/0/organizations/acme/issues/1001/events/latest/" => ok(event(1)),
         "/api/0/organizations/acme/issues/1002/events/latest/" => ok(event(2)),
         _ => client::response().status(404),
     }
+}
+
+fn ago(days: i64) -> String {
+    let second = laravel::now().timestamp().as_second() - days * 86_400;
+    laravel::time::Timestamp::from_second(second).unwrap().to_string()
 }
 
 fn issue(n: u32) -> Value {

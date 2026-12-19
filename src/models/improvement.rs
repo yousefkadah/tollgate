@@ -37,6 +37,16 @@ pub struct Improvement {
     /// Who started or dismissed it.
     pub decided_by_id: Option<u64>,
     pub decided_at: Option<Timestamp>,
+    /// Whether the signal came back, asked once two weeks after the change merged.
+    pub outcome: Option<ImprovementOutcome>,
+    pub followed_up_at: Option<Timestamp>,
+    /// When the source saw it again: the error's last event, the later incident's
+    /// opening, or the monitor's last firing.
+    pub came_back_at: Option<Timestamp>,
+    /// For a runbook from an incident: minutes the original took to resolve.
+    pub resolve_minutes_before: Option<i64>,
+    /// And minutes the first incident like it after the merge took.
+    pub resolve_minutes_after: Option<i64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -70,6 +80,16 @@ impl ImprovementKind {
             Kind::Doc => ImprovementKind::Doc,
         }
     }
+}
+
+/// What became of a proposal's signal after its change merged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum ImprovementOutcome {
+    /// The source saw it again after the merge.
+    CameBack,
+    /// It wasn't seen again by the time it was followed up.
+    StayedAway,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]

@@ -3,8 +3,10 @@
 //! Only what a proposal may use is read from each answer: the issue's reference, link,
 //! title, counts and dates, the error's type and message, and the latest event's stack
 //! frames as file, function and line. Local variables, source lines, request data, tags,
-//! breadcrumbs and users are in the answer too, and are never read.
+//! breadcrumbs and users are in the answer too, and are never read. A follow-up reads only
+//! when an issue was last seen.
 
+use laravel::time::Timestamp;
 use serde_json::Value;
 use tollgate_core::improvement::{Frame, ProductionError};
 
@@ -121,6 +123,24 @@ pub async fn signal(connection: &Connection, error: &ResolvedError) -> laravel::
         last_seen: text(&issue["lastSeen"]),
         frames,
     })
+}
+
+/// When Sentry last saw the error `issue`.
+pub async fn last_seen(connection: &Connection, issue: &str) -> laravel::Result<Timestamp> {
+    let organization = organization(connection)?;
+    if !is_id(issue) {
+        return Err(laravel::Error::msg(format!("{issue:?} is not a Sentry issue ID")));
+    }
+    let response = connection
+        .api()
+        .get("/organizations/{organization}/issues/{issue}/")
+        .url_parameters([("organization", organization), ("issue", issue)])
+        .await?;
+    let found: Value = expect_success(response, Provider::Sentry, "show the issue")?.json()?;
+    found["lastSeen"]
+        .as_str()
+        .and_then(|at| at.parse().ok())
+        .ok_or_else(|| laravel::Error::msg(format!("Sentry answered issue {issue} without when it was last seen")))
 }
 
 /// A Sentry slug: lowercase letters, digits, `-` and `_`, not starting with `-`.

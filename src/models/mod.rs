@@ -14,7 +14,7 @@ mod worker;
 pub use agent_run::{AgentRun, AgentRunFactory, AgentRunPolicy, Approval, RunEvent, RunMode, RunStatus};
 pub use api_token::{ApiToken, Scope, TokenScopes};
 pub use budget::{Budget, GatewayRequest};
-pub use improvement::{Improvement, ImprovementKind, ImprovementPolicy, ImprovementState};
+pub use improvement::{Improvement, ImprovementKind, ImprovementOutcome, ImprovementPolicy, ImprovementState};
 pub use integration::{Integration, IntegrationPolicy, Provider};
 pub use model_route::{ModelProvider, ModelRoute, ModelRoutePolicy, RouteConsidered};
 pub use organization::{Membership, Organization, OrganizationFactory, OrganizationPolicy, Role};

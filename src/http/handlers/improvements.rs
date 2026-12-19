@@ -3,8 +3,9 @@ use laravel::prelude::*;
 use serde_json::json;
 
 use crate::actions::agents::Agent;
-use crate::actions::rules;
-use crate::models::{Improvement, ImprovementPolicy, ImprovementState, Membership, Project, User};
+use crate::actions::{improvements, rules};
+use crate::integrations::OutcomeState;
+use crate::models::{AgentRun, Improvement, ImprovementPolicy, ImprovementState, Membership, Project, User};
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let organizations: Vec<u64> = Membership::of(&user).await?.iter().map(|m| m.organization_id).collect();
@@ -59,6 +60,13 @@ pub async fn show(Authenticated(user): Authenticated<User>, improvement: Improve
         Some(id) => User::find(id).await?.map(|user| user.name),
         None => None,
     };
+    let merged_at = match improvement.agent_run_id {
+        Some(id) => AgentRun::find(id)
+            .await?
+            .and_then(|run| run.outcome)
+            .and_then(|outcome| (outcome.0.state == OutcomeState::Merged).then_some(outcome.0.at)),
+        None => None,
+    };
     Ok(inertia::render(
         "Improvements/Show",
         props! {
@@ -68,6 +76,8 @@ pub async fn show(Authenticated(user): Authenticated<User>, improvement: Improve
             agents,
             canStart => can_start,
             decidedBy => decided_by,
+            mergedAt => merged_at,
+            followUpDays => improvements::FOLLOW_UP_DAYS,
         },
     ))
 }
