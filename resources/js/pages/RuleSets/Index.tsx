@@ -1,18 +1,40 @@
 import { Form, Link } from '@inertiajs/react';
 
 import Layout from '../../components/Layout';
+import { Dot, StatTile } from '../../components/overview';
 import { RulesSummary } from '../../components/rules/summary';
-import type { Organization, RulePack, RuleSet } from '../../types';
+import type { Organization, RuleLevel, RulePack, RuleSet } from '../../types';
+
+interface Standing {
+    active: number | null;
+    pending: number;
+    shadow: number;
+}
+
+/** Each level sits a step further in, from a medium screen up, as it narrows what the one above allows. */
+const indents = ['', 'md:ml-5', 'md:ml-10'];
+
+const levels: { key: RuleLevel; label: string; note: string }[] = [
+    { key: 'org', label: 'Organization', note: 'Apply to every run' },
+    { key: 'team', label: 'Team', note: "Add to the organization's rules for a team's projects" },
+    { key: 'repo', label: 'Repository', note: 'Add to both for one repository' },
+];
 
 export default function Index({
     ruleSets,
+    standing,
     packs,
     organizations,
 }: {
     ruleSets: RuleSet[];
+    standing: Record<number, Standing>;
     packs: RulePack[];
     organizations: Organization[];
 }) {
+    const of = (set: RuleSet): Standing => standing[set.id] ?? { active: null, pending: 0, shadow: 0 };
+    const total = (key: 'pending' | 'shadow') => ruleSets.reduce((sum, set) => sum + of(set)[key], 0);
+    const inForce = ruleSets.filter((set) => of(set).active !== null).length;
+
     return (
         <Layout title="Rules">
             <h1 className="mb-2 text-2xl font-semibold">Rules</h1>
@@ -20,23 +42,108 @@ export default function Index({
                 Each level can only add restrictions: organization rules apply everywhere, then team rules, then
                 repository rules. Every version is immutable and needs a second admin to take effect.
             </p>
-            <ul className="rounded-lg border border-rule bg-white">
-                {ruleSets.map((set) => (
-                    <li
-                        key={set.id}
-                        className="flex items-center justify-between border-b border-rule px-4 py-3 last:border-0"
-                    >
-                        <Link href={`/rule-sets/${set.id}`} className="font-medium text-sign hover:underline">
-                            {set.name}
-                        </Link>
-                        <span className="text-sm text-muted">
-                            {set.level}
-                            {set.team ? ` · ${set.team}` : ''}
-                        </span>
-                    </li>
-                ))}
-                {ruleSets.length === 0 && <li className="px-4 py-6 text-center text-muted">No rule sets yet.</li>}
-            </ul>
+
+            <div className="mb-8 grid gap-3 sm:grid-cols-3">
+                <StatTile
+                    icon="check"
+                    color="bg-sign"
+                    label="In force"
+                    value={`${inForce} of ${ruleSets.length}`}
+                    note="Rule sets with an approved version"
+                />
+                <StatTile
+                    icon="waiting"
+                    color="bg-amber"
+                    label="Waiting for a second admin"
+                    value={total('pending')}
+                    note="Proposed versions not in force yet"
+                />
+                <StatTile
+                    icon="shadow"
+                    color="bg-muted"
+                    label="In shadow"
+                    value={total('shadow')}
+                    note="Checked on every run and reported, not enforced"
+                />
+            </div>
+
+            {ruleSets.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-rule bg-white p-8 text-center text-muted">
+                    No rule sets yet.
+                </p>
+            ) : (
+                <ol className="space-y-3">
+                    {levels.map((level, index) => {
+                        const sets = ruleSets.filter((set) => set.level === level.key);
+                        return (
+                            <li
+                                key={level.key}
+                                className={`grid gap-3 rounded-xl border border-rule bg-white p-4 shadow-sm md:grid-cols-[12rem_1fr] ${indents[index]}`}
+                            >
+                                <div>
+                                    <p className="flex items-center gap-2 font-medium">
+                                        <span className="flex size-6 items-center justify-center rounded-full bg-tint text-xs font-semibold text-sign">
+                                            {index + 1}
+                                        </span>
+                                        {level.label}
+                                    </p>
+                                    <p className="mt-1 text-xs text-muted">{level.note}</p>
+                                </div>
+                                {sets.length === 0 ? (
+                                    <p className="self-center text-sm text-muted">None at this level.</p>
+                                ) : (
+                                    <ul className="grid gap-2 sm:grid-cols-2">
+                                        {sets.map((set) => {
+                                            const state = of(set);
+                                            return (
+                                                <li key={set.id}>
+                                                    <Link
+                                                        href={`/rule-sets/${set.id}`}
+                                                        className="block h-full rounded-lg border border-rule px-3 py-2.5 hover:border-sign hover:bg-paper/40"
+                                                    >
+                                                        <span className="flex items-center justify-between gap-2">
+                                                            <span className="truncate font-medium text-sign">
+                                                                {set.name}
+                                                            </span>
+                                                            {set.team && (
+                                                                <span className="text-xs text-muted">{set.team}</span>
+                                                            )}
+                                                        </span>
+                                                        <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                                                            {state.active !== null ? (
+                                                                <span className="flex items-center gap-1.5 text-sign-deep">
+                                                                    <Dot color="bg-sign" size="size-2" />v{state.active}{' '}
+                                                                    in force
+                                                                </span>
+                                                            ) : (
+                                                                <span className="flex items-center gap-1.5 text-muted">
+                                                                    <Dot color="bg-rule" size="size-2" />
+                                                                    Nothing in force
+                                                                </span>
+                                                            )}
+                                                            {state.pending > 0 && (
+                                                                <span className="flex items-center gap-1.5">
+                                                                    <Dot color="bg-amber" pulse size="size-2" />
+                                                                    {state.pending} waiting for approval
+                                                                </span>
+                                                            )}
+                                                            {state.shadow > 0 && (
+                                                                <span className="text-muted">
+                                                                    ◐ {state.shadow} in shadow
+                                                                </span>
+                                                            )}
+                                                        </span>
+                                                    </Link>
+                                                </li>
+                                            );
+                                        })}
+                                    </ul>
+                                )}
+                            </li>
+                        );
+                    })}
+                </ol>
+            )}
 
             <h2 className="mt-10 mb-2 text-lg font-semibold">Rule packs</h2>
             <p className="mb-4 max-w-2xl text-sm text-muted">

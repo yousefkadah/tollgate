@@ -10,14 +10,22 @@
     --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
     --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
-    --color-paper: #f3f4ef;
-    --color-sign: #00674a;
-    --color-sign-deep: #005239;
-    --color-ink: #1b2e25;
-    --color-muted: #4a5d53;
+    /* Navy #091540, royal blue #1b2cc1, periwinkle #7692ff and light blue #abd2fa (DECISIONS.md, 0048). */
+    --color-paper: #edf5fe;
+    --color-sign: #1b2cc1;
+    --color-sign-deep: #1421a0;
+    --color-ink: #091540;
+    --color-muted: #4b5678;
     --color-amber: #f2b705;
     --color-stop: #b3261e;
-    --color-rule: #c8cec5;
+    --color-rule: #d2dff0;
+    /* Work in progress. Its marks always sit beside words; its text uses the deeper step for 4.5:1. */
+    --color-live: #7692ff;
+    --color-live-deep: #3f57d9;
+    /* Success fills and reserved spend, always with dark text. */
+    --color-good: #abd2fa;
+    /* The page's accent tint, behind the current navigation tab. */
+    --color-tint: #dde9fc;
 }
 
 :focus-visible {

@@ -19,10 +19,19 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         .latest(Improvement::created_at)
         .limit(200)
         .get()
-        .await?
+        .await?;
+    let runs = AgentRun::query()
+        .filter(AgentRun::id.is_in(improvements.iter().filter_map(|i| i.agent_run_id).collect::<Vec<_>>()))
+        .get()
+        .await?;
+    let improvements: Vec<_> = improvements
         .into_iter()
         .map(|improvement| {
             let project = projects.iter().find(|p| p.id == improvement.project_id);
+            let run = runs.iter().find(|run| Some(run.id) == improvement.agent_run_id);
+            let merged = run
+                .and_then(|run| run.outcome.as_ref())
+                .is_some_and(|outcome| outcome.0.state == OutcomeState::Merged);
             json!({
                 "id": improvement.id,
                 "project": project.map(|p| p.name.clone()),
@@ -33,6 +42,9 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
                 "state": improvement.state,
                 "hidden": improvement.hidden.len(),
                 "agent_run_id": improvement.agent_run_id,
+                "run_status": run.map(|run| run.status),
+                "merged": merged,
+                "outcome": improvement.outcome,
                 "created_at": improvement.created_at,
             })
         })

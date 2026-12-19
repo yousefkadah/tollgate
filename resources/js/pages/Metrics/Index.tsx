@@ -230,7 +230,7 @@ const stages = [
         key: 'stayed',
         label: 'Stayed away',
         icon: '✓',
-        color: '#00573d',
+        color: '#091540',
         count: (kind: KindOutcome) => kind.stayed_away,
     },
     {
@@ -244,28 +244,28 @@ const stages = [
         key: 'due',
         label: 'Merged, follow-up due',
         icon: '',
-        color: '#1a7a58',
+        color: '#1b2cc1',
         count: (kind: KindOutcome) => kind.merged - kind.came_back - kind.stayed_away,
     },
     {
         key: 'started',
         label: 'Started, not merged',
         icon: '',
-        color: '#3f9a78',
+        color: '#7692ff',
         count: (kind: KindOutcome) => kind.started - kind.merged,
     },
     {
         key: 'waiting',
         label: 'Waiting for a person',
         icon: '',
-        color: '#7fbfa5',
+        color: '#abd2fa',
         count: (kind: KindOutcome) => kind.proposed - kind.started - kind.dismissed,
     },
     {
         key: 'dismissed',
         label: 'Dismissed',
         icon: '',
-        color: '#c2c8c4',
+        color: '#7e848f',
         count: (kind: KindOutcome) => kind.dismissed,
     },
 ] as const;
@@ -309,10 +309,10 @@ function ResolveTimes({ before, after }: { before: number; after: number }) {
     return (
         <div className="mt-2 grid max-w-sm grid-cols-[4.5rem_1fr_auto] items-center gap-x-2 gap-y-1 text-xs">
             <span className="text-muted">First time</span>
-            <div className="h-1.5 rounded-r-full bg-[#c2c8c4]" style={{ width: `${(before * 100) / longest}%` }} />
+            <div className="h-1.5 rounded-r-full bg-[#b9c0cc]" style={{ width: `${(before * 100) / longest}%` }} />
             <span className="tabular-nums">{minutes(before)}</span>
             <span className="text-muted">Since</span>
-            <div className="h-1.5 rounded-r-full bg-[#00573d]" style={{ width: `${(after * 100) / longest}%` }} />
+            <div className="h-1.5 rounded-r-full bg-sign" style={{ width: `${(after * 100) / longest}%` }} />
             <span className="tabular-nums">{minutes(after)}</span>
         </div>
     );

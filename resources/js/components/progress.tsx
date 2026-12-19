@@ -1,4 +1,5 @@
 import type { AgentRun, RunStatus, RunStep, StepState } from '../types';
+import { Icon, type IconName } from './icons';
 
 /** One step of a stepper: what it is, a line under it, and how far it got. */
 export interface StepperItem {
@@ -13,7 +14,7 @@ export interface StepperItem {
 
 const circle: Record<StepState, string> = {
     done: 'bg-sign text-white',
-    current: 'border-2 border-amber bg-white text-ink',
+    current: 'border-2 border-live bg-white text-live-deep',
     failed: 'bg-stop text-white',
     waiting: 'border-2 border-rule bg-white text-muted',
 };
@@ -49,9 +50,19 @@ export function Stepper({ items }: { items: StepperItem[] }) {
                             }`}
                             aria-hidden="true"
                         >
-                            {step.state === 'done' ? (step.icon ?? '✓') : step.state === 'failed' ? '✕' : index + 1}
+                            {step.state === 'done' ? (
+                                step.icon ? (
+                                    step.icon
+                                ) : (
+                                    <Icon name="check" className="size-4" />
+                                )
+                            ) : step.state === 'failed' ? (
+                                <Icon name="stop" className="size-4" />
+                            ) : (
+                                index + 1
+                            )}
                             {step.state === 'current' && (
-                                <span className="absolute inset-0 animate-ping rounded-full border-2 border-amber opacity-40" />
+                                <span className="absolute inset-0 animate-ping rounded-full border-2 border-live opacity-40" />
                             )}
                         </span>
                         <span className="flex min-w-0 flex-col pt-0.5 sm:items-center sm:pt-0">
@@ -77,13 +88,13 @@ const stateNames: Record<StepState, string> = {
 
 const bar: Record<StepState, string> = {
     done: 'bg-sign',
-    current: 'bg-amber animate-pulse',
+    current: 'bg-live animate-pulse',
     failed: 'bg-stop',
     waiting: 'bg-rule/70',
 };
 
-/** A run's steps as a strip of short bars, for a row in a list. */
-export function StepStrip({ steps }: { steps: RunStep[] }) {
+/** A run's steps as a strip of short bars, for a row in a list. A done step with `warn` shows amber. */
+export function StepStrip({ steps }: { steps: (RunStep & { warn?: boolean })[] }) {
     return (
         <div
             className="flex gap-0.5"
@@ -94,7 +105,9 @@ export function StepStrip({ steps }: { steps: RunStep[] }) {
                 <span
                     key={step.key}
                     title={`${step.label}: ${stateNames[step.state]}`}
-                    className={`h-1.5 w-5 first:rounded-l-full last:rounded-r-full ${bar[step.state]}`}
+                    className={`h-1.5 w-5 first:rounded-l-full last:rounded-r-full ${
+                        step.warn && step.state === 'done' ? 'bg-amber' : bar[step.state]
+                    }`}
                 />
             ))}
         </div>
@@ -154,11 +167,11 @@ export const groupOf: Record<RunStatus, RunGroup> = {
     blocked: 'stopped',
 };
 
-export const groups: { key: RunGroup; label: string; icon: string; dot: string }[] = [
-    { key: 'in_progress', label: 'In progress', icon: '↻', dot: 'bg-sign' },
-    { key: 'awaiting_approval', label: 'Waiting for approval', icon: '⋯', dot: 'bg-amber' },
-    { key: 'done', label: 'Done', icon: '✓', dot: 'bg-sign-deep' },
-    { key: 'stopped', label: 'Stopped', icon: '✕', dot: 'bg-stop' },
+export const groups: { key: RunGroup; label: string; icon: IconName; dot: string }[] = [
+    { key: 'in_progress', label: 'In progress', icon: 'progress', dot: 'bg-live' },
+    { key: 'awaiting_approval', label: 'Waiting for approval', icon: 'waiting', dot: 'bg-amber' },
+    { key: 'done', label: 'Done', icon: 'check', dot: 'bg-sign' },
+    { key: 'stopped', label: 'Stopped', icon: 'stop', dot: 'bg-stop' },
 ];
 
 /** How long ago `at` was, such as `5 min ago`. */

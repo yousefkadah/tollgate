@@ -5,7 +5,7 @@ void createInertiaApp({
     serverHead: true,
     title: (title) => (title ? `${title} · Tollgate` : 'Tollgate'),
     progress: {
-        color: '#F2B705',
+        color: '#7692FF',
     },
 });
 
