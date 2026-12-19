@@ -379,3 +379,63 @@ fn an_empty_change_makes_an_empty_patch() {
     assert!(patch.is_empty());
     assert_eq!(patch.tree(), run.seal.tree_hash());
 }
+
+/// A passing report for `checks`, as a worker would send it.
+fn report_for(checks: &Checks, image: &str) -> verify::Report {
+    verify::Report {
+        seal: tollgate_core::hash::sha256(b"seal"),
+        patch: tollgate_core::hash::sha256(b"patch"),
+        tree: tollgate_core::hash::sha256(b"tree"),
+        image: image.to_string(),
+        sandbox: "docker".into(),
+        isolated: true,
+        checks: checks
+            .iter()
+            .map(|check| verify::CheckResult {
+                name: check.name.clone(),
+                command: check.command.clone(),
+                exit: tollgate_core::sandbox::Exit::Code(0),
+                duration: Duration::from_millis(10),
+                stdout: tollgate_core::hash::sha256(b""),
+                stderr: tollgate_core::hash::sha256(b""),
+                truncated: false,
+            })
+            .collect(),
+    }
+}
+
+// A report made on another machine counts only for exactly the checks the rules
+// require, in their order, in the run's image. A passing report for checks of its own
+// choosing doesn't.
+#[test]
+fn a_report_answers_only_the_required_checks_in_the_required_image() {
+    let required = checks();
+    let report = report_for(&required, TEST_IMAGE);
+    report.answers(&required, &image()).unwrap();
+
+    let mut dropped = report.clone();
+    dropped.checks.pop();
+    let mut extra = report.clone();
+    extra.checks.push(extra.checks[0].clone());
+    let mut renamed = report.clone();
+    renamed.checks[0].name = "something-else".into();
+    let mut rewritten = report.clone();
+    rewritten.checks[0].command = vec!["true".into()];
+    let mut reordered = report.clone();
+    reordered.checks.reverse();
+    let mut elsewhere = report.clone();
+    elsewhere.image = format!("{TEST_IMAGE}0");
+    for (what, forged) in [
+        ("a dropped check", dropped),
+        ("an extra check", extra),
+        ("a renamed check", renamed),
+        ("another command", rewritten),
+        ("another order", reordered),
+        ("another image", elsewhere),
+    ] {
+        assert!(
+            matches!(forged.answers(&required, &image()), Err(Error::NotVerified { .. })),
+            "{what} was accepted"
+        );
+    }
+}

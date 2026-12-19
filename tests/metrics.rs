@@ -31,6 +31,7 @@ async fn metrics_count_what_the_gate_did_and_name_what_they_cannot_measure(app: 
         .workflow(RunAgent {
             agent_run_id: fixture.run.id,
             mode: RunMode::Build,
+            on_workers: false,
         })
         .with_step("seal", ())
         .with_step("agent", true)

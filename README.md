@@ -90,6 +90,8 @@ For a repository on GitHub or GitLab, set up the integration on the Integrations
 
 Agents run in Docker containers under runc by default. To keep them away from the host's kernel, install [gVisor](https://gvisor.dev/docs/user_guide/install/) or [Kata Containers](https://katacontainers.io/) for Docker and set `TOLLGATE_SANDBOX=gvisor` or `kata`. Rules can require one with `"sandboxes": ["gvisor", "kata"]`, and runs then stop on any worker without it.
 
+To run agents and checks on other machines, set `TOLLGATE_EXECUTION=workers` on the control plane and register each machine with `./tollgate tollgate:add-worker <organization> --name build-1 --location private --max-data-class internal`, which prints its token once. On the machine, set `TOLLGATE_COORDINATOR_URL`, `TOLLGATE_WORKER_TOKEN` and, so its agents reach the model gateway, `TOLLGATE_GATEWAY_HOST` and `TOLLGATE_GATEWAY_PORT`, then run `./tollgate tollgate:worker`. Workers ask for jobs; nothing connects to them. A run's checks never run on the worker that ran its agent, so register at least two. The control plane scope-checks every change a worker sends back on its own seal, and counts a report only for the run's required checks ([DECISIONS.md](docs/DECISIONS.md), 0036).
+
 `.env.example` sets `QUEUE_CONNECTION=sync`, which runs each workflow inside the command or request that starts or approves it. With a queue worker (`cargo run -- queue:work`), set it to `database`. `AGENTS.md` lists the development commands.
 
 ## Contributing

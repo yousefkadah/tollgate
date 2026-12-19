@@ -47,7 +47,7 @@ flowchart TB
 | --- | --- | --- |
 | Trust core | `crates/tollgate-core` | Paths and patterns, scope rules, manifests and diffs, scope checks, candidate and approval binding, hash-chained journal, sealing, sandbox drivers (Docker; local for development), agent adapters (headless CLIs, ACP), what the model gateway may forward, exact patches, bundles that carry trees to and from workers, and independent verification. No third-party crates. |
 | Control plane | repo root (`src/`, `resources/js/`) | Organizations and roles, rule versions, projects, runs, approvals, API tokens, integrations, the run workflow, the console UI (Inertia + React) |
-| Worker | Same binary today (queue workers); separate machines in V2 | Executes workflow steps that touch source code and sandboxes |
+| Worker | The control plane's own machine (`TOLLGATE_EXECUTION=local`), or registered machines running `tollgate:worker` (`workers`), each local, private or cloud | Runs the agent or the checks for a job it is handed, in its own sandbox, and returns the agent's changes as a bundle or the checks' report (decision 0036) |
 | Agent sandbox | Docker, under runc, gVisor or Kata Containers; E2B planned for V2 | Runs Claude Code, Codex, Gemini CLI or any ACP agent with only the access the rules allow |
 | Verification sandbox | Same drivers, always without network | Reruns the base branch's checks on the patched sealed tree |
 | Model gateway | Control plane | Lets the agent reach only its routed model, with a per-run token in place of the provider key, and refuses tools that run at the provider (the trust core's `gateway` decides); meters and logs every request. Speaks Anthropic's, OpenAI's and Google's APIs. A relay on the run's own Docker network is the agent's only way to it (decisions 0014, 0025) |
@@ -78,12 +78,39 @@ Agents run inside the sandbox in one of two ways (`crates/tollgate-core/src/agen
 
 Each agent holds one secret, the routed model's key. What an agent reports about itself is its own claim; the scope check and verification decide whether its change is acceptable.
 
+## Workers
+
+With `TOLLGATE_EXECUTION=workers`, the control plane runs no agent and no check itself. The run's agent and its checks each become a job, and registered workers pull them over HTTPS with their own tokens (`src/workers/`, decision 0036):
+
+```mermaid
+sequenceDiagram
+    participant CP as Control plane
+    participant A as Worker A
+    participant B as Worker B
+    CP->>CP: seal, queue the agent job
+    A->>CP: claim (its sandbox)
+    CP-->>A: agent job, gateway token
+    A->>CP: download the seal (bundle)
+    A->>A: run the agent
+    A->>CP: changes (bundle)
+    CP->>CP: rebuild on its own seal, scope check, patch, queue the checks job
+    B->>CP: claim
+    CP-->>B: checks job, patch
+    B->>CP: download the seal
+    B->>B: run the checks, offline
+    B->>CP: report
+    CP->>CP: report must answer the required checks; candidate; wait for approval
+```
+
+A worker is handed a job only for its own organization, for code no more sensitive than its limit, in a sandbox the run's rules accept, and never the checks of a run whose agent it ran. A job nobody finishes in time stops its run and closes its gateway.
+
 ## Trust boundaries
 
 1. **Agents are untrusted.** Everything they produce is data until scope check, verification and a human approval say otherwise. They never hold push, deploy or long-lived credentials.
 2. **Repository content is untrusted.** Tickets, issues, PR titles, comments, `AGENTS.md` and config files can carry injected instructions. Rules come from the org console and the base branch only, never from the candidate branch.
 3. **API tokens are not people.** Tokens can submit runs and read status. Approvals, rule changes and integration secrets require a browser session with a human role.
-4. **The control plane is a high-value target.** It holds repo access and model keys for a whole company, so integration tokens are encrypted at rest and every state change is in the chained journal.
+4. **Workers are trusted to run sandboxes, not to say what happened.** A worker sees the code it is sent and holds the run's gateway token while its agent runs. Everything it sends back is checked by the control plane: changes are rebuilt on the control plane's own seal and scope-checked, and a report counts only for the run's required checks, the exact seal and patch, and the sandbox the worker claimed. The checks run on another worker than the agent.
+5. **The control plane is a high-value target.** It holds repo access and model keys for a whole company, so integration tokens are encrypted at rest and every state change is in the chained journal.
 
 ## Candidate hash
 

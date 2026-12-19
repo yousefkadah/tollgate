@@ -1,0 +1,409 @@
+//! The control plane's side: queueing a run's agent and checks as jobs, handing each to
+//! a worker allowed to take it, and taking back only what the trust core can check.
+
+use std::fs;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use laravel::model::{create, update};
+use laravel::task;
+use laravel::time::{Span, ToSpan};
+use laravel::workflow;
+use serde_json::json;
+use tollgate_core::bundle::Bundle;
+use tollgate_core::hash::sha256;
+use tollgate_core::rules::DataClass;
+use tollgate_core::scope;
+use tollgate_core::verify::Report;
+
+use crate::actions::runs::{self, AgentRan, RunDirs};
+use crate::actions::{budgets, journal, rules};
+use crate::models::{
+    AgentRun, CheckSpec, JobKind, JobStatus, Organization, Project, RunStatus, Worker, WorkerJob, WorkerLocation,
+};
+use crate::support::artifacts::StoredReport;
+use crate::workers::{Assignment, ChecksJob, JobDone, JobResult, Work, finished};
+
+/// Where an agent job's changes wait between the worker's answer and the run's next step.
+const CHANGES: &str = "changes.bundle";
+
+/// Registers a worker and returns it with its token, which is shown once and never
+/// stored.
+pub async fn register(
+    organization: &Organization,
+    name: &str,
+    location: WorkerLocation,
+    max_data_class: DataClass,
+) -> laravel::Result<(Worker, String)> {
+    let token = format!("tgk_{}", laravel::str::random(40));
+    let worker = create!(Worker {
+        organization_id: organization.id,
+        name,
+        location,
+        max_data_class: max_data_class.as_str(),
+        token_hash: sha256(token.as_bytes()).to_hex(),
+    })
+    .await?;
+    Ok((worker, token))
+}
+
+/// The worker a token belongs to, if any.
+pub async fn authenticate(token: &str) -> laravel::Result<Option<Worker>> {
+    Worker::first_where(Worker::token_hash.eq(sha256(token.as_bytes()).to_hex())).await
+}
+
+/// Refuses a run no registered worker could ever take, before it starts.
+pub async fn require_worker(project: &Project) -> laravel::Result<()> {
+    let class = data_class(project);
+    let workers = Worker::query()
+        .filter(Worker::organization_id.eq(project.organization_id))
+        .get()
+        .await?;
+    if !workers.iter().any(|worker| worker.may_see(class)) {
+        return Err(laravel::abort_with(
+            422,
+            format!(
+                "No worker may see {class} code, so no worker could run this. Register one with tollgate:add-worker."
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// How long a run waits for its job of `kind` before it stops: the time a worker may
+/// take to pick it up, plus the time it may run, plus a minute to answer.
+pub fn patience(kind: JobKind) -> Span {
+    let settings = runs::settings();
+    let running = match kind {
+        JobKind::Agent => settings.agent_timeout_seconds,
+        JobKind::Checks => settings.check_timeout_seconds,
+    };
+    let seconds = settings.worker_wait_seconds.saturating_add(running).saturating_add(60);
+    i64::try_from(seconds).unwrap_or(i64::MAX).seconds()
+}
+
+/// Queues the run's job of `kind` and returns its ID.
+pub async fn queue(run_id: u64, kind: JobKind) -> laravel::Result<u64> {
+    let run = AgentRun::find_or_fail(run_id).await?;
+    let existing = WorkerJob::first_where(WorkerJob::agent_run_id.eq(run_id) & WorkerJob::kind.eq(kind)).await?;
+    if let Some(job) = existing {
+        return Ok(job.id);
+    }
+    let project = Project::find_or_fail(run.project_id).await?;
+    let job = create!(WorkerJob {
+        agent_run_id: run_id,
+        organization_id: project.organization_id,
+        kind,
+        status: JobStatus::Queued,
+    })
+    .await?;
+    journal::record(&run, "job.queued", json!({ "job": job.id, "kind": kind })).await?;
+    Ok(job.id)
+}
+
+/// Hands `worker` the oldest job it may take, if there is one. It may take a job only
+/// for its organization, for code no more sensitive than its limit, in a sandbox the
+/// run's rules accept, and never the checks of a run whose agent it ran.
+pub async fn claim(worker: &Worker, sandbox: &str) -> laravel::Result<Option<Assignment>> {
+    let mut worker = worker.clone();
+    update!(worker {
+        sandbox: Some(sandbox.to_string()),
+        last_seen_at: Some(laravel::now()),
+    })
+    .await?;
+    let queued = WorkerJob::query()
+        .filter(WorkerJob::organization_id.eq(worker.organization_id) & WorkerJob::status.eq(JobStatus::Queued))
+        .order_by(WorkerJob::id.asc())
+        .limit(100)
+        .get()
+        .await?;
+
+    for job in queued {
+        let run = AgentRun::find_or_fail(job.agent_run_id).await?;
+        if !may_take(&worker, sandbox, &job, &run).await? {
+            continue;
+        }
+        let taken =
+            update!(WorkerJob::query().filter(WorkerJob::id.eq(job.id) & WorkerJob::status.eq(JobStatus::Queued)) {
+                status: JobStatus::Claimed,
+                worker_id: Some(worker.id),
+                sandbox: Some(sandbox.to_string()),
+                claimed_at: Some(laravel::now()),
+            })
+            .await?;
+        if taken == 0 {
+            continue;
+        }
+        journal::record(
+            &run,
+            "job.claimed",
+            json!({
+                "job": job.id,
+                "kind": job.kind,
+                "worker": worker.name,
+                "location": worker.location,
+                "sandbox": sandbox,
+            }),
+        )
+        .await?;
+        return Ok(Some(assign(&job, run).await?));
+    }
+    Ok(None)
+}
+
+async fn may_take(worker: &Worker, sandbox: &str, job: &WorkerJob, run: &AgentRun) -> laravel::Result<bool> {
+    if run.status != RunStatus::Running {
+        return Ok(false);
+    }
+    let project = Project::find_or_fail(run.project_id).await?;
+    if !worker.may_see(data_class(&project)) {
+        return Ok(false);
+    }
+    if rules::for_run(run).await?.sandbox_refusal(sandbox).is_some() {
+        return Ok(false);
+    }
+    if job.kind == JobKind::Checks {
+        let agent =
+            WorkerJob::first_where(WorkerJob::agent_run_id.eq(run.id) & WorkerJob::kind.eq(JobKind::Agent)).await?;
+        if agent.is_none_or(|agent| agent.worker_id == Some(worker.id)) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+async fn assign(job: &WorkerJob, mut run: AgentRun) -> laravel::Result<Assignment> {
+    let (base_commit, seal) = runs::sealed(&run)?;
+    let work = match job.kind {
+        JobKind::Agent => {
+            let rules = rules::for_run(&run).await?;
+            let sealed = RunDirs::of(run.id).sealed;
+            let mode = run.mode.core();
+            let read_only = task::spawn_blocking(move || scope::read_only_paths(mode, &rules.scope, &sealed)).await??;
+            let job = runs::agent_job(&mut run, read_only)
+                .await?
+                .ok_or_else(|| laravel::Error::msg("the run names an agent Tollgate doesn't have"))?;
+            Work::Agent(job)
+        }
+        JobKind::Checks => {
+            let project = Project::find_or_fail(run.project_id).await?;
+            let rules = rules::for_run(&run).await?;
+            let patch = runs::stored_patch(&run)?;
+            Work::Checks(ChecksJob {
+                image: project.image.clone(),
+                checks: rules
+                    .checks
+                    .iter()
+                    .map(|check| CheckSpec {
+                        name: check.name.clone(),
+                        command: check.command.clone(),
+                    })
+                    .collect(),
+                timeout_seconds: runs::settings().check_timeout_seconds,
+                patch: STANDARD.encode(patch.bytes()),
+                patch_tree: patch.tree().to_hex(),
+            })
+        }
+    };
+    Ok(Assignment {
+        job: job.id,
+        run: run.id,
+        base_commit,
+        seal,
+        work,
+    })
+}
+
+/// The sealed tree for a job `worker` holds, as a bundle. Read from the control plane's
+/// own seal, which must still have its recorded hash.
+pub async fn seal(worker: &Worker, job: &WorkerJob) -> laravel::Result<Vec<u8>> {
+    held_by(worker, job)?;
+    let run = AgentRun::find_or_fail(job.agent_run_id).await?;
+    let (base_commit, seal_hash) = runs::sealed(&run)?;
+    let dirs = RunDirs::of(run.id);
+    task::spawn_blocking(move || -> laravel::Result<Vec<u8>> {
+        let seal = runs::load_seal(&dirs, &base_commit, &seal_hash)?;
+        let bundle = Bundle::tree(&seal.dir)?;
+        if bundle.tree_hash() != seal.tree_hash() {
+            return Err(laravel::Error::msg("the seal changed while it was bundled"));
+        }
+        Ok(bundle.to_bytes())
+    })
+    .await?
+}
+
+/// Takes a worker's answer for a job it holds and wakes the run. Only stores it: the
+/// run's next step decides what it is worth.
+pub async fn accept(worker: &Worker, job: &WorkerJob, result: JobResult) -> laravel::Result<()> {
+    held_by(worker, job)?;
+    let run = AgentRun::find_or_fail(job.agent_run_id).await?;
+    let stored = match (job.kind, result) {
+        (JobKind::Agent, JobResult::Agent { ran, changes }) => {
+            let bytes = STANDARD
+                .decode(changes.as_bytes())
+                .map_err(|_| laravel::abort_with(422, "The changes are not base64."))?;
+            let path = RunDirs::of(run.id).root.join(CHANGES);
+            task::spawn_blocking(move || fs::write(path, bytes)).await??;
+            json!({ "ran": ran })
+        }
+        (JobKind::Checks, JobResult::Checks { report }) => json!({ "report": report }),
+        (_, JobResult::Failed { error }) => json!({ "error": error.chars().take(500).collect::<String>() }),
+        _ => return Err(laravel::abort_with(422, "That is not an answer to this kind of job.")),
+    };
+    let answered = update!(WorkerJob::query().filter(
+        WorkerJob::id.eq(job.id) & WorkerJob::status.eq(JobStatus::Claimed) & WorkerJob::worker_id.eq(worker.id)
+    ) {
+        status: JobStatus::Done,
+        result: Some(laravel::db::Json(stored)),
+        finished_at: Some(laravel::now()),
+    })
+    .await?;
+    if answered == 0 {
+        return Err(not_held());
+    }
+    if job.kind == JobKind::Agent {
+        // The agent is done, so its gateway token stops working now.
+        budgets::settle(&run).await?;
+    }
+    workflow::resume(finished(run.id, job.kind), JobDone { job: job.id }).await?;
+    Ok(())
+}
+
+/// After the agent job: stops the run if no worker finished it in time or the worker
+/// failed, and otherwise rebuilds the agent's work tree from the control plane's own
+/// seal and the worker's changes, for the scope check. Returns whether the run goes on.
+pub async fn finish_agent(run_id: u64, job_id: u64) -> laravel::Result<bool> {
+    let mut run = AgentRun::find_or_fail(run_id).await?;
+    let job = close(job_id).await?;
+    budgets::settle(&run).await?;
+    if run.status != RunStatus::Running {
+        return Ok(false);
+    }
+    let worker = match job.worker_id {
+        Some(id) => Worker::find(id).await?,
+        None => None,
+    };
+    let answer = match answer(&mut run, &job, "run this run's agent").await? {
+        Some(answer) => answer,
+        None => return Ok(false),
+    };
+    let Some(ran) = answer
+        .get("ran")
+        .and_then(|ran| serde_json::from_value::<AgentRan>(ran.clone()).ok())
+    else {
+        return refuse(&mut run, "The worker's answer about the agent is malformed.").await;
+    };
+    if ran.exit().is_none() {
+        return refuse(&mut run, "The worker's answer about the agent is malformed.").await;
+    }
+    if Some(&ran.sandbox) != job.sandbox.as_ref() {
+        return refuse(
+            &mut run,
+            "The worker ran the agent in another sandbox than it said it had.",
+        )
+        .await;
+    }
+
+    let dirs = RunDirs::of(run_id);
+    let (base_commit, seal_hash) = runs::sealed(&run)?;
+    let applied = task::spawn_blocking(move || -> laravel::Result<Result<(), String>> {
+        let seal = runs::load_seal(&dirs, &base_commit, &seal_hash)?;
+        let path = dirs.root.join(CHANGES);
+        let bytes = fs::read(&path).unwrap_or_default();
+        let _ = fs::remove_file(&path);
+        runs::remove(&dirs.work)?;
+        Ok(Bundle::from_bytes(&bytes)
+            .and_then(|bundle| bundle.apply(&seal, &dirs.work))
+            .map(|_| ())
+            .map_err(|error| error.to_string()))
+    })
+    .await??;
+    if let Err(error) = applied {
+        return refuse(&mut run, &format!("The worker's changes were refused: {error}.")).await;
+    }
+    runs::agent_finished(&mut run, &ran, worker.as_ref()).await
+}
+
+/// After the checks job: stops the run if no worker finished it in time or the worker
+/// failed, and otherwise records the worker's report, which counts only if it answers
+/// the run's required checks. Returns whether the run goes on.
+pub async fn finish_checks(run_id: u64, job_id: u64) -> laravel::Result<bool> {
+    let mut run = AgentRun::find_or_fail(run_id).await?;
+    let job = close(job_id).await?;
+    if run.status != RunStatus::Running {
+        return Ok(false);
+    }
+    let answer = match answer(&mut run, &job, "run this run's checks").await? {
+        Some(answer) => answer,
+        None => return Ok(false),
+    };
+    let report = answer
+        .get("report")
+        .and_then(|report| serde_json::from_value::<StoredReport>(report.clone()).ok())
+        .and_then(|stored| Report::try_from(&stored).ok());
+    let Some(report) = report else {
+        return refuse(&mut run, "The worker's verification report is malformed.").await;
+    };
+    if Some(&report.sandbox) != job.sandbox.as_ref() {
+        return refuse(
+            &mut run,
+            "The worker ran the checks in another sandbox than it said it had.",
+        )
+        .await;
+    }
+    runs::record_report(run_id, &report).await
+}
+
+/// Marks a job that never got an answer as expired, and returns it as it now stands.
+async fn close(job_id: u64) -> laravel::Result<WorkerJob> {
+    update!(WorkerJob::query().filter(
+        WorkerJob::id.eq(job_id) & WorkerJob::status.is_in([JobStatus::Queued, JobStatus::Claimed])
+    ) {
+        status: JobStatus::Expired,
+        finished_at: Some(laravel::now()),
+    })
+    .await?;
+    WorkerJob::find_or_fail(job_id).await
+}
+
+/// The worker's stored answer, or `None` with the run stopped if there is none to use.
+async fn answer(run: &mut AgentRun, job: &WorkerJob, task: &str) -> laravel::Result<Option<serde_json::Value>> {
+    if job.status == JobStatus::Expired {
+        journal::record(run, "job.expired", json!({ "job": job.id, "kind": job.kind })).await?;
+        let failure = format!(
+            "No worker could {task} in time. A worker takes a job only for code no more sensitive than its limit, in a sandbox the rules accept, and never the checks of a run whose agent it ran."
+        );
+        runs::end(run, RunStatus::Failed, &failure).await?;
+        return Ok(None);
+    }
+    let answer = job.result.as_ref().map(|result| result.0.clone()).unwrap_or_default();
+    if let Some(error) = answer.get("error").and_then(|error| error.as_str()) {
+        runs::end(run, RunStatus::Failed, &format!("The worker could not {task}: {error}")).await?;
+        return Ok(None);
+    }
+    Ok(Some(answer))
+}
+
+async fn refuse(run: &mut AgentRun, failure: &str) -> laravel::Result<bool> {
+    runs::end(run, RunStatus::Failed, failure).await?;
+    Ok(false)
+}
+
+fn held_by(worker: &Worker, job: &WorkerJob) -> laravel::Result<()> {
+    if job.worker_id != Some(worker.id) || job.status != JobStatus::Claimed {
+        return Err(not_held());
+    }
+    Ok(())
+}
+
+fn not_held() -> laravel::Error {
+    laravel::abort_with(
+        409,
+        "This worker doesn't hold this job, or it is no longer waiting for an answer.",
+    )
+}
+
+/// A project's data class. An unreadable one counts as the most sensitive.
+fn data_class(project: &Project) -> DataClass {
+    DataClass::parse(&project.data_class).unwrap_or(DataClass::Restricted)
+}

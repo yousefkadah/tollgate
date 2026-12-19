@@ -31,9 +31,12 @@ use crate::config::tollgate::Tollgate;
 use crate::integrations::code_host::{self, Proposal};
 use crate::integrations::repository::fetch_commit;
 use crate::integrations::{BranchRules, Connection, OwnedPath, Review, TicketSource, tickets};
-use crate::models::{AgentRun, Approval, CodeHost, ModelRoute, Project, RunMode, RunStatus, User};
-use crate::support::artifacts::{StoredChange, StoredReport, digest};
+use crate::models::{
+    AgentRun, Approval, CodeHost, JobKind, ModelProvider, ModelRoute, Project, RunMode, RunStatus, User, Worker,
+};
+use crate::support::artifacts::{StoredChange, StoredReport, digest, exit_code, parse_exit};
 use crate::telemetry;
+use crate::workers::{self, coordinator};
 use crate::workflows::RunAgent;
 
 /// Where a run keeps its files while it is in flight. All of it is removed when the
@@ -114,7 +117,10 @@ pub async fn submit(project: &Project, requester: &User, new: NewRun) -> laravel
             format!("The rules do not allow the agent {:?}.", new.agent),
         ));
     }
-    if let Some(refusal) = rules.sandbox_refusal(sandbox()?.name()) {
+    let on_workers = settings().uses_workers()?;
+    if on_workers {
+        coordinator::require_worker(project).await?;
+    } else if let Some(refusal) = rules.sandbox_refusal(sandbox()?.name()) {
         return Err(laravel::abort_with(422, refusal));
     }
     if new.mode.core().verifies() && rules.checks.is_empty() {
@@ -178,12 +184,20 @@ pub async fn submit(project: &Project, requester: &User, new: NewRun) -> laravel
 
     announce(&run, format!("Tollgate run #{} started: {}", run.id, run_url(run.id))).await?;
 
-    let workflow_run_id = RunAgent {
+    let mut start = RunAgent {
         agent_run_id: run.id,
         mode: run.mode,
+        on_workers,
     }
-    .start()
-    .await?;
+    .start();
+    if on_workers {
+        // A fast worker may answer before the run starts waiting, so the run owns the
+        // tokens from the start.
+        start = start
+            .claim(workers::finished(run.id, JobKind::Agent))
+            .claim(workers::finished(run.id, JobKind::Checks));
+    }
+    let workflow_run_id = start.await?;
     update!(run {
         workflow_run_id: workflow_run_id
     })
@@ -250,124 +264,296 @@ pub async fn seal(run_id: u64) -> laravel::Result<()> {
 /// Runs the agent once on a fresh copy of the seal. Returns whether it finished cleanly.
 pub async fn run_agent(run_id: u64) -> laravel::Result<bool> {
     let mut run = AgentRun::find_or_fail(run_id).await?;
-    let project = Project::find_or_fail(run.project_id).await?;
     let rules = rules::for_run(&run).await?;
+    let machine = Machine::here()?;
     // A worker may be set up differently from the one that accepted the run.
-    if let Some(refusal) = rules.sandbox_refusal(sandbox()?.name()) {
+    if let Some(refusal) = rules.sandbox_refusal(machine.sandbox.name()) {
         end(&mut run, RunStatus::Failed, &refusal).await?;
         return Ok(false);
     }
-    let mode = run.mode.core();
-    let Some(agent) = Agent::named(&run.agent) else {
-        let failure = format!("Tollgate has no agent named {:?}.", run.agent);
-        end(&mut run, RunStatus::Failed, &failure).await?;
-        return Ok(false);
-    };
     let work = prepare_work_tree(&run).await?;
-
-    let image = Image::pinned(&project.image)?;
-    let mut spec = RunSpec::new(image, &work, &[]);
-    spec.read_only = scope::read_only_paths(mode, &rules.scope, &work)?;
-    spec.env.insert("TOLLGATE_MODE".into(), mode.as_str().into());
-    spec.timeout = Duration::from_secs(settings().agent_timeout_seconds);
-    let gateway = match run.route.clone() {
-        Some(route) => Some(open_gateway(&mut run, &project, &route).await?),
-        None => None,
-    };
-    let model = gateway.as_ref().map(|gateway| gateway.model.clone());
-    if let Err(error) = agent.prepare(&mut spec, &project.agent_command, &run.ticket, gateway.as_ref()) {
-        end(
-            &mut run,
-            RunStatus::Failed,
-            &format!("The agent could not be started: {error}."),
-        )
-        .await?;
+    let read_only = scope::read_only_paths(run.mode.core(), &rules.scope, &work)?;
+    let Some(job) = agent_job(&mut run, read_only).await? else {
         return Ok(false);
-    }
-    let command = spec.command.clone();
+    };
+    let task = job.task(&machine.gateway_url())?;
+    let spec = match task.spec(&work) {
+        Ok(spec) => spec,
+        Err(error) => {
+            end(&mut run, RunStatus::Failed, &not_started(&error)).await?;
+            return Ok(false);
+        }
+    };
 
-    let sandbox = sandbox()?;
+    let model = task.gateway.as_ref().map(|gateway| gateway.model.clone());
     let span = telemetry::invoke_agent(run.id, &run.agent, model.as_deref());
     let (dispatch, traced) = (tracing::dispatcher::get_default(Clone::clone), span.clone());
-    let docker = uses_docker();
-    let relay = settings().relay_image.clone();
-    let (gateway_host, gateway_port) = (settings().gateway_host.clone(), settings().gateway_port);
-    let prompt = run.ticket.clone();
-    let routed = gateway.is_some();
-    let routed_model = model.clone();
-    let ran = task::spawn_blocking(move || -> laravel::Result<(Finished, &str, bool)> {
+    let ran = task::spawn_blocking(move || -> laravel::Result<AgentRan> {
         let _dispatch = tracing::dispatcher::set_default(&dispatch);
         let _span = traced.enter();
-        // The network lives exactly as long as the agent's container.
-        let _egress = match (routed, docker) {
-            (true, true) => {
-                let egress =
-                    DockerSandbox::new().egress_network(&Image::pinned(&relay)?, &gateway_host, gateway_port)?;
-                spec.network = egress.network();
-                Some(egress)
-            }
-            _ => None,
-        };
-        let finished = match agent {
-            Agent::Command => Finished::command(sandbox.run(&spec)?),
-            Agent::Cli(cli) => Finished::report(cli.parse(sandbox.run(&spec)?)),
-            Agent::Acp => Finished::report(acp::run(sandbox.as_ref(), &spec, &prompt, routed_model.as_deref())?),
-        };
-        Ok((finished, sandbox.name(), sandbox.isolated()))
+        machine.run_agent(&task, spec)
     })
     .await?;
     // Whatever happened, the agent can't spend any more.
     budgets::settle(&run).await?;
     let (input_tokens, output_tokens) = budgets::usage(run.id).await?;
     telemetry::record_usage(&span, input_tokens, output_tokens);
-    let (mut finished, name, isolated) = match ran {
+    let ran = match ran {
         Ok(ran) => ran,
         Err(error) => {
             telemetry::failed(&span, "sandbox");
             return Err(error);
         }
     };
-    if let Some(gateway) = &gateway {
-        finished.redact(&gateway.token);
-    }
-    let outcome = &finished.outcome;
-    match telemetry::exit_error(outcome.exit) {
+    match ran.exit().and_then(telemetry::exit_error) {
         Some(error_type) => telemetry::failed(&span, error_type),
-        None if finished.failure.is_some() => telemetry::failed(&span, "agent_error"),
+        None if ran.failure.is_some() => telemetry::failed(&span, "agent_error"),
         None => {}
     }
     drop(span);
 
-    journal::record(
-        &run,
-        "agent.finished",
-        json!({
-            "sandbox": name,
-            "isolated": isolated,
-            "command": command,
-            "exit": exit_text(outcome.exit),
-            "duration_ms": outcome.duration.as_millis() as u64,
-            "stdout": sha256(&outcome.stdout).to_hex(),
-            "stderr": sha256(&outcome.stderr).to_hex(),
-            "truncated": outcome.truncated,
-        }),
-    )
-    .await?;
+    agent_finished(&mut run, &ran, None).await
+}
+
+/// What a run's agent is given, wherever it runs. Opens the run's gateway, so call it
+/// only when the agent is about to start. `None`, and the run ended, if the run names
+/// an agent Tollgate doesn't have.
+pub async fn agent_job(run: &mut AgentRun, read_only: Vec<String>) -> laravel::Result<Option<AgentJob>> {
+    let project = Project::find_or_fail(run.project_id).await?;
+    if Agent::named(&run.agent).is_none() {
+        let failure = format!("Tollgate has no agent named {:?}.", run.agent);
+        end(run, RunStatus::Failed, &failure).await?;
+        return Ok(None);
+    }
+    let gateway = match run.route.clone() {
+        Some(route) => Some(open_gateway(run, &project, &route).await?),
+        None => None,
+    };
+    Ok(Some(AgentJob {
+        agent: run.agent.clone(),
+        image: project.image.clone(),
+        command: project.agent_command.0.clone(),
+        ticket: run.ticket.clone(),
+        mode: run.mode,
+        read_only,
+        timeout_seconds: settings().agent_timeout_seconds,
+        gateway,
+    }))
+}
+
+/// Records what the agent did and whether the run goes on: the journal entry, an analyze
+/// run's findings, and why the agent failed, if it did. `worker` is where it ran, if
+/// not here.
+pub async fn agent_finished(run: &mut AgentRun, ran: &AgentRan, worker: Option<&Worker>) -> laravel::Result<bool> {
+    let exit = ran
+        .exit()
+        .ok_or_else(|| laravel::Error::msg("the agent's exit status is malformed"))?;
+    let mut entry = json!({
+        "sandbox": ran.sandbox,
+        "isolated": ran.isolated,
+        "command": ran.command,
+        "exit": exit_text(exit),
+        "duration_ms": ran.duration_ms,
+        "stdout": ran.stdout,
+        "stderr": ran.stderr,
+        "truncated": ran.truncated,
+    });
+    if let Some(worker) = worker {
+        entry["worker"] = json!(worker.name);
+        entry["location"] = json!(worker.location);
+    }
+    journal::record(run, "agent.finished", entry).await?;
 
     if run.mode == RunMode::Analyze {
-        let findings = Findings::new(finished.answer.clone().unwrap_or_default());
+        let findings = Findings::new(ran.answer.clone().unwrap_or_default());
         update!(run {
             findings: &findings.text
         })
         .await?;
-        journal::record(&run, "findings", json!({ "hash": findings.hash().to_hex() })).await?;
+        journal::record(run, "findings", json!({ "hash": findings.hash().to_hex() })).await?;
     }
 
-    if let Some(failure) = finished.failure() {
-        end(&mut run, RunStatus::Failed, &failure).await?;
+    if let Some(failure) = &ran.failure {
+        end(run, RunStatus::Failed, &shortened(failure)).await?;
         return Ok(false);
     }
     Ok(true)
+}
+
+/// Why a run stopped because its agent couldn't start.
+pub fn not_started(error: &tollgate_core::Error) -> String {
+    format!("The agent could not be started: {error}.")
+}
+
+/// What a run's agent is given, as the control plane sends it to whichever machine runs
+/// it. Not `Debug`: it holds the run's gateway token.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct AgentJob {
+    pub agent: String,
+    pub image: String,
+    /// The project's agent command.
+    pub command: Vec<String>,
+    pub ticket: String,
+    pub mode: RunMode,
+    pub read_only: Vec<String>,
+    pub timeout_seconds: u64,
+    pub gateway: Option<GatewayGrant>,
+}
+
+/// The run's way to its model, without the address: each machine knows how its own
+/// sandbox reaches the gateway.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct GatewayGrant {
+    pub provider: ModelProvider,
+    pub model: String,
+    pub token: String,
+}
+
+impl AgentJob {
+    /// The task on a machine whose agents reach the gateway at `gateway_url`.
+    pub fn task(&self, gateway_url: &str) -> laravel::Result<AgentTask> {
+        let agent = Agent::named(&self.agent)
+            .ok_or_else(|| laravel::Error::msg(format!("Tollgate has no agent named {:?}", self.agent)))?;
+        Ok(AgentTask {
+            agent,
+            image: Image::pinned(&self.image)?,
+            command: self.command.clone(),
+            ticket: self.ticket.clone(),
+            mode: self.mode.core(),
+            read_only: self.read_only.clone(),
+            timeout: Duration::from_secs(self.timeout_seconds),
+            gateway: self.gateway.as_ref().map(|grant| Gateway {
+                provider: grant.provider,
+                model: grant.model.clone(),
+                token: grant.token.clone(),
+                base_url: gateway_url.to_string(),
+            }),
+        })
+    }
+}
+
+/// Everything an agent needs to run here: who it is, what it may touch, and its gateway.
+pub struct AgentTask {
+    pub agent: Agent,
+    pub image: Image,
+    pub command: Vec<String>,
+    pub ticket: String,
+    pub mode: tollgate_core::rules::Mode,
+    pub read_only: Vec<String>,
+    pub timeout: Duration,
+    pub gateway: Option<Gateway>,
+}
+
+impl AgentTask {
+    /// The sandbox run for the agent in `work`. Fails if the agent can't be started.
+    pub fn spec(&self, work: &Path) -> tollgate_core::Result<RunSpec> {
+        let mut spec = RunSpec::new(self.image.clone(), work, &[]);
+        spec.read_only = self.read_only.clone();
+        spec.env.insert("TOLLGATE_MODE".into(), self.mode.as_str().into());
+        spec.timeout = self.timeout;
+        self.agent
+            .prepare(&mut spec, &self.command, &self.ticket, self.gateway.as_ref())?;
+        Ok(spec)
+    }
+}
+
+/// What an agent left, as the journal and the run keep it: how it ended, hashes of its
+/// output, its answer and why it failed, if it did.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentRan {
+    pub sandbox: String,
+    pub isolated: bool,
+    pub command: Vec<String>,
+    /// `code:N`, `signal`, `timed_out` or `stopped`.
+    pub exit: String,
+    pub duration_ms: u64,
+    pub stdout: String,
+    pub stderr: String,
+    pub truncated: bool,
+    pub answer: Option<String>,
+    pub failure: Option<String>,
+}
+
+impl AgentRan {
+    pub fn exit(&self) -> Option<Exit> {
+        parse_exit(&self.exit)
+    }
+
+    fn new(finished: Finished, command: Vec<String>, sandbox: &dyn Sandbox) -> AgentRan {
+        let outcome = &finished.outcome;
+        AgentRan {
+            sandbox: sandbox.name().to_string(),
+            isolated: sandbox.isolated(),
+            command,
+            exit: exit_code(outcome.exit),
+            duration_ms: u64::try_from(outcome.duration.as_millis()).unwrap_or(u64::MAX),
+            stdout: sha256(&outcome.stdout).to_hex(),
+            stderr: sha256(&outcome.stderr).to_hex(),
+            truncated: outcome.truncated,
+            answer: finished.answer,
+            failure: finished.failure,
+        }
+    }
+}
+
+/// This machine's sandbox, and how agents in it reach the model gateway.
+pub struct Machine {
+    pub sandbox: Box<dyn Sandbox + Send + Sync>,
+    docker: bool,
+    relay_image: String,
+    gateway_host: String,
+    gateway_port: u16,
+}
+
+impl Machine {
+    pub fn here() -> laravel::Result<Machine> {
+        let settings = settings();
+        Ok(Machine {
+            sandbox: sandbox()?,
+            docker: uses_docker(),
+            relay_image: settings.relay_image,
+            gateway_host: settings.gateway_host,
+            gateway_port: settings.gateway_port,
+        })
+    }
+
+    /// The gateway's address as an agent in this machine's sandbox sees it.
+    pub fn gateway_url(&self) -> String {
+        if self.docker {
+            format!("http://{GATEWAY_HOST}:{GATEWAY_PORT}/api/gateway")
+        } else {
+            format!("http://127.0.0.1:{}/api/gateway", self.gateway_port)
+        }
+    }
+
+    /// Runs a prepared agent and returns what it left, with the gateway token removed
+    /// from its words. Blocks until the agent ends.
+    pub fn run_agent(&self, task: &AgentTask, mut spec: RunSpec) -> laravel::Result<AgentRan> {
+        // The network lives exactly as long as the agent's container.
+        let _egress = match (task.gateway.is_some(), self.docker) {
+            (true, true) => {
+                let egress = DockerSandbox::new().egress_network(
+                    &Image::pinned(&self.relay_image)?,
+                    &self.gateway_host,
+                    self.gateway_port,
+                )?;
+                spec.network = egress.network();
+                Some(egress)
+            }
+            _ => None,
+        };
+        let sandbox = self.sandbox.as_ref();
+        let model = task.gateway.as_ref().map(|gateway| gateway.model.as_str());
+        let mut finished = match task.agent {
+            Agent::Command => Finished::command(sandbox.run(&spec)?),
+            Agent::Cli(cli) => Finished::report(cli.parse(sandbox.run(&spec)?)),
+            Agent::Acp => Finished::report(acp::run(sandbox, &spec, &task.ticket, model)?),
+        };
+        if let Some(gateway) = &task.gateway {
+            finished.redact(&gateway.token);
+        }
+        Ok(AgentRan::new(finished, spec.command.clone(), sandbox))
+    }
 }
 
 /// What an agent left: how it ended, its answer, and why it failed, if it did.
@@ -397,16 +583,6 @@ impl Finished {
         }
     }
 
-    /// Why the run failed, cut short: an adapter's error is the agent's own words.
-    fn failure(&self) -> Option<String> {
-        let failure = self.failure.as_ref()?;
-        let mut short: String = failure.chars().take(500).collect();
-        if short.len() < failure.len() {
-            short.push('…');
-        }
-        Some(short)
-    }
-
     /// Removes `secret` from what is kept and shown. The agent held it and may have
     /// printed it; by now the run has settled and it no longer works, but it is still
     /// nobody's business.
@@ -417,9 +593,18 @@ impl Finished {
     }
 }
 
+/// A failure cut short: an adapter's error is the agent's own words.
+fn shortened(failure: &str) -> String {
+    let mut short: String = failure.chars().take(500).collect();
+    if short.len() < failure.len() {
+        short.push('…');
+    }
+    short
+}
+
 /// Opens the model gateway for this run: a token that works only while this run's agent
 /// runs, and only for the run's route. The real provider key stays with the gateway.
-async fn open_gateway(run: &mut AgentRun, project: &Project, route_name: &str) -> laravel::Result<Gateway> {
+async fn open_gateway(run: &mut AgentRun, project: &Project, route_name: &str) -> laravel::Result<GatewayGrant> {
     let route = ModelRoute::first_where(
         ModelRoute::organization_id.eq(project.organization_id) & ModelRoute::name.eq(route_name),
     )
@@ -431,22 +616,16 @@ async fn open_gateway(run: &mut AgentRun, project: &Project, route_name: &str) -
     })
     .await?;
 
-    let base_url = if uses_docker() {
-        format!("http://{GATEWAY_HOST}:{GATEWAY_PORT}/api/gateway")
-    } else {
-        format!("http://127.0.0.1:{}/api/gateway", settings().gateway_port)
-    };
     journal::record(
         run,
         "gateway.opened",
         json!({ "route": route.name, "model": route.model }),
     )
     .await?;
-    Ok(Gateway {
+    Ok(GatewayGrant {
         provider: route.provider,
         model: route.model,
         token,
-        base_url,
     })
 }
 
@@ -566,9 +745,17 @@ pub async fn verify(run_id: u64) -> laravel::Result<bool> {
     record_report(run_id, &report).await
 }
 
-/// Stores a verification report and ends the run if it failed.
+/// Stores a verification report and ends the run if it failed. A report that doesn't
+/// answer exactly the run's required checks, in the project's image, is not stored.
 pub async fn record_report(run_id: u64, report: &Report) -> laravel::Result<bool> {
     let mut run = AgentRun::find_or_fail(run_id).await?;
+    let project = Project::find_or_fail(run.project_id).await?;
+    let required = rules::for_run(&run).await?.checks;
+    if report.answers(&required, &Image::pinned(&project.image)?).is_err() {
+        let failure = "The verification report is for other checks than the rules require, or another image.";
+        end(&mut run, RunStatus::Failed, failure).await?;
+        return Ok(false);
+    }
     let stored = StoredReport::from(report);
     let report_hash = report.hash().to_hex();
     update!(run {
@@ -1027,7 +1214,7 @@ fn agent_identity(run: &AgentRun) -> String {
     format!("agent:{}", run.agent)
 }
 
-async fn end(run: &mut AgentRun, status: RunStatus, failure: &str) -> laravel::Result<()> {
+pub(crate) async fn end(run: &mut AgentRun, status: RunStatus, failure: &str) -> laravel::Result<()> {
     let failure = (!failure.is_empty()).then(|| failure.to_string());
     update!(run {
         status,
@@ -1074,7 +1261,7 @@ async fn record_shadows(
     Ok(())
 }
 
-fn sealed(run: &AgentRun) -> laravel::Result<(String, String)> {
+pub(crate) fn sealed(run: &AgentRun) -> laravel::Result<(String, String)> {
     match (&run.base_commit, &run.seal_hash) {
         (Some(commit), Some(hash)) => Ok((commit.clone(), hash.clone())),
         _ => Err(laravel::abort_with(409, "This run has not been sealed.")),
@@ -1082,7 +1269,7 @@ fn sealed(run: &AgentRun) -> laravel::Result<(String, String)> {
 }
 
 /// The seal on disk, refused if it no longer has the tree hash recorded when sealing.
-fn load_seal(dirs: &RunDirs, base_commit: &str, seal_hash: &str) -> laravel::Result<Seal> {
+pub(crate) fn load_seal(dirs: &RunDirs, base_commit: &str, seal_hash: &str) -> laravel::Result<Seal> {
     let manifest = Manifest::scan(&dirs.sealed)?;
     if manifest.tree_hash().to_hex() != seal_hash {
         return Err(tollgate_core::Error::TreeMismatch {
@@ -1124,7 +1311,7 @@ fn uses_docker() -> bool {
     Runtime::parse(&settings().sandbox).is_some()
 }
 
-fn exit_text(exit: Exit) -> String {
+pub fn exit_text(exit: Exit) -> String {
     match exit {
         Exit::Code(code) => format!("exited with status {code}"),
         Exit::Signal => "was killed by a signal".to_string(),
@@ -1133,7 +1320,7 @@ fn exit_text(exit: Exit) -> String {
     }
 }
 
-fn settings() -> Tollgate {
+pub(crate) fn settings() -> Tollgate {
     laravel::config().section::<Tollgate>().clone()
 }
 
@@ -1141,11 +1328,11 @@ fn cleanup(run_id: u64) {
     let _ = remove(&RunDirs::of(run_id).root);
 }
 
-fn fresh(dir: &Path) -> io::Result<()> {
+pub(crate) fn fresh(dir: &Path) -> io::Result<()> {
     remove(dir)?;
     fs::create_dir_all(dir)
 }
 
-fn remove(dir: &Path) -> io::Result<()> {
+pub(crate) fn remove(dir: &Path) -> io::Result<()> {
     tollgate_core::tree::remove_tree(dir)
 }

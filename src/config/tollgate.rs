@@ -54,6 +54,27 @@ pub struct Tollgate {
     #[env("TOLLGATE_EVIDENCE_KEY")]
     pub evidence_key: Option<Hidden>,
 
+    /// `local` runs agents and checks on this machine. `workers` hands them to
+    /// registered workers (`tollgate:add-worker`) and runs neither here.
+    #[env("TOLLGATE_EXECUTION", default = "local")]
+    pub execution: String,
+
+    /// How long a worker job may wait to be taken, on top of the time it may run.
+    #[env("TOLLGATE_WORKER_WAIT_SECONDS", default = 3600)]
+    pub worker_wait_seconds: u64,
+
+    /// On a worker: the control plane's address, such as `https://tollgate.example.com`.
+    #[env("TOLLGATE_COORDINATOR_URL")]
+    pub coordinator_url: Option<String>,
+
+    /// On a worker: the token `tollgate:add-worker` printed.
+    #[env("TOLLGATE_WORKER_TOKEN")]
+    pub worker_token: Option<Hidden>,
+
+    /// On a worker: how long to wait before asking again when there is no job.
+    #[env("TOLLGATE_WORKER_POLL_SECONDS", default = 5)]
+    pub worker_poll_seconds: u64,
+
     /// The image the relay runs: it needs BusyBox's `tcpsvd` and `nc`. Pinned by digest.
     #[env(
         "TOLLGATE_RELAY_IMAGE",
@@ -63,6 +84,18 @@ pub struct Tollgate {
 }
 
 impl Tollgate {
+    /// Whether agents and checks run on registered workers rather than here. A value
+    /// that is neither is refused, not read as either.
+    pub fn uses_workers(&self) -> laravel::Result<bool> {
+        match self.execution.trim() {
+            "local" => Ok(false),
+            "workers" => Ok(true),
+            other => Err(laravel::Error::msg(format!(
+                "TOLLGATE_EXECUTION={other:?} is neither local nor workers"
+            ))),
+        }
+    }
+
     /// Always absolute: sandboxes mount paths beneath it, and a release binary's storage
     /// path is relative to where it runs.
     pub fn work_dir(&self) -> PathBuf {

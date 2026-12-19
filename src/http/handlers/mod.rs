@@ -15,3 +15,6 @@ pub mod run_evidence;
 pub mod runs;
 pub mod sessions;
 pub mod single_sign_on;
+pub mod worker_claims;
+pub mod worker_job_results;
+pub mod worker_job_seals;
