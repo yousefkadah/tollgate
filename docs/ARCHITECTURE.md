@@ -45,7 +45,7 @@ flowchart TB
 
 | Component | Where | Responsibility |
 | --- | --- | --- |
-| Trust core | `crates/tollgate-core` | Paths and patterns, scope rules, manifests and diffs, scope checks, candidate and approval binding, hash-chained journal, sealing, sandbox drivers (Docker; local for development), agent adapters (headless CLIs, ACP), what the model gateway may forward, exact patches and independent verification. No third-party crates. |
+| Trust core | `crates/tollgate-core` | Paths and patterns, scope rules, manifests and diffs, scope checks, candidate and approval binding, hash-chained journal, sealing, sandbox drivers (Docker; local for development), agent adapters (headless CLIs, ACP), what the model gateway may forward, exact patches, bundles that carry trees to and from workers, and independent verification. No third-party crates. |
 | Control plane | repo root (`src/`, `resources/js/`) | Organizations and roles, rule versions, projects, runs, approvals, API tokens, integrations, the run workflow, the console UI (Inertia + React) |
 | Worker | Same binary today (queue workers); separate machines in V2 | Executes workflow steps that touch source code and sandboxes |
 | Agent sandbox | Docker, under runc, gVisor or Kata Containers; E2B planned for V2 | Runs Claude Code, Codex, Gemini CLI or any ACP agent with only the access the rules allow |

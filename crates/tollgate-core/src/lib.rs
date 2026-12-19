@@ -12,6 +12,8 @@
 //! - [`agent`]: Claude Code, Codex CLI and Gemini CLI in headless mode, and any Agent
 //!   Client Protocol agent, run inside a sandbox with only the routed model's key.
 //! - [`patch`]: the exact patch, built from manifests rather than the agent's `.git`.
+//! - [`bundle`]: a sealed tree carried to a worker, and an agent's changes carried back,
+//!   checked as they are unpacked.
 //! - [`verify`]: required checks rerun on the patched seal in a fresh, offline sandbox.
 //! - [`scope`]: checks a set of changes against the effective scope rules.
 //! - [`candidate`]: binds an approval to the exact sealed source, diff, checks and rules.
@@ -32,6 +34,7 @@
 //! (`task::spawn_blocking` in the app).
 
 pub mod agent;
+pub mod bundle;
 pub mod candidate;
 pub mod codeowners;
 pub mod error;
