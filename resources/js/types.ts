@@ -50,7 +50,16 @@ export interface StoredChange {
     kind: 'added' | 'modified' | 'deleted';
 }
 
-export type Provider = 'github' | 'gitlab' | 'jira' | 'linear' | 'azure_devops' | 'bitbucket' | 'sentry';
+export type Provider =
+    | 'github'
+    | 'gitlab'
+    | 'jira'
+    | 'linear'
+    | 'azure_devops'
+    | 'bitbucket'
+    | 'sentry'
+    | 'pagerduty'
+    | 'datadog';
 
 export interface TicketSource {
     provider: Provider;
@@ -296,7 +305,7 @@ export interface RuleDocument {
     budget_cents: number | null;
     requester_may_approve: boolean | null;
     review?: ReviewDocument | null;
-    improvements?: { tests?: string[] } | null;
+    improvements?: ImprovementsDocument | null;
     [field: string]: unknown;
 }
 
@@ -331,7 +340,14 @@ export interface Organization {
     monthly_budget_cents: number | null;
 }
 
-export type ImprovementKind = 'test';
+export type ImprovementKind = 'test' | 'alert' | 'doc';
+
+/** A level's paths for each kind of proposal. A kind left out is never proposed. */
+export interface ImprovementsDocument {
+    tests?: string[];
+    alerts?: string[];
+    docs?: string[];
+}
 
 export type ImprovementState = 'proposed' | 'started' | 'dismissed';
 

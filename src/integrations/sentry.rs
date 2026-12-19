@@ -6,7 +6,7 @@
 //! breadcrumbs and users are in the answer too, and are never read.
 
 use serde_json::Value;
-use tollgate_core::improvement::{Frame, Signal};
+use tollgate_core::improvement::{Frame, ProductionError};
 
 use super::{Connection, expect_success};
 use crate::models::Provider;
@@ -74,7 +74,7 @@ pub async fn resolved_errors(connection: &Connection, project: &str) -> laravel:
 }
 
 /// What a proposal may read of `error`: its issue and its latest event's stack.
-pub async fn signal(connection: &Connection, error: &ResolvedError) -> laravel::Result<Signal> {
+pub async fn signal(connection: &Connection, error: &ResolvedError) -> laravel::Result<ProductionError> {
     let organization = organization(connection)?;
     let response = connection
         .api()
@@ -107,7 +107,7 @@ pub async fn signal(connection: &Connection, error: &ResolvedError) -> laravel::
 
     let issue = &error.issue;
     let or = |first: String, second: &Value| if first.is_empty() { text(second) } else { first };
-    Ok(Signal {
+    Ok(ProductionError {
         source: Provider::Sentry.label().to_string(),
         reference: error.reference.clone(),
         error: or(text(&issue["metadata"]["type"]), &exception["type"]),

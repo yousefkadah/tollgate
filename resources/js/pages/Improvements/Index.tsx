@@ -1,6 +1,7 @@
 import { Link } from '@inertiajs/react';
 
 import Layout, { Badge } from '../../components/Layout';
+import { kindLabels, signalName } from '../../components/proposals';
 import type { ImprovementKind, ImprovementState, Provider } from '../../types';
 
 interface Listed {
@@ -16,22 +17,22 @@ interface Listed {
     created_at: string;
 }
 
-const kinds: Record<ImprovementKind, string> = { test: 'Regression test' };
-
 export default function Index({ improvements }: { improvements: Listed[] }) {
     return (
         <Layout title="Proposals">
             <h1 className="mb-2 text-2xl font-semibold">Proposals</h1>
             <p className="mb-6 max-w-3xl text-sm text-muted">
-                Improvements Tollgate proposes from production signals, such as a regression test for an error Sentry
-                resolved. Nothing runs until someone reads a proposal and starts it, and the run goes through the same
-                rules, checks and approvals as any other, changing only the paths the rules give that kind of proposal.
+                Improvements Tollgate proposes from production signals: a regression test for an error Sentry resolved,
+                an alert for an incident a person reported in PagerDuty, and a runbook for an incident monitoring raised
+                or a Datadog monitor that fired. Nothing runs until someone reads a proposal and starts it, and the run
+                goes through the same rules, checks and approvals as any other, changing only the paths the rules give
+                that kind of proposal.
             </p>
             {improvements.length === 0 ? (
                 <p className="rounded border border-dashed border-rule bg-white p-8 text-center text-muted">
-                    No proposals yet. A project needs a Sentry project (
-                    <code className="font-mono">tollgate:signals</code>) and rules whose{' '}
-                    <code className="font-mono">improvements.tests</code> names where tests may be written.
+                    No proposals yet. A project needs a source, set with{' '}
+                    <code className="font-mono">tollgate:signals</code>, and rules that turn that kind of proposal on
+                    under &ldquo;Proposals from production&rdquo;.
                 </p>
             ) : (
                 <table className="w-full overflow-hidden rounded-lg border border-rule bg-white text-sm">
@@ -52,7 +53,8 @@ export default function Index({ improvements }: { improvements: Listed[] }) {
                                         href={`/improvements/${improvement.id}`}
                                         className="font-medium text-sign hover:underline"
                                     >
-                                        {kinds[improvement.kind]} for {improvement.reference}
+                                        {kindLabels[improvement.kind]} for{' '}
+                                        {signalName(improvement.provider, improvement.reference)}
                                     </Link>
                                     {improvement.hidden > 0 && (
                                         <span className="ml-2 rounded bg-stop/10 px-1.5 py-0.5 text-xs whitespace-nowrap text-stop">

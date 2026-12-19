@@ -45,4 +45,8 @@ pub enum Provider {
     Bitbucket,
     /// Errors seen in production, read to propose improvements.
     Sentry,
+    /// Incidents, read to propose alerts and runbooks.
+    Pagerduty,
+    /// Monitors, read to propose runbooks.
+    Datadog,
 }

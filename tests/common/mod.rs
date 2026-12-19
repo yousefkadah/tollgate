@@ -2,10 +2,13 @@
 
 pub mod azure_devops;
 pub mod bitbucket;
+pub mod datadog;
 pub mod gateway;
 pub mod github;
 pub mod gitlab;
+pub mod pagerduty;
 pub mod sentry;
+pub mod signals;
 pub mod spans;
 
 use std::fs;

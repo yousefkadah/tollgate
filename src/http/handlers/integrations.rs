@@ -3,7 +3,7 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde_json::json;
 
-use crate::integrations::sentry;
+use crate::integrations::{datadog, sentry};
 use crate::models::{Integration, IntegrationPolicy, Membership, Organization, Provider, User};
 
 #[laravel::input]
@@ -32,6 +32,9 @@ pub struct SaveIntegration {
     /// Left empty to keep the stored token.
     #[validate(max_length(4096))]
     token: Option<String>,
+    /// Datadog signs in with an API key, given as the token, and an application key.
+    #[validate(max_length(128))]
+    application_key: Option<String>,
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
@@ -106,6 +109,31 @@ pub async fn store(
     if form.provider == Provider::Sentry && !sentry_organization.is_some_and(sentry::is_slug) {
         laravel::validation::invalid!(organization => "Give your Sentry organization's slug, such as acme.");
     }
+    let token = if form.provider == Provider::Datadog {
+        let given = |value: &Option<String>| {
+            value
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+        };
+        match (given(&form.token), given(&form.application_key)) {
+            (None, None) => None,
+            (Some(api_key), Some(application_key))
+                if datadog::is_key(&api_key) && datadog::is_key(&application_key) =>
+            {
+                Some(format!("{api_key}:{application_key}"))
+            }
+            (Some(api_key), _) if !datadog::is_key(&api_key) => {
+                laravel::validation::invalid!(token => "A Datadog API key is letters and digits.")
+            }
+            _ => laravel::validation::invalid!(
+                application_key => "Give the application key with the API key: letters and digits."
+            ),
+        }
+    } else {
+        form.token.clone()
+    };
     let settings = json!({
         "url": form.url,
         "api_url": form.api_url,
@@ -123,7 +151,7 @@ pub async fn store(
     match existing {
         Some(mut integration) => {
             update!(integration { settings }).await?;
-            if let Some(token) = form.token.as_ref().filter(|token| !token.is_empty()) {
+            if let Some(token) = token.as_ref().filter(|token| !token.is_empty()) {
                 update!(integration { token: token }).await?;
             }
         }
@@ -132,7 +160,7 @@ pub async fn store(
                 organization_id: organization.id,
                 provider: form.provider,
                 settings,
-                token: form.token.clone(),
+                token,
             })
             .await?;
         }

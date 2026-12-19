@@ -5,7 +5,9 @@
 //! and never puts it in a URL, a log line or an error message.
 
 pub mod code_host;
+pub mod datadog;
 pub mod github_app;
+pub mod pagerduty;
 pub mod repository;
 pub mod sentry;
 pub mod tickets;
@@ -82,6 +84,8 @@ impl Connection {
             // Bitbucket Cloud's; Bitbucket Data Center has another API.
             Provider::Bitbucket => "https://api.bitbucket.org/2.0".into(),
             Provider::Sentry => format!("{web_url}/api/0"),
+            Provider::Pagerduty => web_url.clone(),
+            Provider::Datadog => datadog::api_url(&web_url),
         });
         Connection {
             provider,
@@ -110,6 +114,17 @@ impl Connection {
             Provider::Gitlab | Provider::Bitbucket => request.token(token),
             // An internal integration's or a user's auth token, read-only.
             Provider::Sentry => request.token(token),
+            // A read-only REST API key.
+            Provider::Pagerduty => request
+                .header("authorization", format!("Token token={token}"))
+                .header("accept", "application/vnd.pagerduty+json;version=2"),
+            // An API key and an application key, stored together as `api:application`.
+            Provider::Datadog => match token.split_once(':') {
+                Some((api_key, application_key)) => request
+                    .header("dd-api-key", api_key)
+                    .header("dd-application-key", application_key),
+                None => request.header("dd-api-key", token.as_str()),
+            },
             Provider::Jira => match &self.email {
                 Some(email) => request.basic_auth(email, token),
                 None => request.token(token),
@@ -143,6 +158,8 @@ impl Provider {
             Provider::AzureDevops => "Azure DevOps",
             Provider::Bitbucket => "Bitbucket",
             Provider::Sentry => "Sentry",
+            Provider::Pagerduty => "PagerDuty",
+            Provider::Datadog => "Datadog",
         }
     }
 
@@ -155,6 +172,8 @@ impl Provider {
             Provider::AzureDevops => "https://dev.azure.com",
             Provider::Bitbucket => "https://bitbucket.org",
             Provider::Sentry => "https://sentry.io",
+            Provider::Pagerduty => "https://api.pagerduty.com",
+            Provider::Datadog => "https://app.datadoghq.com",
         }
     }
 

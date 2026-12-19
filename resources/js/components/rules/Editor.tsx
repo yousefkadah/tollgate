@@ -1,7 +1,15 @@
 import { Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
-import type { CheckSpec, PathReview, ReviewDocument, ReviewerSpec, RuleDocument, RuleOptions } from '../../types';
+import type {
+    CheckSpec,
+    ImprovementsDocument,
+    PathReview,
+    ReviewDocument,
+    ReviewerSpec,
+    RuleDocument,
+    RuleOptions,
+} from '../../types';
 import {
     EditorSection,
     Field,
@@ -14,6 +22,41 @@ import {
     selectClass,
 } from './fields';
 import { agentLabels, commandText, dataClassLabels, roleLabels, sandboxLabels } from './summary';
+
+/** Each kind of proposal, as the rules name it and the form offers it. */
+const proposalKinds: {
+    key: keyof ImprovementsDocument;
+    noun: string;
+    label: string;
+    description: string;
+    where: string;
+    suggestions: string[];
+}[] = [
+    {
+        key: 'tests',
+        noun: 'test proposals',
+        label: 'Propose regression tests for errors Sentry resolved',
+        description: 'Needs a Sentry integration, and each project’s Sentry project set.',
+        where: 'Tests may be written to',
+        suggestions: ['tests/**', 'spec/**'],
+    },
+    {
+        key: 'alerts',
+        noun: 'alert proposals',
+        label: 'Propose alerts for incidents a person reported in PagerDuty',
+        description: 'When someone opened the incident, no alert caught it. Needs a PagerDuty integration and service.',
+        where: 'Alerts may be written to',
+        suggestions: ['monitoring/**', 'alerts/**', 'terraform/monitors/**'],
+    },
+    {
+        key: 'docs',
+        noun: 'runbook proposals',
+        label: 'Propose runbooks for incidents monitoring raised and monitors that fired',
+        description: 'From PagerDuty incidents an integration opened, and Datadog monitors that recovered.',
+        where: 'Runbooks may be written to',
+        suggestions: ['docs/runbooks/**', 'runbooks/**'],
+    },
+];
 
 export const editorSections = [
     { id: 'scope', title: 'Where agents may work' },
@@ -81,8 +124,9 @@ export function readDocument(value: unknown): RuleDocument | string {
     if (!isList(document.checks, isCheck)) return 'Each check needs a “name” and a “command” list.';
     if (document.improvements != null) {
         if (!isRecord(document.improvements)) return '“improvements” must be null or an object.';
-        if (document.improvements.tests !== undefined && !paths(document.improvements.tests)) {
-            return '“improvements.tests” must be a list of paths.';
+        for (const kind of ['tests', 'alerts', 'docs'] as const) {
+            const named = document.improvements[kind];
+            if (named !== undefined && !paths(named)) return `“improvements.${kind}” must be a list of paths.`;
         }
     }
     if (document.review != null) {
@@ -143,8 +187,15 @@ export function problems(document: RuleDocument): string[] {
             found.push(`AI reviewers: ${label} needs a command to run.`);
         }
     });
-    if (document.improvements && (document.improvements.tests ?? []).length === 0) {
-        found.push('Proposals: give test proposals at least one path, or turn them off.');
+    if (document.improvements) {
+        const improvements = document.improvements;
+        const named = proposalKinds.filter((kind) => improvements[kind.key] !== undefined);
+        if (named.length === 0) found.push('Proposals: turn on at least one kind of proposal, or turn them off.');
+        for (const kind of named) {
+            if ((improvements[kind.key] ?? []).length === 0) {
+                found.push(`Proposals: give ${kind.noun} at least one path, or turn them off.`);
+            }
+        }
     }
     return found;
 }
@@ -473,41 +524,49 @@ export default function RulesEditor({ document, onChange, options }: Props) {
             <EditorSection
                 id="proposals"
                 title="Proposals from production"
-                description="Tollgate can read errors your error tracker resolved and propose a regression test for each. A person reads every proposal before it runs."
+                description="Tollgate can read what production went through and propose a fix for next time: a regression test, an alert or a runbook. A person reads every proposal before it runs."
             >
-                <div className="py-4">
-                    <Switch
-                        checked={document.improvements != null}
-                        onChange={(on) =>
-                            set({ improvements: on ? { tests: document.improvements?.tests ?? ['tests/**'] } : null })
-                        }
-                        label="Propose regression tests for errors Sentry resolved"
-                        description="Needs a Sentry integration, and each project’s Sentry project set."
-                    />
-                    {document.improvements != null && (
-                        <div className="mt-4 md:pl-12">
-                            <p className="mb-1 text-sm font-medium">Tests may be written to</p>
-                            <p className="mb-2 text-xs text-muted">
-                                A proposal may change only these paths, where every level allows it. Protected paths
-                                stay protected.
-                            </p>
-                            <PathList
-                                label="Paths test proposals may write"
-                                value={document.improvements.tests ?? []}
-                                onChange={(tests) => set({ improvements: { ...document.improvements, tests } })}
-                                placeholder="tests/**"
-                                suggestions={['tests/**', 'spec/**']}
+                {proposalKinds.map((kind) => {
+                    const named = document.improvements?.[kind.key];
+                    const setKind = (value: string[] | undefined) => {
+                        const next: ImprovementsDocument = { ...document.improvements, [kind.key]: value };
+                        if (value === undefined) delete next[kind.key];
+                        set({ improvements: Object.keys(next).length === 0 ? null : next });
+                    };
+                    return (
+                        <div key={kind.key} className="border-b border-rule/60 py-4 last:border-0">
+                            <Switch
+                                checked={named !== undefined}
+                                onChange={(on) => setKind(on ? kind.suggestions.slice(0, 1) : undefined)}
+                                label={kind.label}
+                                description={kind.description}
                             />
-                            <p className="mt-3 text-xs text-muted">
-                                Connect Sentry on the{' '}
-                                <Link href="/integrations" className="text-sign hover:underline">
-                                    integrations page
-                                </Link>
-                                .
-                            </p>
+                            {named !== undefined && (
+                                <div className="mt-4 md:pl-12">
+                                    <p className="mb-1 text-sm font-medium">{kind.where}</p>
+                                    <p className="mb-2 text-xs text-muted">
+                                        A proposal may change only these paths, where every level allows it. Protected
+                                        paths stay protected.
+                                    </p>
+                                    <PathList
+                                        label={`Paths ${kind.noun} may write`}
+                                        value={named}
+                                        onChange={setKind}
+                                        placeholder={kind.suggestions[0]}
+                                        suggestions={kind.suggestions}
+                                    />
+                                </div>
+                            )}
                         </div>
-                    )}
-                </div>
+                    );
+                })}
+                <p className="pb-4 text-xs text-muted">
+                    Connect Sentry, PagerDuty or Datadog on the{' '}
+                    <Link href="/integrations" className="text-sign hover:underline">
+                        integrations page
+                    </Link>
+                    , and say which each project reads with <code className="font-mono">tollgate:signals</code>.
+                </p>
             </EditorSection>
         </div>
     );

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use tollgate_core::hash::FieldHasher;
 
 use crate::models::organization::access;
-use crate::models::{Membership, Organization, Role, User};
+use crate::models::{ImprovementKind, Membership, Organization, Role, User};
 
 /// Rules declared at one level: the whole organization, a team, or one repository.
 #[model]
@@ -181,6 +181,24 @@ pub struct ImprovementsDocument {
     /// Where a regression test proposed from a resolved error may be written.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tests: Vec<String>,
+    /// Where an alert proposed from an incident a person reported may be written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alerts: Vec<String>,
+    /// Where a runbook proposed from an incident monitoring raised, or from a monitor
+    /// that fired, may be written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub docs: Vec<String>,
+}
+
+impl ImprovementsDocument {
+    /// The paths this level gives proposals of `kind`.
+    pub fn paths(&self, kind: ImprovementKind) -> &[String] {
+        match kind {
+            ImprovementKind::Test => &self.tests,
+            ImprovementKind::Alert => &self.alerts,
+            ImprovementKind::Doc => &self.docs,
+        }
+    }
 }
 
 /// A level's review rules. Every level's apply together, so a level can only add to

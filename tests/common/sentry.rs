@@ -31,7 +31,7 @@ pub fn fake(sentry: Sentry) -> HttpFake {
         .prevent_stray_requests()
 }
 
-fn respond(sentry: &Sentry, request: &Request) -> FakeResponse {
+pub fn respond(sentry: &Sentry, request: &Request) -> FakeResponse {
     let url = request.url().trim_start_matches(URL).to_string();
     sentry.requests.lock().unwrap().push(url.clone());
     if sentry.down {
