@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 
 import Layout from '../../components/Layout';
 import { Icon } from '../../components/icons';
+import { Logo, agentLogos } from '../../components/logos';
 import { Dot, FilterTabs, StatTile } from '../../components/overview';
 import { type RunGroup, StepStrip, ago, groupOf, groups, whereItIs } from '../../components/progress';
 import type { AgentRun, Project, RunStep } from '../../types';
@@ -130,6 +131,14 @@ export default function Index({ runs, projects, steps, summary }: Props) {
                                                     </span>
                                                     <span className="block truncate text-xs text-muted">
                                                         #{run.id} · {projectName(run.project_id)} · {run.mode} ·{' '}
+                                                        {agentLogos[run.agent] && (
+                                                            <Logo
+                                                                service={agentLogos[run.agent]}
+                                                                name={run.agent}
+                                                                bare
+                                                                size="mr-1 size-3.5 align-[-3px]"
+                                                            />
+                                                        )}
                                                         {run.agent} · {ago(run.created_at)}
                                                     </span>
                                                 </span>

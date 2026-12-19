@@ -546,3 +546,15 @@ Navigation, count tiles, steps and statuses gain line icons. Integrations and mo
 
 - **No new packages.** The icons and logos are SVG drawn in two components, `icons.tsx` and `logos.tsx`, holding only the shapes used. Their sources and licences are recorded in NOTICE and LICENSES/: Lucide (ISC), Simple Icons (CC0), Devicon (MIT) and Lobe Icons (MIT). A new provider needs its logo added by hand; until then it shows its initials.
 - **Logos name services and nothing more.** They are their owners' trademarks and stay in each brand's own colours, unaltered.
+
+## 0049 The remaining pages in the same visual style
+
+Metrics, Start a run, the rule version and replay pages, sign-in and the error page take the style of 0047 and 0048, so every page of the console shows state the same way.
+
+- **Metrics** opens with four tiles (runs, time to delivery, time to merge, wait for review), then a bar of where the runs are now in the Runs page's groups and colours, a card for each guardrail with what it counts, review load as bars per reviewer, and the audits as stacked bars by risk band and bars of how often each risk factor's changes were not kept. Every bar has a legend and a table view or the numbers beside it. The page shows what the metrics already measure; nothing new is counted.
+- **Start a run** shows trackers, modes and agents as cards to click, each agent with the logo of the company that makes its CLI and the project's own command and ACP agents with an icon. The form sends the same fields as before.
+- **A rule version** shows its status as a mark beside its number, and a shadow version how many of the runs checked it would have stopped, as a bar. **The replay** counts what would now be stopped, now be allowed or stay the same, as filters, and shows each run's verdict then and now.
+- **The run's agent** shows its logo on the Runs list and the run's page.
+- **Sign-in and errors** carry the gate mark. The console and the site use it as their favicon, in place of the framework's.
+
+The Claude logo comes from Simple Icons (CC0), and the new icons from Lucide (ISC), both already credited in NOTICE. As in 0048, no package was added.
