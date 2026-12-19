@@ -50,7 +50,7 @@ export interface StoredChange {
     kind: 'added' | 'modified' | 'deleted';
 }
 
-export type Provider = 'github' | 'gitlab' | 'jira' | 'linear' | 'azure_devops' | 'bitbucket';
+export type Provider = 'github' | 'gitlab' | 'jira' | 'linear' | 'azure_devops' | 'bitbucket' | 'sentry';
 
 export interface TicketSource {
     provider: Provider;
@@ -170,6 +170,7 @@ export interface AgentRun {
     outcome: Outcome | null;
     audit: Audit | null;
     audited_at: string | null;
+    improvement: ImprovementKind | null;
     route: string | null;
     routing: { route: string; estimate_cents: number; passed: string | null }[] | null;
     budget_month: string | null;
@@ -266,4 +267,27 @@ export interface Organization {
     name: string;
     slug: string;
     monthly_budget_cents: number | null;
+}
+
+export type ImprovementKind = 'test';
+
+export type ImprovementState = 'proposed' | 'started' | 'dismissed';
+
+export interface Improvement {
+    id: number;
+    project_id: number;
+    kind: ImprovementKind;
+    provider: Provider;
+    external_id: string;
+    reference: string;
+    url: string;
+    title: string;
+    task: string;
+    hidden: string[];
+    digest: string;
+    state: ImprovementState;
+    agent_run_id: number | null;
+    decided_by_id: number | null;
+    decided_at: string | null;
+    created_at: string;
 }

@@ -147,6 +147,7 @@ pub async fn store(
             agent: form.agent.clone(),
             base_ref: form.base_ref.clone().filter(|base| !base.trim().is_empty()),
             ticket_source,
+            improvement: None,
         },
     )
     .await?;

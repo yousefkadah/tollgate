@@ -33,8 +33,8 @@ use crate::integrations::code_host::{self, Proposal};
 use crate::integrations::repository::fetch_commit;
 use crate::integrations::{BranchRules, Connection, OwnedPath, Review, TicketSource, tickets};
 use crate::models::{
-    AgentRun, Approval, CodeHost, JobKind, Membership, ModelProvider, ModelRoute, Project, Role, RunMode, RunStatus,
-    User, Worker,
+    AgentRun, Approval, CodeHost, ImprovementKind, JobKind, Membership, ModelProvider, ModelRoute, Project, Role,
+    RunMode, RunStatus, User, Worker,
 };
 use crate::support::artifacts::{
     StoredAssessment, StoredChange, StoredReport, StoredRequirement, digest, exit_code, parse_exit,
@@ -97,6 +97,8 @@ pub struct NewRun {
     pub base_ref: Option<String>,
     /// The tracker ticket the run came from, with anything hidden in it.
     pub ticket_source: Option<TicketSource>,
+    /// The kind of improvement the run was proposed as, whose paths narrow its scope.
+    pub improvement: Option<ImprovementKind>,
 }
 
 /// Records a run under the rules in force now and starts its workflow. Callers authorize.
@@ -118,7 +120,7 @@ pub async fn submit(project: &Project, requester: &User, new: NewRun) -> laravel
         ));
     }
     let levels = rules::in_force(project).await?;
-    let rules = rules::combine(&levels)?;
+    let rules = rules::combine_for(&levels, new.improvement)?;
     if !rules.allows_agent(&new.agent) {
         return Err(laravel::abort_with(
             422,
@@ -151,6 +153,7 @@ pub async fn submit(project: &Project, requester: &User, new: NewRun) -> laravel
         agent: new.agent,
         base_ref,
         ticket_source: new.ticket_source.map(laravel::db::Json),
+        improvement: new.improvement,
         route: reservation.as_ref().map(|r| r.route.clone()),
         budget_reserved_cents: reservation
             .as_ref()
@@ -173,10 +176,7 @@ pub async fn submit(project: &Project, requester: &User, new: NewRun) -> laravel
         .ticket_source
         .as_ref()
         .map(|source| json!({ "reference": source.reference, "digest": source.digest, "hidden": source.hidden.len() }));
-    journal::record(
-        &run,
-        "run.submitted",
-        json!({
+    let mut submitted = json!({
             "requested_by": requester_identity(&run),
             "mode": run.mode,
             "agent": run.agent,
@@ -186,9 +186,11 @@ pub async fn submit(project: &Project, requester: &User, new: NewRun) -> laravel
             "ticket": ticket,
             "route": run.route,
             "reserved_cents": run.budget_reserved_cents,
-        }),
-    )
-    .await?;
+    });
+    if let Some(kind) = run.improvement {
+        submitted["improvement"] = json!(kind);
+    }
+    journal::record(&run, "run.submitted", submitted).await?;
 
     announce(&run, format!("Tollgate run #{} started: {}", run.id, run_url(run.id))).await?;
 
@@ -1334,10 +1336,14 @@ async fn deliver_to_code_host(
     Ok(delivered)
 }
 
-/// Posts a message on the run's ticket, if it came from one. A tracker being down never
+/// Posts a message on the run's ticket, if it came from a tracker. A tracker being down never
 /// fails a run; the journal records the miss.
 async fn announce(run: &AgentRun, message: String) -> laravel::Result<()> {
-    let Some(source) = &run.ticket_source else {
+    let Some(source) = run
+        .ticket_source
+        .as_ref()
+        .filter(|source| source.provider.takes_comments())
+    else {
         return Ok(());
     };
     let project = Project::find_or_fail(run.project_id).await?;
@@ -1423,7 +1429,7 @@ async fn record_shadows(
         levels.push((shadow_set.clone(), shadow.clone()));
         levels.sort_by_key(|(set, _)| set.level);
 
-        let report = scope::check(&rules::combine(&levels)?.scope, changes);
+        let report = scope::check(&rules::combine_for(&levels, run.improvement)?.scope, changes);
         journal::record(
             run,
             "shadow.checked",

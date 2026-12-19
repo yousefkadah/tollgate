@@ -67,6 +67,8 @@ pub struct AgentRun {
     /// What became of the merged change on its branch, two weeks after the merge.
     pub audit: Option<Json<crate::support::artifacts::StoredAudit>>,
     pub audited_at: Option<Timestamp>,
+    /// The kind of improvement the run was proposed as, whose paths narrow its scope.
+    pub improvement: Option<crate::models::ImprovementKind>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

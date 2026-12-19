@@ -110,6 +110,7 @@ async fn start(project: &Project, engineer: &User) -> laravel::Result<AgentRun> 
         agent: "command".into(),
         base_ref: None,
         ticket_source: None,
+        improvement: None,
     };
     let run = runs::submit(project, engineer, new).await?;
     AgentRun::find_or_fail(run.id).await

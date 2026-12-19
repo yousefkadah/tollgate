@@ -3,6 +3,7 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde_json::json;
 
+use crate::integrations::sentry;
 use crate::models::{Integration, IntegrationPolicy, Membership, Organization, Provider, User};
 
 #[laravel::input]
@@ -25,6 +26,9 @@ pub struct SaveIntegration {
     app_id: Option<String>,
     #[validate(max_length(32))]
     installation_id: Option<String>,
+    /// Sentry puts the organization's slug in every path.
+    #[validate(max_length(100))]
+    organization: Option<String>,
     /// Left empty to keep the stored token.
     #[validate(max_length(4096))]
     token: Option<String>,
@@ -94,12 +98,21 @@ pub async fn store(
     if form.provider == Provider::Bitbucket && !cloud(&form.url) {
         laravel::validation::invalid!(url => "Tollgate supports Bitbucket Cloud only: leave the address empty.");
     }
+    let sentry_organization = form
+        .organization
+        .as_deref()
+        .map(str::trim)
+        .filter(|slug| !slug.is_empty());
+    if form.provider == Provider::Sentry && !sentry_organization.is_some_and(sentry::is_slug) {
+        laravel::validation::invalid!(organization => "Give your Sentry organization's slug, such as acme.");
+    }
     let settings = json!({
         "url": form.url,
         "api_url": form.api_url,
         "email": form.email,
         "app_id": form.app_id,
         "installation_id": form.installation_id,
+        "organization": sentry_organization,
     });
     let existing = Integration::query()
         .filter(Integration::organization_id.eq(organization.id))

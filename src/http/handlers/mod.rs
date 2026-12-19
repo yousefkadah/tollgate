@@ -1,6 +1,9 @@
 pub mod api;
 pub mod evidence_key;
 pub mod gateway;
+pub mod improvement_dismissals;
+pub mod improvement_runs;
+pub mod improvements;
 pub mod integrations;
 pub mod metrics;
 pub mod model_routes;

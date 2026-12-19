@@ -83,6 +83,9 @@ export default function Show({
                                 {run.ticket_source.reference}
                             </a>
                             {run.ticket_source.author && <> · opened by {run.ticket_source.author}</>}
+                            {run.improvement && (
+                                <> · proposed by Tollgate, so it may change only the paths the rules give tests</>
+                            )}
                         </p>
                     )}
                 </div>

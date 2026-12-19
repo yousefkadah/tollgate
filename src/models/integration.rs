@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::models::organization::access;
 use crate::models::{Organization, Role, User};
 
-/// A connection to a code host or ticket system. Its token is encrypted at rest and is
+/// A connection to a code host, a ticket system or an error tracker. Its token is encrypted at rest and is
 /// never sent to a browser or an API client.
 #[model]
 pub struct Integration {
@@ -43,4 +43,6 @@ pub enum Provider {
     Linear,
     AzureDevops,
     Bitbucket,
+    /// Errors seen in production, read to propose improvements.
+    Sentry,
 }

@@ -21,6 +21,8 @@
 //! - [`review`]: how many people must approve a change and who, with its risk score and
 //!   the reason for every point.
 //! - [`audit`]: what became of a merged change on its branch: kept, reworked or reverted.
+//! - [`improvement`]: the task Tollgate proposes from a production signal, and the narrower
+//!   writable paths such a run gets.
 //! - [`routing`]: the cheapest model route the rules allow, and what a run may spend.
 //! - [`gateway`]: which model calls the gateway may forward: the run's model and
 //!   endpoints only, and no tool that runs at the provider.
@@ -48,6 +50,7 @@ pub mod gateway;
 mod git;
 pub mod glob;
 pub mod hash;
+pub mod improvement;
 pub mod journal;
 mod json;
 pub mod patch;

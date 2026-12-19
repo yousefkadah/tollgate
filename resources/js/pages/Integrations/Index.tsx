@@ -17,6 +17,7 @@ interface IntegrationRow {
         email?: string | null;
         app_id?: string | null;
         installation_id?: string | null;
+        organization?: string | null;
     };
     has_token: boolean;
 }
@@ -89,6 +90,7 @@ export default function Index({
                                 <option value="bitbucket">Bitbucket Cloud</option>
                                 <option value="jira">Jira</option>
                                 <option value="linear">Linear</option>
+                                <option value="sentry">Sentry (read-only, for proposals)</option>
                             </select>
                             <label className="mb-1 block text-sm" htmlFor="url">
                                 URL (for self-hosted, or your Azure DevOps organization)
@@ -129,6 +131,15 @@ export default function Index({
                                     />
                                 </div>
                             </div>
+                            <label className="mb-1 block text-sm" htmlFor="organization">
+                                Organization slug (Sentry only)
+                            </label>
+                            <input
+                                id="organization"
+                                name="organization"
+                                placeholder="acme"
+                                className="mb-3 w-full rounded border border-rule px-3 py-2 font-mono"
+                            />
                             <label className="mb-1 block text-sm" htmlFor="email">
                                 Email (Jira Cloud only)
                             </label>

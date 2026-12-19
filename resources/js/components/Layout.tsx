@@ -5,6 +5,7 @@ import type { SharedProps } from '../types';
 
 const nav = [
     { href: '/runs', label: 'Runs' },
+    { href: '/improvements', label: 'Proposals' },
     { href: '/rule-sets', label: 'Rules' },
     { href: '/routes', label: 'Models' },
     { href: '/metrics', label: 'Metrics' },
@@ -91,6 +92,9 @@ const statusStyles: Record<string, string> = {
     active: 'bg-sign text-white',
     shadow: 'bg-rule/50 text-ink',
     retired: 'bg-rule/30 text-muted',
+    proposed: 'bg-amber/25 text-ink',
+    started: 'bg-sign/15 text-sign-deep',
+    dismissed: 'bg-rule/30 text-muted',
 };
 
 export function Badge({ value }: { value: string }) {

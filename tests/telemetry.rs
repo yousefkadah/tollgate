@@ -48,6 +48,7 @@ async fn an_agent_run_and_each_check_are_traced_as_gen_ai_spans(_app: Applicatio
             agent: "command".into(),
             base_ref: None,
             ticket_source: None,
+            improvement: None,
         },
     )
     .await?;

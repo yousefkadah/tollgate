@@ -1,10 +1,11 @@
 use laravel::console::{Console, command};
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::prelude::*;
 
 use crate::actions::evidence::{self, SigningKey};
 use crate::actions::runs::{self, NewRun};
-use crate::actions::{audits, journal, merges, tokens};
+use crate::actions::{audits, improvements, journal, merges, tokens};
+use crate::integrations::sentry;
 use crate::models::{
     AgentRun, CodeHost, Organization, Project, ProjectPolicy, RunMode, RunStatus, Scope, User, Worker, WorkerLocation,
 };
@@ -56,6 +57,7 @@ pub async fn run(
             agent,
             base_ref: base,
             ticket_source: None,
+            improvement: None,
         },
     )
     .await?;
@@ -96,6 +98,10 @@ pub async fn project(
     /// public, internal, confidential or restricted.
     #[arg(long, default_value = "internal")]
     data_class: String,
+    /// The project's slug in the organization's Sentry. Tollgate reads its resolved
+    /// errors to propose regression tests, where the rules give tests paths.
+    #[arg(long)]
+    sentry_project: Option<String>,
     console: &mut Console,
 ) -> laravel::Result<u8> {
     let Some(organization) = Organization::first_where(Organization::slug.eq(&organization)).await? else {
@@ -110,6 +116,12 @@ pub async fn project(
     }
     if !image.contains("@sha256:") {
         console.error("Pin the image by digest, like busybox@sha256:…, so every run uses the same one.");
+        return Ok(2);
+    }
+    if let Some(slug) = sentry_project.as_deref().filter(|slug| !sentry::is_slug(slug)) {
+        console.error(format!(
+            "`{slug}` is not a Sentry project slug: use lowercase letters, digits, - and _."
+        ));
         return Ok(2);
     }
     let code_host = match host.as_str() {
@@ -146,6 +158,7 @@ pub async fn project(
         data_class,
         image,
         agent_command,
+        sentry_project,
     })
     .await?;
 
@@ -355,6 +368,65 @@ pub async fn audit_deliveries(console: &mut Console) -> laravel::Result<u8> {
         audited.reworked,
         audited.reverted,
         audited.failed.len()
+    ));
+    Ok(0)
+}
+
+/// Say where a project's production signals come from. Without `--sentry`, Tollgate
+/// stops reading them for the project. Proposals still need rules that give them paths.
+#[command("tollgate:signals")]
+pub async fn signals(
+    /// The organization's slug.
+    organization: String,
+    /// The project's name.
+    project: String,
+    /// The project's slug in the organization's Sentry.
+    #[arg(long)]
+    sentry: Option<String>,
+    console: &mut Console,
+) -> laravel::Result<u8> {
+    let Some(organization) = Organization::first_where(Organization::slug.eq(&organization)).await? else {
+        console.error(format!("No organization has the slug `{organization}`."));
+        return Ok(2);
+    };
+    let Some(mut found) =
+        Project::first_where(Project::organization_id.eq(organization.id) & Project::name.eq(&project)).await?
+    else {
+        console.error(format!("{} has no project named `{project}`.", organization.name));
+        return Ok(2);
+    };
+    if let Some(slug) = sentry.as_deref().filter(|slug| !sentry::is_slug(slug)) {
+        console.error(format!(
+            "`{slug}` is not a Sentry project slug: use lowercase letters, digits, - and _."
+        ));
+        return Ok(2);
+    }
+    update!(found {
+        sentry_project: sentry.clone(),
+    })
+    .await?;
+    match sentry {
+        Some(slug) => console.success(format!(
+            "{project} reads its resolved errors from Sentry project {slug}."
+        )),
+        None => console.success(format!("{project} no longer reads production signals.")),
+    }
+    Ok(0)
+}
+
+/// Read production signals and propose improvements: a regression test for each error
+/// Sentry resolved, for projects whose rules give tests paths. The scheduler runs this
+/// hourly; a person starts each proposal from the console.
+#[command("tollgate:collect-signals")]
+pub async fn collect_signals(console: &mut Console) -> laravel::Result<u8> {
+    let collected = improvements::collect().await?;
+    for failure in &collected.failed {
+        console.error(failure.clone());
+    }
+    console.line(format!(
+        "Proposed {} improvements; {} projects could not be read.",
+        collected.proposed,
+        collected.failed.len()
     ));
     Ok(0)
 }
