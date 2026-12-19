@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
 
+import { Icon, type IconName } from './icons';
+
 /** A small status dot, pulsing while something is in progress. */
 export function Dot({ color, pulse = false, size = 'size-2.5' }: { color: string; pulse?: boolean; size?: string }) {
     return (
@@ -22,7 +24,7 @@ export function StatTile({
     active = false,
     onClick,
 }: {
-    icon: string;
+    icon: IconName;
     /** The icon's background, such as `bg-sign`. */
     color: string;
     label: string;
@@ -35,12 +37,12 @@ export function StatTile({
         <>
             <span className="flex items-center gap-2 text-xs text-muted">
                 <span
-                    className={`flex size-5 items-center justify-center rounded-full text-[0.7rem] ${color} ${
-                        color === 'bg-amber' ? 'text-ink' : 'text-white'
+                    className={`flex size-6 items-center justify-center rounded-full ${color} ${
+                        color === 'bg-amber' || color === 'bg-leaf' ? 'text-ink' : 'text-white'
                     }`}
                     aria-hidden="true"
                 >
-                    {icon}
+                    <Icon name={icon} className="size-3.5" />
                 </span>
                 {label}
             </span>

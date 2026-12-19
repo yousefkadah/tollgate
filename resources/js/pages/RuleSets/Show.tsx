@@ -1,6 +1,7 @@
 import { Link } from '@inertiajs/react';
 
 import Layout, { Hash } from '../../components/Layout';
+import { Icon, type IconName } from '../../components/icons';
 import type { RuleSet, RuleStatus, RuleVersion } from '../../types';
 
 interface Props {
@@ -9,26 +10,26 @@ interface Props {
     canPropose: boolean;
 }
 
-const statuses: Record<RuleStatus, { label: string; node: string; icon: string; card: string }> = {
+const statuses: Record<RuleStatus, { label: string; node: string; icon: IconName | null; card: string }> = {
     active: {
         label: 'In force',
         node: 'bg-sign text-white',
-        icon: '✓',
+        icon: 'check',
         card: 'border-sign/60 ring-2 ring-sign/10',
     },
     pending: {
         label: 'Waiting for a second admin',
         node: 'border-2 border-amber bg-white text-ink',
-        icon: '⋯',
+        icon: 'waiting',
         card: 'border-amber/60',
     },
     shadow: {
         label: 'In shadow: checked on every run and reported, not enforced',
         node: 'border-2 border-dashed border-muted bg-white text-muted',
-        icon: '◐',
+        icon: 'shadow',
         card: 'border-dashed border-rule',
     },
-    retired: { label: 'Replaced', node: 'bg-rule text-muted', icon: '·', card: 'border-rule opacity-80' },
+    retired: { label: 'Replaced', node: 'bg-rule text-muted', icon: null, card: 'border-rule opacity-80' },
 };
 
 const day = (at: string) => new Date(at).toLocaleDateString([], { dateStyle: 'medium' });
@@ -76,7 +77,7 @@ export default function Show({ ruleSet, versions, canPropose }: Props) {
                                     className={`relative z-10 mt-2 flex size-8 items-center justify-center rounded-full text-sm font-semibold ${status.node}`}
                                     aria-hidden="true"
                                 >
-                                    {status.icon}
+                                    {status.icon ? <Icon name={status.icon} className="size-4" /> : '·'}
                                     {version.status === 'pending' && (
                                         <span className="absolute inset-0 animate-ping rounded-full border-2 border-amber opacity-40" />
                                     )}

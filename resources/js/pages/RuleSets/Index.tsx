@@ -45,21 +45,21 @@ export default function Index({
 
             <div className="mb-8 grid gap-3 sm:grid-cols-3">
                 <StatTile
-                    icon="✓"
+                    icon="check"
                     color="bg-sign"
                     label="In force"
                     value={`${inForce} of ${ruleSets.length}`}
                     note="Rule sets with an approved version"
                 />
                 <StatTile
-                    icon="⋯"
+                    icon="waiting"
                     color="bg-amber"
                     label="Waiting for a second admin"
                     value={total('pending')}
                     note="Proposed versions not in force yet"
                 />
                 <StatTile
-                    icon="◐"
+                    icon="shadow"
                     color="bg-muted"
                     label="In shadow"
                     value={total('shadow')}
@@ -82,7 +82,7 @@ export default function Index({
                             >
                                 <div>
                                     <p className="flex items-center gap-2 font-medium">
-                                        <span className="flex size-6 items-center justify-center rounded-full bg-sign/10 text-xs font-semibold text-sign-deep">
+                                        <span className="flex size-6 items-center justify-center rounded-full bg-lime text-xs font-semibold text-sign">
                                             {index + 1}
                                         </span>
                                         {level.label}

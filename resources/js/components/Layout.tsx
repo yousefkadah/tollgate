@@ -2,14 +2,15 @@ import { Form, Head, Link, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 import type { SharedProps } from '../types';
+import { Icon, type IconName } from './icons';
 
-const nav = [
-    { href: '/runs', label: 'Runs' },
-    { href: '/improvements', label: 'Proposals' },
-    { href: '/rule-sets', label: 'Rules' },
-    { href: '/routes', label: 'Models' },
-    { href: '/metrics', label: 'Metrics' },
-    { href: '/integrations', label: 'Integrations' },
+const nav: { href: string; label: string; icon: IconName }[] = [
+    { href: '/runs', label: 'Runs', icon: 'runs' },
+    { href: '/improvements', label: 'Proposals', icon: 'proposals' },
+    { href: '/rule-sets', label: 'Rules', icon: 'rules' },
+    { href: '/routes', label: 'Models', icon: 'models' },
+    { href: '/metrics', label: 'Metrics', icon: 'metrics' },
+    { href: '/integrations', label: 'Integrations', icon: 'integrations' },
 ];
 
 export default function Layout({ title, children }: { title: string; children: ReactNode }) {
@@ -23,7 +24,11 @@ export default function Layout({ title, children }: { title: string; children: R
                 <header className="border-b border-rule bg-white">
                     <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-8 gap-y-2 px-6 py-3">
                         <Link href="/runs" className="flex items-center gap-2 font-semibold tracking-tight text-sign">
-                            <span aria-hidden className="inline-block h-3 w-3 rounded-sm bg-sign" />
+                            <svg viewBox="0 0 32 32" aria-hidden="true" className="size-6">
+                                <rect width="32" height="32" rx="7" fill="#123458" />
+                                <rect x="5" y="20" width="4" height="8" fill="#fff" />
+                                <rect x="7" y="15" width="22" height="5" rx="1" fill="#F2B705" />
+                            </svg>
                             Tollgate
                         </Link>
                         <nav className="-mx-1 order-last flex w-full gap-1 overflow-x-auto px-1 text-sm whitespace-nowrap [scrollbar-width:none] sm:order-none sm:w-auto">
@@ -31,8 +36,9 @@ export default function Layout({ title, children }: { title: string; children: R
                                 <Link
                                     key={item.href}
                                     href={item.href}
-                                    className={`rounded px-3 py-1.5 ${page.url.startsWith(item.href) ? 'bg-paper font-medium text-ink' : 'text-muted hover:text-ink'}`}
+                                    className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 ${page.url.startsWith(item.href) ? 'bg-lime font-medium text-sign' : 'text-muted hover:bg-paper hover:text-ink'}`}
                                 >
+                                    <Icon name={item.icon} />
                                     {item.label}
                                 </Link>
                             ))}
@@ -44,7 +50,11 @@ export default function Layout({ title, children }: { title: string; children: R
                                 className="ml-auto flex items-center gap-3 text-sm text-muted"
                             >
                                 <span>{auth.user.name}</span>
-                                <button type="submit" className="underline-offset-2 hover:underline">
+                                <button
+                                    type="submit"
+                                    className="flex items-center gap-1 underline-offset-2 hover:underline"
+                                >
+                                    <Icon name="logout" className="size-3.5" />
                                     Log out
                                 </button>
                             </Form>
@@ -55,8 +65,9 @@ export default function Layout({ title, children }: { title: string; children: R
                     {status && (
                         <p
                             role="status"
-                            className="mb-6 rounded border border-sign/30 bg-sign/10 px-4 py-2 text-sm text-sign-deep"
+                            className="mb-6 flex items-center gap-2 rounded-lg border border-leaf bg-leaf/25 px-4 py-2 text-sm text-ink"
                         >
+                            <Icon name="connected" className="size-4 text-sign" />
                             {status}
                         </p>
                     )}
@@ -78,13 +89,13 @@ export function Hash({ value, length = 12 }: { value: string | null | undefined;
 
 const statusStyles: Record<string, string> = {
     queued: 'bg-rule/50 text-muted',
-    running: 'bg-amber/25 text-ink',
+    running: 'bg-teal/15 text-teal-deep',
     awaiting_approval: 'bg-amber text-ink',
-    approved: 'bg-sign/15 text-sign-deep',
+    approved: 'bg-leaf/35 text-ink',
     delivered: 'bg-sign text-white',
-    completed: 'bg-sign/15 text-sign-deep',
-    passed: 'bg-sign/15 text-sign-deep',
-    allowed: 'bg-sign/15 text-sign-deep',
+    completed: 'bg-leaf/35 text-ink',
+    passed: 'bg-leaf/35 text-ink',
+    allowed: 'bg-leaf/35 text-ink',
     rejected: 'bg-stop/15 text-stop',
     failed: 'bg-stop/15 text-stop',
     blocked: 'bg-stop text-white',
@@ -93,7 +104,7 @@ const statusStyles: Record<string, string> = {
     shadow: 'bg-rule/50 text-ink',
     retired: 'bg-rule/30 text-muted',
     proposed: 'bg-amber/25 text-ink',
-    started: 'bg-sign/15 text-sign-deep',
+    started: 'bg-teal/15 text-teal-deep',
     dismissed: 'bg-rule/30 text-muted',
 };
 

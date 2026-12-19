@@ -10,14 +10,21 @@
     --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
     --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
-    --color-paper: #f3f4ef;
-    --color-sign: #00674a;
-    --color-sign-deep: #005239;
-    --color-ink: #1b2e25;
-    --color-muted: #4a5d53;
+    /* Navy #123458, teal #4e8d9c, green #85c79a and lime #edf7bd, with amber and red for waiting and stopped. */
+    --color-paper: #f6fbde;
+    --color-sign: #123458;
+    --color-sign-deep: #0b2440;
+    --color-ink: #0f2238;
+    --color-muted: #4f6478;
     --color-amber: #f2b705;
     --color-stop: #b3261e;
-    --color-rule: #c8cec5;
+    --color-rule: #d3dfd0;
+    /* Work in progress. Teal marks pass 3:1 on white; teal text uses the deeper step for 4.5:1. */
+    --color-teal: #4e8d9c;
+    --color-teal-deep: #3a7584;
+    /* Success fills and reserved spend, always with dark text. */
+    --color-leaf: #85c79a;
+    --color-lime: #edf7bd;
 }
 
 :focus-visible {

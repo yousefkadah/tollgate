@@ -1,6 +1,8 @@
 import { Form } from '@inertiajs/react';
 
 import Layout, { Section } from '../../components/Layout';
+import { Icon } from '../../components/icons';
+import { Logo } from '../../components/logos';
 import type { ModelRoute, Organization } from '../../types';
 
 interface Budget {
@@ -20,9 +22,9 @@ interface Props {
 const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 const perMillion = (microDollars: number) => `$${(microDollars / 1_000_000).toFixed(2)}`;
 
-/** Spent and reserved, two steps of one green ramp: the darker one is money already gone. */
-const SPENT = 'bg-[#1a7a58]';
-const RESERVED = 'bg-[#7fbfa5]';
+/** Spent in navy, reserved in green: the darker one is money already gone. */
+const SPENT = 'bg-sign';
+const RESERVED = 'bg-leaf';
 
 /** This month's spend and reservations against the limit, as one bar. */
 function BudgetMeter({ budget }: { budget: Budget | undefined }) {
@@ -95,15 +97,23 @@ function BudgetMeter({ budget }: { budget: Budget | undefined }) {
 
 const classes = ['public', 'internal', 'confidential', 'restricted'];
 
+const providerNames: Record<string, string> = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google' };
+
 /** A model route: its model, prices, the most sensitive code it may see, and whether its key is set. */
 function RouteCard({ route, credentialSet }: { route: ModelRoute; credentialSet: boolean }) {
     const reach = classes.indexOf(route.max_data_class);
     return (
         <li className="flex flex-col rounded-xl border border-rule bg-white p-4 shadow-sm">
-            <p className="font-medium">{route.name}</p>
-            <p className="text-xs break-all text-muted">
-                {route.provider} · <code className="font-mono">{route.model}</code>
-            </p>
+            <div className="flex items-start gap-3">
+                <Logo service={route.provider} name={providerNames[route.provider] ?? route.provider} />
+                <div className="min-w-0">
+                    <p className="font-medium">{route.name}</p>
+                    <p className="text-xs break-all text-muted">
+                        {providerNames[route.provider] ?? route.provider} ·{' '}
+                        <code className="font-mono">{route.model}</code>
+                    </p>
+                </div>
+            </div>
             <p className="mt-3 text-xs text-muted">Per million tokens</p>
             <p className="flex gap-4 text-xs text-muted">
                 <span>
@@ -133,8 +143,8 @@ function RouteCard({ route, credentialSet }: { route: ModelRoute; credentialSet:
             </div>
             <div className="mt-auto flex items-end justify-between gap-2 pt-4">
                 <div className="min-w-0 text-xs">
-                    <p className={`flex items-center gap-1.5 ${credentialSet ? 'text-sign-deep' : 'text-stop'}`}>
-                        <span aria-hidden="true">{credentialSet ? '●' : '✕'}</span>
+                    <p className={`flex items-center gap-1.5 ${credentialSet ? 'text-sign' : 'text-stop'}`}>
+                        <Icon name={credentialSet ? 'key' : 'warning'} className="size-3.5" />
                         {credentialSet ? 'Key set' : 'Key not set on this server'}
                     </p>
                     <code className="block truncate font-mono text-muted">{route.credential}</code>

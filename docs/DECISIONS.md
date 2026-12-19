@@ -530,3 +530,20 @@ After the runs pages (0045), the Proposals, Rules, Models and Integrations pages
 
 **Trade-off:** the Proposals counts cover only the latest 200 proposals, the ones listed.
 
+## 0048 A navy, teal and green palette, with icons and service logos kept in the repository
+
+The console and the site move from one green to a palette of navy #123458, teal #4e8d9c, green #85c79a and lime #edf7bd. Each colour has one job:
+
+- **Navy** is the primary colour (buttons, links, the active tab) and marks what is done. White text on it is 12.7:1.
+- **Teal** marks work in progress: running runs, the step a run is on, started proposals. Teal marks are 3.7:1 on white, so text in that role uses a deeper teal, #3a7584, which is 5.2:1.
+- **Green** fills success (approved, passed, connected) and money reserved by running agents, always with dark text.
+- **Lime** tints the page and the current navigation tab.
+- **Amber and red** stay as the colours for waiting on a person and for stopped. They are never reused for anything else.
+
+The proposal outcomes chart on Metrics uses navy, amber, teal, green, a pale lime (#e2f2ae) and grey (#a3aca8). Neighbouring parts pass the colour-vision checks, which the old green ramp did not. The closest pair overall is grey and green, which never touch, and every part also has its name in the legend, its count under the bar and a table view.
+
+Navigation, count tiles, steps and statuses gain line icons. Integrations and model routes show each service's logo, and each proposal shows the logo of the service its signal came from.
+
+- **No new packages.** The icons and logos are SVG drawn in two components, `icons.tsx` and `logos.tsx`, holding only the shapes used. Their sources and licences are recorded in NOTICE and LICENSES/: Lucide (ISC), Simple Icons (CC0), Devicon (MIT) and Lobe Icons (MIT). A new provider needs its logo added by hand; until then it shows its initials.
+- **Logos name services and nothing more.** They are their owners' trademarks and stay in each brand's own colours, unaltered.
+

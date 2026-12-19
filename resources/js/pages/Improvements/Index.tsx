@@ -2,6 +2,8 @@ import { Link } from '@inertiajs/react';
 import { useState } from 'react';
 
 import Layout from '../../components/Layout';
+import type { IconName } from '../../components/icons';
+import { Logo } from '../../components/logos';
 import { Dot, FilterTabs, StatTile } from '../../components/overview';
 import { StepStrip, ago } from '../../components/progress';
 import { kindLabels, signalName } from '../../components/proposals';
@@ -42,20 +44,20 @@ function groupOf(improvement: Listed): Group {
     return improvement.merged ? 'merged' : 'in_progress';
 }
 
-const groups: { key: Group; label: string; icon: string; color: string; note: string }[] = [
+const groups: { key: Group; label: string; icon: IconName; color: string; note: string }[] = [
     {
         key: 'waiting',
         label: 'Waiting for a person',
-        icon: '⋯',
+        icon: 'waiting',
         color: 'bg-amber',
         note: 'Read one and start or dismiss it',
     },
-    { key: 'in_progress', label: 'In progress', icon: '↻', color: 'bg-sign', note: 'Started, not merged yet' },
-    { key: 'merged', label: 'Merged', icon: '✓', color: 'bg-sign-deep', note: 'Followed up two weeks after merging' },
+    { key: 'in_progress', label: 'In progress', icon: 'progress', color: 'bg-teal', note: 'Started, not merged yet' },
+    { key: 'merged', label: 'Merged', icon: 'merged', color: 'bg-sign', note: 'Followed up two weeks after merging' },
     {
         key: 'closed',
         label: 'Dismissed or stopped',
-        icon: '✕',
+        icon: 'stop',
         color: 'bg-stop',
         note: 'Dismissed, or its run stopped',
     },
@@ -95,7 +97,7 @@ function whereItIs(improvement: Listed): { text: string; tone: string } {
 }
 
 const kindStyles: Record<ImprovementKind, string> = {
-    test: 'bg-sign/10 text-sign-deep',
+    test: 'bg-teal/15 text-teal-deep',
     alert: 'bg-amber/25 text-ink',
     doc: 'bg-paper text-ink border border-rule',
 };
@@ -219,6 +221,12 @@ export default function Index({ improvements }: { improvements: Listed[] }) {
                                                         )}
                                                     </span>
                                                     <span className="mt-0.5 block truncate text-xs text-muted">
+                                                        <Logo
+                                                            service={improvement.provider}
+                                                            name={improvement.provider}
+                                                            bare
+                                                            size="mr-1.5 size-3.5 align-[-3px]"
+                                                        />
                                                         {signalName(improvement.provider, improvement.reference)} ·{' '}
                                                         {improvement.project ?? '—'}
                                                         {improvement.agent_run_id &&

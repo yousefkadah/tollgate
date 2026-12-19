@@ -2,6 +2,8 @@ import { Form } from '@inertiajs/react';
 import { type InputHTMLAttributes, useRef, useState } from 'react';
 
 import Layout from '../../components/Layout';
+import { Icon } from '../../components/icons';
+import { Logo } from '../../components/logos';
 import { Dot } from '../../components/overview';
 
 interface Organization {
@@ -180,21 +182,30 @@ export default function Index({
                                     <li
                                         key={key}
                                         className={`flex flex-col rounded-xl border bg-white p-4 shadow-sm ${
-                                            on ? 'border-sign/50' : 'border-rule'
+                                            on ? 'border-leaf ring-1 ring-leaf/50' : 'border-rule'
                                         }`}
                                     >
-                                        <p className="font-medium">{providers[key].name}</p>
-                                        <span
-                                            className={`mt-0.5 flex items-center gap-1.5 text-xs ${
-                                                on ? (missingToken ? 'text-stop' : 'text-sign-deep') : 'text-muted'
-                                            }`}
-                                        >
-                                            <Dot
-                                                color={on ? (missingToken ? 'bg-stop' : 'bg-sign') : 'bg-rule'}
-                                                size="size-2"
-                                            />
-                                            {on ? (missingToken ? 'No token' : 'Connected') : 'Not connected'}
-                                        </span>
+                                        <div className="flex items-center gap-3">
+                                            <Logo service={key} name={providers[key].name} size="size-10" />
+                                            <div className="min-w-0">
+                                                <p className="font-medium">{providers[key].name}</p>
+                                                <span
+                                                    className={`mt-0.5 flex items-center gap-1.5 text-xs ${
+                                                        on ? (missingToken ? 'text-stop' : 'text-sign') : 'text-muted'
+                                                    }`}
+                                                >
+                                                    {on ? (
+                                                        <Icon
+                                                            name={missingToken ? 'warning' : 'connected'}
+                                                            className="size-3.5"
+                                                        />
+                                                    ) : (
+                                                        <Dot color="bg-rule" size="size-2" />
+                                                    )}
+                                                    {on ? (missingToken ? 'No token' : 'Connected') : 'Not connected'}
+                                                </span>
+                                            </div>
+                                        </div>
                                         <p className="mt-2 text-xs text-muted">{providers[key].purpose}</p>
                                         {rows
                                             .filter((row) => organizations.length > 1 || row.settings.url)

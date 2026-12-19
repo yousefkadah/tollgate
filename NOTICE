@@ -7,3 +7,15 @@ The application skeleton (src/, resources/, database/, build and tooling files a
 .agents/skills/) is derived from the Laravel Rust starter application
 (https://github.com/laravel/rust), Copyright (c) Laravel Holdings Inc., used under
 the MIT License. The full MIT license text is in LICENSES/laravel-rust-skeleton-MIT.md.
+
+The console's interface icons (resources/js/components/icons.tsx) are from Lucide
+(https://lucide.dev), Copyright (c) 2026 Lucide Icons and Contributors, used under the
+ISC License, with icons derived from Feather, Copyright (c) 2013-present Cole Bemis,
+used under the MIT License. Both texts are in LICENSES/lucide-ISC.txt.
+
+The service logos (resources/js/components/logos.tsx) come from Simple Icons
+(https://simpleicons.org, CC0 1.0), from Devicon (https://devicon.dev), Copyright (c)
+2015 konpa, used under the MIT License (LICENSES/devicon-MIT.txt), and from Lobe Icons
+(https://github.com/lobehub/lobe-icons), Copyright (c) 2023 LobeHub, used under the MIT
+License (LICENSES/lobe-icons-MIT.txt). The logos are trademarks of their owners and are
+shown only to name the services Tollgate connects to.

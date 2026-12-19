@@ -2,6 +2,7 @@ import { Link, usePoll } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
 import Layout from '../../components/Layout';
+import { Icon } from '../../components/icons';
 import { Dot, FilterTabs, StatTile } from '../../components/overview';
 import { type RunGroup, StepStrip, ago, groupOf, groups, whereItIs } from '../../components/progress';
 import type { AgentRun, Project, RunStep } from '../../types';
@@ -54,16 +55,17 @@ export default function Index({ runs, projects, steps, summary }: Props) {
                 <div className="flex items-center gap-3">
                     <h1 className="text-2xl font-semibold">Runs</h1>
                     {live && (
-                        <span className="flex items-center gap-1.5 rounded-full bg-sign/10 px-2.5 py-0.5 text-xs font-medium text-sign-deep">
-                            <Dot color="bg-sign" pulse size="size-2" />
+                        <span className="flex items-center gap-1.5 rounded-full bg-teal/15 px-2.5 py-0.5 text-xs font-medium text-teal-deep">
+                            <Dot color="bg-teal" pulse size="size-2" />
                             Live
                         </span>
                     )}
                 </div>
                 <Link
                     href="/runs/create"
-                    className="rounded-md bg-sign px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-sign-deep"
+                    className="flex items-center gap-1.5 rounded-md bg-sign px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-sign-deep"
                 >
+                    <Icon name="plus" />
                     Start a run
                 </Link>
             </div>
