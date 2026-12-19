@@ -443,7 +443,7 @@
             /* Works with */
             .works {
                 display: grid;
-                grid-template-columns: repeat(3, minmax(0, 1fr));
+                grid-template-columns: repeat(4, minmax(0, 1fr));
                 gap: 32px;
             }
             .works h3 {
@@ -595,8 +595,9 @@
                     </div>
                     <div class="advisory">
                         Early preview:
-                        <a href="https://github.com/yousefkadah/tollgate/releases/tag/v0.1.0">v0.1.0</a> is out.
-                        Integrations are tested against faked services, and it isn't ready for production use.
+                        <a href="https://github.com/yousefkadah/tollgate/releases/tag/v0.1.0">v0.1.0</a> is out, and the
+                        main branch has since added self-hosted workers and a review gate. Integrations are tested
+                        against faked services, and it isn't ready for production use.
                     </div>
                 </div>
             </div>
@@ -669,8 +670,8 @@
                     <li>
                         <h3>Execute</h3>
                         <p>
-                            The agent works in a sandbox: protected files read-only, no push credentials, network closed
-                            except to its model.
+                            The agent works in a sandbox, here or on a worker you run: protected files read-only, no
+                            push credentials, network closed except to its model.
                         </p>
                     </li>
                     <li>
@@ -682,13 +683,16 @@
                     </li>
                     <li>
                         <h3>Approve</h3>
-                        <p>A person approves one hash covering source, patch, checks and rules by typing its code.</p>
+                        <p>
+                            The rules and the change's risk score say who must approve. Each person types the code of
+                            one hash covering source, patch, checks and rules.
+                        </p>
                     </li>
                     <li>
                         <h3>Deliver</h3>
                         <p>
                             The hash is recomputed. If anything changed, nothing ships. Otherwise a draft pull request
-                            opens.
+                            opens, and two weeks after it merges, an audit checks what became of it.
                         </p>
                     </li>
                 </ol>
@@ -725,8 +729,22 @@
                     <div>
                         <dt>Who approves what</dt>
                         <dd>
-                            Owners for sensitive paths, how many approvers, and whoever asked for a change never
-                            approving it alone.
+                            How many people approve every change, a chief engineer for sensitive paths, more for risky
+                            changes, and whoever asked for a change never approving it alone.
+                        </dd>
+                    </div>
+                    <div>
+                        <dt>Risk score and AI reviewers</dt>
+                        <dd>
+                            Every change is scored from what it touches, with a reason for every point. AI reviewers
+                            read it in a sandbox and can add approvals, never remove one.
+                        </dd>
+                    </div>
+                    <div>
+                        <dt>Post-merge audits</dt>
+                        <dd>
+                            Two weeks after a merge, each change is checked: kept, reworked or reverted. The results, by
+                            risk band, show whether the rules ask for the right people.
                         </dd>
                     </div>
                     <div>
@@ -759,6 +777,14 @@
                         signed-in person.
                     </li>
                     <li>
+                        <strong>AI reviewers can't wave a change through.</strong> Their findings only add approvals,
+                        and a reviewer that fails or answers out of format counts as one that found a problem.
+                    </li>
+                    <li>
+                        <strong>Workers are checked, not believed.</strong> A worker's changes are rebuilt and
+                        scope-checked on the control plane, and the checks never run where the agent ran.
+                    </li>
+                    <li>
                         <strong>The record can't be quietly edited.</strong> Every run event is hash-chained, so
                         changing one breaks every event after it.
                     </li>
@@ -779,22 +805,31 @@
                             <li>Codex CLI</li>
                             <li>Gemini CLI</li>
                             <li>Any Agent Client Protocol agent</li>
+                            <li>Any command, for your own tools</li>
                         </ul>
                     </div>
                     <div>
                         <h3>Code hosts and trackers</h3>
                         <ul>
                             <li>GitHub and GitLab</li>
-                            <li>Jira, Linear and built-in issues</li>
-                            <li>Bitbucket and Azure DevOps later</li>
+                            <li>Bitbucket Cloud and Azure DevOps</li>
+                            <li>Tickets from Jira, Linear, GitHub and GitLab</li>
                         </ul>
                     </div>
                     <div>
                         <h3>Models</h3>
                         <ul>
                             <li>Anthropic, OpenAI and Google</li>
-                            <li>Bedrock, Azure and Vertex</li>
-                            <li>Local models through Ollama or vLLM</li>
+                            <li>Servers with the same APIs, such as vLLM for local models</li>
+                            <li>The cheapest route the rules allow, within a budget</li>
+                        </ul>
+                    </div>
+                    <div>
+                        <h3>Sandboxes</h3>
+                        <ul>
+                            <li>Docker, under runc or gVisor</li>
+                            <li>E2B's hosted microVMs</li>
+                            <li>Your own workers, private or in the cloud</li>
                         </ul>
                     </div>
                 </div>
@@ -803,16 +838,10 @@
             <section class="wrap" aria-labelledby="road-title">
                 <h2 id="road-title">Where it stands</h2>
                 <p class="lede">
-                    Each milestone ends in something you can test. Integrations above are planned, not built yet.
+                    Each milestone ends in something you can test. Integrations are tested against faked services, not
+                    live ones yet.
                 </p>
                 <ol class="road">
-                    <li>
-                        <span class="state done">Done</span
-                        ><span
-                            ><span class="name">Foundation</span
-                            ><span class="desc">Workspace, CI, plan, architecture and threat model</span></span
-                        >
-                    </li>
                     <li>
                         <span class="state done">Done</span
                         ><span
@@ -824,37 +853,62 @@
                         >
                     </li>
                     <li>
+                        <span class="state done">Done</span
+                        ><span
+                            ><span class="name">Sealing, sandboxes and verification</span
+                            ><span class="desc"
+                                >Hardened Docker driver, adapters for Claude Code, Codex, Gemini and ACP agents, and
+                                base-branch checks in a fresh sandbox with no network</span
+                            ></span
+                        >
+                    </li>
+                    <li>
+                        <span class="state done">Done</span
+                        ><span
+                            ><span class="name">Control plane and integrations</span
+                            ><span class="desc"
+                                >Rules console, approvals and roles; GitHub, GitLab, Jira and Linear; budget routing
+                                through the model gateway; signed evidence and metrics</span
+                            ></span
+                        >
+                    </li>
+                    <li>
+                        <span class="state done">Done</span
+                        ><span
+                            ><span class="name">Hardening and v0.1.0</span
+                            ><span class="desc"
+                                >Fuzzed path handling, a SQLite quickstart, rule packs and signed release
+                                provenance</span
+                            ></span
+                        >
+                    </li>
+                    <li>
+                        <span class="state done">Done</span
+                        ><span
+                            ><span class="name">Distributed execution</span
+                            ><span class="desc"
+                                >Self-hosted workers, gVisor and E2B, Bitbucket and Azure DevOps. Kata Containers and a
+                                live E2B account are still to test</span
+                            ></span
+                        >
+                    </li>
+                    <li>
+                        <span class="state done">Done</span
+                        ><span
+                            ><span class="name">Review gate</span
+                            ><span class="desc"
+                                >Review rules with an explainable risk score, AI reviewers as inputs, and post-merge
+                                audits by risk band</span
+                            ></span
+                        >
+                    </li>
+                    <li>
                         <span class="state next">Next</span
                         ><span
-                            ><span class="name">Sealing and sandboxed execution</span
+                            ><span class="name">Continuous improvement</span
                             ><span class="desc"
-                                >Hardened Docker driver and adapters for Claude Code, Codex, Gemini and ACP agents</span
-                            ></span
-                        >
-                    </li>
-                    <li>
-                        <span class="state later">Planned</span
-                        ><span
-                            ><span class="name">Independent verification</span
-                            ><span class="desc">Base-branch checks in a fresh sandbox with no network</span></span
-                        >
-                    </li>
-                    <li>
-                        <span class="state later">Planned</span
-                        ><span
-                            ><span class="name">Control plane</span
-                            ><span class="desc"
-                                >Rules console, approvals, roles and the run workflow on Laravel Rust</span
-                            ></span
-                        >
-                    </li>
-                    <li>
-                        <span class="state later">Planned</span
-                        ><span
-                            ><span class="name">Integrations, budgets and evidence</span
-                            ><span class="desc"
-                                >GitHub, GitLab and Jira; budget routing; signed evidence for every approved
-                                change</span
+                                >Propose missing tests, alerts and docs from production signals, through the same
+                                gate</span
                             ></span
                         >
                     </li>

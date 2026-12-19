@@ -55,6 +55,21 @@ pub(crate) fn scratch(git_dir: &Path, work_tree: &Path) -> Command {
     command
 }
 
+/// `git` on a repository Tollgate fetched for itself, read through its git directory
+/// alone and never a work tree: no system or global config, no hooks, and attributes read
+/// from the empty tree.
+pub(crate) fn bare(git_dir: &Path) -> Command {
+    let mut command = base();
+    command.env("GIT_CONFIG_GLOBAL", "/dev/null");
+    hermetic(&mut command);
+    command
+        .current_dir(git_dir)
+        .arg("--git-dir")
+        .arg(git_dir)
+        .arg(format!("--attr-source={EMPTY_TREE}"));
+    command
+}
+
 /// `git apply` of a patch read from stdin onto the plain directory `dir`, never on an
 /// enclosing repository.
 pub(crate) fn apply_in(dir: &Path) -> Command {
@@ -87,6 +102,30 @@ fn hermetic(command: &mut Command) {
     ] {
         command.args(["-c", setting]);
     }
+}
+
+/// Runs `command`, feeding it `input` on stdin, and says whether it succeeded: for
+/// commands whose failure is an answer, such as `git apply --check`. Only a command that
+/// can't be run at all is an error.
+pub(crate) fn succeeds(mut command: Command, what: &str, input: &[u8]) -> Result<bool> {
+    let failed = |message: String| Error::Command {
+        command: what.to_string(),
+        message,
+    };
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = command.spawn().map_err(|e| failed(e.to_string()))?;
+    let writer = child.stdin.take().map(|mut stdin| {
+        let input = input.to_vec();
+        thread::spawn(move || stdin.write_all(&input))
+    });
+    let status = child.wait().map_err(|e| failed(e.to_string()))?;
+    if let Some(writer) = writer {
+        let _ = writer.join();
+    }
+    Ok(status.success())
 }
 
 /// Runs `command`, feeding it `input` on stdin, and returns its stdout. `what` names

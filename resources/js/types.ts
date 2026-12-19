@@ -125,6 +125,15 @@ export interface Delivery {
 }
 
 /** What became of a delivered request, once the code host merged or closed it. */
+/** What a post-merge audit found on the branch the change merged into. */
+export interface Audit {
+    fate: 'kept' | 'reworked' | 'reverted';
+    files: { path: string; fate: 'kept' | 'changed' | 'undone' }[];
+    branch: string;
+    tip: string;
+    days_after_merge: number;
+}
+
 export interface Outcome {
     state: 'merged' | 'closed';
     at: string;
@@ -159,6 +168,8 @@ export interface AgentRun {
     review: Review | null;
     delivery: Delivery | null;
     outcome: Outcome | null;
+    audit: Audit | null;
+    audited_at: string | null;
     route: string | null;
     routing: { route: string; estimate_cents: number; passed: string | null }[] | null;
     budget_month: string | null;

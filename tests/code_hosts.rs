@@ -277,7 +277,7 @@ async fn by_default_git_fetches_over_https_only(_app: Application) -> laravel::R
         Ok(_) => panic!("a file:// remote was fetched"),
         Err(error) => error.to_string(),
     };
-    assert!(error.contains("Git could not fetch the commit"), "{error}");
+    assert!(error.contains("Git could not fetch from the code host"), "{error}");
     Ok(())
 }
 

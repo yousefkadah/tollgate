@@ -4,7 +4,7 @@ use laravel::prelude::*;
 
 use crate::actions::evidence::{self, SigningKey};
 use crate::actions::runs::{self, NewRun};
-use crate::actions::{journal, merges, tokens};
+use crate::actions::{audits, journal, merges, tokens};
 use crate::models::{
     AgentRun, CodeHost, Organization, Project, ProjectPolicy, RunMode, RunStatus, Scope, User, Worker, WorkerLocation,
 };
@@ -336,6 +336,25 @@ pub async fn check_merges(console: &mut Console) -> laravel::Result<u8> {
         checked.merged,
         checked.closed,
         checked.failed.len()
+    ));
+    Ok(0)
+}
+
+/// Audit merged changes two weeks after their merge: whether each approved change is
+/// still on its branch, was reworked, or was reverted. The scheduler runs this daily.
+#[command("tollgate:audit-deliveries")]
+pub async fn audit_deliveries(console: &mut Console) -> laravel::Result<u8> {
+    let audited = audits::check().await?;
+    for (run, error) in &audited.failed {
+        console.error(format!("run {run}: {error}"));
+    }
+    console.line(format!(
+        "Audited {} merged changes: {} kept, {} reworked, {} reverted, {} could not be read.",
+        audited.audited,
+        audited.kept,
+        audited.reworked,
+        audited.reverted,
+        audited.failed.len()
     ));
     Ok(0)
 }

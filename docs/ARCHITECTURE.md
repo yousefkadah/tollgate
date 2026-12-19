@@ -45,7 +45,7 @@ flowchart TB
 
 | Component | Where | Responsibility |
 | --- | --- | --- |
-| Trust core | `crates/tollgate-core` | Paths and patterns, scope rules, manifests and diffs, scope checks, candidate and approval binding, hash-chained journal, review requirements, the explainable risk score and AI reviewers' verdicts, sealing, sandbox drivers (Docker; E2B, over a transport the app provides; local for development), agent adapters (headless CLIs, ACP), what the model gateway may forward, exact patches, bundles that carry trees to and from workers, and as tar archives to and from hosted sandboxes, and independent verification. No third-party crates. |
+| Trust core | `crates/tollgate-core` | Paths and patterns, scope rules, manifests and diffs, scope checks, candidate and approval binding, hash-chained journal, review requirements, the explainable risk score and AI reviewers' verdicts, post-merge audits of an approved patch against its branch, sealing, sandbox drivers (Docker; E2B, over a transport the app provides; local for development), agent adapters (headless CLIs, ACP), what the model gateway may forward, exact patches, bundles that carry trees to and from workers, and as tar archives to and from hosted sandboxes, and independent verification. No third-party crates. |
 | Control plane | repo root (`src/`, `resources/js/`) | Organizations and roles, rule versions, projects, runs, approvals, API tokens, integrations, the run workflow, the console UI (Inertia + React) |
 | Worker | The control plane's own machine (`TOLLGATE_EXECUTION=local`), or registered machines running `tollgate:worker` (`workers`), each local, private or cloud | Runs the agent or the checks for a job it is handed, in its own sandbox, and returns the agent's changes as a bundle or the checks' report (decision 0036) |
 | Agent sandbox | Docker, under runc, gVisor or Kata Containers, or E2B's hosted microVMs where the rules name `e2b` (decision 0037) | Runs Claude Code, Codex, Gemini CLI or any ACP agent with only the access the rules allow |
@@ -67,6 +67,8 @@ flowchart TB
 | Approve | Humans type the confirmation code for the candidate hash, until distinct approvers meet every requirement of the review rules and the change's risk score | Approvers, candidate hash, risk score and requirements |
 | Deliver | Candidate and approvals recomputed from stored artifacts; must match and still meet the review rules; draft PR or MR opened | PR link, commit |
 | Settle | Actual spend recorded; evidence statement signed | Spend, evidence digest |
+| Merge | The code host merges or closes the request; a scheduled check asks it which | Merge time, head commit, whether it was the delivered one |
+| Audit | Two weeks after the merge, the trust core reads the approved patch against the merged branch, file by file: kept, reworked or reverted. The metrics page sets that against the change's risk for the chief engineer; audits change no rule | Fate, files not kept, commit read |
 
 ## Running an agent
 

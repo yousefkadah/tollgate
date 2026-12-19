@@ -64,6 +64,9 @@ pub struct AgentRun {
     pub evidence: Option<Json<crate::actions::evidence::Envelope>>,
     /// What became of the delivered pull or merge request, once it ended.
     pub outcome: Option<Json<crate::integrations::Outcome>>,
+    /// What became of the merged change on its branch, two weeks after the merge.
+    pub audit: Option<Json<crate::support::artifacts::StoredAudit>>,
+    pub audited_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
