@@ -10,7 +10,7 @@ flowchart TB
     end
     subgraph Tools
         TRK[Jira, GitHub Issues, GitLab, Linear]
-        HOST[GitHub, GitLab, Azure DevOps]
+        HOST[GitHub, GitLab, Azure DevOps, Bitbucket]
         CI[CLI, CI, other services]
     end
     subgraph ControlPlane[Control plane: Laravel Rust app]

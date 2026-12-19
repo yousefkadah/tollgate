@@ -635,6 +635,7 @@ async fn review(run: &AgentRun) -> laravel::Result<Review> {
     let locations: Vec<&'static str> = match project.code_host {
         CodeHost::Gitlab => tollgate_core::codeowners::GITLAB_LOCATIONS.to_vec(),
         CodeHost::AzureDevops => Vec::new(),
+        CodeHost::Bitbucket => tollgate_core::codeowners::BITBUCKET_LOCATIONS.to_vec(),
         _ => tollgate_core::codeowners::GITHUB_LOCATIONS.to_vec(),
     };
     let found = task::spawn_blocking(move || -> laravel::Result<_> {

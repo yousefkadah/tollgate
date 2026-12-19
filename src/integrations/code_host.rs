@@ -1,4 +1,4 @@
-//! Reading from and delivering to GitHub, GitLab and Azure DevOps.
+//! Reading from and delivering to GitHub, GitLab, Azure DevOps and Bitbucket.
 //!
 //! Delivery never pushes the agent's Git history. It writes the approved file contents
 //! through the host's API as one new commit on a new branch, then checks with the host
@@ -6,6 +6,7 @@
 //! the approved bytes (by Git blob ID), before opening a draft pull or merge request.
 
 mod azure_devops;
+mod bitbucket;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -43,6 +44,7 @@ pub async fn resolve(connection: &Connection, project: &Project, reference: &str
             commit["id"].as_str().unwrap_or_default().to_string()
         }
         Provider::AzureDevops => azure_devops::resolve(connection, project, reference).await?,
+        Provider::Bitbucket => bitbucket::resolve(connection, project, reference).await?,
         _ => return Err(laravel::Error::msg("not a code host")),
     };
     if commit.len() != 40 || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -124,6 +126,7 @@ pub async fn branch_rules(connection: &Connection, project: &Project) -> laravel
             rules.code_owner_review = protected["code_owner_approval_required"].as_bool().unwrap_or(false);
         }
         Provider::AzureDevops => azure_devops::branch_rules(connection, project, &mut rules).await?,
+        Provider::Bitbucket => bitbucket::branch_rules(connection, project, &mut rules).await?,
         _ => {}
     }
     Ok(rules)
@@ -181,7 +184,7 @@ pub struct Proposal<'a> {
 }
 
 /// Commits the approved change to a new branch, checks the host stored exactly it, and
-/// opens a draft pull request (GitHub, Azure DevOps) or merge request (GitLab).
+/// opens a draft pull request (GitHub, Azure DevOps, Bitbucket) or merge request (GitLab).
 pub async fn deliver(
     connection: &Connection,
     project: &Project,
@@ -190,11 +193,15 @@ pub async fn deliver(
     patched: &Path,
 ) -> laravel::Result<DeliveryRecord> {
     let uploads = uploads(changes, patched)?;
-    let branch = format!("tollgate/run-{}", proposal.run_id);
+    let branch = match connection.provider {
+        Provider::Bitbucket => bitbucket::branch(proposal.run_id),
+        _ => format!("tollgate/run-{}", proposal.run_id),
+    };
     match connection.provider {
         Provider::Github => deliver_to_github(connection, project, proposal, &uploads, &branch).await,
         Provider::Gitlab => deliver_to_gitlab(connection, project, proposal, &uploads, &branch).await,
         Provider::AzureDevops => azure_devops::deliver(connection, project, proposal, &uploads, &branch).await,
+        Provider::Bitbucket => bitbucket::deliver(connection, project, proposal, &uploads, &branch).await,
         _ => Err(laravel::Error::msg("not a code host")),
     }
 }
@@ -521,6 +528,10 @@ pub async fn outcome(
             let (state, closed_at, head) = azure_devops::pull_request(connection, project, &number).await?;
             (state, closed_at.clone(), closed_at, head)
         }
+        Provider::Bitbucket => {
+            let (state, closed_at, head) = bitbucket::pull_request(connection, project, &number).await?;
+            (state, closed_at.clone(), closed_at, head)
+        }
         _ => return Err(laravel::Error::msg("not a code host")),
     };
     let Some(state) = state else {
@@ -576,10 +587,21 @@ pub async fn report_status(
         Provider::AzureDevops => {
             azure_devops::report_status(connection, project, commit, description, target_url).await?
         }
+        Provider::Bitbucket => bitbucket::report_status(connection, project, commit, description, target_url).await?,
         _ => return Ok(()),
     };
     expect_success(response, connection.provider, "set the commit status")?;
     Ok(())
+}
+
+/// `text` as one URL path segment, for names that may have spaces or slashes.
+fn segment(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 fn owner_and_name(project: &Project) -> laravel::Result<(&str, &str)> {
@@ -588,4 +610,16 @@ fn owner_and_name(project: &Project) -> laravel::Result<(&str, &str)> {
         .split_once('/')
         .filter(|(owner, name)| !owner.is_empty() && !name.is_empty() && !name.contains('/'))
         .ok_or_else(|| laravel::Error::msg(format!("`{}` is not an owner/name GitHub repository", project.repo)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::segment;
+
+    #[test]
+    fn names_with_spaces_are_one_path_segment_each() {
+        assert_eq!(segment("Fabrikam Fiber"), "Fabrikam%20Fiber");
+        assert_eq!(segment("a/b?c#d"), "a%2Fb%3Fc%23d");
+        assert_eq!(segment("web-app_1.0"), "web-app_1.0");
+    }
 }

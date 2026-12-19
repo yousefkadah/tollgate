@@ -86,6 +86,14 @@ pub async fn store(
     if form.provider == Provider::AzureDevops && !names_an_organization {
         laravel::validation::invalid!(url => "Give your organization's address, such as https://dev.azure.com/contoso.");
     }
+    let cloud = |url: &Option<String>| {
+        url.as_deref()
+            .map(|url| url.trim().trim_end_matches('/'))
+            .is_none_or(|url| url.is_empty() || url == "https://bitbucket.org")
+    };
+    if form.provider == Provider::Bitbucket && !cloud(&form.url) {
+        laravel::validation::invalid!(url => "Tollgate supports Bitbucket Cloud only: leave the address empty.");
+    }
     let settings = json!({
         "url": form.url,
         "api_url": form.api_url,

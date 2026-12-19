@@ -145,7 +145,7 @@ pub async fn fetch(connection: &Connection, reference: &str) -> laravel::Result<
                 internal_id: issue["id"].as_str().map(String::from),
             })
         }
-        Provider::AzureDevops => Err(not_a_tracker(connection.provider)),
+        Provider::AzureDevops | Provider::Bitbucket => Err(not_a_tracker(connection.provider)),
     }
 }
 
@@ -202,7 +202,7 @@ pub async fn comment(connection: &Connection, source: &TicketSource, message: &s
                 }))
                 .await?
         }
-        Provider::AzureDevops => return Err(not_a_tracker(connection.provider)),
+        Provider::AzureDevops | Provider::Bitbucket => return Err(not_a_tracker(connection.provider)),
     };
     expect_success(response, connection.provider, "add the comment")?;
     Ok(())

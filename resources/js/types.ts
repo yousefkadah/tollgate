@@ -50,7 +50,7 @@ export interface StoredChange {
     kind: 'added' | 'modified' | 'deleted';
 }
 
-export type Provider = 'github' | 'gitlab' | 'jira' | 'linear' | 'azure_devops';
+export type Provider = 'github' | 'gitlab' | 'jira' | 'linear' | 'azure_devops' | 'bitbucket';
 
 export interface TicketSource {
     provider: Provider;

@@ -69,12 +69,12 @@ pub async fn project(
     /// A name for the project, unique in the organization.
     name: String,
     /// The path to a local Git repository, or the repository on the code host:
-    /// `owner/name` on GitHub, `group/project` (subgroups allowed) on GitLab, and
-    /// `project/repository` on Azure DevOps.
+    /// `owner/name` on GitHub, `group/project` (subgroups allowed) on GitLab,
+    /// `project/repository` on Azure DevOps and `workspace/repository` on Bitbucket.
     #[arg(long)]
     repo: String,
-    /// Where the repository lives: local, github, gitlab or azure-devops. The
-    /// organization needs the matching integration before runs can start.
+    /// Where the repository lives: local, github, gitlab, azure-devops or bitbucket.
+    /// The organization needs the matching integration before runs can start.
     #[arg(long, default_value = "local")]
     host: String,
     /// The container image agents and checks run in, pinned by digest.
@@ -113,9 +113,10 @@ pub async fn project(
         "github" => CodeHost::Github,
         "gitlab" => CodeHost::Gitlab,
         "azure-devops" => CodeHost::AzureDevops,
+        "bitbucket" => CodeHost::Bitbucket,
         _ => {
             console.error(format!(
-                "Unknown host `{host}`: use local, github, gitlab or azure-devops."
+                "Unknown host `{host}`: use local, github, gitlab, azure-devops or bitbucket."
             ));
             return Ok(2);
         }
@@ -126,7 +127,7 @@ pub async fn project(
         _ => {
             console.error(format!(
                 "`{repo}` is not a repository path: use owner/name on GitHub, group/project on GitLab, \
-                 project/repository on Azure DevOps."
+                 project/repository on Azure DevOps, workspace/repository on Bitbucket."
             ));
             return Ok(2);
         }
