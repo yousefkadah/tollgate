@@ -455,3 +455,15 @@ The gateway forwarded request bodies as they were, so an agent could ask its pro
 
 **Trade-off:** an error message can carry text an attacker chose, such as a request crafted to fail with instructions in it. The person reading the proposal, the hidden-text check, the narrowed scope and the gate are the defenses, but the agent still reads the message. Messages can also hold personal data: the run's data class and model rules apply as for any run, but Tollgate doesn't classify signal text, so the person starting the run decides. A project whose rules protect its test paths gets no test proposal through, on purpose: the narrowing never unprotects anything. Polling hourly means a proposal can arrive up to an hour after the fix.
 
+
+## 0042 Rules are written in a form, and the document stays the record
+
+A box of JSON made the rules console hard to use for anyone who doesn't know the document's fields by heart.
+
+- **The form edits the same document.** Proposing a version shows each part of the rules as a section of a form: where agents may work, the checks, approvals, agents and models, the budget and proposals from production. The form builds the same rule document as before and sends it the same way, so fingerprints, validation in the trust core and the second admin's approval are unchanged. A field the form doesn't show is kept as written.
+- **A level can say nothing.** Where a level may leave a setting to the others, such as writable paths, a file limit, a budget or whether the requester may approve, "not set here" is a choice of its own, so the form never writes a restriction nobody chose.
+- **The server lists the choices.** Agents, sandboxes, data classes, severities and the roles that approve changes come from the names the trust core and the app accept. The form points out obvious mistakes while typing, but the server still checks everything, and when the trust core refuses a version its reason comes back on the form instead of an error page.
+- **JSON stays, as a second view.** The same document can be read and edited as JSON in a tab beside the form, and the two stay in step.
+- **Changes are listed in words.** A version's page lists what changed, setting by setting, with the line diff of the document still there for anyone who wants the exact text. Rule packs show their rules the same way.
+
+**Trade-off:** every new rule field needs a place in the form. Until it has one, the form keeps the field as written and it can be edited in the JSON view.

@@ -1,6 +1,7 @@
 import { Form, Link } from '@inertiajs/react';
 
 import Layout from '../../components/Layout';
+import { RulesSummary } from '../../components/rules/summary';
 import type { Organization, RulePack, RuleSet } from '../../types';
 
 export default function Index({
@@ -48,10 +49,10 @@ export default function Index({
                         <h3 className="font-medium">{pack.name}</h3>
                         <p className="mt-1 text-sm text-muted">{pack.summary}</p>
                         <details className="mt-3 text-sm">
-                            <summary className="cursor-pointer text-sign">Rules</summary>
-                            <pre className="mt-2 overflow-x-auto rounded bg-paper p-3 font-mono text-xs">
-                                {JSON.stringify(pack.rules, null, 2)}
-                            </pre>
+                            <summary className="cursor-pointer text-sign">What it sets</summary>
+                            <div className="mt-2 rounded-lg bg-paper/60 px-3 py-1">
+                                <RulesSummary document={pack.rules} compact />
+                            </div>
                         </details>
                         <div className="mt-auto flex flex-wrap gap-2 pt-4">
                             {organizations.map((organization) => (

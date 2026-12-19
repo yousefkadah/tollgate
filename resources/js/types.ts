@@ -245,14 +245,76 @@ export interface RulePack {
     slug: string;
     name: string;
     summary: string;
-    rules: Record<string, unknown>;
+    rules: Partial<RuleDocument>;
+}
+
+export interface CheckSpec {
+    name: string;
+    command: string[];
+}
+
+export interface PathReview {
+    paths: string[];
+    approvals: number;
+    role: string | null;
+}
+
+export interface HighRiskReview {
+    score: number | null;
+    approvals: number;
+    role: string | null;
+}
+
+export interface ReviewerSpec {
+    name: string;
+    agent: string;
+    image?: string | null;
+    command?: string[];
+    on?: string | null;
+    approvals: number;
+    role?: string | null;
+}
+
+export interface ReviewDocument {
+    approvals: number | null;
+    sensitive: string[];
+    require: PathReview[];
+    high_risk: HighRiskReview | null;
+    reviewers?: ReviewerSpec[];
+}
+
+/** One rule version's document, as the server stores it. */
+export interface RuleDocument {
+    writable: string[] | null;
+    protected: string[];
+    max_changed_files: number | null;
+    checks: CheckSpec[];
+    agents: string[];
+    models: string[];
+    data_class: string | null;
+    sandboxes?: string[];
+    budget_cents: number | null;
+    requester_may_approve: boolean | null;
+    review?: ReviewDocument | null;
+    improvements?: { tests?: string[] } | null;
+    [field: string]: unknown;
+}
+
+/** The values the rules editor offers, as the server lists them. */
+export interface RuleOptions {
+    agents: string[];
+    sandboxes: string[];
+    data_classes: string[];
+    approving_roles: string[];
+    severities: string[];
+    models: string[];
 }
 
 export interface RuleVersion {
     id: number;
     rule_set_id: number;
     number: number;
-    document: Record<string, unknown>;
+    document: RuleDocument;
     fingerprint: string;
     status: RuleStatus;
     shadow: boolean;

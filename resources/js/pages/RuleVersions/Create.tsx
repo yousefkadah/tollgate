@@ -1,56 +1,240 @@
 import { Form, Link } from '@inertiajs/react';
+import { useMemo, useState } from 'react';
 
 import Layout from '../../components/Layout';
-import type { RuleSet } from '../../types';
+import RulesEditor, { editorSections, problems, readDocument } from '../../components/rules/Editor';
+import { Segmented, Switch } from '../../components/rules/fields';
+import { ChangeList, changes } from '../../components/rules/summary';
+import type { RuleDocument, RuleOptions, RuleSet } from '../../types';
 
-export default function Create({ ruleSet, document }: { ruleSet: RuleSet; document: string }) {
+interface Props {
+    ruleSet: RuleSet;
+    document: RuleDocument;
+    basedOn: number | null;
+    options: RuleOptions;
+}
+
+const levelNotes: Record<RuleSet['level'], string> = {
+    org: 'Organization rules apply to every project.',
+    team: 'Team rules apply to the team’s projects, on top of the organization’s.',
+    repo: 'Repository rules apply to one project, on top of its organization’s and team’s.',
+};
+
+const pretty = (document: RuleDocument) => JSON.stringify(document, null, 2);
+
+export default function Create({ ruleSet, document: original, basedOn, options }: Props) {
+    const [document, setDocument] = useState<RuleDocument>(original);
+    const [view, setView] = useState<'form' | 'json'>('form');
+    const [json, setJson] = useState(() => pretty(original));
+    const [jsonError, setJsonError] = useState<string | null>(null);
+    const [shadow, setShadow] = useState(false);
+
+    const changed = useMemo(() => changes(original, document), [original, document]);
+    const edited = JSON.stringify(original) !== JSON.stringify(document);
+    const found = problems(document);
+
+    const showJson = () => {
+        setJson(pretty(document));
+        setJsonError(null);
+        setView('json');
+    };
+
+    const editJson = (text: string) => {
+        setJson(text);
+        try {
+            const read = readDocument(JSON.parse(text));
+            if (typeof read === 'string') {
+                setJsonError(read);
+                return;
+            }
+            setDocument(read);
+            setJsonError(null);
+        } catch (error) {
+            setJsonError(error instanceof Error ? error.message : 'This is not valid JSON yet.');
+        }
+    };
+
     return (
         <Layout title={`Propose ${ruleSet.name}`}>
             <p className="text-sm text-muted">
+                <Link href="/rule-sets" className="hover:underline">
+                    Rules
+                </Link>{' '}
+                /{' '}
                 <Link href={`/rule-sets/${ruleSet.id}`} className="hover:underline">
                     {ruleSet.name}
                 </Link>{' '}
                 / new version
             </p>
-            <h1 className="mt-1 mb-2 text-2xl font-semibold">Propose a new version</h1>
-            <p className="mb-6 max-w-2xl text-sm text-muted">
-                Fields: <code className="font-mono">writable</code>, <code className="font-mono">protected</code>,{' '}
-                <code className="font-mono">max_changed_files</code>, <code className="font-mono">checks</code>,{' '}
-                <code className="font-mono">agents</code>, <code className="font-mono">models</code>,{' '}
-                <code className="font-mono">data_class</code>, <code className="font-mono">sandboxes</code>,{' '}
-                <code className="font-mono">budget_cents</code>,{' '}
-                <code className="font-mono">requester_may_approve</code>, <code className="font-mono">review</code> and{' '}
-                <code className="font-mono">improvements</code>. Nothing changes until a second admin approves.
-            </p>
-            <Form action={`/rule-sets/${ruleSet.id}/versions`} method="post">
-                {({ errors, processing }) => (
-                    <>
-                        <label htmlFor="document" className="mb-1 block text-sm font-medium">
-                            Rule document (JSON)
-                        </label>
-                        <textarea
-                            id="document"
-                            name="document"
-                            defaultValue={document}
-                            rows={22}
-                            spellCheck={false}
-                            className="w-full rounded border border-rule bg-white p-3 font-mono text-sm"
-                        />
-                        {errors.document && <p className="mt-1 text-sm text-stop">{errors.document}</p>}
-                        <label className="mt-4 flex items-center gap-2 text-sm">
-                            <input type="checkbox" name="shadow" value="1" />
-                            Run in shadow mode: report what it would block without enforcing it
-                        </label>
-                        <button
-                            type="submit"
-                            disabled={processing}
-                            className="mt-6 rounded bg-sign px-4 py-2 font-medium text-white hover:bg-sign-deep disabled:opacity-60"
-                        >
-                            Propose
-                        </button>
-                    </>
-                )}
-            </Form>
+            <div className="mt-1 mb-6 flex flex-wrap items-end justify-between gap-4">
+                <div>
+                    <h1 className="text-2xl font-semibold">Propose a new version</h1>
+                    <p className="mt-1 max-w-2xl text-sm text-muted">
+                        {basedOn ? `Starts from v${basedOn}, the version in force. ` : ''}
+                        {levelNotes[ruleSet.level]} Lower levels can only add restrictions. Nothing changes until a
+                        second admin approves it.
+                    </p>
+                </div>
+                <Segmented
+                    label="Edit the rules as"
+                    value={view}
+                    options={[
+                        { value: 'form', label: 'Form' },
+                        { value: 'json', label: 'JSON' },
+                    ]}
+                    onChange={(next) => (next === 'json' ? showJson() : setView('form'))}
+                />
+            </div>
+
+            <div className="grid items-start gap-6 pb-20 lg:grid-cols-[minmax(0,1fr)_20rem] lg:pb-0">
+                <div className="min-w-0">
+                    {view === 'form' ? (
+                        <>
+                            {jsonError && (
+                                <p className="mb-4 rounded-lg border border-amber/60 bg-amber/10 px-4 py-3 text-sm">
+                                    The JSON had a mistake, so the form shows the last version of it that could be read.
+                                </p>
+                            )}
+                            <RulesEditor document={document} onChange={setDocument} options={options} />
+                        </>
+                    ) : (
+                        <div className="rounded-xl border border-rule bg-white p-4">
+                            <label htmlFor="rules-json" className="text-sm font-medium">
+                                The same rules, as JSON
+                            </label>
+                            <p className="mt-0.5 mb-3 text-sm text-muted">
+                                Edits here show up in the form, and the other way round.
+                            </p>
+                            <textarea
+                                id="rules-json"
+                                value={json}
+                                onChange={(event) => editJson(event.target.value)}
+                                rows={28}
+                                spellCheck={false}
+                                className={`w-full rounded-lg border bg-paper/40 p-3 font-mono text-xs leading-5 ${jsonError ? 'border-stop' : 'border-rule'}`}
+                            />
+                            {jsonError && <p className="mt-1 text-sm text-stop">{jsonError}</p>}
+                        </div>
+                    )}
+                </div>
+
+                <aside id="propose" className="scroll-mt-6 space-y-4 lg:sticky lg:top-6">
+                    <div className="rounded-xl border border-rule bg-white">
+                        <div className="flex items-center justify-between border-b border-rule px-4 py-3">
+                            <h2 className="text-sm font-semibold">
+                                {basedOn ? `Changes from v${basedOn}` : 'What this version sets'}
+                            </h2>
+                            {edited && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setDocument(original);
+                                        setJson(pretty(original));
+                                        setJsonError(null);
+                                    }}
+                                    className="text-xs text-muted hover:text-ink hover:underline"
+                                >
+                                    Undo all
+                                </button>
+                            )}
+                        </div>
+                        <div className="max-h-[45vh] overflow-y-auto px-4 py-2">
+                            <ChangeList
+                                items={changed}
+                                empty={
+                                    edited
+                                        ? 'Only details the summary doesn’t show have changed.'
+                                        : 'Nothing changed yet.'
+                                }
+                                stacked
+                            />
+                        </div>
+                    </div>
+
+                    <Form
+                        action={`/rule-sets/${ruleSet.id}/versions`}
+                        method="post"
+                        options={{ preserveScroll: true, preserveState: true }}
+                        className="rounded-xl border border-rule bg-white p-4"
+                    >
+                        {({ errors, processing }) => (
+                            <>
+                                <input type="hidden" name="document" value={JSON.stringify(document)} />
+                                {shadow && <input type="hidden" name="shadow" value="1" />}
+                                {errors.document && (
+                                    <div
+                                        role="alert"
+                                        className="mb-4 rounded-lg border border-stop/40 bg-stop/10 px-3 py-2 text-sm text-stop"
+                                    >
+                                        <p className="font-medium">The rules were refused</p>
+                                        <p className="mt-0.5">{errors.document}</p>
+                                    </div>
+                                )}
+                                <Switch
+                                    checked={shadow}
+                                    onChange={setShadow}
+                                    label="Try it in shadow mode"
+                                    description="Report what it would stop on every run, without enforcing it."
+                                />
+                                {found.length > 0 && (
+                                    <ul className="mt-4 space-y-1 rounded-lg bg-amber/10 px-3 py-2 text-xs ring-1 ring-amber/50">
+                                        {found.map((problem) => (
+                                            <li key={problem}>{problem}</li>
+                                        ))}
+                                    </ul>
+                                )}
+                                <button
+                                    type="submit"
+                                    disabled={
+                                        processing ||
+                                        (!edited && basedOn !== null) ||
+                                        found.length > 0 ||
+                                        jsonError !== null
+                                    }
+                                    className="mt-4 w-full rounded-lg bg-sign px-4 py-2.5 font-medium text-white hover:bg-sign-deep disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                    {processing ? 'Proposing…' : 'Propose for approval'}
+                                </button>
+                                <p className="mt-2 text-center text-xs text-muted">
+                                    {edited || basedOn === null
+                                        ? 'A second admin approves it before it takes effect.'
+                                        : 'Change something to propose a new version.'}
+                                </p>
+                            </>
+                        )}
+                    </Form>
+
+                    {view === 'form' && (
+                        <nav aria-label="Sections" className="hidden px-1 lg:block">
+                            <p className="mb-1 text-xs font-medium text-muted uppercase">Sections</p>
+                            <ul className="space-y-0.5 text-sm">
+                                {editorSections.map((section) => (
+                                    <li key={section.id}>
+                                        <a
+                                            href={`#${section.id}`}
+                                            className="block rounded px-2 py-1 text-muted hover:bg-white hover:text-ink"
+                                        >
+                                            {section.title}
+                                        </a>
+                                    </li>
+                                ))}
+                            </ul>
+                        </nav>
+                    )}
+                </aside>
+            </div>
+
+            {edited && (
+                <a
+                    href="#propose"
+                    className="fixed inset-x-4 bottom-4 z-10 rounded-full bg-sign px-4 py-3 text-center text-sm font-medium text-white shadow-lg lg:hidden"
+                >
+                    {changed.length === 0
+                        ? 'Review'
+                        : `Review ${changed.length === 1 ? '1 change' : `${changed.length} changes`}`}{' '}
+                    and propose ↓
+                </a>
+            )}
         </Layout>
     );
 }

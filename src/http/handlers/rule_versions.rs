@@ -1,11 +1,19 @@
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::invalid;
+use serde_json::{Value, json};
+use tollgate_core::review::Severity;
+use tollgate_core::rules::DataClass;
 
+use crate::actions::agents::Agent;
 use crate::actions::{metrics, rules};
 use crate::http::handlers::rule_sets;
-use crate::models::{RuleDocument, RuleSet, RuleSetPolicy, RuleStatus, RuleVersion, RuleVersionPolicy, User};
+use crate::models::{
+    ModelRoute, Role, RuleDocument, RuleSet, RuleSetPolicy, RuleStatus, RuleVersion, RuleVersionPolicy, User,
+};
 use crate::support::diff;
+
+const SANDBOXES: [&str; 4] = ["docker", "gvisor", "kata", "e2b"];
 
 #[laravel::input]
 #[validate(authorize(RuleSetPolicy::propose, route))]
@@ -20,13 +28,51 @@ pub struct ProposeRules {
 pub async fn create(user: Authenticated<User>, rule_set: RuleSet) -> laravel::Result<Page> {
     user.authorize(RuleSetPolicy::propose, &rule_set).await?;
 
-    let current = current(&rule_set).await?.map(|v| v.document).unwrap_or_default();
-    let document = serde_json::to_string_pretty(&current)?;
+    let current = current(&rule_set).await?;
+    let based_on = current.as_ref().map(|version| version.number);
+    let document = current.map(|version| version.document).unwrap_or_default();
+    let options = options(&rule_set).await?;
 
     Ok(inertia::render(
         "RuleVersions/Create",
-        props! { ruleSet => &rule_set, document },
+        props! { ruleSet => &rule_set, document, basedOn => based_on, options },
     ))
+}
+
+/// The values the editor offers, each one the trust core accepts.
+async fn options(rule_set: &RuleSet) -> laravel::Result<Value> {
+    let mut models: Vec<String> = ModelRoute::query()
+        .filter(ModelRoute::organization_id.eq(rule_set.organization_id))
+        .get()
+        .await?
+        .into_iter()
+        .map(|route| route.model)
+        .collect();
+    models.sort();
+    models.dedup();
+    let data_classes = [
+        DataClass::Public,
+        DataClass::Internal,
+        DataClass::Confidential,
+        DataClass::Restricted,
+    ];
+    let severities = [Severity::Low, Severity::Medium, Severity::High, Severity::Critical];
+    let roles = [
+        Role::ChiefEngineer,
+        Role::RuleApprover,
+        Role::Engineer,
+        Role::Viewer,
+        Role::Auditor,
+    ];
+
+    Ok(json!({
+        "agents": Agent::NAMES,
+        "sandboxes": SANDBOXES.into_iter().filter(|s| tollgate_core::sandbox::known(s)).collect::<Vec<_>>(),
+        "data_classes": data_classes.map(|class| class.as_str()),
+        "approving_roles": roles.into_iter().filter(|r| r.approves_changes()).map(Role::label).collect::<Vec<_>>(),
+        "severities": severities.map(Severity::as_str),
+        "models": models,
+    }))
 }
 
 pub async fn store(
@@ -38,7 +84,12 @@ pub async fn store(
         Ok(document) => document,
         Err(error) => invalid!(document => format!("This is not a valid rule document: {error}")),
     };
-    rules::propose(&rule_set, &user, document, form.shadow).await?;
+    if let Err(error) = rules::propose(&rule_set, &user, document, form.shadow).await {
+        if error.status().as_u16() == 422 {
+            invalid!(document => error.to_string());
+        }
+        return Err(error);
+    }
 
     Ok(redirect!(rule_sets::show, &rule_set).with("status", "Proposed. A second admin must approve it."))
 }
@@ -48,12 +99,14 @@ pub async fn show(user: Authenticated<User>, rule_version: RuleVersion) -> larav
 
     let rule_set = RuleSet::find_or_fail(rule_version.rule_set_id).await?;
     let compared = compared_with(&rule_set, &rule_version).await?;
-    let before = match &compared {
-        Some(version) => serde_json::to_string_pretty(&version.document)?,
-        None => String::new(),
-    };
-    let after = serde_json::to_string_pretty(&rule_version.document)?;
-    let changes = diff::lines(&before, &after);
+    let before = compared.as_ref().map(|version| &version.document);
+    let changes = diff::lines(
+        &before
+            .map(serde_json::to_string_pretty)
+            .transpose()?
+            .unwrap_or_default(),
+        &serde_json::to_string_pretty(&rule_version.document)?,
+    );
     let can_approve =
         user.can(RuleVersionPolicy::approve, &rule_version).await? && rule_version.status == RuleStatus::Pending;
     let shadow = match rule_version.status {
@@ -66,7 +119,9 @@ pub async fn show(user: Authenticated<User>, rule_version: RuleVersion) -> larav
         props! {
             ruleSet => &rule_set,
             version => &rule_version,
-            comparedWith => compared.map(|v| v.number),
+            comparedWith => compared.as_ref().map(|v| v.number),
+            before,
+            after => &rule_version.document,
             changes,
             intact => rule_version.is_intact(),
             canApprove => can_approve,
