@@ -32,6 +32,7 @@ async fn delivered(app: &Application, scratch: &mut Scratch) -> laravel::Result<
         .workflow(RunAgent {
             agent_run_id: fixture.run.id,
             mode: RunMode::Build,
+            on_workers: false,
         })
         .with_step("seal", ())
         .with_step("agent", true)

@@ -219,7 +219,7 @@ Acceptance tests:
 
 - [x] gVisor and Kata Containers as runtimes of the Docker driver (`TOLLGATE_SANDBOX=gvisor` or `kata`). Rules name the sandboxes they accept, and a run stops wherever the sandbox in use isn't one of them (DECISIONS.md, 0032)
 - [ ] E2B sandbox driver
-- [ ] Coordinator plus local, private and cloud workers, self-hosted first. The trust core can now carry a sealed tree to a worker and the agent's changes back as a bundle, checked as it is unpacked (DECISIONS.md, 0035)
+- [x] Coordinator plus local, private and cloud workers, self-hosted first. Workers registered from the console pull the agent and the checks as jobs; the control plane rebuilds and scope-checks the changes on its own seal and accepts only reports that answer the run's required checks (DECISIONS.md, 0035 and 0036)
 - [x] Azure DevOps delivery as draft pull requests, with branch policies read for the reviewer and merges timed (DECISIONS.md, 0033)
 - [x] Bitbucket Cloud delivery as draft pull requests, with modes checked, branch restrictions read for the reviewer and merges timed (DECISIONS.md, 0034)
 
@@ -231,6 +231,7 @@ Acceptance tests:
 - [ ] The same under Kata Containers. Needs a Linux host with hardware virtualization.
 - [x] An Azure DevOps run starts from the host's commit and delivers exactly the approved bytes as a draft pull request. A pushed commit whose bytes, files or parent differ is deleted again, and no pull request opens. A change to an executable file is refused before anything is sent. A completed pull request is timed to its merge and an abandoned one counts as closed (`tests/azure_devops.rs`, against a faked API)
 - [x] A bundle carries any change, symlinks and file modes included, back to the same tree. A bundle cut short, run long or naming a path twice or out of order is refused, and one that would write through a symlink, delete what isn't there or give another tree than it promises leaves nothing behind (`crates/tollgate-core/tests/bundle.rs`, and randomized in `random_inputs.rs`)
+- [x] A private worker runs the agent and a cloud worker the checks, each in Docker, and the run waits for approval with the exact change. The worker that ran the agent is never given its checks. Changes to protected paths are rejected and changes that don't give their promised tree are refused, on the control plane. A passing report for other checks, or from another sandbox, stops the run. A worker takes no job from another organization, above its data class or in a sandbox the rules refuse; worker and API tokens open only their own routes. A job nobody finishes stops its run and closes its gateway (`tests/workers.rs`)
 - [x] A Bitbucket run delivers exactly the approved bytes as a draft pull request. A commit whose bytes, files, parent or file modes differ is deleted again, and no pull request opens. A path the upload can't name exactly is refused before anything is sent. A merged pull request is timed to its merge with its full head commit, and a declined or superseded one counts as closed (`tests/bitbucket.rs`, against a faked API)
 
 ## Open questions

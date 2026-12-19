@@ -7,6 +7,7 @@ pub(crate) mod organization;
 mod project;
 mod rule;
 mod user;
+mod worker;
 
 pub use agent_run::{AgentRun, AgentRunFactory, AgentRunPolicy, Approval, RunEvent, RunMode, RunStatus};
 pub use api_token::{ApiToken, Scope, TokenScopes};
@@ -20,3 +21,4 @@ pub use rule::{
     RuleVersionFactory, RuleVersionPolicy,
 };
 pub use user::{User, UserFactory};
+pub use worker::{JobKind, JobStatus, Worker, WorkerJob, WorkerLocation};

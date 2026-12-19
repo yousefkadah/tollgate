@@ -5,7 +5,11 @@ use laravel::prelude::*;
 use crate::actions::evidence::{self, SigningKey};
 use crate::actions::runs::{self, NewRun};
 use crate::actions::{journal, merges, tokens};
-use crate::models::{AgentRun, CodeHost, Organization, Project, ProjectPolicy, RunMode, RunStatus, Scope, User};
+use crate::models::{
+    AgentRun, CodeHost, Organization, Project, ProjectPolicy, RunMode, RunStatus, Scope, User, Worker, WorkerLocation,
+};
+use crate::workers::{coordinator, runner};
+use tollgate_core::rules::DataClass;
 
 /// Start an agent run on a project, as the given user.
 #[command("tollgate:run")]
@@ -207,6 +211,78 @@ pub async fn token(
     let (_, plain) = tokens::issue(&user, &name, granted).await?;
     console.success("Token created. It is shown only now:");
     console.line(plain);
+    Ok(0)
+}
+
+/// Register a worker for an organization. Its token is printed once and never stored.
+#[command("tollgate:add-worker")]
+pub async fn add_worker(
+    /// The organization's ID.
+    organization: u64,
+    /// A name to recognize the worker by, unique in the organization.
+    #[arg(long)]
+    name: String,
+    /// local, private or cloud: where the machine runs.
+    #[arg(long)]
+    location: String,
+    /// The most sensitive code it may see: public, internal, confidential or restricted.
+    #[arg(long = "max-data-class")]
+    max_data_class: String,
+    console: &mut Console,
+) -> laravel::Result<u8> {
+    let Some(location) = WorkerLocation::parse(&location) else {
+        console.error(format!("Unknown location `{location}`: use local, private or cloud."));
+        return Ok(2);
+    };
+    let Some(class) = DataClass::parse(&max_data_class) else {
+        console.error(format!(
+            "Unknown data class `{max_data_class}`: use public, internal, confidential or restricted."
+        ));
+        return Ok(2);
+    };
+    if name.trim().is_empty() || name.len() > 64 {
+        console.error("Give the worker a name of 1 to 64 characters.");
+        return Ok(2);
+    }
+    let organization = Organization::find_or_fail(organization).await?;
+    let (worker, token) = coordinator::register(&organization, name.trim(), location, class).await?;
+    console.success(format!(
+        "Worker {} registered for {}. Its token is shown only now:",
+        worker.id, organization.name
+    ));
+    console.line(token);
+    Ok(0)
+}
+
+/// Remove a worker. Its token stops working at once, and a job it holds is never
+/// answered, so its run stops when the job's time is up.
+#[command("tollgate:remove-worker")]
+pub async fn remove_worker(
+    /// The worker's ID.
+    worker: u64,
+    console: &mut Console,
+) -> laravel::Result<u8> {
+    let Some(found) = Worker::find(worker).await? else {
+        console.error(format!("No worker has the ID {worker}."));
+        return Ok(2);
+    };
+    let name = found.name.clone();
+    found.delete().await?;
+    console.success(format!("Worker {name} removed."));
+    Ok(0)
+}
+
+/// Run this machine as a worker: ask the control plane for jobs and do them, in this
+/// machine's sandbox. Needs TOLLGATE_COORDINATOR_URL and TOLLGATE_WORKER_TOKEN.
+#[command("tollgate:worker", long_running)]
+pub async fn worker(
+    /// Stop when there is no job, rather than waiting for the next one.
+    #[arg(long)]
+    once: bool,
+    console: &mut Console,
+) -> laravel::Result<u8> {
+    let done = runner::work(once).await?;
+    console.line(format!("Did {done} jobs."));
     Ok(0)
 }
 

@@ -5,7 +5,8 @@ use serde_json::json;
 use laravel::http::middleware::LimitBody;
 
 use crate::http::guards::ApiTokens;
-use crate::http::handlers::{api, evidence_key, gateway};
+use crate::http::handlers::{api, evidence_key, gateway, worker_claims, worker_job_results, worker_job_seals};
+use crate::http::middleware::authenticate_worker;
 
 pub fn routes(route: &mut Router) {
     route.get("/version", async || Json(json!({ "laravel": laravel::VERSION })));
@@ -15,6 +16,15 @@ pub fn routes(route: &mut Router) {
     route
         .post("/gateway/{*path}", gateway::forward)
         .middleware(LimitBody::megabytes(32));
+
+    // Workers ask for jobs and answer them here, with their own token, and nowhere else.
+    route.middleware(authenticate_worker).group(|route| {
+        route.post("/worker/claims", worker_claims::store);
+        route.get("/worker/jobs/{worker_job}/seal", worker_job_seals::show);
+        route
+            .post("/worker/jobs/{worker_job}/result", worker_job_results::store)
+            .middleware(LimitBody::megabytes(256));
+    });
 
     // Tokens can submit runs and read them. Nothing else is reachable with a token...
     route.middleware(Authenticate::via::<ApiTokens>()).group(|route| {

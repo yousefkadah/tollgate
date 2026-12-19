@@ -14,6 +14,7 @@ pub mod sso;
 pub mod support;
 pub mod telemetry;
 pub mod testing;
+pub mod workers;
 pub mod workflows;
 
 pub use app::{configure, create};

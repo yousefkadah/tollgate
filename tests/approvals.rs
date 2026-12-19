@@ -19,6 +19,7 @@ async fn a_wrong_confirmation_code_is_rejected_and_a_correct_one_resumes_the_wor
         .workflow(RunAgent {
             agent_run_id: fixture.run.id,
             mode: RunMode::Build,
+            on_workers: false,
         })
         .with_step("seal", ())
         .with_step("agent", true)
@@ -137,6 +138,7 @@ async fn the_requester_cannot_approve_their_own_change_unless_the_rules_allow_it
         .workflow(RunAgent {
             agent_run_id: fixture.run.id,
             mode: RunMode::Build,
+            on_workers: false,
         })
         .with_step("seal", ())
         .with_step("agent", true)

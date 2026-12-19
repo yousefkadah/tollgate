@@ -167,12 +167,7 @@ impl From<&CheckResult> for StoredCheck {
         StoredCheck {
             name: check.name.clone(),
             command: check.command.clone(),
-            exit: match check.exit {
-                Exit::Code(code) => format!("code:{code}"),
-                Exit::Signal => "signal".to_string(),
-                Exit::TimedOut => "timed_out".to_string(),
-                Exit::Stopped => "stopped".to_string(),
-            },
+            exit: exit_code(check.exit),
             duration_ms: u64::try_from(check.duration.as_millis()).unwrap_or(u64::MAX),
             stdout: check.stdout.to_hex(),
             stderr: check.stderr.to_hex(),
@@ -186,17 +181,7 @@ impl TryFrom<&StoredCheck> for CheckResult {
     type Error = Malformed;
 
     fn try_from(stored: &StoredCheck) -> Result<Self, Malformed> {
-        let exit = match stored.exit.as_str() {
-            "signal" => Exit::Signal,
-            "timed_out" => Exit::TimedOut,
-            "stopped" => Exit::Stopped,
-            other => Exit::Code(
-                other
-                    .strip_prefix("code:")
-                    .and_then(|code| code.parse().ok())
-                    .ok_or(Malformed("check exit"))?,
-            ),
-        };
+        let exit = parse_exit(&stored.exit).ok_or(Malformed("check exit"))?;
         Ok(CheckResult {
             name: stored.name.clone(),
             command: stored.command.clone(),
@@ -206,6 +191,26 @@ impl TryFrom<&StoredCheck> for CheckResult {
             stderr: digest(&stored.stderr, "check output digest")?,
             truncated: stored.truncated,
         })
+    }
+}
+
+/// An exit as it is stored: `code:N`, `signal`, `timed_out` or `stopped`.
+pub fn exit_code(exit: Exit) -> String {
+    match exit {
+        Exit::Code(code) => format!("code:{code}"),
+        Exit::Signal => "signal".to_string(),
+        Exit::TimedOut => "timed_out".to_string(),
+        Exit::Stopped => "stopped".to_string(),
+    }
+}
+
+/// Reads an exit as [`exit_code`] stores it.
+pub fn parse_exit(stored: &str) -> Option<Exit> {
+    match stored {
+        "signal" => Some(Exit::Signal),
+        "timed_out" => Some(Exit::TimedOut),
+        "stopped" => Some(Exit::Stopped),
+        other => other.strip_prefix("code:")?.parse().ok().map(Exit::Code),
     }
 }
 

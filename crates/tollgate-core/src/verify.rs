@@ -168,6 +168,20 @@ impl Report {
         !self.checks.is_empty() && self.checks.iter().all(CheckResult::passed)
     }
 
+    /// Fails unless the report is for exactly `checks`, in their order, run in `image`.
+    /// A report made on another machine names its own checks, so it counts only if it
+    /// answers the ones the rules require.
+    pub fn answers(&self, checks: &Checks, image: &Image) -> Result<()> {
+        let asked = checks.iter().map(|check| (&check.name, &check.command));
+        let answered = self.checks.iter().map(|check| (&check.name, &check.command));
+        if self.image != image.as_str() || !asked.eq(answered) {
+            return Err(Error::NotVerified {
+                reason: "the verification report is for other checks or another image",
+            });
+        }
+        Ok(())
+    }
+
     /// The hash the candidate binds.
     pub fn hash(&self) -> Digest {
         let mut hasher = FieldHasher::new("tollgate.verification.v1");

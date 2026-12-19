@@ -29,6 +29,7 @@ Tollgate is an open-source control plane for AI coding agents. A chief engineer 
 - Every trust decision is made in the core and called from the app, never re-implemented in the app.
 - Never weaken a guardrail, protected path, scope check or approval check to make a test pass. Stop and ask instead.
 - API tokens must never approve changes, edit rules or read integration secrets. Those need a browser session and a human role.
+- Worker tokens work only on the worker routes. Never take a worker's word for a change or a report: rebuild changes on the control plane's own seal and check reports against the run's required checks.
 - Never log secrets, tokens or model keys. Integration tokens are stored as `Encrypted<String>`.
 - Do not name the run model `Run`; it is `AgentRun`, because `Run` belongs to the workflow API.
 - Keep `cargo clippy -- -D warnings` clean and public items documented in the core (`missing_docs`).
