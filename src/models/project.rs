@@ -28,6 +28,12 @@ pub struct Project {
     /// The project's slug in the organization's Sentry, whose resolved errors Tollgate
     /// reads to propose regression tests.
     pub sentry_project: Option<String>,
+    /// The ID of the PagerDuty service whose resolved incidents Tollgate reads to propose
+    /// alerts and runbooks.
+    pub pagerduty_service: Option<String>,
+    /// The tag, such as `service:api`, that marks the project's Datadog monitors, which
+    /// Tollgate reads to propose runbooks for those that fired.
+    pub datadog_monitor_tag: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

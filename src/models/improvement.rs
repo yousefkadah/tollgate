@@ -4,13 +4,15 @@ use laravel::model::{BelongsTo, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
+use tollgate_core::improvement::Kind;
 
 use crate::models::organization::access;
 use crate::models::{Project, Provider, Role, User};
 
-/// An improvement Tollgate proposes from a production signal, such as a regression test
-/// for an error that was resolved. Its task is what the agent will read, written by the
-/// trust core; it is never edited, and a person starts or dismisses it once.
+/// An improvement Tollgate proposes from a production signal: a regression test for an
+/// error that was resolved, an alert for an incident people noticed first, or a runbook.
+/// Its task is what the agent will read, written by the trust core; it is never edited,
+/// and a person starts or dismisses it once.
 #[model]
 pub struct Improvement {
     pub id: u64,
@@ -46,12 +48,26 @@ pub struct Improvement {
 #[serde(rename_all = "snake_case")]
 pub enum ImprovementKind {
     Test,
+    Alert,
+    Doc,
 }
 
 impl ImprovementKind {
-    pub fn core(self) -> tollgate_core::improvement::Kind {
+    pub const ALL: [ImprovementKind; 3] = [ImprovementKind::Test, ImprovementKind::Alert, ImprovementKind::Doc];
+
+    pub fn core(self) -> Kind {
         match self {
-            ImprovementKind::Test => tollgate_core::improvement::Kind::Test,
+            ImprovementKind::Test => Kind::Test,
+            ImprovementKind::Alert => Kind::Alert,
+            ImprovementKind::Doc => Kind::Doc,
+        }
+    }
+
+    pub fn from_core(kind: Kind) -> ImprovementKind {
+        match kind {
+            Kind::Test => ImprovementKind::Test,
+            Kind::Alert => ImprovementKind::Alert,
+            Kind::Doc => ImprovementKind::Doc,
         }
     }
 }

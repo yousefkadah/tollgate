@@ -11,9 +11,12 @@ use tollgate_core::verify::{self, Checks, RequiredCheck};
 
 use crate::actions::agents::Agent;
 use crate::models::{
-    AgentRun, ImprovementKind, Organization, Project, ReviewerSpec, Role, RuleDocument, RuleLevel, RuleSet, RuleStatus,
-    RuleVersion, User,
+    AgentRun, ImprovementKind, ImprovementsDocument, Organization, Project, ReviewerSpec, Role, RuleDocument,
+    RuleLevel, RuleSet, RuleStatus, RuleVersion, User,
 };
+
+/// The levels that give one kind of proposal paths, each with its paths.
+pub type ProposalPaths = Vec<(String, Vec<String>)>;
 
 /// The rules in force for one run, combined across every level by the trust core.
 pub struct Rules {
@@ -34,8 +37,8 @@ pub struct Rules {
     pub review: Review,
     /// The reviewers every change goes to, in the order of `review.reviewers()`.
     pub reviewers: Vec<ReviewerSpec>,
-    /// Each level that gives test proposals paths, with its paths.
-    pub test_paths: Vec<(String, Vec<String>)>,
+    /// For each kind of proposal, each level that gives it paths, with its paths.
+    pub proposal_paths: Vec<(ImprovementKind, ProposalPaths)>,
     /// What the candidate binds: scope rules and checks.
     pub fingerprint: Digest,
 }
@@ -44,9 +47,7 @@ impl Rules {
     /// Each level that gives proposals of `kind` paths, with its paths. Empty when the
     /// rules propose nothing of that kind.
     pub fn improvement_paths(&self, kind: ImprovementKind) -> &[(String, Vec<String>)] {
-        match kind {
-            ImprovementKind::Test => &self.test_paths,
-        }
+        paths_of(&self.proposal_paths, kind)
     }
 
     pub fn allows_agent(&self, agent: &str) -> bool {
@@ -117,12 +118,18 @@ fn combine_documents(
     let mut max_data_class: Option<DataClass> = None;
     let mut requester_may_approve = None;
     let mut budget_cents: Option<u64> = None;
-    let mut test_paths = Vec::new();
+    let mut proposal_paths: Vec<(ImprovementKind, ProposalPaths)> =
+        ImprovementKind::ALL.iter().map(|kind| (*kind, Vec::new())).collect();
 
     for (label, document) in levels {
         scopes.push(scope_rules(label, document)?);
-        if let Some(tests) = improvement_paths(label, document)? {
-            test_paths.push((label.clone(), tests));
+        if let Some(improvements) = improvement_paths(label, document)? {
+            for (kind, named) in &mut proposal_paths {
+                let paths = improvements.paths(*kind);
+                if !paths.is_empty() {
+                    named.push((label.clone(), paths.to_vec()));
+                }
+            }
         }
         checks.push((label.clone(), required_checks(document)?));
         let (review, specs) = review_rules(label, document)?;
@@ -162,10 +169,7 @@ fn combine_documents(
     }
 
     if let Some(kind) = improvement {
-        let named = match kind {
-            ImprovementKind::Test => &test_paths,
-        };
-        let borrowed: Vec<(&str, Vec<&str>)> = named
+        let borrowed: Vec<(&str, Vec<&str>)> = paths_of(&proposal_paths, kind)
             .iter()
             .map(|(label, paths)| (label.as_str(), paths.iter().map(String::as_str).collect()))
             .collect();
@@ -194,7 +198,7 @@ fn combine_documents(
         budget_cents,
         review,
         reviewers,
-        test_paths,
+        proposal_paths,
         fingerprint,
     };
     // A reviewer is an agent on the code like any other.
@@ -411,21 +415,35 @@ fn scope_rules(label: &str, document: &RuleDocument) -> laravel::Result<ScopeRul
     ScopeRules::new(label, writable.as_deref(), &protected, document.max_changed_files).map_err(invalid_rules)
 }
 
-/// The paths a level gives test proposals, checked as patterns the trust core accepts.
-fn improvement_paths(label: &str, document: &RuleDocument) -> laravel::Result<Option<Vec<String>>> {
+fn paths_of(all: &[(ImprovementKind, ProposalPaths)], kind: ImprovementKind) -> &[(String, Vec<String>)] {
+    all.iter()
+        .find(|(named, _)| *named == kind)
+        .map_or(&[], |(_, levels)| levels.as_slice())
+}
+
+/// The paths a level gives each kind of proposal, checked as patterns the trust core
+/// accepts.
+fn improvement_paths<'a>(label: &str, document: &'a RuleDocument) -> laravel::Result<Option<&'a ImprovementsDocument>> {
     let Some(improvements) = &document.improvements else {
         return Ok(None);
     };
-    if improvements.tests.is_empty() {
+    if ImprovementKind::ALL
+        .iter()
+        .all(|kind| improvements.paths(*kind).is_empty())
+    {
         return Err(laravel::abort_with(
             422,
-            "`improvements` must give `tests` at least one path. Leave `improvements` out to propose nothing.",
+            "`improvements` must give at least one path to `tests`, `alerts` or `docs`. Leave `improvements` out \
+             to propose nothing.",
         ));
     }
-    let paths: Vec<&str> = improvements.tests.iter().map(String::as_str).collect();
-    tollgate_core::improvement::scope_levels(tollgate_core::improvement::Kind::Test, &[(label, paths)])
-        .map_err(invalid_rules)?;
-    Ok(Some(improvements.tests.clone()))
+    for kind in ImprovementKind::ALL {
+        let paths: Vec<&str> = improvements.paths(kind).iter().map(String::as_str).collect();
+        if !paths.is_empty() {
+            tollgate_core::improvement::scope_levels(kind.core(), &[(label, paths)]).map_err(invalid_rules)?;
+        }
+    }
+    Ok(Some(improvements))
 }
 
 fn review_rules(label: &str, document: &RuleDocument) -> laravel::Result<(ReviewRules, Vec<ReviewerSpec>)> {

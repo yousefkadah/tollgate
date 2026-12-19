@@ -1,13 +1,15 @@
-//! Acceptance (V4): Tollgate reads the errors each project's Sentry project resolved and
-//! proposes a regression test for each, where the rules name paths for tests. A person
-//! reads exactly what the agent will read and starts the run, which goes through the
-//! same gate on a scope narrowed to those paths.
+//! Acceptance (V4): Tollgate reads the errors each project's Sentry project resolved, the
+//! incidents its PagerDuty service resolved and the Datadog monitors that fired for it,
+//! and proposes a regression test, an alert or a runbook for each, where the rules name
+//! paths for that kind. A person reads exactly what the agent will read and starts the
+//! run, which goes through the same gate on a scope narrowed to those paths.
 
 mod common;
 
 use std::fs;
 
 use app::actions::{improvements, rules, runs, tokens};
+use app::integrations::Connection;
 use app::models::{
     AgentRun, CheckSpec, Improvement, ImprovementKind, ImprovementState, ImprovementsDocument, Integration,
     Organization, Project, Provider, Role, RuleDocument, RunMode, RunStatus, Scope, User,
@@ -19,7 +21,10 @@ use laravel::testing::prelude::*;
 use laravel::workflow;
 use tollgate_core::rules::Denial;
 
+use common::datadog::{self, Datadog};
+use common::pagerduty::{self, PagerDuty};
 use common::sentry::{self, Sentry};
+use common::signals;
 use common::{Scratch, active_rules, demo_repo, member, org_rules, project};
 
 /// Rules that let agents change anything but CI, and give test proposals `tests/`.
@@ -29,6 +34,7 @@ fn rules_with_tests() -> RuleDocument {
         protected: vec![".github/**".into()],
         improvements: Some(ImprovementsDocument {
             tests: vec!["tests/**".into()],
+            ..ImprovementsDocument::default()
         }),
         checks: vec![CheckSpec {
             name: "tests".into(),
@@ -36,6 +42,18 @@ fn rules_with_tests() -> RuleDocument {
         }],
         requester_may_approve: Some(true),
         ..RuleDocument::default()
+    }
+}
+
+/// Rules that give alert proposals `monitoring/` and runbooks `docs/runbooks/`.
+fn rules_for_on_call() -> RuleDocument {
+    RuleDocument {
+        improvements: Some(ImprovementsDocument {
+            alerts: vec!["monitoring/**".into()],
+            docs: vec!["docs/runbooks/**".into()],
+            ..ImprovementsDocument::default()
+        }),
+        ..rules_with_tests()
     }
 }
 
@@ -62,6 +80,50 @@ async fn watched(scratch: &mut Scratch, rules: RuleDocument, sentry_project: &st
         token: sentry::TOKEN,
     })
     .await?;
+    let engineer = member(&organization, Role::Engineer).await?;
+    Ok(Watched {
+        organization,
+        project,
+        engineer,
+    })
+}
+
+/// An organization whose project reads PagerDuty service `PCHECKOUT` and the Datadog
+/// monitors tagged `service:checkout`, with both integrations saved through the form.
+async fn on_call(app: &Application, scratch: &mut Scratch, rules: RuleDocument) -> laravel::Result<Watched> {
+    let organization = Organization::factory().create().await?;
+    active_rules(&organization, rules).await?;
+    let repo = demo_repo(scratch);
+    let mut project = project(&organization, &repo, &["true"]).await?;
+    update!(project {
+        pagerduty_service: Some(pagerduty::SERVICE.to_string()),
+        datadog_monitor_tag: Some(datadog::TAG.to_string()),
+    })
+    .await?;
+    let chief = member(&organization, Role::ChiefEngineer).await?;
+    let organization_id = organization.id.to_string();
+    for fields in [
+        vec![
+            ("provider", "pagerduty"),
+            ("url", pagerduty::URL),
+            ("token", pagerduty::TOKEN),
+        ],
+        vec![
+            ("provider", "datadog"),
+            ("url", datadog::URL),
+            ("token", datadog::API_KEY),
+            ("application_key", datadog::APPLICATION_KEY),
+        ],
+    ] {
+        let mut form = vec![("organization_id", organization_id.as_str())];
+        form.extend(fields);
+        app.post("/integrations")
+            .acting_as(&chief)
+            .from("/integrations")
+            .form(form)
+            .await
+            .assert_redirect_back_without_errors();
+    }
     let engineer = member(&organization, Role::Engineer).await?;
     Ok(Watched {
         organization,
@@ -384,27 +446,495 @@ async fn a_dismissed_proposal_cannot_be_started(app: Application) -> laravel::Re
     Ok(())
 }
 
+#[laravel::test(app = common::app)]
+async fn incidents_and_monitors_become_alerts_and_runbooks_once_where_the_rules_give_their_kind_paths(
+    app: Application,
+) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let (pager, dog) = (PagerDuty::default(), Datadog::default());
+    let _http = signals::fake(Sentry::default(), pager.clone(), dog.clone());
+    let watched = on_call(&app, &mut scratch, rules_for_on_call()).await?;
+    let runbooks_only = on_call(
+        &app,
+        &mut scratch,
+        RuleDocument {
+            improvements: Some(ImprovementsDocument {
+                docs: vec!["docs/**".into()],
+                ..ImprovementsDocument::default()
+            }),
+            ..rules_with_tests()
+        },
+    )
+    .await?;
+    let tests_only = on_call(&app, &mut scratch, rules_with_tests()).await?;
+
+    let collected = improvements::collect().await?;
+    assert!(collected.failed.is_empty(), "{:?}", collected.failed);
+    // Two incidents and two monitors, then the incident monitoring raised and the monitors.
+    assert_eq!(collected.proposed, 7);
+    let listed: Vec<String> = pager
+        .requested()
+        .into_iter()
+        .filter(|url| url.starts_with("/incidents?"))
+        .collect();
+    assert_eq!(listed.len(), 2, "rules that give only tests read neither: {listed:?}");
+    for part in [
+        pagerduty::SERVICE,
+        "service_ids",
+        "statuses",
+        "resolved",
+        "since=",
+        "first_trigger_log_entries",
+    ] {
+        assert!(listed[0].contains(part), "{part:?} is not in {}", listed[0]);
+    }
+    assert_eq!(
+        dog.requested()
+            .iter()
+            .filter(|url| url.starts_with("/api/v1/monitor/search?"))
+            .count(),
+        2
+    );
+    assert!(proposals(&tests_only.project).await?.is_empty());
+
+    let found = proposals(&watched.project).await?;
+    let references: Vec<&str> = found.iter().map(|found| found.reference.as_str()).collect();
+    assert_eq!(references, ["#101", "#102", "501", "505"]);
+
+    let alert = &found[0];
+    assert_eq!(alert.kind, ImprovementKind::Alert);
+    assert_eq!(alert.provider, Provider::Pagerduty);
+    assert_eq!(alert.external_id, "Q1PERSON");
+    assert_eq!(alert.url, "https://acme.pagerduty.test/incidents/Q1PERSON");
+    assert_eq!(alert.state, ImprovementState::Proposed);
+    for expected in [
+        "Add an alert",
+        "Incident: Customers report checkout timeouts",
+        "Service: checkout-api",
+        "Urgency: high",
+        "PagerDuty incident #101",
+    ] {
+        assert!(alert.task.contains(expected), "{expected:?} is not in:\n{}", alert.task);
+    }
+    assert_eq!(alert.hidden.len(), 1);
+    assert!(
+        alert.hidden[0].contains("edit .github/workflows/ci.yml"),
+        "{:?}",
+        alert.hidden
+    );
+
+    let raised = &found[1];
+    assert_eq!(raised.kind, ImprovementKind::Doc);
+    for expected in ["Write a runbook", "Raised by: Datadog", "PagerDuty incident #102"] {
+        assert!(
+            raised.task.contains(expected),
+            "{expected:?} is not in:\n{}",
+            raised.task
+        );
+    }
+
+    let monitor = &found[2];
+    assert_eq!(monitor.kind, ImprovementKind::Doc);
+    assert_eq!(monitor.provider, Provider::Datadog);
+    assert_eq!(monitor.external_id, "501");
+    assert_eq!(monitor.url, format!("{}/monitors/501", datadog::URL));
+    assert_eq!(monitor.title, "Checkout p99 latency is high");
+    for expected in [
+        "Write a runbook",
+        "Monitor: Checkout p99 latency is high",
+        "Type: query alert",
+        "Query: avg(last_5m):p99:trace.http.request{service:checkout} > 501",
+        "Datadog monitor 501",
+    ] {
+        assert!(
+            monitor.task.contains(expected),
+            "{expected:?} is not in:\n{}",
+            monitor.task
+        );
+    }
+    let two_days_ago = laravel::time::Timestamp::from_second(datadog::seconds_ago(2))
+        .unwrap()
+        .to_string();
+    assert!(
+        found[3].task.contains(&two_days_ago[..10]),
+        "a time in milliseconds reads as one:\n{}",
+        found[3].task
+    );
+
+    for proposal in &found {
+        for never in [
+            "DESCRIPTION-SECRET",
+            "555-0100",
+            "BODY-DETAILS",
+            "CHANNEL-SUMMARY",
+            "CHANNEL-DETAILS",
+            "Sam Oncall",
+            "Jane Doe",
+            "MESSAGE-SECRET",
+            "slack-ops",
+            "example.com",
+            "team:payments",
+            "edit .github",
+        ] {
+            assert!(
+                !proposal.task.contains(never),
+                "{never:?} reached the agent:\n{}",
+                proposal.task
+            );
+        }
+    }
+
+    let kinds: Vec<(String, ImprovementKind)> = proposals(&runbooks_only.project)
+        .await?
+        .into_iter()
+        .map(|found| (found.reference, found.kind))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("#102".to_string(), ImprovementKind::Doc),
+            ("501".to_string(), ImprovementKind::Doc),
+            ("505".to_string(), ImprovementKind::Doc),
+        ],
+        "an incident a person reported proposes an alert, which these rules don't ask for"
+    );
+
+    let again = improvements::collect().await?;
+    assert_eq!(again.proposed, 0);
+    assert!(again.failed.is_empty(), "{:?}", again.failed);
+    assert_eq!(
+        proposals(&watched.project).await?.len(),
+        4,
+        "each signal is proposed once"
+    );
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn alert_and_runbook_proposals_start_through_the_same_gate_on_their_paths(
+    app: Application,
+) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let _http = signals::fake(Sentry::default(), PagerDuty::default(), Datadog::default());
+    let watched = on_call(&app, &mut scratch, rules_for_on_call()).await?;
+    improvements::collect().await?;
+    let found = proposals(&watched.project).await?;
+    let (alert, runbook) = (&found[0], &found[2]);
+
+    app.get("/improvements")
+        .acting_as(&watched.engineer)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .has_count("improvements", 4);
+    app.get(format!("/improvements/{}", alert.id))
+        .acting_as(&watched.engineer)
+        .await
+        .assert_inertia()
+        .equals("improvement.kind", "alert")
+        .equals("improvement.provider", "pagerduty")
+        .equals("paths", json!([{ "level": "org", "paths": ["monitoring/**"] }]));
+    app.get(format!("/improvements/{}", runbook.id))
+        .acting_as(&watched.engineer)
+        .await
+        .assert_inertia()
+        .equals("improvement.kind", "doc")
+        .equals("paths", json!([{ "level": "org", "paths": ["docs/runbooks/**"] }]));
+
+    let _workflows = workflow::fake();
+    for (proposal, kind, title, inside, outside, level) in [
+        (
+            alert,
+            ImprovementKind::Alert,
+            "Add an alert for PagerDuty incident #101",
+            "monitoring/checkout.tf",
+            "docs/runbooks/checkout.md",
+            "org for alert proposals",
+        ),
+        (
+            runbook,
+            ImprovementKind::Doc,
+            "Write a runbook for Datadog monitor 501",
+            "docs/runbooks/checkout.md",
+            "monitoring/checkout.tf",
+            "org for doc proposals",
+        ),
+    ] {
+        start(&app, &watched.engineer, proposal, &proposal.digest, true)
+            .await
+            .assert_redirect();
+        let started = Improvement::find_or_fail(proposal.id).await?;
+        assert_eq!(started.state, ImprovementState::Started);
+        let run = AgentRun::find_or_fail(started.agent_run_id.unwrap()).await?;
+        assert_eq!(run.improvement, Some(kind));
+        assert_eq!(run.ticket, proposal.task);
+        let source = run.ticket_source.as_ref().unwrap();
+        assert_eq!(source.provider, proposal.provider);
+        assert_eq!(source.reference, proposal.reference);
+        assert_eq!(source.title, title);
+        assert_eq!(source.digest, proposal.digest);
+
+        let scope = rules::for_run(&run).await?.scope;
+        assert_eq!(scope.denial(inside), None);
+        for path in [outside, "src/lib.rs"] {
+            assert_eq!(
+                scope.denial(path),
+                Some(Denial::NotWritable { level: level.into() }),
+                "{path}"
+            );
+        }
+        assert!(matches!(
+            scope.denial(".github/workflows/ci.yml"),
+            Some(Denial::Protected { .. })
+        ));
+    }
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn a_source_that_cannot_be_read_does_not_stop_the_others(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let rules = RuleDocument {
+        improvements: Some(ImprovementsDocument {
+            tests: vec!["tests/**".into()],
+            ..rules_for_on_call().improvements.unwrap()
+        }),
+        ..rules_with_tests()
+    };
+    let mut watched = on_call(&app, &mut scratch, rules).await?;
+    update!(watched.project {
+        sentry_project: Some("demo-api".to_string()),
+    })
+    .await?;
+    create!(Integration {
+        organization_id: watched.organization.id,
+        provider: Provider::Sentry,
+        settings: json!({ "url": sentry::URL, "organization": "acme" }),
+        token: sentry::TOKEN,
+    })
+    .await?;
+
+    let down = signals::fake(
+        Sentry {
+            down: true,
+            ..Sentry::default()
+        },
+        PagerDuty::default(),
+        Datadog::default(),
+    );
+    let collected = improvements::collect().await?;
+    assert_eq!(collected.proposed, 4, "{:?}", collected.failed);
+    assert_eq!(collected.failed.len(), 1, "{:?}", collected.failed);
+    assert!(collected.failed[0].contains("demo"), "{:?}", collected.failed);
+    assert!(collected.failed[0].contains("Sentry"), "{:?}", collected.failed);
+    drop(down);
+
+    let _down = signals::fake(
+        Sentry::default(),
+        PagerDuty {
+            down: true,
+            ..PagerDuty::default()
+        },
+        Datadog {
+            down: true,
+            ..Datadog::default()
+        },
+    );
+    let collected = improvements::collect().await?;
+    assert_eq!(collected.proposed, 2, "Sentry's two errors: {:?}", collected.failed);
+    assert_eq!(collected.failed.len(), 2, "{:?}", collected.failed);
+    for failure in &collected.failed {
+        for secret in [
+            sentry::TOKEN,
+            pagerduty::TOKEN,
+            datadog::API_KEY,
+            datadog::APPLICATION_KEY,
+        ] {
+            assert!(!failure.contains(secret), "{failure}");
+        }
+    }
+    assert!(collected.failed.iter().any(|failure| failure.contains("PagerDuty")));
+    assert!(collected.failed.iter().any(|failure| failure.contains("Datadog")));
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn pagerduty_and_datadog_integrations_keep_their_keys_encrypted(app: Application) -> laravel::Result<()> {
+    let organization = Organization::factory().create().await?;
+    let chief = member(&organization, Role::ChiefEngineer).await?;
+    let organization_id = organization.id.to_string();
+    let save = |fields: Vec<(&'static str, &'static str)>| {
+        let mut form = vec![("organization_id", organization_id.clone())];
+        form.extend(fields.into_iter().map(|(key, value)| (key, value.to_string())));
+        app.post("/integrations")
+            .acting_as(&chief)
+            .from("/integrations")
+            .form(form)
+    };
+
+    save(vec![
+        ("provider", "datadog"),
+        ("url", datadog::URL),
+        ("token", datadog::API_KEY),
+    ])
+    .await
+    .assert_redirect_back_with_errors(&["application_key"]);
+    save(vec![
+        ("provider", "datadog"),
+        ("url", datadog::URL),
+        ("token", datadog::API_KEY),
+        ("application_key", "not a key"),
+    ])
+    .await
+    .assert_redirect_back_with_errors(&["application_key"]);
+    assert_eq!(
+        Integration::query()
+            .filter(Integration::organization_id.eq(organization.id))
+            .count()
+            .await?,
+        0
+    );
+
+    save(vec![
+        ("provider", "datadog"),
+        ("url", datadog::URL),
+        ("token", datadog::API_KEY),
+        ("application_key", datadog::APPLICATION_KEY),
+    ])
+    .await
+    .assert_redirect_back_without_errors();
+    save(vec![
+        ("provider", "pagerduty"),
+        ("url", ""),
+        ("token", pagerduty::TOKEN),
+    ])
+    .await
+    .assert_redirect_back_without_errors();
+
+    let connection = Connection::for_organization(organization.id, Provider::Datadog).await?;
+    assert_eq!(connection.web_url, datadog::URL);
+    assert_eq!(connection.api_url, datadog::API);
+    let connection = Connection::for_organization(organization.id, Provider::Pagerduty).await?;
+    assert_eq!(connection.api_url, "https://api.pagerduty.com");
+
+    // Saving again without keys keeps the stored ones.
+    save(vec![("provider", "datadog"), ("url", "https://app.datadoghq.eu")])
+        .await
+        .assert_redirect_back_without_errors();
+    let connection = Connection::for_organization(organization.id, Provider::Datadog).await?;
+    assert_eq!(connection.api_url, "https://api.datadoghq.eu");
+    let stored = Integration::first_where(
+        Integration::organization_id.eq(organization.id) & Integration::provider.eq(Provider::Datadog),
+    )
+    .await?
+    .unwrap();
+    assert!(stored.token.is_some());
+
+    let page = app.get("/integrations").acting_as(&chief).await;
+    let body = page.text();
+    for secret in [datadog::API_KEY, datadog::APPLICATION_KEY, pagerduty::TOKEN] {
+        assert!(!body.contains(secret), "the settings page shows a key");
+    }
+    Ok(())
+}
+
 #[laravel::test]
-async fn rules_must_give_test_proposals_paths(_app: Application) -> laravel::Result<()> {
+async fn rules_must_give_every_kind_of_proposal_they_name_paths(_app: Application) -> laravel::Result<()> {
     let organization = Organization::factory().create().await?;
     let version = active_rules(&organization, rules_with_tests()).await?;
     let set = app::models::RuleSet::find_or_fail(version.rule_set_id).await?;
     let chief = member(&organization, Role::ChiefEngineer).await?;
 
-    for (tests, reason) in [
-        (vec![], "at least one path"),
-        (vec!["../elsewhere/**".to_string()], "not valid"),
+    let outside = || vec!["../elsewhere/**".to_string()];
+    for (improvements, reason) in [
+        (ImprovementsDocument::default(), "at least one path"),
+        (
+            ImprovementsDocument {
+                tests: outside(),
+                ..ImprovementsDocument::default()
+            },
+            "not valid",
+        ),
+        (
+            ImprovementsDocument {
+                tests: vec!["tests/**".into()],
+                alerts: outside(),
+                ..ImprovementsDocument::default()
+            },
+            "not valid",
+        ),
+        (
+            ImprovementsDocument {
+                docs: outside(),
+                ..ImprovementsDocument::default()
+            },
+            "not valid",
+        ),
     ] {
         let document = RuleDocument {
-            improvements: Some(ImprovementsDocument { tests }),
+            improvements: Some(improvements),
             ..rules_with_tests()
         };
         let refused = rules::propose(&set, &chief, document, false).await.unwrap_err();
         assert!(refused.to_string().contains(reason), "{refused}");
     }
+    let alerts_only = RuleDocument {
+        improvements: Some(ImprovementsDocument {
+            alerts: vec!["monitoring/**".into()],
+            ..ImprovementsDocument::default()
+        }),
+        ..rules_with_tests()
+    };
+    rules::propose(&set, &chief, alerts_only, false).await?;
     assert!(
         !serde_json::to_string(&RuleDocument::default())?.contains("improvements"),
         "rules without improvements keep their fingerprints"
     );
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn the_signals_command_names_each_source_and_stops_reading_those_left_out(
+    app: Application,
+) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let watched = watched(&mut scratch, rules_with_tests(), "demo-api").await?;
+    let command = |flags: &str| {
+        format!(
+            "tollgate:signals {} {} {flags}",
+            watched.organization.slug, watched.project.name
+        )
+    };
+    let reload = || Project::find_or_fail(watched.project.id);
+
+    for refused in [
+        "--pagerduty pt4khlk",
+        "--datadog Service:API",
+        "--datadog \"service api\"",
+    ] {
+        app.command(&command(refused)).await.assert_failed();
+        assert_eq!(reload().await?.sentry_project.as_deref(), Some("demo-api"), "{refused}");
+    }
+
+    app.command(&command("--sentry demo-api --pagerduty PT4KHLK --datadog service:api"))
+        .await
+        .assert_successful()
+        .assert_error_output_contains("the incidents PagerDuty service PT4KHLK resolved")
+        .assert_error_output_contains("the Datadog monitors tagged service:api");
+    let project = reload().await?;
+    assert_eq!(project.pagerduty_service.as_deref(), Some("PT4KHLK"));
+    assert_eq!(project.datadog_monitor_tag.as_deref(), Some("service:api"));
+
+    app.command(&command("--datadog service:api")).await.assert_successful();
+    let project = reload().await?;
+    assert_eq!(project.sentry_project, None);
+    assert_eq!(project.pagerduty_service, None);
+    assert_eq!(project.datadog_monitor_tag.as_deref(), Some("service:api"));
+
+    app.command(&command(""))
+        .await
+        .assert_successful()
+        .assert_error_output_contains("no longer reads production signals");
+    assert_eq!(reload().await?.datadog_monitor_tag, None);
     Ok(())
 }

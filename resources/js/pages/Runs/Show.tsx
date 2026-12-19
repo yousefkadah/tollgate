@@ -2,6 +2,7 @@ import { Form, Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 import Layout, { Badge, Hash, Section } from '../../components/Layout';
+import { kindPaths } from '../../components/proposals';
 import type {
     AgentRun,
     Audit,
@@ -84,7 +85,11 @@ export default function Show({
                             </a>
                             {run.ticket_source.author && <> · opened by {run.ticket_source.author}</>}
                             {run.improvement && (
-                                <> · proposed by Tollgate, so it may change only the paths the rules give tests</>
+                                <>
+                                    {' '}
+                                    · proposed by Tollgate, so it may change only the paths the rules give{' '}
+                                    {kindPaths[run.improvement]}
+                                </>
                             )}
                         </p>
                     )}

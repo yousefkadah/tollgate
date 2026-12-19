@@ -1,6 +1,7 @@
 import { Form, Link } from '@inertiajs/react';
 
 import Layout, { Badge, Section } from '../../components/Layout';
+import { kindLabels, kindPaths, seenIn, signalName, whatWasRead } from '../../components/proposals';
 import type { Improvement } from '../../types';
 import { HiddenText } from '../Runs/Create';
 
@@ -31,7 +32,9 @@ export default function Show({ improvement, project, paths, agents, canStart, de
                 / {project.name}
             </p>
             <div className="mt-1 mb-6 flex flex-wrap items-center gap-3">
-                <h1 className="text-2xl font-semibold">Regression test for {improvement.reference}</h1>
+                <h1 className="text-2xl font-semibold">
+                    {kindLabels[improvement.kind]} for {signalName(improvement.provider, improvement.reference)}
+                </h1>
                 <Badge value={improvement.state} />
             </div>
 
@@ -39,7 +42,7 @@ export default function Show({ improvement, project, paths, agents, canStart, de
                 <div className="rounded-lg border border-rule bg-white p-4 text-sm">
                     <p className="font-medium">{improvement.title}</p>
                     <p className="mt-1 text-muted">
-                        Resolved in Sentry
+                        {seenIn(improvement.provider)}
                         {improvement.url && (
                             <>
                                 {' · '}
@@ -60,11 +63,7 @@ export default function Show({ improvement, project, paths, agents, canStart, de
             <Section title="What the agent will read">
                 <div className="rounded-lg border border-rule bg-white p-4">
                     <pre className="font-sans text-sm whitespace-pre-wrap">{improvement.task}</pre>
-                    <p className="mt-3 text-xs text-muted">
-                        Tollgate wrote this from the error, where it happened, how often, and the application&apos;s own
-                        stack frames. Variables, source lines, request data and users are never read. Error messages can
-                        carry text someone chose, so read it before starting.
-                    </p>
+                    <p className="mt-3 text-xs text-muted">{whatWasRead(improvement.provider)}</p>
                 </div>
                 {improvement.hidden.length > 0 && <HiddenText items={improvement.hidden} subject="signal" />}
             </Section>
@@ -72,7 +71,8 @@ export default function Show({ improvement, project, paths, agents, canStart, de
             <Section title="What the run may change">
                 {paths.length === 0 ? (
                     <p className="rounded-lg border border-dashed border-rule bg-white p-4 text-sm text-muted">
-                        The rules in force no longer give test proposals any paths, so this proposal can&apos;t start.
+                        The rules in force no longer give {kindPaths[improvement.kind]} any paths, so this proposal
+                        can&apos;t start.
                     </p>
                 ) : (
                     <div className="rounded-lg border border-rule bg-white p-4 text-sm">

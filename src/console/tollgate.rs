@@ -5,7 +5,7 @@ use laravel::prelude::*;
 use crate::actions::evidence::{self, SigningKey};
 use crate::actions::runs::{self, NewRun};
 use crate::actions::{audits, improvements, journal, merges, tokens};
-use crate::integrations::sentry;
+use crate::integrations::{datadog, pagerduty, sentry};
 use crate::models::{
     AgentRun, CodeHost, Organization, Project, ProjectPolicy, RunMode, RunStatus, Scope, User, Worker, WorkerLocation,
 };
@@ -372,8 +372,8 @@ pub async fn audit_deliveries(console: &mut Console) -> laravel::Result<u8> {
     Ok(0)
 }
 
-/// Say where a project's production signals come from. Without `--sentry`, Tollgate
-/// stops reading them for the project. Proposals still need rules that give them paths.
+/// Say where a project's production signals come from. A source left out is no longer
+/// read for the project. Proposals still need rules that give their kind paths.
 #[command("tollgate:signals")]
 pub async fn signals(
     /// The organization's slug.
@@ -383,6 +383,12 @@ pub async fn signals(
     /// The project's slug in the organization's Sentry.
     #[arg(long)]
     sentry: Option<String>,
+    /// The ID of the project's PagerDuty service, such as PT4KHLK.
+    #[arg(long)]
+    pagerduty: Option<String>,
+    /// The tag that marks the project's Datadog monitors, such as service:api.
+    #[arg(long)]
+    datadog: Option<String>,
     console: &mut Console,
 ) -> laravel::Result<u8> {
     let Some(organization) = Organization::first_where(Organization::slug.eq(&organization)).await? else {
@@ -401,21 +407,46 @@ pub async fn signals(
         ));
         return Ok(2);
     }
+    if let Some(service) = pagerduty.as_deref().filter(|service| !pagerduty::is_id(service)) {
+        console.error(format!(
+            "`{service}` is not a PagerDuty service ID: use the capital letters and digits from the service's address."
+        ));
+        return Ok(2);
+    }
+    if let Some(tag) = datadog.as_deref().filter(|tag| !datadog::is_tag(tag)) {
+        console.error(format!(
+            "`{tag}` is not a Datadog tag: use lowercase letters, digits, _, -, :, . and /, such as service:api."
+        ));
+        return Ok(2);
+    }
     update!(found {
         sentry_project: sentry.clone(),
+        pagerduty_service: pagerduty.clone(),
+        datadog_monitor_tag: datadog.clone(),
     })
     .await?;
-    match sentry {
-        Some(slug) => console.success(format!(
-            "{project} reads its resolved errors from Sentry project {slug}."
-        )),
-        None => console.success(format!("{project} no longer reads production signals.")),
+    let mut read = Vec::new();
+    if let Some(slug) = &sentry {
+        read.push(format!("the errors Sentry project {slug} resolved"));
+    }
+    if let Some(service) = &pagerduty {
+        read.push(format!("the incidents PagerDuty service {service} resolved"));
+    }
+    if let Some(tag) = &datadog {
+        read.push(format!("the Datadog monitors tagged {tag}"));
+    }
+    if read.is_empty() {
+        console.success(format!("{project} no longer reads production signals."));
+    } else {
+        console.success(format!("{project} reads {}.", read.join(", ")));
     }
     Ok(0)
 }
 
 /// Read production signals and propose improvements: a regression test for each error
-/// Sentry resolved, for projects whose rules give tests paths. The scheduler runs this
+/// Sentry resolved, an alert for each PagerDuty incident a person opened, and a runbook
+/// for each incident monitoring opened and each Datadog monitor that fired, for projects
+/// whose rules give that kind paths. The scheduler runs this
 /// hourly; a person starts each proposal from the console.
 #[command("tollgate:collect-signals")]
 pub async fn collect_signals(console: &mut Console) -> laravel::Result<u8> {
@@ -424,7 +455,7 @@ pub async fn collect_signals(console: &mut Console) -> laravel::Result<u8> {
         console.error(failure.clone());
     }
     console.line(format!(
-        "Proposed {} improvements; {} projects could not be read.",
+        "Proposed {} improvements; {} sources could not be read.",
         collected.proposed,
         collected.failed.len()
     ));

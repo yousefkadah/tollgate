@@ -57,7 +57,7 @@ export interface Setting {
 
 export function settings(document: Partial<RuleDocument>): Setting[] {
     const review = document.review ?? null;
-    const tests = document.improvements ? (document.improvements.tests ?? []) : null;
+    const proposals = (key: 'tests' | 'alerts' | 'docs') => document.improvements?.[key] ?? [];
     const reviewers = review?.reviewers ?? [];
 
     return [
@@ -177,13 +177,18 @@ export function settings(document: Partial<RuleDocument>): Setting[] {
             none: 'None',
             unset: reviewers.length === 0,
         },
-        {
-            key: 'improvements.tests',
-            label: 'Test proposals may write',
-            value: tests ?? 'Off',
-            none: 'Nowhere',
-            unset: tests === null,
-        },
+        ...(
+            [
+                ['tests', 'Test proposals may write'],
+                ['alerts', 'Alert proposals may write'],
+                ['docs', 'Runbook proposals may write'],
+            ] as const
+        ).map(([key, label]) => ({
+            key: `improvements.${key}`,
+            label,
+            value: proposals(key).length > 0 ? proposals(key) : 'Off',
+            unset: proposals(key).length === 0,
+        })),
     ];
 }
 
