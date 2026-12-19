@@ -148,6 +148,11 @@ impl DockerSandbox {
 
     fn launch(&self, spec: &RunSpec, input: Input<'_>) -> Result<Outcome> {
         spec.validate()?;
+        if matches!(spec.network, Network::Gateway { .. }) {
+            return Err(Error::SandboxRefused {
+                reason: "a Docker run reaches the gateway through a relay on its egress network, not by name",
+            });
+        }
         let user = owner(&spec.work_tree)?;
         let name = container_name();
 
@@ -395,6 +400,7 @@ pub(crate) fn args(
     let (network, gateway) = match &spec.network {
         Network::None => ("none".to_string(), None),
         Network::Egress { name, gateway } => (name.clone(), Some(gateway)),
+        Network::Gateway { .. } => ("none".to_string(), None),
     };
     let work_tree = spec.work_tree.to_string_lossy();
 

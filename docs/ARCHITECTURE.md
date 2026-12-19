@@ -45,12 +45,12 @@ flowchart TB
 
 | Component | Where | Responsibility |
 | --- | --- | --- |
-| Trust core | `crates/tollgate-core` | Paths and patterns, scope rules, manifests and diffs, scope checks, candidate and approval binding, hash-chained journal, sealing, sandbox drivers (Docker; local for development), agent adapters (headless CLIs, ACP), what the model gateway may forward, exact patches, bundles that carry trees to and from workers, and independent verification. No third-party crates. |
+| Trust core | `crates/tollgate-core` | Paths and patterns, scope rules, manifests and diffs, scope checks, candidate and approval binding, hash-chained journal, sealing, sandbox drivers (Docker; E2B, over a transport the app provides; local for development), agent adapters (headless CLIs, ACP), what the model gateway may forward, exact patches, bundles that carry trees to and from workers, and as tar archives to and from hosted sandboxes, and independent verification. No third-party crates. |
 | Control plane | repo root (`src/`, `resources/js/`) | Organizations and roles, rule versions, projects, runs, approvals, API tokens, integrations, the run workflow, the console UI (Inertia + React) |
 | Worker | The control plane's own machine (`TOLLGATE_EXECUTION=local`), or registered machines running `tollgate:worker` (`workers`), each local, private or cloud | Runs the agent or the checks for a job it is handed, in its own sandbox, and returns the agent's changes as a bundle or the checks' report (decision 0036) |
-| Agent sandbox | Docker, under runc, gVisor or Kata Containers; E2B planned for V2 | Runs Claude Code, Codex, Gemini CLI or any ACP agent with only the access the rules allow |
+| Agent sandbox | Docker, under runc, gVisor or Kata Containers, or E2B's hosted microVMs where the rules name `e2b` (decision 0037) | Runs Claude Code, Codex, Gemini CLI or any ACP agent with only the access the rules allow |
 | Verification sandbox | Same drivers, always without network | Reruns the base branch's checks on the patched sealed tree |
-| Model gateway | Control plane | Lets the agent reach only its routed model, with a per-run token in place of the provider key, and refuses tools that run at the provider (the trust core's `gateway` decides); meters and logs every request. Speaks Anthropic's, OpenAI's and Google's APIs. A relay on the run's own Docker network is the agent's only way to it (decisions 0014, 0025) |
+| Model gateway | Control plane | Lets the agent reach only its routed model, with a per-run token in place of the provider key, and refuses tools that run at the provider (the trust core's `gateway` decides); meters and logs every request. Speaks Anthropic's, OpenAI's and Google's APIs. A relay on the run's own Docker network is the agent's only way to it; in E2B, the gateway's public addresses are the only ones the sandbox may reach (decisions 0014, 0025, 0037) |
 
 ## Run lifecycle
 
@@ -110,7 +110,8 @@ A worker is handed a job only for its own organization, for code no more sensiti
 2. **Repository content is untrusted.** Tickets, issues, PR titles, comments, `AGENTS.md` and config files can carry injected instructions. Rules come from the org console and the base branch only, never from the candidate branch.
 3. **API tokens are not people.** Tokens can submit runs and read status. Approvals, rule changes and integration secrets require a browser session with a human role.
 4. **Workers are trusted to run sandboxes, not to say what happened.** A worker sees the code it is sent and holds the run's gateway token while its agent runs. Everything it sends back is checked by the control plane: changes are rebuilt on the control plane's own seal and scope-checked, and a report counts only for the run's required checks, the exact seal and patch, and the sandbox the worker claimed. The checks run on another worker than the agent.
-5. **The control plane is a high-value target.** It holds repo access and model keys for a whole company, so integration tokens are encrypted at rest and every state change is in the chained journal.
+5. **A hosted sandbox sees the code.** E2B is trusted like a worker to run what it is asked, with the network it is given, and is sent the code, the ticket and the run's gateway token. Rules must name it, and what it sends back is checked as a worker's is.
+6. **The control plane is a high-value target.** It holds repo access and model keys for a whole company, so integration tokens are encrypted at rest and every state change is in the chained journal.
 
 ## Candidate hash
 

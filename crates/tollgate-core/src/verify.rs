@@ -245,6 +245,7 @@ pub fn run(
         let mut spec = RunSpec::new(image.clone(), dest, &command);
         spec.network = Network::None;
         spec.timeout = timeout;
+        spec.discard_changes = true;
         let outcome = sandbox.run(&spec)?;
         results.push(CheckResult {
             name: check.name.clone(),

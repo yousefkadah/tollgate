@@ -6,6 +6,8 @@
 //! A [`Sandbox`] driver runs it:
 //!
 //! - [`DockerSandbox`] isolates the agent with hardened defaults. Use it for real runs.
+//! - [`E2bSandbox`] runs it in a microVM in E2B's cloud, through a [`e2b::Transport`]
+//!   the caller provides. A run there sends E2B the code, so rules must name it.
 //! - [`LocalSandbox`] runs the command directly on the host, for development only.
 //!
 //! A run either reads fixed text on its standard input ([`Sandbox::run`] with
@@ -17,6 +19,7 @@
 //! produce an acceptable change.
 
 mod docker;
+pub mod e2b;
 mod local;
 
 use std::collections::BTreeMap;
@@ -33,6 +36,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 pub use docker::{DockerSandbox, EgressNetwork, GATEWAY_HOST, GATEWAY_PORT, Runtime};
+pub use e2b::E2bSandbox;
 pub use local::LocalSandbox;
 
 use crate::glob::normalize_path;
@@ -132,6 +136,26 @@ pub enum Network {
         /// file rather than Docker's DNS, which gVisor's network stack never reaches.
         gateway: IpAddr,
     },
+    /// Only the model gateway, by its public name, as a hosted sandbox reaches it. The
+    /// sandbox may reach `addresses` and nothing else, not even DNS: its hosts file maps
+    /// `host` to them. Docker refuses it, since its runs reach the gateway through a relay.
+    Gateway {
+        /// The gateway's host name, as its TLS certificate names it.
+        host: String,
+        /// The addresses `host` resolved to when the run started.
+        addresses: Vec<IpAddr>,
+    },
+}
+
+/// Whether the sandbox named `name` runs on another company's machines, so a run there
+/// hands it the code. Rules accept such a sandbox only by naming it.
+pub fn hosted(name: &str) -> bool {
+    name == e2b::NAME
+}
+
+/// Whether `name` names a sandbox rules can accept: a Docker runtime or a hosted sandbox.
+pub fn known(name: &str) -> bool {
+    Runtime::parse(name).is_some() || hosted(name)
 }
 
 /// Resource limits for a run.
@@ -185,6 +209,10 @@ pub struct RunSpec {
     pub limits: Limits,
     /// Wall-clock limit. A run still going after this is killed.
     pub timeout: Duration,
+    /// Whether the caller has no use for what the command leaves in the work tree, as
+    /// with checks. A hosted sandbox then doesn't send the tree back; Docker's mounted
+    /// work tree keeps it either way.
+    pub discard_changes: bool,
 }
 
 impl RunSpec {
@@ -202,6 +230,7 @@ impl RunSpec {
             network: Network::None,
             limits: Limits::default(),
             timeout: Duration::from_secs(30 * 60),
+            discard_changes: false,
         }
     }
 
@@ -255,6 +284,22 @@ impl RunSpec {
             }
             if gateway.is_loopback() || gateway.is_unspecified() || gateway.is_multicast() {
                 return invalid(format!("{gateway} is not a relay's address"));
+            }
+        }
+        if let Network::Gateway { host, addresses } = &self.network {
+            if !e2b::is_domain(host) {
+                return invalid(format!("{host:?} is not the gateway's host name"));
+            }
+            if addresses.is_empty() {
+                return invalid(format!("{host} resolved to no address"));
+            }
+            if let Some(address) = addresses
+                .iter()
+                .find(|address| address.is_loopback() || address.is_unspecified() || address.is_multicast())
+            {
+                return invalid(format!(
+                    "{address} is not an address a sandbox can reach the gateway at"
+                ));
             }
         }
 

@@ -18,7 +18,7 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                target: [normalize_path, pattern, manifest_scan, bundle]
+                target: [normalize_path, pattern, manifest_scan, bundle, tar]
         env:
             # Ten minutes a target each night, one on pull requests.
             SECONDS_PER_TARGET: ${{ github.event_name == 'pull_request' && 60 || 600 }}

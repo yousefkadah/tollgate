@@ -1,5 +1,5 @@
 //! Thousands of generated hostile inputs for the parts that read untrusted paths:
-//! path normalization, path patterns, the manifest scanner, the scope check and bundles. Each
+//! path normalization, path patterns, the manifest scanner, the scope check, bundles and tar archives. Each
 //! checks invariants, not examples, and must never panic. Dependency-free, so it runs on stable in CI; the
 //! coverage-guided fuzz targets in `fuzz/` run nightly in CI.
 //!
@@ -623,4 +623,67 @@ fn bundles_carry_any_change_and_hostile_bytes_never_change_more_than_they_promis
         carried >= 10 && parsed_hostile > 0,
         "seed {seed}: the cases ran out before testing much"
     );
+}
+
+// A sandbox that only takes files gets the tree as a tar and sends one back, which the
+// agent controls. Any tree survives the trip; altered archives either read as a tree
+// that unpacks to exactly what it promised, or are refused and leave nothing.
+#[test]
+fn trees_survive_tar_and_hostile_archives_unpack_to_what_they_promise_or_nothing() {
+    let (mut rng, seed) = Rng::from_env();
+    let base = std::env::temp_dir().join(format!("tollgate-random-tars-{}", std::process::id()));
+    let _cleanup = Trees(base.clone());
+    let (mut carried, mut parsed_hostile) = (0, 0);
+
+    for case in 0..(iterations() / 500).max(20) {
+        let dir = base.join(case.to_string());
+        let tree = dir.join("tree");
+        let Some(manifest) = random_tree(&mut rng, &tree) else {
+            continue;
+        };
+        let context = format!("seed {seed}, case {case}");
+        let bundle = Bundle::tree(&tree).unwrap();
+        let archive = bundle.to_tar().unwrap();
+        let read = Bundle::from_tar(&archive).unwrap();
+        assert_eq!(read.tree_hash(), manifest.tree_hash(), "{context}");
+        assert_eq!(read.unpack(&dir.join("copy")).unwrap(), manifest, "{context}");
+        carried += 1;
+
+        for attempt in 0..20 {
+            let mut hostile = archive.clone();
+            match rng.below(3) {
+                0 => {
+                    for _ in 0..1 + rng.below(4) {
+                        let at = rng.below(hostile.len());
+                        hostile[at] = rng.next() as u8;
+                    }
+                }
+                1 => hostile.truncate(rng.below(hostile.len())),
+                _ => {
+                    let at = rng.below(hostile.len() / 512) * 512;
+                    let piece = rng.pick(PIECES).as_bytes().to_vec();
+                    hostile.splice(at..at, piece);
+                }
+            }
+            let Ok(parsed) = Bundle::from_tar(&hostile) else {
+                continue;
+            };
+            parsed_hostile += 1;
+            let dest = dir.join(format!("hostile-{attempt}"));
+            match parsed.unpack(&dest) {
+                Ok(unpacked) => assert_eq!(unpacked.tree_hash(), parsed.tree_hash(), "{context}"),
+                Err(_) => assert!(
+                    !dest.exists(),
+                    "{context}, attempt {attempt}: a refused archive left files"
+                ),
+            }
+            assert_eq!(
+                Bundle::from_tar(&parsed.to_tar().unwrap()).unwrap().tree_hash(),
+                parsed.tree_hash(),
+                "{context}: a tree read from a tar doesn't survive another trip"
+            );
+        }
+    }
+    eprintln!("tars: {carried} carried, {parsed_hostile} hostile ones read and unpacked");
+    assert!(carried >= 10, "seed {seed}: the cases ran out before testing much");
 }

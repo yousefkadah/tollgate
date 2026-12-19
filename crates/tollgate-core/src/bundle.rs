@@ -1,4 +1,6 @@
-//! Carrying a sealed tree to a worker, and an agent's changes back.
+//! Carrying a sealed tree to a worker, and an agent's changes back. A whole tree also
+//! travels as a tar archive ([`Bundle::to_tar`], [`Bundle::from_tar`]) to and from a
+//! sandbox that only takes files.
 //!
 //! A [`Bundle`] lists repo-relative paths, each with what it holds afterwards: a file's
 //! bytes and execute bit, a symlink's target, or nothing, for a deletion. It is built
@@ -24,6 +26,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
+
+mod tar;
 
 use crate::glob::normalize_path;
 use crate::hash::{Digest, sha256};

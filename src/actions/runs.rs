@@ -35,6 +35,7 @@ use crate::models::{
     AgentRun, Approval, CodeHost, JobKind, ModelProvider, ModelRoute, Project, RunMode, RunStatus, User, Worker,
 };
 use crate::support::artifacts::{StoredChange, StoredReport, digest, exit_code, parse_exit};
+use crate::support::e2b;
 use crate::telemetry;
 use crate::workers::{self, coordinator};
 use crate::workflows::RunAgent;
@@ -503,6 +504,8 @@ pub struct Machine {
     relay_image: String,
     gateway_host: String,
     gateway_port: u16,
+    /// With E2B: where its agents reach the gateway, if it is set.
+    public_gateway: Option<String>,
 }
 
 impl Machine {
@@ -511,15 +514,22 @@ impl Machine {
         Ok(Machine {
             sandbox: sandbox()?,
             docker: uses_docker(),
+            public_gateway: e2b::gateway_url(&settings),
             relay_image: settings.relay_image,
             gateway_host: settings.gateway_host,
             gateway_port: settings.gateway_port,
         })
     }
 
+    fn hosted(&self) -> bool {
+        self.sandbox.name() == tollgate_core::sandbox::e2b::NAME
+    }
+
     /// The gateway's address as an agent in this machine's sandbox sees it.
     pub fn gateway_url(&self) -> String {
-        if self.docker {
+        if self.hosted() {
+            self.public_gateway.clone().unwrap_or_default()
+        } else if self.docker {
             format!("http://{GATEWAY_HOST}:{GATEWAY_PORT}/api/gateway")
         } else {
             format!("http://127.0.0.1:{}/api/gateway", self.gateway_port)
@@ -542,6 +552,14 @@ impl Machine {
             }
             _ => None,
         };
+        if task.gateway.is_some() && self.hosted() {
+            let url = self.public_gateway.as_deref().ok_or_else(|| {
+                laravel::Error::msg(
+                    "TOLLGATE_E2B_GATEWAY_URL is not set, so agents in E2B can't reach the model gateway",
+                )
+            })?;
+            spec.network = e2b::gateway_network(url)?;
+        }
         let sandbox = self.sandbox.as_ref();
         let model = task.gateway.as_ref().map(|gateway| gateway.model.as_str());
         let mut finished = match task.agent {
@@ -1291,6 +1309,9 @@ fn sandbox() -> laravel::Result<Box<dyn Sandbox + Send + Sync>> {
     let settings = settings();
     if settings.sandbox == "local" {
         return Ok(Box::new(LocalSandbox::new(Some("local"))?));
+    }
+    if settings.sandbox == tollgate_core::sandbox::e2b::NAME {
+        return Ok(Box::new(e2b::sandbox(&settings)?));
     }
     let Some(runtime) = Runtime::parse(&settings.sandbox) else {
         return Err(laravel::Error::msg(format!(
