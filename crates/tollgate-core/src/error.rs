@@ -76,6 +76,11 @@ pub enum Error {
         /// What is missing.
         reason: &'static str,
     },
+    /// Bytes that should be a bundle are not exactly one well-formed bundle.
+    InvalidBundle {
+        /// Why they were refused.
+        reason: &'static str,
+    },
 }
 
 /// Result type used across the trust core.
@@ -116,6 +121,7 @@ impl fmt::Display for Error {
                 write!(f, "{what} changed on disk: expected tree {expected}, found {actual}")
             }
             Error::NotVerified { reason } => write!(f, "not verified: {reason}"),
+            Error::InvalidBundle { reason } => write!(f, "not a valid bundle: {reason}"),
         }
     }
 }

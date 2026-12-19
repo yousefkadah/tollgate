@@ -21,7 +21,7 @@ Tollgate is an open-source control plane for AI coding agents. A chief engineer 
 - Trust core only: `cargo test -p tollgate-core` (fast, works without a database)
 - Everything: `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`
 - Frontend: `npm run check` and `npm run types:check`
-- Fuzz the core (nightly and `cargo install cargo-fuzz`): `cd crates/tollgate-core && cargo fuzz run pattern` (also `normalize_path`, `manifest_scan`)
+- Fuzz the core (nightly and `cargo install cargo-fuzz`): `cd crates/tollgate-core && cargo fuzz run pattern` (also `normalize_path`, `manifest_scan`, `bundle`)
 
 ## Rules for agents working in this repo
 

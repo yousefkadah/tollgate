@@ -362,3 +362,15 @@ The gateway forwarded request bodies as they were, so an agent could ask its pro
 - **Not a ticket source.** Bitbucket's own issue tracker isn't supported.
 
 **Trade-off:** reading every delivered file back costs one request per file. The reference describes `x-attributes` in two spellings and file attributes as both a string and a list. Tollgate sends the standard parameter form and reads both forms, and a host that stores another mode fails the check. Tested against a faked API built from Atlassian's OpenAPI description, not yet against a live workspace.
+
+## 0035 Workers are self-hosted first, and trees travel to them as bundles
+
+**Decided:** December 2026.
+
+- **Self-hosted first.** The first workers run on machines the organization that runs Tollgate controls: the control plane's own host, or private machines it registers. A hosted service, where Tollgate runs the workers for others, waits until self-hosted workers have run in practice. It needs answers this doesn't, such as who holds the model keys and how one customer's runs are kept from another's.
+- **A worker gets only the source and gives back only files.** Sealing, the scope check, the candidate, approval and delivery stay on the control plane with every secret. A worker receives the sealed tree, runs the agent or the checks, and returns what changed. The control plane never takes a worker's word for what the change is: it rebuilds the work tree from its own seal and runs the same scope check it runs today.
+- **Trees travel as bundles.** A bundle lists paths with their new bytes and execute bit, a symlink's target, or a deletion, and names the tree hash the result must have. It comes from a manifest diff, so it carries exactly what a manifest sees. The patch format can't carry this, because a patch refuses symlinks, and an agent may make them for the scope check to judge.
+- **Reading a bundle trusts nothing in it.** The encoding is lengths and bytes, with no escaping. Paths must be normalized, unique and in order. A bundle that ends early, runs long, names more entries than it holds or has an unknown kind is refused. It is written only into a fresh copy of the seal, never through a symlink the seal has or the bundle makes. It can't delete a path that isn't there or replace a directory that still holds files. If the result isn't the tree it promised, the copy is removed. A fuzz target and a randomized test throw altered bundles at it.
+
+**Trade-off:** a bundle holds whole files, not differences, so a change to a large file sends all of it. Bundles are read into memory, so the control plane must limit their size before reading one.
+

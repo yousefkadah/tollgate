@@ -1,5 +1,5 @@
 //! Thousands of generated hostile inputs for the parts that read untrusted paths:
-//! path normalization, path patterns, the manifest scanner and the scope check. Each
+//! path normalization, path patterns, the manifest scanner, the scope check and bundles. Each
 //! checks invariants, not examples, and must never panic. Dependency-free, so it runs on stable in CI; the
 //! coverage-guided fuzz targets in `fuzz/` run nightly in CI.
 //!
@@ -10,10 +10,12 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
+use tollgate_core::bundle::Bundle;
 use tollgate_core::glob::{Pattern, fold_path, normalize_path};
 use tollgate_core::hash::sha256;
 use tollgate_core::rules::{ALWAYS_PROTECTED, EffectiveScope, ScopeRules};
 use tollgate_core::scope::{self, Violation};
+use tollgate_core::seal::Seal;
 use tollgate_core::tree::{Change, ChangeKind, Entry, EntryKind, Manifest};
 
 /// xorshift64*: small, fast and reproducible from its seed.
@@ -547,4 +549,78 @@ fn a_tree_without_clashes_keeps_none() {
             "seed {seed}, round {round}: {changes:?} reported {reported:?}"
         );
     }
+}
+
+/// A tree `build` made, or `None` if it holds a name the scanner refuses.
+fn random_tree(rng: &mut Rng, root: &Path) -> Option<Manifest> {
+    fs::create_dir_all(root).unwrap();
+    let mut expected = BTreeMap::new();
+    build(rng, root, "", 0, &mut expected);
+    Manifest::scan(root).ok()
+}
+
+#[test]
+fn bundles_carry_any_change_and_hostile_bytes_never_change_more_than_they_promise() {
+    let (mut rng, seed) = Rng::from_env();
+    let base = std::env::temp_dir().join(format!("tollgate-random-bundles-{}", std::process::id()));
+    let _cleanup = Trees(base.clone());
+    let (mut carried, mut parsed_hostile) = (0, 0);
+
+    for case in 0..(iterations() / 500).max(20) {
+        let dir = base.join(case.to_string());
+        let (before, after) = (dir.join("before"), dir.join("after"));
+        let (Some(sealed), Some(wanted)) = (random_tree(&mut rng, &before), random_tree(&mut rng, &after)) else {
+            continue;
+        };
+        let seal = Seal {
+            base_commit: "0".repeat(40),
+            included: Vec::new(),
+            manifest: sealed.clone(),
+            dir: before.clone(),
+        };
+        let context = format!("seed {seed}, case {case}");
+
+        let bundle = Bundle::changes(&sealed, &after).unwrap();
+        let bytes = bundle.to_bytes();
+        assert_eq!(Bundle::from_bytes(&bytes).unwrap(), bundle, "{context}");
+        let copy = dir.join("copy");
+        assert_eq!(bundle.apply(&seal, &copy).unwrap(), wanted, "{context}");
+        carried += 1;
+
+        for attempt in 0..20 {
+            let mut hostile = bytes.clone();
+            match rng.below(3) {
+                0 => {
+                    for _ in 0..1 + rng.below(4) {
+                        let at = rng.below(hostile.len());
+                        hostile[at] = rng.next() as u8;
+                    }
+                }
+                1 => hostile.truncate(rng.below(hostile.len())),
+                _ => {
+                    let at = rng.below(hostile.len());
+                    let piece = rng.pick(PIECES).as_bytes().to_vec();
+                    hostile.splice(at..at, piece);
+                }
+            }
+            let Ok(parsed) = Bundle::from_bytes(&hostile) else {
+                continue;
+            };
+            parsed_hostile += 1;
+            let dest = dir.join(format!("hostile-{attempt}"));
+            match parsed.apply(&seal, &dest) {
+                Ok(manifest) => assert_eq!(manifest.tree_hash(), parsed.tree_hash(), "{context}"),
+                Err(_) => assert!(
+                    !dest.exists(),
+                    "{context}, attempt {attempt}: a refused bundle left files"
+                ),
+            }
+            assert_eq!(Manifest::scan(&before).unwrap(), sealed, "{context}: the seal changed");
+        }
+    }
+    eprintln!("bundles: {carried} carried, {parsed_hostile} hostile ones parsed and applied");
+    assert!(
+        carried >= 10 && parsed_hostile > 0,
+        "seed {seed}: the cases ran out before testing much"
+    );
 }
