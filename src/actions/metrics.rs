@@ -8,6 +8,7 @@ use laravel::time::{Dates, Timestamp, ToSpan};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::actions::scorecards::{self, Scorecards};
 use crate::actions::{audits, improvements};
 use crate::integrations::OutcomeState;
 use crate::models::{
@@ -53,6 +54,8 @@ pub struct Metrics {
     /// What became of the proposals made in the window, and whether their signals came
     /// back.
     pub proposals: ProposalOutcomes,
+    /// Each agent on each model route, overall and by project.
+    pub scorecards: Scorecards,
     pub not_measured: Vec<&'static str>,
 }
 
@@ -180,10 +183,11 @@ const NOT_MEASURED: [&str; 3] = [
 
 pub async fn for_organization(organization: &Organization, days: i64) -> laravel::Result<Metrics> {
     let since: Timestamp = (laravel::now() - days.days()).timestamp();
-    let projects: Vec<u64> = Project::query()
+    let owned = Project::query()
         .filter(Project::organization_id.eq(organization.id))
-        .pluck(Project::id)
+        .get()
         .await?;
+    let projects: Vec<u64> = owned.iter().map(|project| project.id).collect();
     let runs = AgentRun::query()
         .filter(AgentRun::project_id.is_in(projects.clone()) & AgentRun::created_at.ge(since))
         .get()
@@ -303,6 +307,7 @@ pub async fn for_organization(organization: &Organization, days: i64) -> laravel
         cost_per_delivered_change_cents: (delivered > 0).then(|| spent_cents / delivered as i64),
         audits: calibration(&projects, since).await?,
         proposals: proposal_outcomes(&projects, since).await?,
+        scorecards: scorecards::for_projects(&owned, since).await?,
         not_measured: NOT_MEASURED.to_vec(),
     })
 }

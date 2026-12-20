@@ -764,6 +764,14 @@
                         </dd>
                     </div>
                     <div>
+                        <dt>Agent scorecards</dt>
+                        <dd>
+                            For each agent and model route, by project: how many runs were delivered, how often the
+                            first attempt was approved, what audits found, and the cost of each change that stayed.
+                            Scorecards only report; they never change a route or a rule.
+                        </dd>
+                    </div>
+                    <div>
                         <dt>Proposals from production</dt>
                         <dd>
                             Rules name where each kind of proposal may write. Tollgate proposes a regression test for
@@ -944,6 +952,16 @@
                                 >Regression tests from Sentry errors, and alerts and runbooks from PagerDuty incidents
                                 and Datadog monitors, each started by a person through the same gate, and a check two
                                 weeks after each merges on whether its signal came back</span
+                            ></span
+                        >
+                    </li>
+                    <li>
+                        <span class="state done">Done</span
+                        ><span
+                            ><span class="name">Review loop</span
+                            ><span class="desc"
+                                >Decline a change or send it back with notes, word by email, Slack or Teams when someone
+                                is needed, services for checks, and a scorecard for each agent and model route</span
                             ></span
                         >
                     </li>
