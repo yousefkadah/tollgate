@@ -1,6 +1,7 @@
 import { Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
-import type { IconName } from '../icons';
+import { Icon, type IconName } from '../icons';
+import { Logo } from '../logos';
 
 import type {
     CheckSpec,
@@ -10,6 +11,7 @@ import type {
     ReviewerSpec,
     RuleDocument,
     RuleOptions,
+    ServiceSpec,
 } from '../../types';
 import {
     EditorSection,
@@ -81,6 +83,95 @@ const isEmptyReview = (review: ReviewDocument) =>
 const nameProblem = (name: string) =>
     /^[a-z0-9][a-z0-9._-]{0,63}$/.test(name) ? null : 'Use lowercase letters, digits, dots, dashes or underscores.';
 
+/** Stands for the password Tollgate makes for each run. */
+const PASSWORD = '{password}';
+
+/** Services most checks need, pinned to the images Tollgate was tried with. */
+const servicePresets: { logo: string; label: string; version: string; service: ServiceSpec }[] = [
+    {
+        logo: 'postgres',
+        label: 'PostgreSQL',
+        version: '17',
+        service: {
+            name: 'postgres',
+            image: 'postgres@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325',
+            port: 5432,
+            env: { POSTGRES_USER: 'app', POSTGRES_DB: 'app', POSTGRES_PASSWORD: PASSWORD },
+            connect: { DATABASE_URL: `postgres://app:${PASSWORD}@postgres:5432/app` },
+        },
+    },
+    {
+        logo: 'mysql',
+        label: 'MySQL',
+        version: '8.4',
+        service: {
+            name: 'mysql',
+            image: 'mysql@sha256:2eefa37102820b382a2655dd5f0d3c237dc9e7101881cf8606f0552b134676ac',
+            port: 3306,
+            env: {
+                MYSQL_DATABASE: 'app',
+                MYSQL_USER: 'app',
+                MYSQL_PASSWORD: PASSWORD,
+                MYSQL_RANDOM_ROOT_PASSWORD: 'yes',
+            },
+            connect: { DATABASE_URL: `mysql://app:${PASSWORD}@mysql:3306/app` },
+        },
+    },
+    {
+        logo: 'redis',
+        label: 'Redis',
+        version: '7',
+        service: {
+            name: 'redis',
+            image: 'redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe',
+            port: 6379,
+            connect: { REDIS_URL: 'redis://redis:6379/0' },
+        },
+    },
+];
+
+/** The logo for a service's image, by the image's own name. */
+const serviceLogo = (image: string) => {
+    const repository = image.split('@')[0].split(':')[0].split('/').pop() ?? '';
+    return ({ postgres: 'postgres', postgresql: 'postgres', mysql: 'mysql', redis: 'redis' } as Record<string, string>)[
+        repository
+    ];
+};
+
+const serviceNameProblem = (name: string) =>
+    /^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/.test(name) && name !== 'localhost' && name !== 'tollgate-gateway'
+        ? null
+        : 'Use lowercase letters, digits and dashes, starting with a letter.';
+
+const imageProblem = (image: string) =>
+    /^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$/.test(image) ? null : 'Pin the image by digest: name@sha256:…';
+
+const reservedVariable = (name: string) => {
+    const upper = name.toUpperCase();
+    return (
+        upper.startsWith('DOCKER_') ||
+        upper.startsWith('BUILDKIT_') ||
+        [
+            'HOME',
+            'PATH',
+            'TMPDIR',
+            'XDG_RUNTIME_DIR',
+            'HTTP_PROXY',
+            'HTTPS_PROXY',
+            'NO_PROXY',
+            'ALL_PROXY',
+            'SSL_CERT_FILE',
+            'SSL_CERT_DIR',
+        ].includes(upper)
+    );
+};
+
+const variableProblem = (name: string) => {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return 'Use letters, digits and _, not starting with a digit.';
+    if (reservedVariable(name)) return `${name} changes how the sandbox starts, so it can’t be set.`;
+    return null;
+};
+
 /** A command typed as one line runs in a shell, as a person would expect. */
 const shellCommand = (text: string) => (text.trim() === '' ? [] : ['sh', '-c', text]);
 
@@ -124,6 +215,22 @@ export function readDocument(value: unknown): RuleDocument | string {
     }
     const isCheck = (entry: unknown) => isRecord(entry) && isText(entry.name) && paths(entry.command);
     if (!isList(document.checks, isCheck)) return 'Each check needs a “name” and a “command” list.';
+    const isVariables = (entry: unknown) =>
+        entry === undefined || (isRecord(entry) && Object.values(entry).every(isText));
+    const isService = (entry: unknown) =>
+        isRecord(entry) &&
+        isText(entry.name) &&
+        isText(entry.image) &&
+        isWhole(entry.port) &&
+        (entry.command === undefined || paths(entry.command)) &&
+        isVariables(entry.env) &&
+        isVariables(entry.connect);
+    if (document.services !== undefined && !isList(document.services, isService)) {
+        return 'Each service needs a “name”, an “image” and a “port”, and its variables must be text.';
+    }
+    if (document.agent_services != null && typeof document.agent_services !== 'boolean') {
+        return '“agent_services” must be null, true or false.';
+    }
     if (document.improvements != null) {
         if (!isRecord(document.improvements)) return '“improvements” must be null or an object.';
         for (const kind of ['tests', 'alerts', 'docs'] as const) {
@@ -180,6 +287,23 @@ export function problems(document: RuleDocument): string[] {
         const label = check.name || `check ${index + 1}`;
         if (nameProblem(check.name)) found.push(`Checks: give ${label} a name in lowercase letters and digits.`);
         if (check.command.length === 0) found.push(`Checks: give ${label} a command.`);
+    });
+    const services = document.services ?? [];
+    services.forEach((service, index) => {
+        const label = service.name || `service ${index + 1}`;
+        if (serviceNameProblem(service.name)) found.push(`Services: give ${label} a name in lowercase letters.`);
+        if (services.findIndex((other) => other.name === service.name) !== index) {
+            found.push(`Services: two services are named ${label}.`);
+        }
+        if (imageProblem(service.image)) found.push(`Services: pin ${label}’s image by digest.`);
+        if (!(service.port >= 1 && service.port <= 65535))
+            found.push(`Services: give ${label} a port from 1 to 65535.`);
+        if ((service.command ?? []).some((arg) => arg.includes(PASSWORD))) {
+            found.push(`Services: ${label}’s command can’t hold ${PASSWORD}; give it in the service’s settings.`);
+        }
+        for (const name of [...Object.keys(service.env ?? {}), ...Object.keys(service.connect ?? {})]) {
+            if (variableProblem(name)) found.push(`Services: ${label} sets ${name || 'a variable with no name'}.`);
+        }
     });
     (document.review?.require ?? []).forEach((rule, index) => {
         if (rule.paths.length === 0) found.push(`Approvals: path rule ${index + 1} needs at least one path.`);
@@ -309,6 +433,44 @@ export default function RulesEditor({ document, onChange, options }: Props) {
                 <div className="py-4">
                     <Checks checks={document.checks} onChange={(checks) => set({ checks })} />
                 </div>
+                <div className="py-4">
+                    <div className="mb-3">
+                        <p className="text-sm font-medium">Services the checks need</p>
+                        <p className="mt-1 text-xs leading-5 text-muted">
+                            A database or cache, started fresh for each verification on a network of its own that
+                            reaches nothing else, then removed. <code className="font-mono">{PASSWORD}</code> becomes a
+                            password made for each run.
+                        </p>
+                    </div>
+                    <Services
+                        services={document.services ?? []}
+                        onChange={(services) => {
+                            const next: RuleDocument = { ...document, services };
+                            if (services.length === 0) delete next.services;
+                            onChange(next);
+                        }}
+                    />
+                </div>
+                <Field
+                    label="Agents get their own copies"
+                    hint="Started beside the agent, never shared with the checks. Any level that says never wins. If no level says, agents get none."
+                >
+                    <Segmented
+                        label="Agents get their own copies of the services"
+                        value={document.agent_services == null ? 'unset' : document.agent_services ? 'yes' : 'no'}
+                        options={[
+                            { value: 'unset', label: 'Leave to other levels' },
+                            { value: 'yes', label: 'Allow' },
+                            { value: 'no', label: 'Never' },
+                        ]}
+                        onChange={(choice) => {
+                            const next = { ...document };
+                            if (choice === 'unset') delete next.agent_services;
+                            else next.agent_services = choice === 'yes';
+                            onChange(next);
+                        }}
+                    />
+                </Field>
             </EditorSection>
 
             <EditorSection
@@ -698,6 +860,226 @@ function Checks({ checks, onChange }: { checks: CheckSpec[]; onChange: (checks: 
                 Add a check
             </AddButton>
         </div>
+    );
+}
+
+function Services({ services, onChange }: { services: ServiceSpec[]; onChange: (services: ServiceSpec[]) => void }) {
+    const update = (index: number, patch: Partial<ServiceSpec>) =>
+        onChange(services.map((service, i) => (i === index ? { ...service, ...patch } : service)));
+    const named = new Set(services.map((service) => service.name));
+    const presets = servicePresets.filter((preset) => !named.has(preset.service.name));
+
+    return (
+        <div className="space-y-3">
+            {services.length === 0 && (
+                <p className="rounded-lg border border-dashed border-rule px-4 py-5 text-center text-sm text-muted">
+                    No services at this level. Add one when a check needs a database or a cache.
+                </p>
+            )}
+            {services.map((service, index) => {
+                const nameIssue = service.name ? serviceNameProblem(service.name) : null;
+                const imageIssue = service.image ? imageProblem(service.image) : null;
+                const logo = serviceLogo(service.image);
+                return (
+                    <RowCard
+                        key={index}
+                        onRemove={() => onChange(services.filter((_, i) => i !== index))}
+                        removeLabel={`Remove service ${service.name || index + 1}`}
+                    >
+                        <div className="flex items-start gap-3">
+                            <span className="hidden sm:contents">
+                                {logo ? (
+                                    <Logo service={logo} name={service.name} />
+                                ) : (
+                                    <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-rule bg-white text-sign">
+                                        <Icon name="integrations" className="size-5" />
+                                    </span>
+                                )}
+                            </span>
+                            <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_5rem] gap-3 sm:grid-cols-[minmax(0,16rem)_7rem]">
+                                <label className="block text-xs text-muted">
+                                    Name
+                                    <input
+                                        value={service.name}
+                                        onChange={(event) => update(index, { name: event.target.value })}
+                                        placeholder="postgres"
+                                        spellCheck={false}
+                                        autoCapitalize="off"
+                                        className={`${inputClass} mt-1 font-mono ${nameIssue ? 'border-stop' : ''}`}
+                                    />
+                                </label>
+                                <label className="block text-xs text-muted">
+                                    Port
+                                    <input
+                                        type="number"
+                                        inputMode="numeric"
+                                        min={1}
+                                        max={65535}
+                                        value={service.port || ''}
+                                        onChange={(event) =>
+                                            update(index, { port: Number.parseInt(event.target.value, 10) || 0 })
+                                        }
+                                        placeholder="5432"
+                                        className={`${inputClass} mt-1 font-mono tabular-nums`}
+                                    />
+                                </label>
+                            </div>
+                        </div>
+                        {nameIssue && <p className="mt-1 text-xs text-stop">{nameIssue}</p>}
+                        <label className="mt-3 block text-xs text-muted">
+                            Image, pinned by digest
+                            <input
+                                value={service.image}
+                                onChange={(event) => update(index, { image: event.target.value.trim() })}
+                                placeholder="postgres@sha256:…"
+                                spellCheck={false}
+                                autoCapitalize="off"
+                                className={`${inputClass} mt-1 font-mono text-xs ${imageIssue ? 'border-stop' : ''}`}
+                            />
+                        </label>
+                        {imageIssue && <p className="mt-1 text-xs text-stop">{imageIssue}</p>}
+                        <div className="mt-3 grid gap-3 xl:grid-cols-2">
+                            <Variables
+                                title="The service’s settings"
+                                label={`Settings for ${service.name || `service ${index + 1}`}`}
+                                value={service.env ?? {}}
+                                onChange={(env) => update(index, { env })}
+                                placeholder={['POSTGRES_PASSWORD', PASSWORD]}
+                            />
+                            <Variables
+                                title="What checks get"
+                                label={`What checks get from ${service.name || `service ${index + 1}`}`}
+                                value={service.connect ?? {}}
+                                onChange={(connect) => update(index, { connect })}
+                                placeholder={['DATABASE_URL', `postgres://app:${PASSWORD}@postgres/app`]}
+                            />
+                        </div>
+                        <details className="mt-3 text-sm" open={(service.command ?? []).length > 0}>
+                            <summary className="cursor-pointer text-xs text-muted">
+                                Command (the image’s own when empty)
+                            </summary>
+                            <input
+                                aria-label={`Command for ${service.name || `service ${index + 1}`}`}
+                                value={commandText(service.command)}
+                                onChange={(event) => {
+                                    const command =
+                                        event.target.value.trim() === '' ? [] : event.target.value.trim().split(/\s+/);
+                                    update(index, { command });
+                                }}
+                                placeholder="postgres -c fsync=off"
+                                spellCheck={false}
+                                className={`${inputClass} mt-2 font-mono`}
+                            />
+                        </details>
+                        <ul className="mt-3 flex flex-wrap gap-2 text-xs text-muted">
+                            <li className="inline-flex items-center gap-1 rounded-full bg-tint px-2 py-0.5 text-sign">
+                                <Icon name="arrow" className="size-3.5" />
+                                checks reach{' '}
+                                <code className="font-mono">
+                                    {service.name || 'it'}:{service.port || '…'}
+                                </code>
+                            </li>
+                            <li className="inline-flex items-center gap-1 rounded-full bg-tint px-2 py-0.5 text-sign">
+                                <Icon name="blocked" className="size-3.5" /> no internet, no host
+                            </li>
+                            <li className="inline-flex items-center gap-1 rounded-full bg-tint px-2 py-0.5 text-sign">
+                                <Icon name="key" className="size-3.5" /> a new password each run
+                            </li>
+                        </ul>
+                    </RowCard>
+                );
+            })}
+            <div className="flex flex-wrap gap-2">
+                {presets.map((preset) => (
+                    <button
+                        key={preset.logo}
+                        type="button"
+                        onClick={() => onChange([...services, structuredClone(preset.service)])}
+                        className="inline-flex items-center gap-2 rounded-lg border border-dashed border-rule py-1.5 pr-3 pl-2 text-sm text-sign hover:border-sign hover:bg-sign/5"
+                    >
+                        <Logo service={preset.logo} name={preset.label} size="size-5" bare />
+                        Add {preset.label} <span className="text-xs text-muted">{preset.version}</span>
+                    </button>
+                ))}
+                <AddButton onClick={() => onChange([...services, { name: '', image: '', port: 0 }])}>
+                    Another service
+                </AddButton>
+            </div>
+        </div>
+    );
+}
+
+/** Variables as rows of name and value. */
+function Variables({
+    title,
+    label,
+    value,
+    onChange,
+    placeholder,
+}: {
+    title: string;
+    label: string;
+    value: Record<string, string>;
+    onChange: (value: Record<string, string>) => void;
+    placeholder: [string, string];
+}) {
+    const rows = Object.entries(value);
+    const write = (next: [string, string][]) => onChange(Object.fromEntries(next));
+    return (
+        <fieldset className="min-w-0 rounded-lg border border-rule bg-white p-2.5 sm:p-3">
+            <legend className="px-1 text-xs font-medium text-ink">{title}</legend>
+            <div className="space-y-2">
+                {rows.map(([name, text], index) => {
+                    const problem = name ? variableProblem(name) : null;
+                    return (
+                        <div key={index}>
+                            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1.5 gap-y-1 sm:grid-cols-[minmax(0,2fr)_auto_minmax(0,3fr)_auto]">
+                                <input
+                                    aria-label={`${label}: name ${index + 1}`}
+                                    value={name}
+                                    onChange={(event) =>
+                                        write(rows.map((row, i) => (i === index ? [event.target.value, row[1]] : row)))
+                                    }
+                                    placeholder={placeholder[0]}
+                                    spellCheck={false}
+                                    autoCapitalize="off"
+                                    className={`${inputClass} col-start-1 row-start-1 font-mono text-xs ${problem ? 'border-stop' : ''}`}
+                                />
+                                <span className="hidden text-muted sm:col-start-2 sm:row-start-1 sm:block">=</span>
+                                <input
+                                    aria-label={`${label}: value ${index + 1}`}
+                                    value={text}
+                                    onChange={(event) =>
+                                        write(rows.map((row, i) => (i === index ? [row[0], event.target.value] : row)))
+                                    }
+                                    placeholder={placeholder[1]}
+                                    spellCheck={false}
+                                    autoCapitalize="off"
+                                    className={`${inputClass} col-start-1 row-start-2 font-mono text-xs sm:col-start-3 sm:row-start-1`}
+                                />
+                                <button
+                                    type="button"
+                                    aria-label={`${label}: remove ${name || index + 1}`}
+                                    onClick={() => write(rows.filter((_, i) => i !== index))}
+                                    className="col-start-2 row-span-2 row-start-1 rounded-md px-1.5 py-1 text-muted hover:bg-stop/10 hover:text-stop sm:col-start-4 sm:row-span-1"
+                                >
+                                    ×
+                                </button>
+                            </div>
+                            {problem && <p className="mt-1 text-xs text-stop">{problem}</p>}
+                        </div>
+                    );
+                })}
+                <button
+                    type="button"
+                    onClick={() => write([...rows, ['', '']])}
+                    disabled={'' in value}
+                    className="text-xs text-sign hover:underline disabled:text-muted disabled:no-underline"
+                >
+                    + Add a variable
+                </button>
+            </div>
+        </fieldset>
     );
 }
 

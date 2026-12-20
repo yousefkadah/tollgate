@@ -4,6 +4,10 @@
 //! applied, each in a new sandbox with no network. The agent's own work tree, its
 //! output and its claims play no part. The [`Report`] records every command, its exit,
 //! its duration and hashes of its output, and its hash feeds the candidate.
+//!
+//! Checks that need services, such as a database, get the ones the rules declare,
+//! started for this verification alone on a network that reaches nothing else, and
+//! removed when it ends. The report names each one with its image.
 
 use std::path::Path;
 use std::time::Duration;
@@ -11,7 +15,7 @@ use std::time::Duration;
 use crate::hash::{Digest, FieldHasher, sha256};
 use crate::patch::Patch;
 use crate::rules::EffectiveScope;
-use crate::sandbox::{Exit, Image, Network, RunSpec, Sandbox};
+use crate::sandbox::{Exit, Image, Network, RunSpec, Sandbox, ServiceUsed, Services};
 use crate::seal::Seal;
 use crate::{Error, Result};
 
@@ -110,10 +114,15 @@ impl Checks {
     }
 }
 
-/// The fingerprint of every rule a run used, for the candidate: scope and checks.
-pub fn rules_fingerprint(scope: &EffectiveScope, checks: &Checks) -> Digest {
+/// The fingerprint of every rule a run used, for the candidate: scope, checks and the
+/// services checks run beside. Rules without services keep the fingerprint they had
+/// before services existed.
+pub fn rules_fingerprint(scope: &EffectiveScope, checks: &Checks, services: &Services) -> Digest {
     let mut hasher = FieldHasher::new("tollgate.rules.v1");
     hasher.digest(&scope.fingerprint()).digest(&checks.fingerprint());
+    if !services.is_empty() {
+        hasher.text("services").digest(&services.fingerprint());
+    }
     hasher.finish()
 }
 
@@ -160,6 +169,9 @@ pub struct Report {
     pub isolated: bool,
     /// Every check, in name order.
     pub checks: Vec<CheckResult>,
+    /// The services the checks ran beside, in name order. Empty when the rules declare
+    /// none.
+    pub services: Vec<ServiceUsed>,
 }
 
 impl Report {
@@ -168,15 +180,15 @@ impl Report {
         !self.checks.is_empty() && self.checks.iter().all(CheckResult::passed)
     }
 
-    /// Fails unless the report is for exactly `checks`, in their order, run in `image`.
-    /// A report made on another machine names its own checks, so it counts only if it
-    /// answers the ones the rules require.
-    pub fn answers(&self, checks: &Checks, image: &Image) -> Result<()> {
+    /// Fails unless the report is for exactly `checks`, in their order, run in `image`
+    /// beside exactly `services`. A report made on another machine names its own checks
+    /// and services, so it counts only if it answers the ones the rules require.
+    pub fn answers(&self, checks: &Checks, services: &Services, image: &Image) -> Result<()> {
         let asked = checks.iter().map(|check| (&check.name, &check.command));
         let answered = self.checks.iter().map(|check| (&check.name, &check.command));
-        if self.image != image.as_str() || !asked.eq(answered) {
+        if self.image != image.as_str() || !asked.eq(answered) || self.services != services.used() {
             return Err(Error::NotVerified {
-                reason: "the verification report is for other checks or another image",
+                reason: "the verification report is for other checks, other services or another image",
             });
         }
         Ok(())
@@ -205,6 +217,13 @@ impl Report {
                 .digest(&check.stderr)
                 .text(if check.truncated { "truncated" } else { "complete" });
         }
+        // Reports without services keep the hash they had before services existed.
+        if !self.services.is_empty() {
+            hasher.text("services").text(&self.services.len().to_string());
+            for service in &self.services {
+                hasher.text(&service.name).text(&service.image);
+            }
+        }
         hasher.finish()
     }
 }
@@ -219,16 +238,20 @@ fn exit_text(exit: Exit) -> String {
 }
 
 /// Applies `patch` to a fresh copy of `seal` in `dest` (which must not exist yet) and
-/// runs every check there, each in a new sandbox with no network and `timeout`.
+/// runs every check there, each in a new sandbox with no network and `timeout`. With
+/// `services`, the sandbox starts them first, the checks share only their network, and
+/// they are removed before this returns. A sandbox that can't keep them apart refuses.
 ///
 /// Refuses to run without checks: a verification that checks nothing proves nothing.
 /// `dest` is left in place for inspection; remove it when done.
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     sandbox: &dyn Sandbox,
     image: &Image,
     seal: &Seal,
     patch: &Patch,
     checks: &Checks,
+    services: &Services,
     dest: &Path,
     timeout: Duration,
 ) -> Result<Report> {
@@ -238,6 +261,11 @@ pub fn run(
         });
     }
     let tree = patch.apply(seal, dest)?;
+    let running = if services.is_empty() {
+        None
+    } else {
+        Some(sandbox.start_services(services)?)
+    };
 
     let mut results = Vec::new();
     for check in checks.iter() {
@@ -246,6 +274,9 @@ pub fn run(
         spec.network = Network::None;
         spec.timeout = timeout;
         spec.discard_changes = true;
+        if let Some(running) = &running {
+            running.apply(&mut spec)?;
+        }
         let outcome = sandbox.run(&spec)?;
         results.push(CheckResult {
             name: check.name.clone(),
@@ -266,6 +297,7 @@ pub fn run(
         sandbox: sandbox.name().to_string(),
         isolated: sandbox.isolated(),
         checks: results,
+        services: running.map(|running| running.used().to_vec()).unwrap_or_default(),
     })
 }
 
@@ -332,7 +364,11 @@ mod tests {
         assert_ne!(a.fingerprint(), c.fingerprint());
 
         let scope = EffectiveScope::resolve(&[ScopeRules::new("org", Some(&["**"]), &[], None).unwrap()]).unwrap();
-        assert_ne!(rules_fingerprint(&scope, &a), rules_fingerprint(&scope, &c));
+        let none = Services::default();
+        assert_ne!(
+            rules_fingerprint(&scope, &a, &none),
+            rules_fingerprint(&scope, &c, &none)
+        );
     }
 
     fn report() -> Report {
@@ -352,6 +388,7 @@ mod tests {
                 stderr: sha256(b""),
                 truncated: false,
             }],
+            services: Vec::new(),
         }
     }
 
@@ -373,6 +410,12 @@ mod tests {
             Box::new(|r| r.checks[0].duration = Duration::from_millis(1)),
             Box::new(|r| r.checks[0].truncated = true),
             Box::new(|r| r.checks.clear()),
+            Box::new(|r| {
+                r.services.push(ServiceUsed {
+                    name: "postgres".into(),
+                    image: "postgres@sha256:00".into(),
+                })
+            }),
         ];
         for change in variants {
             let mut other = base.clone();

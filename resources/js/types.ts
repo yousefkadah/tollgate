@@ -56,6 +56,13 @@ export interface StoredReport {
     sandbox: string;
     isolated: boolean;
     checks: StoredCheck[];
+    /** The services the checks ran beside, with their images. */
+    services?: StoredService[];
+}
+
+export interface StoredService {
+    name: string;
+    image: string;
 }
 
 export interface StoredChange {
@@ -280,6 +287,16 @@ export interface CheckSpec {
     command: string[];
 }
 
+/** A service the checks need. `{password}` stands for a password made for each run. */
+export interface ServiceSpec {
+    name: string;
+    image: string;
+    port: number;
+    command?: string[];
+    env?: Record<string, string>;
+    connect?: Record<string, string>;
+}
+
 export interface PathReview {
     paths: string[];
     approvals: number;
@@ -326,6 +343,9 @@ export interface RuleDocument {
     requester_may_approve: boolean | null;
     review?: ReviewDocument | null;
     improvements?: ImprovementsDocument | null;
+    services?: ServiceSpec[];
+    /** Whether the agent gets its own copies of the services. Any level saying no wins. */
+    agent_services?: boolean | null;
     [field: string]: unknown;
 }
 

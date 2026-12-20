@@ -19,7 +19,8 @@ use tollgate_core::hash::{Digest, sha256};
 use tollgate_core::patch::Patch;
 use tollgate_core::review::{Approver, Assessment, Shortfall};
 use tollgate_core::sandbox::{
-    DockerSandbox, Exit, GATEWAY_HOST, GATEWAY_PORT, Image, LocalSandbox, Outcome, RunSpec, Runtime, Sandbox,
+    DockerSandbox, Exit, GATEWAY_HOST, GATEWAY_PORT, Image, LocalSandbox, Outcome, RunSpec, RunningServices, Runtime,
+    Sandbox, Services,
 };
 use tollgate_core::scope;
 use tollgate_core::seal::Seal;
@@ -34,7 +35,7 @@ use crate::integrations::repository::fetch_commit;
 use crate::integrations::{BranchRules, Connection, OwnedPath, Review, TicketSource, tickets};
 use crate::models::{
     AgentRun, Approval, CodeHost, ImprovementKind, JobKind, Membership, ModelProvider, ModelRoute, Project, Role,
-    RunMode, RunStatus, User, Worker,
+    RunMode, RunStatus, ServiceSpec, User, Worker,
 };
 use crate::support::artifacts::{
     StoredAssessment, StoredChange, StoredReport, StoredRequirement, digest, exit_code, parse_exit,
@@ -386,6 +387,12 @@ pub async fn agent_job(run: &mut AgentRun, read_only: Vec<String>) -> laravel::R
         end(run, RunStatus::Failed, &failure).await?;
         return Ok(None);
     }
+    let rules = rules::for_run(run).await?;
+    let services = if rules.agent_services {
+        ServiceSpec::of(&rules.services)
+    } else {
+        Vec::new()
+    };
     let gateway = match run.route.clone() {
         Some(route) => Some(open_gateway(run, &project, &route).await?),
         None => None,
@@ -399,6 +406,7 @@ pub async fn agent_job(run: &mut AgentRun, read_only: Vec<String>) -> laravel::R
         read_only,
         timeout_seconds: settings().agent_timeout_seconds,
         gateway,
+        services,
     }))
 }
 
@@ -489,6 +497,9 @@ pub struct AgentJob {
     pub read_only: Vec<String>,
     pub timeout_seconds: u64,
     pub gateway: Option<GatewayGrant>,
+    /// The agent's own copies of the services, where the rules allow them.
+    #[serde(default)]
+    pub services: Vec<ServiceSpec>,
 }
 
 /// The run's way to its model, without the address: each machine knows how its own
@@ -519,8 +530,18 @@ impl AgentJob {
                 token: grant.token.clone(),
                 base_url: gateway_url.to_string(),
             }),
+            services: services(&self.services)?,
         })
     }
+}
+
+/// The trust core's services, from the ones a job names.
+pub fn services(specs: &[ServiceSpec]) -> laravel::Result<Services> {
+    let services = specs
+        .iter()
+        .map(ServiceSpec::core)
+        .collect::<tollgate_core::Result<Vec<_>>>()?;
+    Ok(Services::resolve(&[("rules", services)])?)
 }
 
 /// Everything an agent needs to run here: who it is, what it may touch, and its gateway.
@@ -533,6 +554,8 @@ pub struct AgentTask {
     pub read_only: Vec<String>,
     pub timeout: Duration,
     pub gateway: Option<Gateway>,
+    /// The agent's own copies of the services, started beside it and removed with it.
+    pub services: Services,
 }
 
 impl AgentTask {
@@ -650,6 +673,14 @@ impl Machine {
             })?;
             spec.network = e2b::gateway_network(url)?;
         }
+        // The agent's own copies, never verification's: those start later, for the checks.
+        let services = if task.services.is_empty() {
+            None
+        } else {
+            let running = self.sandbox.start_services(&task.services)?;
+            running.apply(&mut spec)?;
+            Some(running)
+        };
         let sandbox = self.sandbox.as_ref();
         let model = task.gateway.as_ref().map(|gateway| gateway.model.as_str());
         let mut finished = match task.agent {
@@ -659,6 +690,9 @@ impl Machine {
         };
         if let Some(gateway) = &task.gateway {
             finished.redact(&gateway.token);
+        }
+        for password in services.iter().flat_map(RunningServices::passwords) {
+            finished.redact(password);
         }
         Ok(AgentRan::new(finished, spec.command.clone(), sandbox))
     }
@@ -832,6 +866,7 @@ pub async fn verify(run_id: u64) -> laravel::Result<bool> {
     let dirs = RunDirs::of(run_id);
     let (base_commit, seal_hash) = sealed(&run)?;
     let checks = rules.checks.clone();
+    let services = rules.services.clone();
     let named = checks
         .iter()
         .map(|check| (check.command.clone(), check.name.clone()))
@@ -839,16 +874,34 @@ pub async fn verify(run_id: u64) -> laravel::Result<bool> {
     let sandbox = telemetry::TracedChecks::new(sandbox()?, named);
     let (dispatch, current) = (tracing::dispatcher::get_default(Clone::clone), tracing::Span::current());
 
-    let report = task::spawn_blocking(move || -> laravel::Result<Report> {
+    let report = task::spawn_blocking(move || -> laravel::Result<tollgate_core::Result<Report>> {
         let _dispatch = tracing::dispatcher::set_default(&dispatch);
         let _span = current.enter();
         let seal = load_seal(&dirs, &base_commit, &seal_hash)?;
         remove(&dirs.verify)?;
-        let report = verify::run(&sandbox, &image, &seal, &patch, &checks, &dirs.verify, timeout);
+        let report = verify::run(
+            &sandbox,
+            &image,
+            &seal,
+            &patch,
+            &checks,
+            &services,
+            &dirs.verify,
+            timeout,
+        );
         remove(&dirs.verify)?;
-        Ok(report?)
+        Ok(report)
     })
     .await??;
+    let report = match report {
+        Ok(report) => report,
+        Err(tollgate_core::Error::SandboxRefused { reason }) => {
+            let failure = format!("The checks need services, and {reason}.");
+            end(&mut run, RunStatus::Failed, &failure).await?;
+            return Ok(false);
+        }
+        Err(error) => return Err(error.into()),
+    };
 
     record_report(run_id, &report).await
 }
@@ -858,9 +911,13 @@ pub async fn verify(run_id: u64) -> laravel::Result<bool> {
 pub async fn record_report(run_id: u64, report: &Report) -> laravel::Result<bool> {
     let mut run = AgentRun::find_or_fail(run_id).await?;
     let project = Project::find_or_fail(run.project_id).await?;
-    let required = rules::for_run(&run).await?.checks;
-    if report.answers(&required, &Image::pinned(&project.image)?).is_err() {
-        let failure = "The verification report is for other checks than the rules require, or another image.";
+    let rules = rules::for_run(&run).await?;
+    if report
+        .answers(&rules.checks, &rules.services, &Image::pinned(&project.image)?)
+        .is_err()
+    {
+        let failure =
+            "The verification report is for other checks or services than the rules require, or another image.";
         end(&mut run, RunStatus::Failed, failure).await?;
         return Ok(false);
     }
@@ -1704,7 +1761,11 @@ fn sandbox() -> laravel::Result<Box<dyn Sandbox + Send + Sync>> {
         .as_deref()
         .map(str::trim)
         .filter(|name| !name.is_empty());
-    Ok(Box::new(DockerSandbox::new().with_runtime(runtime, registered)?))
+    Ok(Box::new(
+        DockerSandbox::new()
+            .with_runtime(runtime, registered)?
+            .with_helper(Image::pinned(&settings.relay_image)?),
+    ))
 }
 
 /// Whether agents run in Docker, whatever its runtime.

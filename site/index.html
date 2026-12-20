@@ -735,6 +735,14 @@
                         <dd>Tests, linters and security scans that must pass in a sandbox the agent never touched.</dd>
                     </div>
                     <div>
+                        <dt>Services for checks</dt>
+                        <dd>
+                            PostgreSQL, MySQL, Redis or any pinned image, started fresh for each verification on a
+                            network that reaches nothing else, with a password made for the run, then removed. Agents
+                            get their own copies only where the rules allow.
+                        </dd>
+                    </div>
+                    <div>
                         <dt>Who approves what</dt>
                         <dd>
                             How many people approve every change, a chief engineer for sensitive paths, more for risky

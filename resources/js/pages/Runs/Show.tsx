@@ -339,21 +339,55 @@ export default function Show({
                         </span>
                     }
                 >
-                    <table className="w-full rounded-lg border border-rule bg-white text-sm">
-                        <tbody>
-                            {run.report.checks.map((check) => (
-                                <tr key={check.name} className="border-b border-rule last:border-0">
-                                    <td className="px-4 py-2 font-medium">{check.name}</td>
-                                    <td className="px-4 py-2 font-mono text-xs">{check.command.join(' ')}</td>
-                                    <td className="px-4 py-2 text-muted">{check.exit}</td>
-                                    <td className="px-4 py-2 text-muted">{(check.duration_ms / 1000).toFixed(1)}s</td>
-                                    <td className="px-4 py-2 text-right">
-                                        <Badge value={check.passed ? 'passed' : 'failed'} />
-                                    </td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
+                    {(run.report.services ?? []).length > 0 && (
+                        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-rule bg-white px-4 py-3 text-sm">
+                            <span className="text-xs text-muted">Ran beside</span>
+                            {(run.report.services ?? []).map((service) => {
+                                const [repository, digest = ''] = service.image.split('@sha256:');
+                                const logo = repository.split('/').pop()?.split(':')[0] ?? '';
+                                return (
+                                    <span
+                                        key={service.name}
+                                        title={service.image}
+                                        className="inline-flex items-center gap-2 rounded-full border border-rule bg-paper py-1 pr-3 pl-1.5"
+                                    >
+                                        <Logo
+                                            service={logo === 'postgresql' ? 'postgres' : logo}
+                                            name={service.name}
+                                            size="size-5"
+                                            bare
+                                        />
+                                        <span className="font-medium">{service.name}</span>
+                                        <span className="font-mono text-xs text-muted">
+                                            {repository}@{digest.slice(0, 12)}
+                                        </span>
+                                    </span>
+                                );
+                            })}
+                            <span className="text-xs text-muted">
+                                on a network of their own, with passwords made for this run, removed after.
+                            </span>
+                        </div>
+                    )}
+                    <div className="overflow-x-auto rounded-lg border border-rule bg-white">
+                        <table className="w-full text-sm">
+                            <tbody>
+                                {run.report.checks.map((check) => (
+                                    <tr key={check.name} className="border-b border-rule last:border-0">
+                                        <td className="px-4 py-2 font-medium">{check.name}</td>
+                                        <td className="px-4 py-2 font-mono text-xs">{check.command.join(' ')}</td>
+                                        <td className="px-4 py-2 text-muted">{check.exit}</td>
+                                        <td className="px-4 py-2 text-muted">
+                                            {(check.duration_ms / 1000).toFixed(1)}s
+                                        </td>
+                                        <td className="px-4 py-2 text-right">
+                                            <Badge value={check.passed ? 'passed' : 'failed'} />
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
                 </Section>
             )}
 

@@ -15,7 +15,7 @@ use tollgate_core::Error;
 use tollgate_core::candidate::{Approval, ApprovalPolicy, Candidate};
 use tollgate_core::patch::Patch;
 use tollgate_core::rules::{EffectiveScope, Mode, ScopeRules};
-use tollgate_core::sandbox::{Image, LocalSandbox, RunSpec, Sandbox};
+use tollgate_core::sandbox::{Image, LocalSandbox, RunSpec, Sandbox, Service, Services};
 use tollgate_core::scope::{self, Violation};
 use tollgate_core::seal::Seal;
 use tollgate_core::tree::Manifest;
@@ -102,6 +102,7 @@ impl Run {
             &self.seal,
             patch,
             &checks(),
+            &Services::default(),
             &self.at(name),
             Duration::from_secs(60),
         )
@@ -114,7 +115,7 @@ fn candidate(run: &Run, patch: &Patch, report: &verify::Report) -> tollgate_core
         &run.seal,
         patch,
         report,
-        verify::rules_fingerprint(&scope(), &checks()),
+        verify::rules_fingerprint(&scope(), &checks(), &Services::default()),
         "agent:test",
         "user:42",
     )
@@ -401,6 +402,7 @@ fn report_for(checks: &Checks, image: &str) -> verify::Report {
                 truncated: false,
             })
             .collect(),
+        services: Vec::new(),
     }
 }
 
@@ -411,7 +413,8 @@ fn report_for(checks: &Checks, image: &str) -> verify::Report {
 fn a_report_answers_only_the_required_checks_in_the_required_image() {
     let required = checks();
     let report = report_for(&required, TEST_IMAGE);
-    report.answers(&required, &image()).unwrap();
+    let none = Services::default();
+    report.answers(&required, &none, &image()).unwrap();
 
     let mut dropped = report.clone();
     dropped.checks.pop();
@@ -434,8 +437,48 @@ fn a_report_answers_only_the_required_checks_in_the_required_image() {
         ("another image", elsewhere),
     ] {
         assert!(
-            matches!(forged.answers(&required, &image()), Err(Error::NotVerified { .. })),
+            matches!(
+                forged.answers(&required, &none, &image()),
+                Err(Error::NotVerified { .. })
+            ),
             "{what} was accepted"
         );
     }
+
+    // Where the rules declare services, the report must name exactly those, with their
+    // images. A worker that skipped them, or ran others, made a report that counts for
+    // nothing.
+    let postgres = Service {
+        name: "postgres".into(),
+        image: Image::pinned(&format!("postgres@sha256:{}", "b".repeat(64))).unwrap(),
+        port: 5432,
+        command: Vec::new(),
+        env: Default::default(),
+        connect: Default::default(),
+    };
+    let declared = Services::resolve(&[("org", vec![postgres.clone()])]).unwrap();
+    let mut beside = report.clone();
+    beside.services = declared.used();
+    beside.answers(&required, &declared, &image()).unwrap();
+    assert!(
+        report.answers(&required, &declared, &image()).is_err(),
+        "services skipped"
+    );
+    assert!(
+        beside.answers(&required, &none, &image()).is_err(),
+        "services nobody asked for"
+    );
+    let mut swapped = beside.clone();
+    swapped.services[0].image = format!("postgres@sha256:{}", "c".repeat(64));
+    assert!(
+        swapped.answers(&required, &declared, &image()).is_err(),
+        "another image"
+    );
+
+    // A report's hash covers its services, and one without them hashes as before.
+    assert_ne!(beside.hash(), report.hash());
+    assert_ne!(
+        verify::rules_fingerprint(&scope(), &required, &declared),
+        verify::rules_fingerprint(&scope(), &required, &none)
+    );
 }

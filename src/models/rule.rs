@@ -170,6 +170,14 @@ pub struct RuleDocument {
     /// of the fingerprint when absent, like `sandboxes`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub improvements: Option<ImprovementsDocument>,
+    /// Services the checks run beside, such as a database. Levels add services as they
+    /// add checks. Left out of the fingerprint when empty, like `sandboxes`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub services: Vec<ServiceSpec>,
+    /// Whether the agent gets its own copies of the services. Any level saying no wins,
+    /// and saying nothing anywhere means no. Left out of the fingerprint when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_services: Option<bool>,
 }
 
 /// A level's paths for each kind of proposal. A run proposed as one kind may change only
@@ -291,6 +299,59 @@ impl RuleDocument {
 pub struct CheckSpec {
     pub name: String,
     pub command: Vec<String>,
+}
+
+/// A service the checks need, as the rules declare it. `{password}` in a value stands for
+/// a password made for each run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceSpec {
+    /// The name checks reach it by, such as `postgres`.
+    pub name: String,
+    /// The image, pinned by digest.
+    pub image: String,
+    /// The TCP port it listens on.
+    pub port: u16,
+    /// The image's command, if not its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub command: Vec<String>,
+    /// The service's own environment.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub env: std::collections::BTreeMap<String, String>,
+    /// What checks get to connect to it.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub connect: std::collections::BTreeMap<String, String>,
+}
+
+impl ServiceSpec {
+    /// The trust core's service, with its image checked.
+    pub fn core(&self) -> tollgate_core::Result<tollgate_core::sandbox::Service> {
+        let service = tollgate_core::sandbox::Service {
+            name: self.name.clone(),
+            image: tollgate_core::sandbox::Image::pinned(&self.image)?,
+            port: self.port,
+            command: self.command.clone(),
+            env: self.env.clone(),
+            connect: self.connect.clone(),
+        };
+        service.validate()?;
+        Ok(service)
+    }
+
+    /// The services a worker runs, from the ones in force.
+    pub fn of(services: &tollgate_core::sandbox::Services) -> Vec<ServiceSpec> {
+        services
+            .iter()
+            .map(|service| ServiceSpec {
+                name: service.name.clone(),
+                image: service.image.as_str().to_string(),
+                port: service.port,
+                command: service.command.clone(),
+                env: service.env.clone(),
+                connect: service.connect.clone(),
+            })
+            .collect()
+    }
 }
 
 #[factory(RuleSet)]

@@ -21,8 +21,8 @@ use crate::actions::reviewers;
 use crate::actions::runs::{self, AgentRan, RunDirs};
 use crate::actions::{budgets, journal, rules};
 use crate::models::{
-    AgentRun, CheckSpec, JobKind, JobStatus, Organization, Project, ReviewerRun, RunStatus, Worker, WorkerJob,
-    WorkerLocation,
+    AgentRun, CheckSpec, JobKind, JobStatus, Organization, Project, ReviewerRun, RunStatus, ServiceSpec, Worker,
+    WorkerJob, WorkerLocation,
 };
 use crate::support::artifacts::StoredReport;
 use crate::workers::{Assignment, ChecksJob, JobDone, JobResult, ReviewJob, Work, finished};
@@ -209,6 +209,7 @@ async fn assign(job: &WorkerJob, mut run: AgentRun, sandbox: &str) -> laravel::R
                 timeout_seconds: runs::settings().check_timeout_seconds,
                 patch: STANDARD.encode(patch.bytes()),
                 patch_tree: patch.tree().to_hex(),
+                services: ServiceSpec::of(&rules.services),
             })
         }
         JobKind::Review => {
