@@ -4,6 +4,7 @@ mod budget;
 mod improvement;
 mod integration;
 mod model_route;
+mod notification;
 pub(crate) mod organization;
 mod project;
 mod reviewer_run;
@@ -17,6 +18,9 @@ pub use budget::{Budget, GatewayRequest};
 pub use improvement::{Improvement, ImprovementKind, ImprovementOutcome, ImprovementPolicy, ImprovementState};
 pub use integration::{Integration, IntegrationPolicy, Provider};
 pub use model_route::{ModelProvider, ModelRoute, ModelRoutePolicy, RouteConsidered};
+pub use notification::{
+    ChannelKind, Choices, NotificationChannel, NotificationChannelPolicy, NotificationEvent, NotificationSetting,
+};
 pub use organization::{Membership, Organization, OrganizationFactory, OrganizationPolicy, Role};
 pub use project::{CodeHost, Project, ProjectFactory, ProjectPolicy};
 pub use reviewer_run::ReviewerRun;

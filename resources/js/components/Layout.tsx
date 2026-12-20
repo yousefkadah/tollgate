@@ -11,6 +11,7 @@ const nav: { href: string; label: string; icon: IconName }[] = [
     { href: '/routes', label: 'Models', icon: 'models' },
     { href: '/metrics', label: 'Metrics', icon: 'metrics' },
     { href: '/integrations', label: 'Integrations', icon: 'integrations' },
+    { href: '/notifications', label: 'Notifications', icon: 'notifications' },
 ];
 
 export default function Layout({ title, children }: { title: string; children: ReactNode }) {

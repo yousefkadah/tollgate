@@ -12,9 +12,9 @@ use laravel::time::{Timestamp, ToSpan};
 use serde_json::json;
 use tollgate_core::improvement::{self, Signal};
 
-use crate::actions::journal;
 use crate::actions::rules::{self, Rules};
 use crate::actions::runs::{self as stages, NewRun};
+use crate::actions::{journal, notifications};
 use crate::integrations::{Connection, OutcomeState, TicketSource, datadog, pagerduty, sentry};
 use crate::models::{
     AgentRun, Improvement, ImprovementKind, ImprovementOutcome, ImprovementState, Project, Provider, RunMode, User,
@@ -192,7 +192,7 @@ async fn propose(project: &Project, found: Found<'_>, signal: &Signal) -> larave
         Signal::Incident(incident) => &incident.reference,
         Signal::Monitor(monitor) => &monitor.reference,
     };
-    create!(Improvement {
+    let improvement = create!(Improvement {
         project_id: project.id,
         kind: ImprovementKind::from_core(draft.kind),
         provider: found.provider,
@@ -210,6 +210,7 @@ async fn propose(project: &Project, found: Found<'_>, signal: &Signal) -> larave
         state: ImprovementState::Proposed,
     })
     .await?;
+    notifications::proposal_waiting(project, &improvement).await;
     Ok(())
 }
 

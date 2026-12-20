@@ -10,6 +10,7 @@ use tollgate_core::tree::Change;
 use tollgate_core::verify::{self, Checks, RequiredCheck};
 
 use crate::actions::agents::Agent;
+use crate::actions::notifications;
 use crate::models::{
     AgentRun, ImprovementKind, ImprovementsDocument, Organization, Project, ReviewerSpec, Role, RuleDocument,
     RuleLevel, RuleSet, RuleStatus, RuleVersion, User,
@@ -247,7 +248,7 @@ pub async fn propose(set: &RuleSet, user: &User, document: RuleDocument, shadow:
         + 1;
     let fingerprint = document.fingerprint();
 
-    create!(RuleVersion {
+    let version = create!(RuleVersion {
         rule_set_id: set.id,
         number,
         document,
@@ -256,7 +257,9 @@ pub async fn propose(set: &RuleSet, user: &User, document: RuleDocument, shadow:
         shadow,
         proposed_by_id: user.id,
     })
-    .await
+    .await?;
+    notifications::rule_version_waiting(set, &version).await;
+    Ok(version)
 }
 
 /// Activates a pending version, live or in shadow mode, retiring the one it replaces.

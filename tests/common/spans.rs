@@ -1,5 +1,6 @@
 //! Captures the spans a test produces, with their fields as text, by the name an
-//! exporter would give them (`otel.name`, else the span's own name).
+//! exporter would give them (`otel.name`, else the span's own name), and the log lines
+//! written inside them.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -14,7 +15,7 @@ use tracing_subscriber::registry::{LookupSpan, Registry};
 pub type Fields = BTreeMap<String, String>;
 
 #[derive(Clone, Default)]
-pub struct Spans(Arc<Mutex<Vec<Fields>>>);
+pub struct Spans(Arc<Mutex<Vec<Fields>>>, Arc<Mutex<Vec<Fields>>>);
 
 impl Spans {
     /// Captures spans on this thread, and on threads that carry its dispatcher, until
@@ -31,6 +32,22 @@ impl Spans {
             .filter(|fields| fields.get("otel.name").or(fields.get("name")).map(String::as_str) == Some(name))
             .cloned()
             .collect()
+    }
+
+    /// Every span and log line captured, as one text to search.
+    pub fn text(&self) -> String {
+        let spans = self.0.lock().unwrap();
+        let lines = self.1.lock().unwrap();
+        spans
+            .iter()
+            .chain(lines.iter())
+            .map(|fields| format!("{fields:?}\n"))
+            .collect()
+    }
+
+    /// How many log lines were captured.
+    pub fn lines(&self) -> usize {
+        self.1.lock().unwrap().len()
     }
 
     pub fn one(&self, name: &str) -> Fields {
@@ -69,6 +86,12 @@ impl<S: tracing::Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Capture {
         {
             record.record(values);
         }
+    }
+
+    fn on_event(&self, event: &tracing::Event<'_>, _ctx: Context<'_, S>) {
+        let mut values = Values(Fields::from([("target".into(), event.metadata().target().into())]));
+        event.record(&mut values);
+        self.0.1.lock().unwrap().push(values.0);
     }
 
     fn on_close(&self, id: Id, ctx: Context<'_, S>) {
