@@ -2,7 +2,7 @@
 
 Tollgate lets a chief engineer set one set of rules for every AI coding agent and code host, runs each agent in a sandbox under those rules, verifies the result independently, and delivers only the exact diff a human approved.
 
-This plan covers **V1: governed execution**, broken into milestones that each end in something testable. V2–V5 are summarized at the end. The design is in [ARCHITECTURE.md](ARCHITECTURE.md), the threats it answers in [THREAT-MODEL.md](THREAT-MODEL.md), and the reasoning behind key choices in [DECISIONS.md](DECISIONS.md).
+This plan covers **V1: governed execution**, broken into milestones that each end in something testable. V2–V6 are summarized at the end. The design is in [ARCHITECTURE.md](ARCHITECTURE.md), the threats it answers in [THREAT-MODEL.md](THREAT-MODEL.md), and the reasoning behind key choices in [DECISIONS.md](DECISIONS.md).
 
 ## How to work through this plan
 
@@ -215,6 +215,7 @@ Acceptance tests:
 | V3 Review gate | Deterministic mandatory rules plus an explainable risk score; outside AI reviewers as inputs; post-merge audits calibrate the score |
 | V4 Continuous improvement | Propose missing tests, alerts and docs from production signals (Sentry, PagerDuty, Datadog), through the same gate |
 | V5 Review loop | Decline a change or send it back to the agent with notes; tell people when they're needed; services for checks; agent scorecards |
+| V6 Rules as code and compliance (proposed) | Rules from a policy repository, still approved in the console; the journal and evidence exported to a SIEM or object storage, with retention; challenger routes compared on the scorecards |
 
 ### V2 Distributed execution (built; Kata and the real E2B still to test)
 
@@ -283,10 +284,25 @@ Acceptance tests:
 - [x] A check that needs PostgreSQL passes with the declared service. The service can reach neither the network nor the gateway, its credentials are made for the run and gone after it, the agent never reaches verification's services, and a project can't take its services from the repository (`tests/services.rs`, under Docker and on a worker)
 - [x] Scorecards count each run once, under the agent and route that ran it, with its attempts and audit, and agree with the runs they summarize (`tests/scorecards.rs`)
 
+### V6 Rules as code and compliance (proposed)
+
+Rules live only in the console, the journal and evidence only in Tollgate's database, and every run of an agent takes the cheapest route the rules allow, so nothing ever tries the alternative. V6 answers the three open questions: teams that keep policy in git can propose rules from a repository, compliance teams get the record where they keep everything else, and the scorecards get a fair comparison to show.
+
+- [ ] Rules from a policy repository. An organization can link a repository on a connected code host, with a branch, as its policy repository: one JSON file per rule set, holding what a rule version says. The console lets an admin download any version as that file, to start the repository from. When a commit lands on that branch, Tollgate reads the files at that full commit ID and, for each rule set whose file changed, records a draft version with the commit it came from. A draft changes nothing: an admin reads how it differs from the version in force and proposes it, and a second admin approves it, as for any rule version, so whoever can push to the repository still can't put a rule into force alone. Only merged commits are read, never open pull requests. A file that doesn't parse, has a field Tollgate doesn't know or names a rule set that doesn't exist creates nothing and is reported. Rule sets are still created in the console, and the console shows where the version in force differs from the repository
+- [ ] Export the journal and evidence. A chief engineer can send an organization's record to a SIEM through an HTTPS event collector (Splunk, Datadog, Elastic, or any endpoint that takes signed JSON), or to an S3-compatible bucket. Each run's journal events go with their sequence numbers and hashes, so the receiver can check the chain, and each signed evidence statement goes with them, along with rule versions proposed, approved and put in force. Nothing exported holds the patch, the task, hidden text, tokens or keys. Events leave in order, at least once, each keyed by its hash so repeats can be dropped; a failed delivery is retried and never holds up a run, and the console shows how far behind each destination is and why it last failed. An organization's retention period locks exported objects for that long where the bucket supports object lock. Destination credentials are stored encrypted, never logged and never readable with an API token
+- [ ] Challenger routes. A level of the rules can name a challenger, an agent, a model route or both, and the share of build runs to send to it. Which runs go is drawn from each change's first attempt and the rule fingerprint, so nobody picks them, the same change always draws the same way, and every attempt of a change stays on its side. A challenger runs only where every level allows its agent, model, data class and sandbox and the budget holds; otherwise the run takes its usual route and the journal says why. Challenger runs go through the same gate, and their approvers see that a run is a challenger's. The scorecards set the challenger beside the usual route, on the same projects in the same window. They still only report: making the challenger the usual route is a rule change a second admin approves
+
+Acceptance tests:
+
+- [ ] The challenger draw gives the same answer for the same change every time, sends close to the rules' share of a large set of changes, and never picks a challenger that any level's agents, models, data class or sandboxes refuse (`crates/tollgate-core/tests/routing.rs`)
+- [ ] A merged commit on the policy branch drafts a version for each rule set whose file changed, at that commit, and nothing else; nothing changes until one admin proposes the draft and another approves it, and the admin who proposed it can't approve it. An API token can't propose or approve a draft. A file that doesn't parse, has an unknown field or names a rule set that doesn't exist drafts nothing and is reported. An open pull request drafts nothing. The version in force records its commit (`tests/policy_repository.rs`, against a faked code host)
+- [ ] A run's journal reaches the SIEM endpoint in order, signed, with hashes that verify as a chain, and its evidence and the organization's rule approvals go with it. A failed delivery is retried, a repeat carries the same key, and a destination that is down never holds up a run. Nothing sent holds the patch, the task, hidden text or a token. Objects in a bucket are locked for the organization's retention period. Destination credentials are stored encrypted and an API token can't read or change them (`tests/exports.rs`, against a faked SIEM and bucket)
+- [ ] A share of build runs goes to the challenger, the same change always draws the same way, and its sent-back attempts stay on its side. A challenger some level refuses is never used, and the journal says why. The run page marks a challenger's run, and the scorecards show the challenger beside the usual route; no route or rule changes because of them (`tests/challengers.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).
 - [x] DCO sign-off or a CLA for contributions? DCO sign-off (DECISIONS.md, 0046).
-- [ ] Rules from a policy repository: should a pull request to a separate policy repository propose a rule version, still approved by a second admin in the console?
-- [ ] Exporting the journal and evidence to a SIEM or object storage, with retention, for compliance teams?
-- [ ] Challenger routes: should the rules send a share of runs to a second agent or model, to compare them on the scorecards?
+- [ ] Rules from a policy repository: should a pull request to a separate policy repository propose a rule version, still approved by a second admin in the console? Proposed in V6: a merged commit drafts a version, which one admin proposes and a second approves in the console.
+- [ ] Exporting the journal and evidence to a SIEM or object storage, with retention, for compliance teams? Proposed in V6.
+- [ ] Challenger routes: should the rules send a share of runs to a second agent or model, to compare them on the scorecards? Proposed in V6.
