@@ -14,6 +14,7 @@ pub mod rule_version_approvals;
 pub mod rule_version_replays;
 pub mod rule_versions;
 pub mod run_approvals;
+pub mod run_declines;
 pub mod run_evidence;
 pub mod runs;
 pub mod sessions;

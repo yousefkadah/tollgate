@@ -22,7 +22,8 @@ export type RunStatus =
     | 'awaiting_approval'
     | 'approved'
     | 'delivered'
-    | 'blocked';
+    | 'blocked'
+    | 'declined';
 
 /** How far a run got on one step. */
 export type StepState = 'done' | 'current' | 'failed' | 'waiting';

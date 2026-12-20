@@ -29,7 +29,7 @@ const tiles: { group: RunGroup; value: (summary: Summary) => number; note: strin
     {
         group: 'stopped',
         value: (summary) => summary.stopped_this_week,
-        note: 'Stopped by a rule or a failure this week',
+        note: 'Stopped by a rule, a failure or a person this week',
     },
 ];
 

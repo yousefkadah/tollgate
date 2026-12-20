@@ -18,7 +18,7 @@ Tollgate is a neutral layer that works across code hosts and agents, and you run
 2. **Seal.** The exact source the agent starts from is recorded and hashed.
 3. **Execute.** The agent (Claude Code, Codex CLI, Gemini CLI or any ACP agent) runs in a sandbox. Protected files are read-only, network access is closed except to the model, and it holds no push or deploy credentials.
 4. **Verify.** Tollgate diffs the result itself and checks it against the rules. It then reruns the base branch's tests in a fresh sandbox the agent never touched.
-5. **Approve.** People approve one candidate hash covering the source, patch, checks and rules, by typing its confirmation code. Rules can ask for more than one person, or a chief engineer, for some paths or for a change the trust core scores as risky; every point of the score comes with its reason.
+5. **Approve.** People approve one candidate hash covering the source, patch, checks and rules, by typing its confirmation code. Rules can ask for more than one person, or a chief engineer, for some paths or for a change the trust core scores as risky; every point of the score comes with its reason. Anyone who may approve can instead decline the change, saying why: the run ends and nothing is delivered.
 6. **Deliver.** Tollgate recomputes the hash. If anything changed, nothing ships; otherwise it opens a draft PR and records signed evidence.
 
 ## Repository

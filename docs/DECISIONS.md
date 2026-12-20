@@ -559,3 +559,14 @@ Metrics, Start a run, the rule version and replay pages, a proposal's page, the 
 - **Sign-in and errors** carry the gate mark. The console and the site use it as their favicon, in place of the framework's.
 
 The Claude logo comes from Simple Icons (CC0), and the new icons from Lucide (ISC), both already credited in NOTICE. As in 0048, no package was added.
+
+## 0050 Declining a change waiting for approval
+
+Until now a change waiting for approval could only be approved: one nobody wanted waited for ever. Now someone can decline it, saying why. The run ends as `declined`, its journal records who declined it, the candidate and the reason, its files are removed and nothing is delivered. Its workflow, waiting on the candidate's approval token, receives a decision with no approval and ends without delivering.
+
+- **Who may decline.** Anyone whose role lets them approve changes, in a browser session, as for approving. API tokens can't. The requester may decline their own change even where the rules need someone else to approve it, because declining only ever stops work and never delivers anything.
+- **First decision wins.** Declining and the approval that meets the last requirement both claim the run by moving it out of `awaiting_approval` in one conditional update, so exactly one of them takes effect and the other is refused.
+- **A reason is required**, up to 2,000 characters, so the person who asked for the change knows what to change.
+- **Old decisions still read.** The value the workflow waits for keeps its `approval_id` field, now optional, so a decision stored before this change still reads as an approval.
+
+Sending a change back to the agent with notes, the other half of V5's first item, comes next. It needs a new attempt in the same run with its own candidate.

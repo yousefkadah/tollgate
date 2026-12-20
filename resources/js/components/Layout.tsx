@@ -99,6 +99,7 @@ const statusStyles: Record<string, string> = {
     rejected: 'bg-stop/15 text-stop',
     failed: 'bg-stop/15 text-stop',
     blocked: 'bg-stop text-white',
+    declined: 'bg-stop/15 text-stop',
     pending: 'bg-amber/25 text-ink',
     active: 'bg-sign text-white',
     shadow: 'bg-rule/50 text-ink',

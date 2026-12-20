@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use crate::http::handlers::{
     improvement_dismissals, improvement_runs, improvements, integrations, metrics, model_routes, organization_budgets,
     organization_rule_packs, rule_sets, rule_version_approvals, rule_version_replays, rule_versions, run_approvals,
-    run_evidence, runs, sessions, single_sign_on,
+    run_declines, run_evidence, runs, sessions, single_sign_on,
 };
 use crate::http::middleware::require_browser_session;
 
@@ -28,6 +28,7 @@ pub fn routes(route: &mut Router) {
             route.post("/runs", runs::store);
             route.get("/runs/{agent_run}", runs::show);
             route.post("/runs/{agent_run}/approval", run_approvals::store);
+            route.post("/runs/{agent_run}/decline", run_declines::store);
             route.get("/runs/{agent_run}/evidence", run_evidence::show);
 
             route.get("/improvements", improvements::index);

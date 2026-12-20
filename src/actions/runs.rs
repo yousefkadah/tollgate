@@ -77,15 +77,19 @@ impl RunDirs {
     }
 }
 
-/// What the approval page sends the waiting workflow.
+/// What people decided about the change a run waits on, sent to its workflow.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ApprovalGranted {
-    pub approval_id: u64,
+pub struct Decision {
+    /// The approval that met the last requirement, or `None` when the change won't be
+    /// delivered because someone declined it. Before declining existed this was the only
+    /// field and always set, so a stored decision from then still reads as an approval.
+    #[serde(default)]
+    pub approval_id: Option<u64>,
 }
 
 /// The token a run waits on. It names the exact candidate, so an approval page left
 /// open on an older candidate can never resume the run.
-pub fn approval_token(run_id: u64, candidate: &str) -> Token<ApprovalGranted> {
+pub fn approval_token(run_id: u64, candidate: &str) -> Token<Decision> {
     Token::new(format!("agent-runs.{run_id}.approval.{candidate}"))
 }
 
@@ -1122,14 +1126,48 @@ pub async fn approve(run: &AgentRun, approver: &User, typed_code: &str) -> larav
     if moved {
         workflow::resume(
             token,
-            ApprovalGranted {
-                approval_id: approval.id,
+            Decision {
+                approval_id: Some(approval.id),
             },
         )
         .await?;
     }
 
     Ok(still_needed)
+}
+
+/// Declines the change waiting for approval: the run ends with who declined it and why,
+/// and its workflow stops without delivering. Callers authorize. Anyone who may approve
+/// changes may decline one, the requester included, because declining only ever stops
+/// work; whoever gets there first between the last approval and a decline wins.
+pub async fn decline(run: &AgentRun, by: &User, reason: &str) -> laravel::Result<()> {
+    let candidate = match (&run.status, &run.candidate_hash) {
+        (RunStatus::AwaitingApproval, Some(candidate)) => candidate.clone(),
+        _ => return Err(laravel::abort_with(409, "This run is not waiting for approval.")),
+    };
+    let token = approval_token(run.id, &candidate);
+    if workflow::waiting_for(&token).await?.is_none() {
+        return Err(laravel::abort_with(409, "No run is waiting for this approval."));
+    }
+    let waiting = AgentRun::query().filter(AgentRun::id.eq(run.id) & AgentRun::status.eq(RunStatus::AwaitingApproval));
+    let claimed = update!(waiting {
+        status: RunStatus::Declined
+    })
+    .await?;
+    if claimed == 0 {
+        return Err(laravel::abort_with(409, "This run is no longer waiting for approval."));
+    }
+
+    let mut run = AgentRun::find_or_fail(run.id).await?;
+    journal::record(
+        &run,
+        "declined",
+        json!({ "by": user_identity(by.id), "candidate": candidate, "reason": reason }),
+    )
+    .await?;
+    end(&mut run, RunStatus::Declined, reason).await?;
+    workflow::resume(token, Decision { approval_id: None }).await?;
+    Ok(())
 }
 
 /// Delivers an approved change after rebuilding its candidate from stored artifacts.
@@ -1374,7 +1412,12 @@ pub async fn fail(run_id: u64, message: &str) -> laravel::Result<()> {
 pub fn is_finished(status: RunStatus) -> bool {
     matches!(
         status,
-        RunStatus::Rejected | RunStatus::Failed | RunStatus::Completed | RunStatus::Delivered | RunStatus::Blocked
+        RunStatus::Rejected
+            | RunStatus::Failed
+            | RunStatus::Completed
+            | RunStatus::Delivered
+            | RunStatus::Blocked
+            | RunStatus::Declined
     )
 }
 

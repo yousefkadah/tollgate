@@ -90,9 +90,12 @@ impl RunAgent {
         }
 
         let candidate = run.step("candidate", Box::pin(runs::propose_candidate(id))).await?;
-        let granted = run.wait_for(runs::approval_token(id, &candidate)).await?;
-        run.step("deliver", Box::pin(runs::deliver(id, granted.approval_id)))
-            .await?;
+        let decision = run.wait_for(runs::approval_token(id, &candidate)).await?;
+        // Declining ended the run already; there is nothing left to do.
+        let Some(approval_id) = decision.approval_id else {
+            return Ok(());
+        };
+        run.step("deliver", Box::pin(runs::deliver(id, approval_id))).await?;
 
         Ok(())
     }

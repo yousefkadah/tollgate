@@ -116,7 +116,10 @@ pub fn of(run: &AgentRun, events: &[RunEvent]) -> Vec<Step> {
         }
     };
 
-    let stopped = matches!(run.status, RunStatus::Rejected | RunStatus::Failed | RunStatus::Blocked);
+    let stopped = matches!(
+        run.status,
+        RunStatus::Rejected | RunStatus::Failed | RunStatus::Blocked | RunStatus::Declined
+    );
     let mut reached_end = false;
     plan(run.mode)
         .iter()

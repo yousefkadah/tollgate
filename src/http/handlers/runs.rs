@@ -79,7 +79,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         "in_progress": count(&project_ids, &[Queued, Running, Approved], None).await?,
         "awaiting_approval": count(&project_ids, &[AwaitingApproval], None).await?,
         "done_this_week": count(&project_ids, &[Delivered, Completed], Some(week)).await?,
-        "stopped_this_week": count(&project_ids, &[Rejected, Failed, Blocked], Some(week)).await?,
+        "stopped_this_week": count(&project_ids, &[Rejected, Failed, Blocked, Declined], Some(week)).await?,
     });
 
     Ok(inertia::render("Runs/Index", props! { runs, projects, steps, summary }))
@@ -226,6 +226,22 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
     let can_approve = awaiting
         && user.can(AgentRunPolicy::approve, &agent_run).await?
         && stages::may_approve(&agent_run, &user).await?;
+    let can_decline = awaiting && user.can(AgentRunPolicy::approve, &agent_run).await?;
+    let declined = match events.iter().find(|event| event.kind == "declined") {
+        Some(event) => {
+            let payload: serde_json::Value = serde_json::from_str(&event.payload)?;
+            let by = payload["by"]
+                .as_str()
+                .and_then(|by| by.strip_prefix("user:"))
+                .and_then(|id| id.parse::<u64>().ok());
+            let name = match by {
+                Some(id) => User::find(id).await?.map(|user| user.name),
+                None => None,
+            };
+            Some(json!({ "by": name, "reason": payload["reason"], "at": event.created_at }))
+        }
+        None => None,
+    };
     let approved_by_you = approvals.iter().any(|approval| {
         approval.approver_id == user.id && agent_run.candidate_hash.as_ref() == Some(&approval.candidate_hash)
     });
@@ -250,6 +266,8 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             patch,
             code,
             canApprove => can_approve,
+            canDecline => can_decline,
+            declined,
             approvedByYou => approved_by_you,
             stillNeeded => still_needed,
             gateway,
