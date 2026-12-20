@@ -35,6 +35,11 @@ const sources: Partial<Record<Provider, { label: string; signal: string; seen: s
     },
 };
 
+/** The service a proposal came from, such as `Sentry`. */
+export function sourceName(provider: Provider): string {
+    return sources[provider]?.label ?? provider;
+}
+
 /** Where a proposal came from, such as `Sentry issue API-3F`. */
 export function signalName(provider: Provider, reference: string): string {
     const source = sources[provider];

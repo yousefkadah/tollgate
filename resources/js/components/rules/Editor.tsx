@@ -1,5 +1,6 @@
 import { Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
+import type { IconName } from '../icons';
 
 import type {
     CheckSpec,
@@ -58,13 +59,13 @@ const proposalKinds: {
     },
 ];
 
-export const editorSections = [
-    { id: 'scope', title: 'Where agents may work' },
-    { id: 'checks', title: 'Checks' },
-    { id: 'approvals', title: 'Approvals' },
-    { id: 'agents', title: 'Agents and models' },
-    { id: 'budget', title: 'Budget' },
-    { id: 'proposals', title: 'Proposals from production' },
+export const editorSections: { id: string; title: string; icon: IconName }[] = [
+    { id: 'scope', title: 'Where agents may work', icon: 'guard' },
+    { id: 'checks', title: 'Checks', icon: 'check' },
+    { id: 'approvals', title: 'Approvals', icon: 'people' },
+    { id: 'agents', title: 'Agents and models', icon: 'models' },
+    { id: 'budget', title: 'Budget', icon: 'cost' },
+    { id: 'proposals', title: 'Proposals from production', icon: 'proposals' },
 ];
 
 const emptyReview: ReviewDocument = { approvals: null, sensitive: [], require: [], high_risk: null };
@@ -223,6 +224,7 @@ export default function RulesEditor({ document, onChange, options }: Props) {
         <div className="space-y-6">
             <EditorSection
                 id="scope"
+                icon="guard"
                 title="Where agents may work"
                 description="Which files an agent may change. Levels below this one can narrow it, never widen it."
             >
@@ -296,6 +298,7 @@ export default function RulesEditor({ document, onChange, options }: Props) {
 
             <EditorSection
                 id="checks"
+                icon="check"
                 title="Checks"
                 description="Commands that must pass on the agent’s change, run again by Tollgate in a fresh sandbox. A run needs at least one check from some level."
             >
@@ -306,6 +309,7 @@ export default function RulesEditor({ document, onChange, options }: Props) {
 
             <EditorSection
                 id="approvals"
+                icon="people"
                 title="Approvals"
                 description="Who must say yes before a change is delivered. Every level’s rules apply together, so a level can only ask for more."
             >
@@ -442,6 +446,7 @@ export default function RulesEditor({ document, onChange, options }: Props) {
 
             <EditorSection
                 id="agents"
+                icon="models"
                 title="Agents and models"
                 description="Which agents and models runs may use, and where they run. Leave a choice empty to leave it to other levels."
             >
@@ -498,6 +503,7 @@ export default function RulesEditor({ document, onChange, options }: Props) {
 
             <EditorSection
                 id="budget"
+                icon="cost"
                 title="Budget"
                 description="What one run may spend on models. Runs hold this amount before they start."
             >
@@ -523,6 +529,7 @@ export default function RulesEditor({ document, onChange, options }: Props) {
 
             <EditorSection
                 id="proposals"
+                icon="proposals"
                 title="Proposals from production"
                 description="Tollgate can read what production went through and propose a fix for next time: a regression test, an alert or a runbook. A person reads every proposal before it runs."
             >
