@@ -278,6 +278,11 @@ impl E2bSandbox {
 
     fn launch(&self, spec: &RunSpec) -> Result<Outcome> {
         spec.validate()?;
+        if spec.services.is_some() {
+            return Err(Error::SandboxRefused {
+                reason: "this sandbox can't keep services apart from everything else, so it runs none",
+            });
+        }
         let gateway = match &spec.network {
             Network::None => None,
             Network::Gateway { host, addresses } => {

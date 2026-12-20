@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::actions::reviewers::{Reviewed, ReviewerJob};
 use crate::actions::runs::{AgentJob, AgentRan};
-use crate::models::{CheckSpec, JobKind};
+use crate::models::{CheckSpec, JobKind, ServiceSpec};
 use crate::support::artifacts::StoredReport;
 
 /// What a worker asks with: the sandbox it runs agents and checks in.
@@ -61,6 +61,9 @@ pub struct ChecksJob {
     pub patch: String,
     /// The tree hash the patched seal must have.
     pub patch_tree: String,
+    /// The services the checks run beside. The report must name them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub services: Vec<ServiceSpec>,
 }
 
 /// The run's reviewers, to run one after another on the seal with the patch applied.

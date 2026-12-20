@@ -17,10 +17,14 @@
 //! Read-only mounts are the first line of defense for protected paths. The scope check
 //! ([`crate::scope`]) runs afterwards regardless, so a misconfigured mount can still not
 //! produce an acceptable change.
+//!
+//! A run may also have services beside it, such as a database its checks need
+//! ([`services`]). Only Docker starts them, on a network of their own.
 
 mod docker;
 pub mod e2b;
 mod local;
+pub mod services;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -38,6 +42,7 @@ use std::time::{Duration, Instant};
 pub use docker::{DockerSandbox, EgressNetwork, GATEWAY_HOST, GATEWAY_PORT, Runtime};
 pub use e2b::E2bSandbox;
 pub use local::LocalSandbox;
+pub use services::{RunningServices, Service, ServiceNetwork, ServiceUsed, Services};
 
 use crate::glob::normalize_path;
 use crate::rules::EffectiveScope;
@@ -213,6 +218,9 @@ pub struct RunSpec {
     /// with checks. A hosted sandbox then doesn't send the tree back; Docker's mounted
     /// work tree keeps it either way.
     pub discard_changes: bool,
+    /// The network the run shares with its services, if it has any. Set it with
+    /// [`RunningServices::apply`].
+    pub services: Option<ServiceNetwork>,
 }
 
 impl RunSpec {
@@ -231,6 +239,7 @@ impl RunSpec {
             limits: Limits::default(),
             timeout: Duration::from_secs(30 * 60),
             discard_changes: false,
+            services: None,
         }
     }
 
@@ -277,9 +286,7 @@ impl RunSpec {
         }
 
         if let Network::Egress { name, gateway } = &self.network {
-            let valid = name.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
-                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b));
-            if !valid || ["host", "bridge", "default", "none"].contains(&name.as_str()) {
+            if !is_network_name(name) {
                 return invalid(format!("{name:?} is not an egress network"));
             }
             if gateway.is_loopback() || gateway.is_unspecified() || gateway.is_multicast() {
@@ -303,6 +310,30 @@ impl RunSpec {
             }
         }
 
+        if let Some(services) = &self.services {
+            let egress = match &self.network {
+                Network::None => None,
+                Network::Egress { name, .. } => Some(name),
+                Network::Gateway { .. } => {
+                    return invalid("a run that reaches the gateway by name can't have services".into());
+                }
+            };
+            if !is_network_name(&services.name) || egress == Some(&services.name) {
+                return invalid(format!("{:?} is not a services network", services.name));
+            }
+            if services.hosts.len() > services::MAX_SERVICES {
+                return invalid(format!("a run may have at most {} services", services::MAX_SERVICES));
+            }
+            for (host, address) in &services.hosts {
+                if !services::is_service_name(host) {
+                    return invalid(format!("{host:?} is not a service name"));
+                }
+                if address.is_loopback() || address.is_unspecified() || address.is_multicast() {
+                    return invalid(format!("{address} is not a service's address"));
+                }
+            }
+        }
+
         let limits = &self.limits;
         if limits.cpu_millis == 0 || limits.pids == 0 || limits.tmp_bytes == 0 {
             return invalid("CPU, process and /tmp limits must be above zero".into());
@@ -315,6 +346,13 @@ impl RunSpec {
         }
         Ok(())
     }
+}
+
+/// Whether `name` can name a Tollgate-managed Docker network, never one of Docker's own.
+fn is_network_name(name: &str) -> bool {
+    let valid = name.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b));
+    valid && !["host", "bridge", "default", "none"].contains(&name)
 }
 
 fn check_variable(name: &str, value: &str) -> Result<()> {
@@ -479,6 +517,16 @@ pub trait Sandbox {
     /// stdout still holds everything the command wrote. [`RunSpec::input`] must be empty.
     /// Returns an error only if the run could not be started or supervised.
     fn converse(&self, spec: &RunSpec, conversation: &mut dyn Conversation) -> Result<Outcome>;
+
+    /// Starts `services` for one run, on a network that reaches nothing but the run, with
+    /// passwords made for it, and returns them once each accepts connections. A driver
+    /// that can't keep them apart from everything else refuses, as this default does.
+    fn start_services(&self, services: &Services) -> Result<RunningServices> {
+        let _ = services;
+        Err(Error::SandboxRefused {
+            reason: "this sandbox can't keep services apart from everything else, so it runs none",
+        })
+    }
 }
 
 /// One side of a conversation with a running command, such as an ACP client.

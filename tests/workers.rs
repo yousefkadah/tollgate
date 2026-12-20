@@ -181,6 +181,7 @@ fn report(assignment: &Assignment, sandbox: &str, check: (&str, &[&str])) -> Job
                 truncated: false,
                 passed: true,
             }],
+            services: Vec::new(),
         },
     }
 }

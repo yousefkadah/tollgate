@@ -73,6 +73,7 @@ fn run(assignment: &Assignment, seal: &[u8], dir: &Path, machine: &Machine) -> l
                 &seal,
                 &patch(&job.patch, &job.patch_tree)?,
                 &checks(&job.checks)?,
+                &runs::services(&job.services)?,
                 &dir.join("verify"),
                 Duration::from_secs(job.timeout_seconds),
             )?;

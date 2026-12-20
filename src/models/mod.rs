@@ -27,6 +27,7 @@ pub use reviewer_run::ReviewerRun;
 pub use rule::{
     CheckSpec, HighRiskReview, ImprovementsDocument, PathReview, ReviewDocument, ReviewerSpec, RuleDocument, RuleLevel,
     RuleSet, RuleSetFactory, RuleSetPolicy, RuleStatus, RuleVersion, RuleVersionFactory, RuleVersionPolicy,
+    ServiceSpec,
 };
 pub use user::{User, UserFactory};
 pub use worker::{JobKind, JobStatus, Worker, WorkerJob, WorkerLocation};

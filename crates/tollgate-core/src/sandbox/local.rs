@@ -61,6 +61,11 @@ impl Sandbox for LocalSandbox {
 impl LocalSandbox {
     fn launch(&self, spec: &RunSpec, input: Input<'_>) -> Result<Outcome> {
         spec.validate()?;
+        if spec.services.is_some() {
+            return Err(Error::SandboxRefused {
+                reason: "this sandbox can't keep services apart from everything else, so it runs none",
+            });
+        }
         eprintln!(
             "tollgate: WARNING: the local sandbox runs the agent on this machine with no isolation. \
              Read-only paths, network, limits and the image are not enforced. Use it for development only."

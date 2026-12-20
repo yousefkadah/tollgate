@@ -10,7 +10,7 @@
 //! Tollgate, so it is not traced.
 
 use tollgate_core::error::Result;
-use tollgate_core::sandbox::{Conversation, Exit, Outcome, RunSpec, Sandbox};
+use tollgate_core::sandbox::{Conversation, Exit, Outcome, RunSpec, RunningServices, Sandbox, Services};
 use tracing::Span;
 use tracing::field::Empty;
 
@@ -122,6 +122,10 @@ impl Sandbox for TracedChecks {
 
     fn converse(&self, spec: &RunSpec, conversation: &mut dyn Conversation) -> Result<Outcome> {
         self.inner.converse(spec, conversation)
+    }
+
+    fn start_services(&self, services: &Services) -> Result<RunningServices> {
+        self.inner.start_services(services)
     }
 
     fn run(&self, spec: &RunSpec) -> Result<Outcome> {

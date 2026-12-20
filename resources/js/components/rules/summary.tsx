@@ -92,6 +92,27 @@ export function settings(document: Partial<RuleDocument>): Setting[] {
             unset: (document.checks ?? []).length === 0,
         },
         {
+            key: 'services',
+            label: 'Services beside the checks',
+            value: (document.services ?? []).map((service) => {
+                const [repository, digest = ''] = service.image.split('@sha256:');
+                return `${service.name} on port ${service.port}, from ${repository} (${digest.slice(0, 12)})`;
+            }),
+            none: 'None at this level',
+            unset: (document.services ?? []).length === 0,
+        },
+        {
+            key: 'agent_services',
+            label: 'Agents get their own copies',
+            value:
+                document.agent_services == null
+                    ? 'Left to other levels'
+                    : document.agent_services
+                      ? 'Allowed'
+                      : 'Never',
+            unset: document.agent_services == null,
+        },
+        {
             key: 'agents',
             label: 'Agents',
             value: (document.agents ?? []).map((agent) => agentLabels[agent] ?? agent),

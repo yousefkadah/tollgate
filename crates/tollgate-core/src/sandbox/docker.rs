@@ -12,7 +12,14 @@
 //! [`Runtime`] is chosen: gVisor or Kata Containers, which keep the agent away from the
 //! host's kernel. Docker refuses a runtime it doesn't have, so a run never falls back to
 //! a weaker one.
+//!
+//! Services a run needs ([`super::services`]) run under the same runtime, each in its own
+//! container on an internal network made for the run, with every capability dropped but
+//! the few an official database image needs to drop to its own user, no privilege
+//! escalation, limits, no published ports and no container logs. Nothing on that network
+//! reaches the internet, the host or the gateway.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
@@ -20,7 +27,10 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::{Conversation, Input, Network, Outcome, RunSpec, Sandbox, WORKDIR, check_conversation, supervise};
+use super::services::{self, PASSWORD, RunningServices, Service, ServiceNetwork, Services};
+use super::{
+    Conversation, Image, Input, Network, Outcome, RunSpec, Sandbox, Secret, WORKDIR, check_conversation, supervise,
+};
 use crate::{Error, Result};
 
 /// Runs agents in Docker containers.
@@ -30,6 +40,9 @@ pub struct DockerSandbox {
     runtime: Runtime,
     /// The name Docker knows `runtime` by, for any runtime but runc.
     registered: Option<String>,
+    /// The image that waits for services to accept connections. Without one, services
+    /// are refused.
+    helper: Option<Image>,
 }
 
 /// The OCI runtime Docker starts the agent's container with.
@@ -94,6 +107,16 @@ impl DockerSandbox {
             program: program.into(),
             runtime: Runtime::Runc,
             registered: None,
+            helper: None,
+        }
+    }
+
+    /// Waits for services with `image`, which needs BusyBox's `nc`, as the gateway relay's
+    /// does. Without a helper, [`Sandbox::start_services`] refuses.
+    pub fn with_helper(self, image: Image) -> DockerSandbox {
+        DockerSandbox {
+            helper: Some(image),
+            ..self
         }
     }
 
@@ -385,6 +408,235 @@ impl Sandbox for DockerSandbox {
         check_conversation(spec)?;
         self.launch(spec, Input::Conversation(conversation))
     }
+
+    fn start_services(&self, services: &Services) -> Result<RunningServices> {
+        let helper = self.helper.as_ref().ok_or(Error::SandboxRefused {
+            reason: "services need a helper image to wait for them, and none is set",
+        })?;
+        for service in services.iter() {
+            service.validate()?;
+        }
+        let base = container_name();
+        // From here on, dropping `started` on an early return removes whatever exists.
+        let mut started = Started {
+            sandbox: self.clone(),
+            network: None,
+            containers: Vec::new(),
+        };
+        let network = format!("{base}-services");
+        self.docker(&[
+            "network",
+            "create",
+            "--internal",
+            "--label",
+            "tollgate=services",
+            &network,
+        ])?;
+        started.network = Some(network.clone());
+
+        let mut hosts = Vec::new();
+        let mut env = BTreeMap::new();
+        let mut secrets = BTreeMap::new();
+        let mut passwords = Vec::new();
+        for service in services.iter() {
+            let password = services::password()?;
+            passwords.push(Secret::new(password.clone()));
+            let container = format!("{base}-{}", service.name);
+            let (plain, hidden) = services::fill(&service.env, &password);
+            let mut command = self.client();
+            for (key, secret) in &hidden {
+                command.env(key, secret.expose());
+            }
+            command.args(service_args(
+                service,
+                &container,
+                &network,
+                self.registered.as_deref(),
+                &plain,
+                hidden.keys(),
+            ));
+            started.containers.push(container.clone());
+            self.output(command, "docker run")?;
+
+            let template = format!("{{{{(index .NetworkSettings.Networks \"{network}\").IPAddress}}}}");
+            let address = self.docker(&["inspect", "--format", &template, &container])?;
+            let address: IpAddr = address.trim().parse().map_err(|_| Error::Command {
+                command: "docker inspect".to_string(),
+                message: format!("service {} has no address on its network", service.name),
+            })?;
+            hosts.push((service.name.clone(), address));
+
+            let (plain, hidden) = services::fill(&service.connect, &password);
+            env.extend(plain);
+            secrets.extend(hidden);
+        }
+
+        for (service, (_, address)) in services.iter().zip(&hosts) {
+            self.wait_for(helper, &network, service, *address)?;
+        }
+        Ok(RunningServices::new(
+            ServiceNetwork { name: network, hosts },
+            env,
+            secrets,
+            passwords,
+            services.used(),
+            Box::new(started),
+        ))
+    }
+}
+
+/// How long a service has to accept connections on its port.
+const SERVICE_START_SECONDS: u32 = 90;
+
+/// Containers and a network started for a run's services, removed when dropped.
+#[derive(Debug)]
+struct Started {
+    sandbox: DockerSandbox,
+    network: Option<String>,
+    containers: Vec<String>,
+}
+
+impl Drop for Started {
+    fn drop(&mut self) {
+        for container in &self.containers {
+            self.sandbox.remove(container);
+        }
+        if let Some(network) = &self.network {
+            let _ = self
+                .sandbox
+                .client()
+                .args(["network", "rm", network])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+}
+
+impl DockerSandbox {
+    /// Runs a prepared client command and fails with its error output if it fails.
+    fn output(&self, mut command: Command, name: &str) -> Result<String> {
+        let output = command.stdin(Stdio::null()).output().map_err(|error| Error::Command {
+            command: name.to_string(),
+            message: error.to_string(),
+        })?;
+        if output.status.success() {
+            return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+        }
+        Err(Error::Command {
+            command: name.to_string(),
+            message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        })
+    }
+
+    /// Waits until `service` accepts connections, from a locked-down helper on its network.
+    fn wait_for(&self, helper: &Image, network: &str, service: &Service, address: IpAddr) -> Result<()> {
+        let script = format!(
+            "i=0; until nc -z -w 1 {address} {port}; do i=$((i+1)); [ $i -ge {SERVICE_START_SECONDS} ] && exit 1; sleep 1; done",
+            port = service.port
+        );
+        let waited = self.docker(&[
+            "run",
+            "--rm",
+            "--network",
+            network,
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--read-only",
+            "--user",
+            "65534:65534",
+            "--memory",
+            "32m",
+            "--pids-limit",
+            "32",
+            "--log-driver",
+            "none",
+            "--label",
+            "tollgate=wait",
+            helper.as_str(),
+            "sh",
+            "-c",
+            &script,
+        ]);
+        waited.map(|_| ()).map_err(|_| Error::Command {
+            command: "docker run".to_string(),
+            message: format!(
+                "service {} didn't accept connections on port {} within {SERVICE_START_SECONDS} seconds",
+                service.name, service.port
+            ),
+        })
+    }
+}
+
+/// The `docker run` arguments for one of a run's services. Values that hold a password
+/// are named in `hidden` and go through the client's environment.
+fn service_args<'a>(
+    service: &Service,
+    container: &str,
+    network: &str,
+    runtime: Option<&str>,
+    plain: &BTreeMap<String, String>,
+    hidden: impl Iterator<Item = &'a String>,
+) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "run",
+        "--detach",
+        "--name",
+        container,
+        "--network",
+        network,
+        "--network-alias",
+        &service.name,
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--memory",
+        "1073741824",
+        "--memory-swap",
+        "1073741824",
+        "--pids-limit",
+        "512",
+        "--cpus",
+        "1.000",
+        "--log-driver",
+        "none",
+        "--tmpfs",
+        "/tmp:rw,nosuid,nodev,size=268435456",
+        "--label",
+        "tollgate=service",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    // An official database image starts as root, takes ownership of its data and drops to
+    // its own user. Nothing more.
+    for capability in ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"] {
+        args.push("--cap-add".to_string());
+        args.push(capability.to_string());
+    }
+    if let Some(runtime) = runtime {
+        args.push("--runtime".to_string());
+        args.push(runtime.to_string());
+    }
+    for (key, value) in plain {
+        args.push("--env".to_string());
+        args.push(format!("{key}={value}"));
+    }
+    for key in hidden {
+        args.push("--env".to_string());
+        args.push(key.clone());
+    }
+    args.push(service.image.as_str().to_string());
+    args.extend(service.command.iter().cloned());
+    debug_assert!(
+        !args.iter().any(|arg| arg.contains(PASSWORD)),
+        "a password left unfilled"
+    );
+    args
 }
 
 /// The `docker run` arguments for `spec`. `interactive` keeps standard input attached;
@@ -397,11 +649,20 @@ pub(crate) fn args(
     runtime: Option<&str>,
 ) -> Vec<String> {
     let limits = &spec.limits;
-    let (network, gateway) = match &spec.network {
+    let (mut network, gateway) = match &spec.network {
         Network::None => ("none".to_string(), None),
         Network::Egress { name, gateway } => (name.clone(), Some(gateway)),
         Network::Gateway { .. } => ("none".to_string(), None),
     };
+    // A run with services joins their network too, or only theirs if it has no other.
+    let mut also = None;
+    if let Some(services) = &spec.services {
+        if network == "none" {
+            network = services.name.clone();
+        } else {
+            also = Some(services.name.clone());
+        }
+    }
     let work_tree = spec.work_tree.to_string_lossy();
 
     let mut args: Vec<String> = [
@@ -430,9 +691,17 @@ pub(crate) fn args(
         args.push("--runtime".to_string());
         args.push(runtime.to_string());
     }
+    if let Some(also) = also {
+        args.push("--network".to_string());
+        args.push(also);
+    }
     if let Some(gateway) = gateway {
         args.push("--add-host".to_string());
         args.push(format!("{GATEWAY_HOST}:{gateway}"));
+    }
+    for (host, address) in spec.services.iter().flat_map(|services| &services.hosts) {
+        args.push("--add-host".to_string());
+        args.push(format!("{host}:{address}"));
     }
 
     args.extend([
@@ -603,6 +872,96 @@ mod tests {
         assert!(has_pair(&args, "--network", "tollgate-egress"));
         // Docker's DNS lives in iptables rules that gVisor's network stack never sees.
         assert!(has_pair(&args, "--add-host", "tollgate-gateway:172.18.0.2"));
+    }
+
+    #[test]
+    fn a_run_with_services_joins_their_network_beside_its_own() {
+        let services = ServiceNetwork {
+            name: "tollgate-1-services".into(),
+            hosts: vec![("postgres".into(), [172, 30, 0, 2].into())],
+        };
+        let mut offline = spec("/runs/42/work");
+        offline.services = Some(services.clone());
+        let joined = args(&offline, "n", (1, 1), false, None);
+        assert!(has_pair(&joined, "--network", "tollgate-1-services"));
+        assert!(
+            !has_pair(&joined, "--network", "none"),
+            "none can't be joined with another"
+        );
+        assert!(has_pair(&joined, "--add-host", "postgres:172.30.0.2"));
+
+        let mut online = spec("/runs/42/work");
+        online.network = Network::Egress {
+            name: "tollgate-egress".into(),
+            gateway: [172, 18, 0, 2].into(),
+        };
+        online.services = Some(services);
+        let args = args(&online, "n", (1, 1), false, None);
+        assert!(has_pair(&args, "--network", "tollgate-egress"));
+        assert!(has_pair(&args, "--network", "tollgate-1-services"));
+        assert!(has_pair(&args, "--add-host", "tollgate-gateway:172.18.0.2"));
+        assert!(has_pair(&args, "--add-host", "postgres:172.30.0.2"));
+    }
+
+    #[test]
+    fn services_are_hardened_and_their_passwords_stay_off_the_command_line() {
+        let service = Service {
+            name: "postgres".into(),
+            image: Image::pinned(&format!("postgres@sha256:{}", "b".repeat(64))).unwrap(),
+            port: 5432,
+            command: vec!["postgres".into(), "-c".into(), "fsync=off".into()],
+            env: [
+                ("POSTGRES_DB".to_string(), "app".to_string()),
+                ("POSTGRES_PASSWORD".to_string(), PASSWORD.to_string()),
+            ]
+            .into(),
+            connect: BTreeMap::new(),
+        };
+        let (plain, hidden) = services::fill(&service.env, "s3cret");
+        let args = service_args(
+            &service,
+            "tollgate-1-postgres",
+            "tollgate-1-services",
+            Some("runsc"),
+            &plain,
+            hidden.keys(),
+        );
+        for (flag, value) in [
+            ("--network", "tollgate-1-services"),
+            ("--network-alias", "postgres"),
+            ("--cap-drop", "ALL"),
+            ("--security-opt", "no-new-privileges"),
+            ("--log-driver", "none"),
+            ("--runtime", "runsc"),
+            ("--env", "POSTGRES_DB=app"),
+            ("--env", "POSTGRES_PASSWORD"),
+            ("--label", "tollgate=service"),
+        ] {
+            assert!(has_pair(&args, flag, value), "missing {flag} {value} in {args:?}");
+        }
+        let added: Vec<&str> = args
+            .windows(2)
+            .filter(|w| w[0] == "--cap-add")
+            .map(|w| w[1].as_str())
+            .collect();
+        assert_eq!(added, ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"]);
+        assert!(args.iter().all(|a| !a.contains("s3cret")));
+        assert!(
+            !args
+                .iter()
+                .any(|a| a == "--publish" || a == "-p" || a == "--privileged")
+        );
+        let image = args.iter().position(|a| a.starts_with("postgres@sha256:")).unwrap();
+        assert_eq!(args[image + 1..], ["postgres", "-c", "fsync=off"]);
+    }
+
+    #[test]
+    fn without_a_helper_services_are_refused() {
+        let services = Services::resolve(&[]).unwrap();
+        assert!(matches!(
+            DockerSandbox::new().start_services(&services),
+            Err(Error::SandboxRefused { .. })
+        ));
     }
 
     #[test]

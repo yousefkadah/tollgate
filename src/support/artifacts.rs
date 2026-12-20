@@ -45,6 +45,17 @@ pub struct StoredReport {
     pub sandbox: String,
     pub isolated: bool,
     pub checks: Vec<StoredCheck>,
+    /// The services the checks ran beside, with their images. Absent from reports made
+    /// before services existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub services: Vec<StoredService>,
+}
+
+/// A service a report says the checks ran beside.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredService {
+    pub name: String,
+    pub image: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -306,6 +317,14 @@ impl From<&Report> for StoredReport {
             sandbox: report.sandbox.clone(),
             isolated: report.isolated,
             checks: report.checks.iter().map(StoredCheck::from).collect(),
+            services: report
+                .services
+                .iter()
+                .map(|service| StoredService {
+                    name: service.name.clone(),
+                    image: service.image.clone(),
+                })
+                .collect(),
         }
     }
 }
@@ -326,6 +345,14 @@ impl TryFrom<&StoredReport> for Report {
                 .iter()
                 .map(CheckResult::try_from)
                 .collect::<Result<_, _>>()?,
+            services: stored
+                .services
+                .iter()
+                .map(|service| tollgate_core::sandbox::ServiceUsed {
+                    name: service.name.clone(),
+                    image: service.image.clone(),
+                })
+                .collect(),
         })
     }
 }
@@ -421,10 +448,26 @@ mod tests {
                     truncated: false,
                 },
             ],
+            services: Vec::new(),
         };
         let json = serde_json::to_string(&StoredReport::from(&report)).unwrap();
+        assert!(
+            !json.contains("services"),
+            "reports without services are stored as before"
+        );
         let stored: StoredReport = serde_json::from_str(&json).unwrap();
         assert_eq!(Report::try_from(&stored).unwrap().hash(), report.hash());
+
+        let beside = Report {
+            services: vec![tollgate_core::sandbox::ServiceUsed {
+                name: "postgres".into(),
+                image: "postgres@sha256:00".into(),
+            }],
+            ..report
+        };
+        let json = serde_json::to_string(&StoredReport::from(&beside)).unwrap();
+        let stored: StoredReport = serde_json::from_str(&json).unwrap();
+        assert_eq!(Report::try_from(&stored).unwrap(), beside);
     }
 
     #[test]

@@ -4,7 +4,7 @@ use serde::Serialize;
 use tollgate_core::hash::Digest;
 use tollgate_core::review::{HighRisk, PathRule, Review, ReviewRules, ReviewerRule, Severity};
 use tollgate_core::rules::{DataClass, EffectiveScope, ScopeRules};
-use tollgate_core::sandbox::Image;
+use tollgate_core::sandbox::{Image, Service, Services};
 use tollgate_core::scope;
 use tollgate_core::tree::Change;
 use tollgate_core::verify::{self, Checks, RequiredCheck};
@@ -23,6 +23,10 @@ pub type ProposalPaths = Vec<(String, Vec<String>)>;
 pub struct Rules {
     pub scope: EffectiveScope,
     pub checks: Checks,
+    /// The services the checks run beside, from every level.
+    pub services: Services,
+    /// Whether the agent gets its own copies of `services`.
+    pub agent_services: bool,
     /// Agents every level allows. `None` when no level restricts agents.
     pub agents: Option<Vec<String>>,
     /// Models every level allows. `None` when no level restricts models.
@@ -40,7 +44,7 @@ pub struct Rules {
     pub reviewers: Vec<ReviewerSpec>,
     /// For each kind of proposal, each level that gives it paths, with its paths.
     pub proposal_paths: Vec<(ImprovementKind, ProposalPaths)>,
-    /// What the candidate binds: scope rules and checks.
+    /// What the candidate binds: scope rules, checks and services.
     pub fingerprint: Digest,
 }
 
@@ -111,6 +115,8 @@ fn combine_documents(
 ) -> laravel::Result<Rules> {
     let mut scopes = Vec::new();
     let mut checks = Vec::new();
+    let mut services = Vec::new();
+    let mut agent_services = None;
     let mut reviews = Vec::new();
     let mut reviewers = Vec::new();
     let mut agents: Option<Vec<String>> = None;
@@ -133,6 +139,10 @@ fn combine_documents(
             }
         }
         checks.push((label.clone(), required_checks(document)?));
+        services.push((label.clone(), declared_services(document)?));
+        if let Some(allowed) = document.agent_services {
+            agent_services = Some(agent_services.unwrap_or(true) && allowed);
+        }
         let (review, specs) = review_rules(label, document)?;
         reviews.push(review);
         reviewers.extend(specs);
@@ -185,12 +195,16 @@ fn combine_documents(
     let scope = EffectiveScope::resolve(&scopes).map_err(invalid_rules)?;
     let labelled: Vec<(&str, Vec<RequiredCheck>)> = checks.iter().map(|(l, c)| (l.as_str(), c.clone())).collect();
     let checks = Checks::resolve(&labelled).map_err(invalid_rules)?;
-    let fingerprint = verify::rules_fingerprint(&scope, &checks);
+    let labelled: Vec<(&str, Vec<Service>)> = services.iter().map(|(l, s)| (l.as_str(), s.clone())).collect();
+    let services = Services::resolve(&labelled).map_err(invalid_rules)?;
+    let fingerprint = verify::rules_fingerprint(&scope, &checks, &services);
     let review = Review::resolve(reviews).map_err(invalid_rules)?;
 
     let rules = Rules {
         scope,
         checks,
+        agent_services: agent_services.unwrap_or(false) && !services.is_empty(),
+        services,
         agents,
         models,
         sandboxes,
@@ -538,6 +552,14 @@ fn required_checks(document: &RuleDocument) -> laravel::Result<Vec<RequiredCheck
             let command: Vec<&str> = check.command.iter().map(String::as_str).collect();
             RequiredCheck::new(&check.name, &command).map_err(invalid_rules)
         })
+        .collect()
+}
+
+fn declared_services(document: &RuleDocument) -> laravel::Result<Vec<Service>> {
+    document
+        .services
+        .iter()
+        .map(|service| service.core().map_err(invalid_rules))
         .collect()
 }
 

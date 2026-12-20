@@ -364,6 +364,7 @@ pub async fn verify_fix(run_id: u64) -> laravel::Result<AgentRun> {
             stderr: tollgate_core::hash::sha256(b""),
             truncated: false,
         }],
+        services: Vec::new(),
     };
     assert!(runs::record_report(run.id, &report).await?);
     AgentRun::find_or_fail(run.id).await
