@@ -6,6 +6,7 @@ mod integration;
 mod model_route;
 mod notification;
 pub(crate) mod organization;
+mod policy_repository;
 mod project;
 mod reviewer_run;
 mod rule;
@@ -22,12 +23,13 @@ pub use notification::{
     ChannelKind, Choices, NotificationChannel, NotificationChannelPolicy, NotificationEvent, NotificationSetting,
 };
 pub use organization::{Membership, Organization, OrganizationFactory, OrganizationPolicy, Role};
+pub use policy_repository::{PolicyProblem, PolicyRepository};
 pub use project::{CodeHost, Project, ProjectFactory, ProjectPolicy};
 pub use reviewer_run::ReviewerRun;
 pub use rule::{
-    CheckSpec, HighRiskReview, ImprovementsDocument, PathReview, ReviewDocument, ReviewerSpec, RuleDocument, RuleLevel,
-    RuleSet, RuleSetFactory, RuleSetPolicy, RuleStatus, RuleVersion, RuleVersionFactory, RuleVersionPolicy,
-    ServiceSpec,
+    CheckSpec, HighRiskReview, ImprovementsDocument, PathReview, ReviewDocument, ReviewerSpec, RuleDocument, RuleDraft,
+    RuleDraftPolicy, RuleDraftStatus, RuleLevel, RuleSet, RuleSetFactory, RuleSetPolicy, RuleStatus, RuleVersion,
+    RuleVersionFactory, RuleVersionPolicy, ServiceSpec,
 };
 pub use user::{User, UserFactory};
 pub use worker::{JobKind, JobStatus, Worker, WorkerJob, WorkerLocation};

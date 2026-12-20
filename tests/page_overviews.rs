@@ -223,11 +223,11 @@ async fn each_rule_set_shows_its_version_in_force_and_what_waits(app: Applicatio
         .has_count("ruleSets", 2)
         .equals(
             &format!("standing.{}", org_set.id),
-            json!({ "active": 2, "pending": 2, "shadow": 0 }),
+            json!({ "active": 2, "pending": 2, "shadow": 0, "drafts": 0 }),
         )
         .equals(
             &format!("standing.{}", repo_set.id),
-            json!({ "active": null, "pending": 1, "shadow": 1 }),
+            json!({ "active": null, "pending": 1, "shadow": 1, "drafts": 0 }),
         );
 
     let outsider = member(&Organization::factory().create().await?, Role::Engineer).await?;

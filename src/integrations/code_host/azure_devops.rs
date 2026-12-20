@@ -46,8 +46,8 @@ fn names(project: &Project) -> laravel::Result<Names<'_>> {
 }
 
 /// Where Azure Repos serves the repository, which is also its page in the browser.
-pub(super) fn remote_url(connection: &Connection, project: &Project) -> String {
-    let (name, repo) = project.repo.split_once('/').unwrap_or((project.repo.as_str(), ""));
+pub(super) fn remote_url(connection: &Connection, repo: &str) -> String {
+    let (name, repo) = repo.split_once('/').unwrap_or((repo, ""));
     format!("{}/{}/_git/{}", connection.web_url, segment(name), segment(repo))
 }
 
@@ -243,7 +243,7 @@ pub(super) async fn deliver(
         provider,
         branch: branch.to_string(),
         commit,
-        url: format!("{}/pullrequest/{number}", remote_url(connection, project)),
+        url: format!("{}/pullrequest/{number}", remote_url(connection, &project.repo)),
         number: Some(number),
     })
 }

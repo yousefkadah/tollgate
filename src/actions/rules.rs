@@ -250,9 +250,25 @@ pub async fn for_run(run: &AgentRun) -> laravel::Result<Rules> {
     combine_for(&levels, run.improvement)
 }
 
+/// Checks that `document` is one the trust core accepts as `set`'s rules on its own.
+pub fn validate(set: &RuleSet, document: &RuleDocument) -> laravel::Result<()> {
+    combine_documents(&[(set.label(), document)], None).map(|_| ())
+}
+
 /// Proposes a new version of a rule set. It changes nothing until a second admin approves it.
 pub async fn propose(set: &RuleSet, user: &User, document: RuleDocument, shadow: bool) -> laravel::Result<RuleVersion> {
-    combine_documents(&[(set.label(), &document)], None)?;
+    propose_from(set, user, document, shadow, None).await
+}
+
+/// [`propose`], recording the policy repository commit the document was drafted at.
+pub async fn propose_from(
+    set: &RuleSet,
+    user: &User,
+    document: RuleDocument,
+    shadow: bool,
+    policy_commit: Option<String>,
+) -> laravel::Result<RuleVersion> {
+    validate(set, &document)?;
 
     let number = RuleVersion::query()
         .filter(RuleVersion::rule_set_id.eq(set.id))
@@ -270,6 +286,7 @@ pub async fn propose(set: &RuleSet, user: &User, document: RuleDocument, shadow:
         status: RuleStatus::Pending,
         shadow,
         proposed_by_id: user.id,
+        policy_commit,
     })
     .await?;
     notifications::rule_version_waiting(set, &version).await;

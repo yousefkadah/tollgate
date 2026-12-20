@@ -71,6 +71,8 @@ pub struct RuleVersion {
     pub proposed_by_id: u64,
     pub approved_by_id: Option<u64>,
     pub activated_at: Option<Timestamp>,
+    /// The policy repository commit it was drafted at, when it came from one.
+    pub policy_commit: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -123,6 +125,56 @@ pub enum RuleStatus {
     Shadow,
     /// Replaced by a later version.
     Retired,
+}
+
+/// A rule version read from the organization's policy repository. A draft changes
+/// nothing: someone who proposes rules proposes it as a rule version, which a second
+/// admin approves as always, so whoever can push to the repository can't put a rule in
+/// force alone.
+#[model]
+pub struct RuleDraft {
+    pub id: u64,
+    pub rule_set_id: u64,
+    /// The full commit it was read at.
+    pub source_commit: String,
+    /// The file it was read from, from the repository's root.
+    pub path: String,
+    pub document: RuleDocument,
+    pub fingerprint: String,
+    pub status: RuleDraftStatus,
+    /// The version it was proposed as.
+    pub rule_version_id: Option<u64>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[belongs_to]
+    pub rule_set: BelongsTo<RuleSet>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleDraftStatus {
+    /// Waiting for someone to propose it.
+    Open,
+    /// Proposed as a rule version.
+    Proposed,
+    /// The repository changed the file again before anyone proposed it.
+    Superseded,
+}
+
+pub struct RuleDraftPolicy;
+
+#[policy]
+impl RuleDraftPolicy {
+    pub async fn view(user: &User, draft: &RuleDraft) -> laravel::Result<Access> {
+        let set = RuleSet::find_or_fail(draft.rule_set_id).await?;
+        access(user, set.organization_id, |_| true).await
+    }
+
+    pub async fn propose(user: &User, draft: &RuleDraft) -> laravel::Result<Access> {
+        let set = RuleSet::find_or_fail(draft.rule_set_id).await?;
+        access(user, set.organization_id, Role::proposes_rules).await
+    }
 }
 
 /// What a rule version says. Every level is combined by the trust core, where a lower

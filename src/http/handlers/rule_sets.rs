@@ -2,16 +2,19 @@ use std::collections::BTreeMap;
 
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::actions::rule_packs;
-use crate::models::{Membership, Organization, RuleSet, RuleSetPolicy, RuleStatus, RuleVersion, User};
+use crate::models::{
+    CodeHost, Integration, Membership, Organization, PolicyRepository, RuleDraft, RuleDraftStatus, RuleSet,
+    RuleSetPolicy, RuleStatus, RuleVersion, User,
+};
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let memberships = Membership::of(&user).await?;
     let organizations: Vec<u64> = memberships.iter().map(|m| m.organization_id).collect();
     let rule_sets = RuleSet::query()
-        .filter(RuleSet::organization_id.is_in(organizations))
+        .filter(RuleSet::organization_id.is_in(organizations.clone()))
         .order_by(RuleSet::level.asc())
         .order_by(RuleSet::name.asc())
         .get()
@@ -23,7 +26,16 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         )
         .get()
         .await?;
-    // For each set: the version in force, and how many wait for a second admin or run in shadow.
+    let drafts = RuleDraft::query()
+        .filter(
+            RuleDraft::rule_set_id.is_in(rule_sets.iter().map(|set| set.id).collect::<Vec<_>>())
+                & RuleDraft::status.eq(RuleDraftStatus::Open),
+        )
+        .order_by(RuleDraft::id.desc())
+        .get()
+        .await?;
+    // For each set: the version in force, how many wait for a second admin or run in
+    // shadow, and how many drafts from the policy repository wait to be proposed.
     let standing: BTreeMap<u64, _> = rule_sets
         .iter()
         .map(|set| {
@@ -37,6 +49,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
                 "active": active,
                 "pending": of(RuleStatus::Pending).count(),
                 "shadow": of(RuleStatus::Shadow).count(),
+                "drafts": drafts.iter().filter(|d| d.rule_set_id == set.id).count(),
             });
             (set.id, standing)
         })
@@ -47,20 +60,85 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         .filter(|m| m.role.proposes_rules())
         .map(|m| m.organization_id)
         .collect();
-    let organizations = if proposing.is_empty() {
-        Vec::new()
-    } else {
-        Organization::query()
-            .filter(Organization::id.is_in(proposing))
-            .order_by(Organization::name.asc())
-            .get()
-            .await?
-    };
+    let member_of = Organization::query()
+        .filter(Organization::id.is_in(organizations))
+        .order_by(Organization::name.asc())
+        .get()
+        .await?;
+    let mut policy_repositories = Vec::new();
+    for organization in &member_of {
+        let can_manage = proposing.contains(&organization.id);
+        policy_repositories.push(policy_repository_of(organization, &rule_sets, &drafts, can_manage).await?);
+    }
+    let organizations: Vec<&Organization> = member_of
+        .iter()
+        .filter(|organization| proposing.contains(&organization.id))
+        .collect();
 
     Ok(inertia::render(
         "RuleSets/Index",
-        props! { ruleSets => rule_sets, standing, packs => rule_packs::all()?, organizations },
+        props! {
+            ruleSets => &rule_sets,
+            standing,
+            packs => rule_packs::all()?,
+            organizations,
+            policyRepositories => policy_repositories,
+        },
     ))
+}
+
+/// An organization's policy repository as the rules page shows it: where it is, what the
+/// last check read and reported, the drafts waiting, and the code hosts it could be on.
+async fn policy_repository_of(
+    organization: &Organization,
+    rule_sets: &[RuleSet],
+    drafts: &[RuleDraft],
+    can_manage: bool,
+) -> laravel::Result<Value> {
+    let repository = PolicyRepository::query()
+        .filter(PolicyRepository::organization_id.eq(organization.id))
+        .first()
+        .await?;
+    let waiting: Vec<Value> = drafts
+        .iter()
+        .filter_map(|draft| {
+            let set = rule_sets
+                .iter()
+                .find(|set| set.id == draft.rule_set_id && set.organization_id == organization.id)?;
+            Some(json!({
+                "id": draft.id,
+                "rule_set": set.name,
+                "path": draft.path,
+                "source_commit": draft.source_commit,
+                "created_at": draft.created_at,
+            }))
+        })
+        .collect();
+    let code_hosts: Vec<&str> = if can_manage {
+        let connected = Integration::query()
+            .filter(Integration::organization_id.eq(organization.id))
+            .get()
+            .await?;
+        [
+            (CodeHost::Github, "github"),
+            (CodeHost::Gitlab, "gitlab"),
+            (CodeHost::AzureDevops, "azure_devops"),
+            (CodeHost::Bitbucket, "bitbucket"),
+        ]
+        .into_iter()
+        .filter(|(host, _)| connected.iter().any(|i| Some(i.provider) == host.provider()))
+        .map(|(_, name)| name)
+        .collect()
+    } else {
+        Vec::new()
+    };
+    Ok(json!({
+        "organization": { "id": organization.id, "name": organization.name },
+        "repository": repository,
+        "drafts": waiting,
+        "canManage": can_manage,
+        "codeHosts": code_hosts,
+    }))
 }
 
 pub async fn show(user: Authenticated<User>, rule_set: RuleSet) -> laravel::Result<Page> {
@@ -72,9 +150,46 @@ pub async fn show(user: Authenticated<User>, rule_set: RuleSet) -> laravel::Resu
         .get()
         .await?;
     let can_propose = user.can(RuleSetPolicy::propose, &rule_set).await?;
+    let policy = policy_of(&rule_set, &versions).await?;
 
     Ok(inertia::render(
         "RuleSets/Show",
-        props! { ruleSet => &rule_set, versions, canPropose => can_propose },
+        props! { ruleSet => &rule_set, versions, canPropose => can_propose, policy },
     ))
+}
+
+/// How the rule set stands against the policy repository, if its organization has one:
+/// whether the version in force says what the repository's file said at the last commit
+/// read (`matches` is null when the repository has no file for it), and the drafts
+/// waiting to be proposed.
+async fn policy_of(rule_set: &RuleSet, versions: &[RuleVersion]) -> laravel::Result<Option<Value>> {
+    let Some(repository) = PolicyRepository::query()
+        .filter(PolicyRepository::organization_id.eq(rule_set.organization_id))
+        .first()
+        .await?
+    else {
+        return Ok(None);
+    };
+    let in_force = versions.iter().find(|v| v.status == RuleStatus::Active);
+    let matches = repository
+        .files
+        .get(&rule_set.id.to_string())
+        .map(|fingerprint| in_force.is_some_and(|v| &v.fingerprint == fingerprint));
+    let drafts = RuleDraft::query()
+        .filter(RuleDraft::rule_set_id.eq(rule_set.id) & RuleDraft::status.eq(RuleDraftStatus::Open))
+        .order_by(RuleDraft::id.desc())
+        .get()
+        .await?;
+    Ok(Some(json!({
+        "repo": repository.repo,
+        "branch": repository.branch,
+        "last_commit": repository.last_commit,
+        "matches": matches,
+        "drafts": drafts.iter().map(|d| json!({
+            "id": d.id,
+            "path": d.path,
+            "source_commit": d.source_commit,
+            "created_at": d.created_at,
+        })).collect::<Vec<_>>(),
+    })))
 }

@@ -3,9 +3,10 @@ use laravel::prelude::*;
 
 use crate::http::handlers::{
     improvement_dismissals, improvement_runs, improvements, integrations, metrics, model_routes, notification_channels,
-    notification_settings, notifications, organization_budgets, organization_rule_packs, rule_sets,
-    rule_version_approvals, rule_version_replays, rule_versions, run_approvals, run_declines, run_evidence,
-    run_send_backs, runs, sessions, single_sign_on,
+    notification_settings, notifications, organization_budgets, organization_policy_repositories,
+    organization_rule_packs, policy_repository_checks, rule_draft_proposals, rule_drafts, rule_sets,
+    rule_version_approvals, rule_version_files, rule_version_replays, rule_versions, run_approvals, run_declines,
+    run_evidence, run_send_backs, runs, sessions, single_sign_on,
 };
 use crate::http::middleware::require_browser_session;
 
@@ -45,6 +46,9 @@ pub fn routes(route: &mut Router) {
             route.get("/rule-versions/{rule_version}", rule_versions::show);
             route.post("/rule-versions/{rule_version}/approval", rule_version_approvals::store);
             route.get("/rule-versions/{rule_version}/replay", rule_version_replays::show);
+            route.get("/rule-versions/{rule_version}/file", rule_version_files::show);
+            route.get("/rule-drafts/{rule_draft}", rule_drafts::show);
+            route.post("/rule-drafts/{rule_draft}/proposal", rule_draft_proposals::store);
 
             route.get("/integrations", integrations::index);
             route.post("/integrations", integrations::store);
@@ -63,6 +67,18 @@ pub fn routes(route: &mut Router) {
             route.post(
                 "/organizations/{organization}/rule-packs",
                 organization_rule_packs::store,
+            );
+            route.post(
+                "/organizations/{organization}/policy-repository",
+                organization_policy_repositories::store,
+            );
+            route.delete(
+                "/organizations/{organization}/policy-repository",
+                organization_policy_repositories::destroy,
+            );
+            route.post(
+                "/organizations/{organization}/policy-repository/checks",
+                policy_repository_checks::store,
             );
         });
 

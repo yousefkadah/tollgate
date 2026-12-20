@@ -4,7 +4,7 @@ use laravel::prelude::*;
 
 use crate::actions::evidence::{self, SigningKey};
 use crate::actions::runs::{self, NewRun};
-use crate::actions::{audits, improvements, journal, merges, tokens};
+use crate::actions::{audits, improvements, journal, merges, policy_repository, tokens};
 use crate::integrations::{datadog, pagerduty, sentry};
 use crate::models::{
     AgentRun, CodeHost, Organization, Project, ProjectPolicy, RunMode, RunStatus, Scope, User, Worker, WorkerLocation,
@@ -476,6 +476,19 @@ pub async fn collect_signals(console: &mut Console) -> laravel::Result<u8> {
         collected.proposed,
         collected.failed.len()
     ));
+    Ok(0)
+}
+
+/// Read each organization's policy repository and draft the rules that changed. The
+/// scheduler runs this every five minutes; drafts take effect only once one admin
+/// proposes them and a second approves.
+#[command("tollgate:check-policy-repositories")]
+pub async fn check_policy_repositories(console: &mut Console) -> laravel::Result<u8> {
+    let failed = policy_repository::check_all().await?;
+    for failure in &failed {
+        console.error(failure.clone());
+    }
+    console.line(format!("{} policy repositories could not be read.", failed.len()));
     Ok(0)
 }
 

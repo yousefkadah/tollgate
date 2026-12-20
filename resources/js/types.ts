@@ -370,7 +370,40 @@ export interface RuleVersion {
     proposed_by_id: number;
     approved_by_id: number | null;
     activated_at: string | null;
+    /** The policy repository commit it was drafted at, when it came from one. */
+    policy_commit: string | null;
     created_at: string;
+}
+
+export type RuleDraftStatus = 'open' | 'proposed' | 'superseded';
+
+/** A rule version read from the policy repository. It changes nothing until it is proposed and approved. */
+export interface RuleDraft {
+    id: number;
+    rule_set_id: number;
+    source_commit: string;
+    path: string;
+    document: RuleDocument;
+    fingerprint: string;
+    status: RuleDraftStatus;
+    rule_version_id: number | null;
+    created_at: string;
+}
+
+export type PolicyCodeHost = 'github' | 'gitlab' | 'azure_devops' | 'bitbucket';
+
+/** An organization's policy repository, as the last check left it. */
+export interface PolicyRepository {
+    id: number;
+    organization_id: number;
+    code_host: PolicyCodeHost;
+    repo: string;
+    branch: string;
+    directory: string;
+    last_commit: string | null;
+    problems: { path: string; reason: string }[];
+    error: string | null;
+    checked_at: string | null;
 }
 
 export interface Organization {

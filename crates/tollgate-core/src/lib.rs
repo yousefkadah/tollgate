@@ -54,6 +54,7 @@ pub mod improvement;
 pub mod journal;
 mod json;
 pub mod patch;
+pub mod policy;
 pub mod review;
 pub mod routing;
 pub mod rules;
