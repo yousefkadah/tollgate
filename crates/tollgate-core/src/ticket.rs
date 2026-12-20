@@ -159,6 +159,28 @@ fn is_invisible(c: char) -> bool {
     )
 }
 
+/// A title fit to show where nobody can see what it hides, such as a notification: the
+/// first line a reader would see, with hidden parts removed, runs of white space and
+/// control characters made one space, and at most `max_chars` characters (the last one an
+/// ellipsis when it is cut). `None` when nothing visible is left.
+pub fn headline(text: &str, max_chars: usize) -> Option<String> {
+    let visible = inspect(text).visible;
+    let line = visible.lines().map(str::trim).find(|line| !line.is_empty())?;
+    let words: Vec<&str> = line
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+        .collect();
+    if words.is_empty() || max_chars == 0 {
+        return None;
+    }
+    let line = words.join(" ");
+    if line.chars().count() <= max_chars {
+        return Some(line);
+    }
+    let cut: String = line.chars().take(max_chars - 1).collect();
+    Some(format!("{}…", cut.trim_end()))
+}
+
 /// The acceptance criteria in a ticket: the list under a heading that says "acceptance
 /// criteria" (Markdown `#` or Jira `h2.` headings, or a line ending in a colon), or every
 /// checklist item if there is no such heading.

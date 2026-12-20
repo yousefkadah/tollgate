@@ -27,7 +27,7 @@ use tollgate_core::tree::Manifest;
 use tollgate_core::verify::{self, Findings, Report};
 
 use crate::actions::agents::{Agent, Gateway};
-use crate::actions::{budgets, evidence, journal, reviewers, rules};
+use crate::actions::{budgets, evidence, journal, notifications, reviewers, rules};
 use crate::config::tollgate::Tollgate;
 use crate::integrations::code_host::{self, Proposal};
 use crate::integrations::repository::fetch_commit;
@@ -914,6 +914,7 @@ pub async fn propose_candidate(run_id: u64) -> laravel::Result<String> {
     })
     .await?;
     journal::record(&run, "candidate.proposed", json!({ "candidate": hash })).await?;
+    notifications::change_waiting(&run, &assessment).await;
 
     Ok(hash)
 }
@@ -1371,6 +1372,7 @@ pub async fn deliver(run_id: u64, approval_id: u64) -> laravel::Result<bool> {
             .await?;
             journal::record(&run, "delivery.refused", json!({ "reason": reason })).await?;
             cleanup(run_id);
+            notifications::run_stopped(&run, RunStatus::Blocked).await;
             return Ok(false);
         }
     };
@@ -1619,6 +1621,7 @@ pub(crate) async fn end(run: &mut AgentRun, status: RunStatus, failure: &str) ->
     budgets::settle(run).await?;
     budgets::settle_reviewers(run).await?;
     cleanup(run.id);
+    notifications::run_stopped(run, status).await;
     Ok(())
 }
 

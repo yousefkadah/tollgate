@@ -1,0 +1,23 @@
+{% extends "laravel::mail.message" %}
+{% import "laravel::mail.components" as mail %}
+
+{% block content %}
+    <h1>{{ heading }}</h1>
+
+    {% call mail.panel() %}
+        <strong>{{ title }}</strong><br>
+        Project: {{ project }}<br>
+        {% if risk %}Risk: {{ risk }}<br>{% endif %}
+        {{ needed_label }}: {{ needed }}
+    {% endcall %}
+
+    {{ mail.button(action, url) }}
+
+    <p>Nothing can be approved from this email. Approving a change needs its code, on its page in Tollgate.</p>
+{% endblock %}
+
+{% block subcopy %}
+    {% call mail.subcopy() %}
+        You get this because you can act on it. Choose what reaches you at {{ settings_url }}.
+    {% endcall %}
+{% endblock %}

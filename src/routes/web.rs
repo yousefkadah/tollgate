@@ -2,9 +2,10 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    improvement_dismissals, improvement_runs, improvements, integrations, metrics, model_routes, organization_budgets,
-    organization_rule_packs, rule_sets, rule_version_approvals, rule_version_replays, rule_versions, run_approvals,
-    run_declines, run_evidence, run_send_backs, runs, sessions, single_sign_on,
+    improvement_dismissals, improvement_runs, improvements, integrations, metrics, model_routes, notification_channels,
+    notification_settings, notifications, organization_budgets, organization_rule_packs, rule_sets,
+    rule_version_approvals, rule_version_replays, rule_versions, run_approvals, run_declines, run_evidence,
+    run_send_backs, runs, sessions, single_sign_on,
 };
 use crate::http::middleware::require_browser_session;
 
@@ -47,6 +48,13 @@ pub fn routes(route: &mut Router) {
 
             route.get("/integrations", integrations::index);
             route.post("/integrations", integrations::store);
+            route.get("/notifications", notifications::index);
+            route.put("/notification-settings", notification_settings::update);
+            route.post("/notification-channels", notification_channels::store);
+            route.delete(
+                "/notification-channels/{notification_channel}",
+                notification_channels::destroy,
+            );
             route.get("/metrics", metrics::index);
             route.get("/routes", model_routes::index);
             route.post("/routes", model_routes::store);
