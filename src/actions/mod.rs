@@ -2,6 +2,7 @@ pub mod agents;
 pub mod audits;
 pub mod budgets;
 pub mod evidence;
+pub mod exports;
 pub mod improvements;
 pub mod journal;
 pub mod merges;

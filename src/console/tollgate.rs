@@ -4,7 +4,7 @@ use laravel::prelude::*;
 
 use crate::actions::evidence::{self, SigningKey};
 use crate::actions::runs::{self, NewRun};
-use crate::actions::{audits, improvements, journal, merges, policy_repository, tokens};
+use crate::actions::{audits, exports, improvements, journal, merges, policy_repository, tokens};
 use crate::integrations::{datadog, pagerduty, sentry};
 use crate::models::{
     AgentRun, CodeHost, Organization, Project, ProjectPolicy, RunMode, RunStatus, Scope, User, Worker, WorkerLocation,
@@ -489,6 +489,23 @@ pub async fn check_policy_repositories(console: &mut Console) -> laravel::Result
         console.error(failure.clone());
     }
     console.line(format!("{} policy repositories could not be read.", failed.len()));
+    Ok(0)
+}
+
+/// Deliver each organization's record to its export destinations. The scheduler runs
+/// this every minute; a destination that fails is tried again later, and runs never
+/// wait for it.
+#[command("tollgate:export")]
+pub async fn export(console: &mut Console) -> laravel::Result<u8> {
+    for exported in exports::export_due().await? {
+        match exported.failure {
+            Some(reason) => console.error(format!("{}: {reason}", exported.name)),
+            None if exported.records > 0 => {
+                console.line(format!("{}: {} records sent.", exported.name, exported.records))
+            }
+            None => {}
+        }
+    }
     Ok(0)
 }
 

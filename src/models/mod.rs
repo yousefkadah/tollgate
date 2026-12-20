@@ -1,6 +1,7 @@
 mod agent_run;
 mod api_token;
 mod budget;
+mod export;
 mod improvement;
 mod integration;
 mod model_route;
@@ -16,13 +17,14 @@ mod worker;
 pub use agent_run::{AgentRun, AgentRunFactory, AgentRunPolicy, Approval, RunEvent, RunMode, RunStatus};
 pub use api_token::{ApiToken, Scope, TokenScopes};
 pub use budget::{Budget, GatewayRequest};
+pub use export::{ExportDestination, ExportDestinationPolicy, ExportKind, ExportSettings, ObjectLock};
 pub use improvement::{Improvement, ImprovementKind, ImprovementOutcome, ImprovementPolicy, ImprovementState};
 pub use integration::{Integration, IntegrationPolicy, Provider};
 pub use model_route::{ModelProvider, ModelRoute, ModelRoutePolicy, RouteConsidered};
 pub use notification::{
     ChannelKind, Choices, NotificationChannel, NotificationChannelPolicy, NotificationEvent, NotificationSetting,
 };
-pub use organization::{Membership, Organization, OrganizationFactory, OrganizationPolicy, Role};
+pub use organization::{Membership, Organization, OrganizationEvent, OrganizationFactory, OrganizationPolicy, Role};
 pub use policy_repository::{PolicyProblem, PolicyRepository};
 pub use project::{CodeHost, Project, ProjectFactory, ProjectPolicy};
 pub use reviewer_run::ReviewerRun;

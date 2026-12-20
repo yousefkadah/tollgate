@@ -6,6 +6,7 @@
 
 pub mod code_host;
 pub mod datadog;
+pub mod exports;
 pub mod github_app;
 pub mod pagerduty;
 pub mod repository;

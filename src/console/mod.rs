@@ -14,4 +14,5 @@ fn schedule(schedule: &mut Schedule) {
         .command("tollgate:check-policy-repositories")
         .every_five_minutes();
     schedule.command("tollgate:follow-up-proposals").daily();
+    schedule.command("tollgate:export").every_minute();
 }

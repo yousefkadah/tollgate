@@ -1,5 +1,7 @@
 pub mod api;
 pub mod evidence_key;
+pub mod export_attempts;
+pub mod exports;
 pub mod gateway;
 pub mod improvement_dismissals;
 pub mod improvement_runs;
@@ -11,7 +13,9 @@ pub mod notification_channels;
 pub mod notification_settings;
 pub mod notifications;
 pub mod organization_budgets;
+pub mod organization_exports;
 pub mod organization_policy_repositories;
+pub mod organization_retention;
 pub mod organization_rule_packs;
 pub mod policy_repository_checks;
 pub mod rule_draft_proposals;

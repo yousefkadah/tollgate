@@ -10,7 +10,7 @@ use tollgate_core::tree::Change;
 use tollgate_core::verify::{self, Checks, RequiredCheck};
 
 use crate::actions::agents::Agent;
-use crate::actions::notifications;
+use crate::actions::{journal, notifications};
 use crate::models::{
     AgentRun, ImprovementKind, ImprovementsDocument, Organization, Project, ReviewerSpec, Role, RuleDocument,
     RuleLevel, RuleSet, RuleStatus, RuleVersion, User,
@@ -289,8 +289,35 @@ pub async fn propose_from(
         policy_commit,
     })
     .await?;
+    journal::record_organization(
+        set.organization_id,
+        "rule_version.proposed",
+        serde_json::json!({
+            "rule_set": rule_set_record(set),
+            "version": {
+                "id": version.id,
+                "number": version.number,
+                "fingerprint": version.fingerprint,
+                "shadow": version.shadow,
+                "policy_commit": version.policy_commit,
+            },
+            "by": { "id": user.id, "name": user.name },
+        }),
+    )
+    .await?;
     notifications::rule_version_waiting(set, &version).await;
     Ok(version)
+}
+
+/// A rule set as the organization's journal names it.
+fn rule_set_record(set: &RuleSet) -> serde_json::Value {
+    serde_json::json!({
+        "id": set.id,
+        "name": set.name,
+        "level": set.level,
+        "team": set.team,
+        "project_id": set.project_id,
+    })
 }
 
 /// Activates a pending version, live or in shadow mode, retiring the one it replaces.
@@ -311,6 +338,7 @@ pub async fn activate(mut version: RuleVersion, approver: &User) -> laravel::Res
     let replaced = RuleVersion::query()
         .filter(RuleVersion::rule_set_id.eq(version.rule_set_id))
         .filter(RuleVersion::status.eq(status));
+    let retired = replaced.clone().pluck(RuleVersion::id).await?;
     update!(replaced {
         status: RuleStatus::Retired
     })
@@ -323,6 +351,24 @@ pub async fn activate(mut version: RuleVersion, approver: &User) -> laravel::Res
     })
     .await?;
 
+    let set = RuleSet::find_or_fail(version.rule_set_id).await?;
+    journal::record_organization(
+        set.organization_id,
+        "rule_version.approved",
+        serde_json::json!({
+            "rule_set": rule_set_record(&set),
+            "version": {
+                "id": version.id,
+                "number": version.number,
+                "fingerprint": version.fingerprint,
+                "status": status,
+                "proposed_by": version.proposed_by_id,
+            },
+            "retired": retired,
+            "by": { "id": approver.id, "name": approver.name },
+        }),
+    )
+    .await?;
     Ok(version)
 }
 
