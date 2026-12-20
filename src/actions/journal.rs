@@ -1,7 +1,7 @@
 use laravel::model::create;
 use tollgate_core::journal::{self, Event, Journal};
 
-use crate::models::{AgentRun, RunEvent};
+use crate::models::{AgentRun, OrganizationEvent, RunEvent};
 use crate::support::artifacts::digest;
 
 /// Appends an event to a run's journal after checking every event before it, so a
@@ -32,6 +32,55 @@ async fn events(run_id: u64) -> laravel::Result<Vec<Event>> {
     let rows = RunEvent::query()
         .filter(RunEvent::agent_run_id.eq(run_id))
         .order_by(RunEvent::seq.asc())
+        .get()
+        .await?;
+
+    rows.into_iter()
+        .map(|row| {
+            Ok(Event {
+                seq: u64::try_from(row.seq)?,
+                kind: row.kind,
+                payload: row.payload,
+                prev: digest(&row.prev_hash, "event hash")?,
+                hash: digest(&row.hash, "event hash")?,
+            })
+        })
+        .collect()
+}
+
+/// Appends an event to an organization's own journal, checked the same way: rule
+/// versions proposed and put in force, policy repositories linked, exports added and
+/// removed, and the retention period changed.
+pub async fn record_organization(
+    organization_id: u64,
+    kind: &str,
+    payload: serde_json::Value,
+) -> laravel::Result<OrganizationEvent> {
+    let mut journal = Journal::resume(organization_events(organization_id).await?)?;
+    let payload = payload.to_string();
+    let event = journal.append(kind, &payload).clone();
+
+    create!(OrganizationEvent {
+        organization_id: organization_id,
+        seq: i64::try_from(event.seq)?,
+        kind: event.kind,
+        payload: event.payload,
+        prev_hash: event.prev.to_hex(),
+        hash: event.hash.to_hex(),
+        created_at: laravel::now(),
+    })
+    .await
+}
+
+/// Checks an organization's whole journal and returns the hash of its last event.
+pub async fn verify_organization(organization_id: u64) -> laravel::Result<String> {
+    Ok(journal::verify(&organization_events(organization_id).await?)?.to_hex())
+}
+
+async fn organization_events(organization_id: u64) -> laravel::Result<Vec<Event>> {
+    let rows = OrganizationEvent::query()
+        .filter(OrganizationEvent::organization_id.eq(organization_id))
+        .order_by(OrganizationEvent::seq.asc())
         .get()
         .await?;
 

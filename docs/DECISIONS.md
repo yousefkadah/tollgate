@@ -634,3 +634,48 @@ Some teams keep policy in Git and review it like code. An organization can now l
 - **The repository doesn't own the rules.** A version proposed in the console still takes effect as before, and each rule set's page says whether the version in force matches the repository's file. Unlinking stops the reading and keeps every draft and version.
 
 See THREAT-MODEL.md, T29.
+
+## 0056 Exporting the journal and evidence
+
+Compliance teams keep their records in a SIEM or in object storage, not in Tollgate's database. A chief engineer can now send an organization's record to Splunk, Datadog, Elasticsearch, any HTTPS endpoint that takes signed JSON, or an S3-compatible bucket.
+
+- **Three kinds of record, sent as they are stored.** Each record is one JSON object with `key`, `type`, the organization's ID and name, and `at`.
+  - A `journal_event` is one event of a run's journal: `run` (its ID and project), `seq`, `kind`, `payload` exactly as stored (a string of JSON), `prev_hash` and `hash`.
+  - An `evidence` record is a delivered change's signed DSSE envelope. It follows the `evidence.issued` event whose statement digest it matches.
+  - An `organization_event` comes from the organization's own journal, new in this change and chained the same way. It records rule versions proposed and approved (put in force, with the versions they retired), policy repositories linked and unlinked, exports added and removed, and retention changes, each with who did it.
+
+  Journal payloads already hold only hashes of what agents and checks printed, of the task, of send-back notes and of findings, and they name a ticket by its reference and digest. So events go out verbatim, and nothing exported holds the patch, the task, hidden text, tokens or keys.
+- **A receiver checks the chain itself.** `hash` is SHA-256 over five fields, each written as its length in 8 big-endian bytes and then its bytes:
+  1. `tollgate.journal.v1`;
+  2. `seq` in decimal;
+  3. `kind`;
+  4. `payload` exactly as sent;
+  5. the previous hash's 32 bytes (zeros for the first event).
+
+  Each run's journal is its own chain, and so is the organization's. A gap, an edit or a reordering breaks every hash after it. An evidence envelope verifies against the public key at `/api/evidence/key`.
+- **In order, at least once.** Every minute, `tollgate:export` sends each destination what lies past its two cursors: one over its organization's run events and one over the organization's journal.
+  - Records go in batches of up to 200 of each, oldest first. A cursor moves only once its batch is accepted.
+  - A new destination starts from the beginning, so it gets the whole record.
+  - Events younger than ten seconds wait, so an event whose transaction commits late can't be skipped past.
+  - A batch is retried until it's accepted, so a receiver may see a record twice. Each record is keyed by its journal hash, or by its evidence statement's digest. Each batch is named by a hash of its keys, sent as `Tollgate-Delivery` and used as the object's name in a bucket. A batch retried before anything new arrives writes the same object; one that picked up newer records too writes a new object, whose repeats the keys identify.
+- **Each destination in its own format.**
+  - Splunk's HTTP Event Collector: one event per record, with source `tollgate` and sourcetype `tollgate:<type>`.
+  - Datadog's log intake: each record as a log's message, tagged with its type and organization.
+  - Elasticsearch's bulk API: each record created with its key as its ID, so a repeat is refused as a conflict, and that refusal counts as success.
+  - Any other endpoint: a JSON body `{"delivery", "records"}`.
+
+  Every HTTPS delivery carries `Tollgate-Signature`, the same HMAC-SHA256 that webhooks use, under the destination's own secret. A bucket gets one NDJSON object per batch at `<prefix><organization>/<YYYY>/<MM>/<DD>/<batch>.ndjson`, signed with Signature Version 4 and carrying its SHA-256 checksum. aws-lc-rs, already a dependency, computes the HMACs, so no dependency was added.
+- **Retention locks objects.** An organization's retention period is set by a chief engineer, from 1 to 3650 days. It is how long a bucket that locks objects keeps each one.
+  - Each object is written with the destination's lock mode, governance or compliance, and a retain-until date that far ahead.
+  - A destination can lock objects only once a retention period is set, and the period can't be removed while one does.
+  - Tollgate deletes nothing when the period ends. The bucket's own lifecycle rules can.
+- **A destination that fails never holds up a run.** Exporting only reads the journal, and runs never wait on it.
+  - A failed batch waits 1, 2, 4 and so on, up to 60 minutes, before the next try.
+  - The console shows, for each destination, what it was sent, what waits, how far behind it is and why it last failed. The reason is in Tollgate's words only ("The collector answered 503."), never the destination's answer.
+  - Redirects aren't followed. A chief engineer can ask for a retry at once.
+- **Credentials stay in.** Tokens, API keys, secret access keys and signing secrets are stored as `Encrypted<String>`, never shown again and never logged, and requests redact their URL.
+  - Adding, removing and retrying need a chief engineer in a browser.
+  - Chief engineers, rule approvers and auditors can see the page.
+  - No API token reaches any of it.
+
+See THREAT-MODEL.md, T30.

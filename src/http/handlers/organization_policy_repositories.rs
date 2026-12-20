@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use laravel::validation::invalid;
 use tollgate_core::glob::normalize_path;
 
-use crate::actions::policy_repository;
+use crate::actions::{journal, policy_repository};
 use crate::http::handlers::rule_sets;
 use crate::models::{CodeHost, Integration, Organization, OrganizationPolicy, PolicyRepository, User};
 
@@ -99,6 +99,18 @@ pub async fn store(
             .await?
         }
     };
+    journal::record_organization(
+        organization.id,
+        "policy_repository.linked",
+        serde_json::json!({
+            "code_host": link.code_host,
+            "repo": link.repo,
+            "branch": link.branch,
+            "directory": link.directory,
+            "by": { "id": user.id, "name": user.name },
+        }),
+    )
+    .await?;
 
     let status = match policy_repository::check(link).await {
         Ok(_) => "Linked. Tollgate drafts rules from the branch; none take effect until two admins act.",
@@ -114,10 +126,18 @@ pub async fn destroy(
     organization: Organization,
 ) -> laravel::Result<Redirect> {
     user.authorize(OrganizationPolicy::propose_rules, &organization).await?;
-    PolicyRepository::query()
+    let removed = PolicyRepository::query()
         .filter(PolicyRepository::organization_id.eq(organization.id))
         .delete()
         .await?;
+    if removed > 0 {
+        journal::record_organization(
+            organization.id,
+            "policy_repository.unlinked",
+            serde_json::json!({ "by": { "id": user.id, "name": user.name } }),
+        )
+        .await?;
+    }
     Ok(redirect!(rule_sets::index).with("status", "Unlinked. Tollgate no longer reads the policy repository."))
 }
 

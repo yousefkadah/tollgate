@@ -780,6 +780,15 @@
                         </dd>
                     </div>
                     <div>
+                        <dt>Exports for compliance</dt>
+                        <dd>
+                            Send every run's journal, its signed evidence and each rule approval to Splunk, Datadog,
+                            Elasticsearch, any signed-JSON endpoint or an S3 bucket. Each event goes with its hash, so
+                            the receiver can check the chain, and a bucket with Object Lock keeps it for your retention
+                            period. The patch, the task and keys never leave.
+                        </dd>
+                    </div>
+                    <div>
                         <dt>Proposals from production</dt>
                         <dd>
                             Rules name where each kind of proposal may write. Tollgate proposes a regression test for
@@ -979,8 +988,8 @@
                             ><span class="name">Rules as code and compliance</span
                             ><span class="desc"
                                 >Rules from a policy repository, still approved in the console (done); the journal and
-                                evidence exported to a SIEM or object storage; challenger routes compared on the
-                                scorecards</span
+                                evidence exported to a SIEM or object storage, with retention (done); challenger routes
+                                compared on the scorecards</span
                             ></span
                         >
                     </li>

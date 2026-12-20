@@ -13,6 +13,8 @@ pub struct Organization {
     pub slug: String,
     /// The most the organization's runs may spend on models in a month, in cents.
     pub monthly_budget_cents: Option<i64>,
+    /// How long, in days, exported objects stay locked where the bucket supports it.
+    pub retention_days: Option<i64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -86,6 +88,11 @@ impl Role {
     pub fn reads_metrics(self) -> bool {
         matches!(self, Role::ChiefEngineer | Role::RuleApprover | Role::Auditor)
     }
+
+    /// Who sees where the organization's record goes and how far behind it is.
+    pub fn reads_exports(self) -> bool {
+        matches!(self, Role::ChiefEngineer | Role::RuleApprover | Role::Auditor)
+    }
 }
 
 pub struct OrganizationPolicy;
@@ -99,6 +106,26 @@ impl OrganizationPolicy {
     pub async fn propose_rules(user: &User, organization: &Organization) -> laravel::Result<Access> {
         access(user, organization.id, Role::proposes_rules).await
     }
+
+    /// The retention period decides how long exported objects stay locked.
+    pub async fn set_retention(user: &User, organization: &Organization) -> laravel::Result<Access> {
+        access(user, organization.id, Role::manages_integrations).await
+    }
+}
+
+/// One event in an organization's own journal: a rule version proposed or put in force,
+/// a policy repository linked, an export added or removed, the retention period changed.
+/// Hash-chained by the trust core like a run's journal, and exported with it.
+#[model]
+pub struct OrganizationEvent {
+    pub id: u64,
+    pub organization_id: u64,
+    pub seq: i64,
+    pub kind: String,
+    pub payload: String,
+    pub prev_hash: String,
+    pub hash: String,
+    pub created_at: Option<Timestamp>,
 }
 
 #[model]
