@@ -772,6 +772,14 @@
                         </dd>
                     </div>
                     <div>
+                        <dt>Rules from a policy repository</dt>
+                        <dd>
+                            Keep rules in Git if you prefer. Each merged change drafts a version, which takes effect
+                            only once one admin proposes it and a second approves it in the console. Pull requests are
+                            never read, and pushing alone changes nothing.
+                        </dd>
+                    </div>
+                    <div>
                         <dt>Proposals from production</dt>
                         <dd>
                             Rules name where each kind of proposal may write. Tollgate proposes a regression test for
@@ -962,6 +970,17 @@
                             ><span class="desc"
                                 >Decline a change or send it back with notes, word by email, Slack or Teams when someone
                                 is needed, services for checks, and a scorecard for each agent and model route</span
+                            ></span
+                        >
+                    </li>
+                    <li>
+                        <span class="state next">Building</span
+                        ><span
+                            ><span class="name">Rules as code and compliance</span
+                            ><span class="desc"
+                                >Rules from a policy repository, still approved in the console (done); the journal and
+                                evidence exported to a SIEM or object storage; challenger routes compared on the
+                                scorecards</span
                             ></span
                         >
                     </li>

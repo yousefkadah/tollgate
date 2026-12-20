@@ -2,12 +2,24 @@ import { Link } from '@inertiajs/react';
 
 import Layout, { Hash } from '../../components/Layout';
 import { Icon, type IconName } from '../../components/icons';
+import { Dot } from '../../components/overview';
 import type { RuleSet, RuleStatus, RuleVersion } from '../../types';
 
 interface Props {
     ruleSet: RuleSet;
     versions: RuleVersion[];
     canPropose: boolean;
+    policy: PolicyStanding | null;
+}
+
+/** How the rule set stands against the policy repository's file at the last commit read. */
+interface PolicyStanding {
+    repo: string;
+    branch: string;
+    last_commit: string | null;
+    /** Null when the repository has no file for this rule set. */
+    matches: boolean | null;
+    drafts: { id: number; path: string; source_commit: string; created_at: string }[];
 }
 
 const statuses: Record<RuleStatus, { label: string; node: string; icon: IconName | null; card: string }> = {
@@ -34,7 +46,7 @@ const statuses: Record<RuleStatus, { label: string; node: string; icon: IconName
 
 const day = (at: string) => new Date(at).toLocaleDateString([], { dateStyle: 'medium' });
 
-export default function Show({ ruleSet, versions, canPropose }: Props) {
+export default function Show({ ruleSet, versions, canPropose, policy }: Props) {
     return (
         <Layout title={ruleSet.name}>
             <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
@@ -56,6 +68,8 @@ export default function Show({ ruleSet, versions, canPropose }: Props) {
                     </Link>
                 )}
             </div>
+
+            {policy && <PolicyBanner policy={policy} />}
 
             {versions.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-rule bg-white p-8 text-center text-muted">
@@ -106,6 +120,12 @@ export default function Show({ ruleSet, versions, canPropose }: Props) {
                                         <span>
                                             Fingerprint <Hash value={version.fingerprint} />
                                         </span>
+                                        {version.policy_commit && (
+                                            <span className="flex items-center gap-1">
+                                                <Icon name="branch" className="size-3" />
+                                                From the repository at <Hash value={version.policy_commit} length={7} />
+                                            </span>
+                                        )}
                                     </span>
                                 </Link>
                             </li>
@@ -114,5 +134,68 @@ export default function Show({ ruleSet, versions, canPropose }: Props) {
                 </ol>
             )}
         </Layout>
+    );
+}
+
+function PolicyBanner({ policy }: { policy: PolicyStanding }) {
+    const look =
+        policy.matches === true
+            ? {
+                  icon: 'check' as const,
+                  frame: 'border-sign/40 bg-tint/40',
+                  mark: 'bg-sign text-white',
+                  text: 'The version in force says what the repository says.',
+              }
+            : policy.matches === false
+              ? {
+                    icon: 'warning' as const,
+                    frame: 'border-amber/60 bg-amber/10',
+                    mark: 'bg-amber text-ink',
+                    text: "The version in force differs from the repository's file.",
+                }
+              : {
+                    icon: 'branch' as const,
+                    frame: 'border-rule bg-white',
+                    mark: 'bg-paper text-muted',
+                    text: 'The repository has no file for this rule set.',
+                };
+    return (
+        <div className={`mb-6 rounded-xl border px-4 py-3 ${look.frame}`}>
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                <span
+                    className={`flex size-7 shrink-0 items-center justify-center rounded-full ${look.mark}`}
+                    aria-hidden="true"
+                >
+                    <Icon name={look.icon} className="size-4" />
+                </span>
+                <span className="font-medium">{look.text}</span>
+                <span className="text-xs text-muted">
+                    <span className="font-mono">{policy.repo}</span> on {policy.branch}
+                    {policy.last_commit && (
+                        <>
+                            {' '}
+                            at <Hash value={policy.last_commit} length={7} />
+                        </>
+                    )}
+                </span>
+            </p>
+            {policy.drafts.map((draft) => (
+                <Link
+                    key={draft.id}
+                    href={`/rule-drafts/${draft.id}`}
+                    className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-amber/60 bg-white px-3 py-2 text-sm hover:bg-paper/40"
+                >
+                    <span className="flex min-w-0 items-center gap-2">
+                        <Dot color="bg-amber" pulse size="size-2" />
+                        <span className="truncate">
+                            A draft from <span className="font-mono text-xs">{draft.path}</span> waits to be proposed
+                        </span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1 text-xs text-sign">
+                        Review <Icon name="arrow" className="size-3.5" />
+                    </span>
+                </Link>
+            ))}
+        </div>
     );
 }

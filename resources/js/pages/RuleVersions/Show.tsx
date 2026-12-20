@@ -64,8 +64,16 @@ export default function Show({
                         Version {version.number}
                         {version.shadow && <span className="text-base font-normal text-muted">(shadow)</span>}
                     </h1>
-                    <p className="mt-1 text-sm text-muted">
-                        Fingerprint <Hash value={version.fingerprint} length={16} />
+                    <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted">
+                        <span>
+                            Fingerprint <Hash value={version.fingerprint} length={16} />
+                        </span>
+                        {version.policy_commit && (
+                            <span className="flex items-center gap-1.5">
+                                <Icon name="branch" className="size-3.5" />
+                                Drafted from the policy repository at <Hash value={version.policy_commit} />
+                            </span>
+                        )}
                     </p>
                 </div>
                 <span className="rounded-full border border-rule bg-white px-3 py-1 text-sm">{look.label}</span>
@@ -152,13 +160,23 @@ export default function Show({
             <Section
                 title={comparedWith ? `Changes from v${comparedWith}` : 'First version'}
                 aside={
-                    <Link
-                        href={`/rule-versions/${version.id}/replay`}
-                        className="flex items-center gap-1.5 rounded-lg border border-rule bg-white px-3 py-1.5 text-sm text-sign hover:border-sign"
-                    >
-                        <Icon name="reverted" className="size-3.5" />
-                        Replay against the last 30 days
-                    </Link>
+                    <span className="flex flex-wrap gap-2">
+                        <Link
+                            href={`/rule-versions/${version.id}/replay`}
+                            className="flex items-center gap-1.5 rounded-lg border border-rule bg-white px-3 py-1.5 text-sm text-sign hover:border-sign"
+                        >
+                            <Icon name="reverted" className="size-3.5" />
+                            Replay against the last 30 days
+                        </Link>
+                        <a
+                            href={`/rule-versions/${version.id}/file`}
+                            download
+                            className="flex items-center gap-1.5 rounded-lg border border-rule bg-white px-3 py-1.5 text-sm text-sign hover:border-sign"
+                        >
+                            <Icon name="download" className="size-3.5" />
+                            Download as a file
+                        </a>
+                    </span>
                 }
             >
                 <div className="rounded-xl border border-rule bg-white px-5 py-2">

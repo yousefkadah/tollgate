@@ -58,9 +58,14 @@ pub async fn resolve(connection: &Connection, project: &Project, reference: &str
 
 /// The clone URL for a project.
 pub fn remote_url(connection: &Connection, project: &Project) -> String {
+    repository_url(connection, &project.repo)
+}
+
+/// The clone URL for the repository the code host names `repo`, such as `acme/policy`.
+pub fn repository_url(connection: &Connection, repo: &str) -> String {
     match connection.provider {
-        Provider::AzureDevops => azure_devops::remote_url(connection, project),
-        _ => format!("{}/{}.git", connection.web_url, project.repo),
+        Provider::AzureDevops => azure_devops::remote_url(connection, repo),
+        _ => format!("{}/{repo}.git", connection.web_url),
     }
 }
 

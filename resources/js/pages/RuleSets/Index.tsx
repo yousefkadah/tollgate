@@ -1,7 +1,9 @@
 import { Form, Link } from '@inertiajs/react';
 
 import Layout from '../../components/Layout';
+import { Icon } from '../../components/icons';
 import { Dot, StatTile } from '../../components/overview';
+import { type PolicyEntry, PolicyFlow, PolicyRepositoryPanel } from '../../components/rules/policy';
 import { RulesSummary } from '../../components/rules/summary';
 import type { Organization, RuleLevel, RulePack, RuleSet } from '../../types';
 
@@ -9,6 +11,7 @@ interface Standing {
     active: number | null;
     pending: number;
     shadow: number;
+    drafts: number;
 }
 
 /** Each level sits a step further in, from a medium screen up, as it narrows what the one above allows. */
@@ -25,13 +28,15 @@ export default function Index({
     standing,
     packs,
     organizations,
+    policyRepositories,
 }: {
     ruleSets: RuleSet[];
     standing: Record<number, Standing>;
     packs: RulePack[];
     organizations: Organization[];
+    policyRepositories: PolicyEntry[];
 }) {
-    const of = (set: RuleSet): Standing => standing[set.id] ?? { active: null, pending: 0, shadow: 0 };
+    const of = (set: RuleSet): Standing => standing[set.id] ?? { active: null, pending: 0, shadow: 0, drafts: 0 };
     const total = (key: 'pending' | 'shadow') => ruleSets.reduce((sum, set) => sum + of(set)[key], 0);
     const inForce = ruleSets.filter((set) => of(set).active !== null).length;
 
@@ -132,6 +137,14 @@ export default function Index({
                                                                     ◐ {state.shadow} in shadow
                                                                 </span>
                                                             )}
+                                                            {state.drafts > 0 && (
+                                                                <span className="flex items-center gap-1 text-muted">
+                                                                    <Icon name="branch" className="size-3" />
+                                                                    {state.drafts === 1
+                                                                        ? 'a draft from the repository'
+                                                                        : `${state.drafts} drafts from the repository`}
+                                                                </span>
+                                                            )}
                                                         </span>
                                                     </Link>
                                                 </li>
@@ -143,6 +156,33 @@ export default function Index({
                         );
                     })}
                 </ol>
+            )}
+
+            {policyRepositories.some((entry) => entry.repository || entry.canManage) && (
+                <section className="mt-10" aria-labelledby="policy-repository">
+                    <h2 id="policy-repository" className="mb-2 text-lg font-semibold">
+                        Policy repository
+                    </h2>
+                    <p className="mb-4 max-w-2xl text-sm text-muted">
+                        Keep rules in Git if your team prefers: each merged change to the branch drafts a version. A
+                        draft never takes effect by itself, so whoever can push to the repository still can't change the
+                        rules alone.
+                    </p>
+                    <div className="mb-4 rounded-xl border border-rule bg-white p-4">
+                        <PolicyFlow />
+                    </div>
+                    <div className="space-y-4">
+                        {policyRepositories
+                            .filter((entry) => entry.repository || entry.canManage)
+                            .map((entry) => (
+                                <PolicyRepositoryPanel
+                                    key={entry.organization.id}
+                                    entry={entry}
+                                    named={policyRepositories.length > 1}
+                                />
+                            ))}
+                    </div>
+                </section>
             )}
 
             <h2 className="mt-10 mb-2 text-lg font-semibold">Rule packs</h2>

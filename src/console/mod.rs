@@ -10,5 +10,8 @@ fn schedule(schedule: &mut Schedule) {
     schedule.command("tollgate:check-merges").every_fifteen_minutes();
     schedule.command("tollgate:audit-deliveries").daily();
     schedule.command("tollgate:collect-signals").hourly();
+    schedule
+        .command("tollgate:check-policy-repositories")
+        .every_five_minutes();
     schedule.command("tollgate:follow-up-proposals").daily();
 }
