@@ -127,6 +127,7 @@ fn honest_fix_passes_and_approval_binds_to_it() {
         agent: "agent:claude-code".into(),
         requested_by: "user:42".into(),
         reviews: None,
+        attempt: None,
     };
     let approval = Approval::grant(
         &candidate,

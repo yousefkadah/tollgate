@@ -23,7 +23,8 @@ export type RunStatus =
     | 'approved'
     | 'delivered'
     | 'blocked'
-    | 'declined';
+    | 'declined'
+    | 'sent_back';
 
 /** How far a run got on one step. */
 export type StepState = 'done' | 'current' | 'failed' | 'waiting';
@@ -174,6 +175,11 @@ export interface AgentRun {
     base_ref: string;
     base_commit: string | null;
     seal_hash: string | null;
+    /** 1, or more once earlier attempts at the change were sent back. */
+    attempt: number;
+    previous_run_id: number | null;
+    /** The notes the previous attempt was sent back with. */
+    notes: string | null;
     changes: StoredChange[] | null;
     violations: string[] | null;
     patch_hash: string | null;
@@ -302,6 +308,8 @@ export interface ReviewDocument {
     require: PathReview[];
     high_risk: HighRiskReview | null;
     reviewers?: ReviewerSpec[];
+    /** Attempts a change gets, the first included. Three when no level says. */
+    attempts?: number | null;
 }
 
 /** One rule version's document, as the server stores it. */

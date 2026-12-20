@@ -316,7 +316,7 @@ pub async fn verified_in(
     let engineer = member(&organization, Role::Engineer).await?;
     let version = active_rules(&organization, rules).await?;
 
-    let mut run = create!(AgentRun {
+    let run = create!(AgentRun {
         project_id: project.id,
         requested_by_id: engineer.id,
         ticket: "Fix add",
@@ -327,9 +327,19 @@ pub async fn verified_in(
         base_ref: "main",
     })
     .await?;
+    let run = verify_fix(run.id).await?;
+    Ok(Verified {
+        organization,
+        engineer,
+        run,
+    })
+}
 
-    runs::seal(run.id).await?;
-    run = AgentRun::find_or_fail(run.id).await?;
+/// Seals a queued run, has its "agent" fix `add`, and records a passing report for the
+/// fix, without Docker: the run is ready for its candidate.
+pub async fn verify_fix(run_id: u64) -> laravel::Result<AgentRun> {
+    runs::seal(run_id).await?;
+    let mut run = AgentRun::find_or_fail(run_id).await?;
     let work = runs::prepare_work_tree(&run).await?;
     fs::write(work.join("src/lib.rs"), "pub fn add(a: i32, b: i32) -> i32 { a + b }\n").unwrap();
     if !runs::inspect(run.id).await? {
@@ -356,11 +366,7 @@ pub async fn verified_in(
         }],
     };
     assert!(runs::record_report(run.id, &report).await?);
-    Ok(Verified {
-        organization,
-        engineer,
-        run: AgentRun::find_or_fail(run.id).await?,
-    })
+    AgentRun::find_or_fail(run.id).await
 }
 
 /// Rewrites one byte of a stored patch, as someone with database access might.

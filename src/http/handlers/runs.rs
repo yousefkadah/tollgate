@@ -7,14 +7,15 @@ use laravel::validation::invalid;
 use serde::Serialize;
 use serde_json::json;
 
-use crate::actions::progress;
 use crate::actions::runs::{self as stages, NewRun};
+use crate::actions::{progress, rules};
 use crate::integrations::{Connection, TicketSource, tickets};
 use crate::models::{
     AgentRun, AgentRunPolicy, Approval, GatewayRequest, Membership, Project, ProjectPolicy, Provider, RuleSet,
     RuleVersion, RunEvent, RunMode, RunStatus, User,
 };
 use crate::support::artifacts::StoredRequirement;
+use tollgate_core::review::DEFAULT_ATTEMPTS;
 
 /// Which tracker ticket to preview on the start-run page.
 #[laravel::query]
@@ -57,8 +58,10 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         .get()
         .await?;
     let project_ids: Vec<u64> = projects.iter().map(|p| p.id).collect();
+    // An attempt that was sent back lives on in the next one, so each change is listed
+    // once, at its latest attempt.
     let runs = AgentRun::query()
-        .filter(AgentRun::project_id.is_in(project_ids.clone()))
+        .filter(AgentRun::project_id.is_in(project_ids.clone()) & AgentRun::status.ne(RunStatus::SentBack))
         .latest(AgentRun::created_at)
         .limit(100)
         .get()
@@ -83,6 +86,63 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     });
 
     Ok(inertia::render("Runs/Index", props! { runs, projects, steps, summary }))
+}
+
+/// Every attempt at `run`'s change, first to latest: its run, outcome, and the notes it
+/// answers with who wrote them. Attempts are capped by the rules, so the walk is short.
+async fn attempts_of(run: &AgentRun) -> laravel::Result<Vec<serde_json::Value>> {
+    let mut chain = vec![run.clone()];
+    while let Some(previous) = chain[0].previous_run_id
+        && chain.len() <= MAX_ATTEMPT_WALK
+    {
+        chain.insert(0, AgentRun::find_or_fail(previous).await?);
+    }
+    while let Some(next) = AgentRun::first_where(AgentRun::previous_run_id.eq(chain[chain.len() - 1].id)).await?
+        && chain.len() <= MAX_ATTEMPT_WALK
+    {
+        chain.push(next);
+    }
+
+    let mut attempts = Vec::new();
+    for (index, attempt) in chain.iter().enumerate() {
+        let by = match index.checked_sub(1).map(|previous| &chain[previous]) {
+            Some(previous) => sent_back_by(previous).await?,
+            None => None,
+        };
+        attempts.push(json!({
+            "id": attempt.id,
+            "number": attempt.attempt,
+            "status": attempt.status,
+            "notes": attempt.notes,
+            "by": by,
+            "at": attempt.created_at,
+        }));
+    }
+    Ok(attempts)
+}
+
+/// More attempts than any rules allow, so a damaged chain can't loop.
+const MAX_ATTEMPT_WALK: usize = 16;
+
+/// The name of whoever sent `run` back, from its journal.
+async fn sent_back_by(run: &AgentRun) -> laravel::Result<Option<String>> {
+    let Some(event) = RunEvent::first_where(RunEvent::agent_run_id.eq(run.id) & RunEvent::kind.eq("sent_back")).await?
+    else {
+        return Ok(None);
+    };
+    person(&serde_json::from_str(&event.payload)?).await
+}
+
+/// The name of the person a journal entry's `by` names, such as `user:7`.
+async fn person(payload: &serde_json::Value) -> laravel::Result<Option<String>> {
+    let id = payload["by"]
+        .as_str()
+        .and_then(|by| by.strip_prefix("user:"))
+        .and_then(|id| id.parse::<u64>().ok());
+    Ok(match id {
+        Some(id) => User::find(id).await?.map(|user| user.name),
+        None => None,
+    })
 }
 
 /// Runs of `projects` in one of `statuses`, last changed since `since` if given.
@@ -226,19 +286,18 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
     let can_approve = awaiting
         && user.can(AgentRunPolicy::approve, &agent_run).await?
         && stages::may_approve(&agent_run, &user).await?;
-    let can_decline = awaiting && user.can(AgentRunPolicy::approve, &agent_run).await?;
+    let may_decide = awaiting && user.can(AgentRunPolicy::approve, &agent_run).await?;
+    let can_decline = may_decide;
+    // The page still shows a run whose rules no longer read; sending back checks them itself.
+    let review = rules::for_run(&agent_run).await.ok().map(|rules| rules.review);
+    let attempt = u32::try_from(agent_run.attempt).unwrap_or(u32::MAX);
+    let can_send_back = may_decide && review.as_ref().is_some_and(|review| review.may_send_back(attempt));
+    let max = review.as_ref().map_or(DEFAULT_ATTEMPTS, |review| review.attempts());
+    let attempts = json!({ "max": max, "list": attempts_of(&agent_run).await? });
     let declined = match events.iter().find(|event| event.kind == "declined") {
         Some(event) => {
             let payload: serde_json::Value = serde_json::from_str(&event.payload)?;
-            let by = payload["by"]
-                .as_str()
-                .and_then(|by| by.strip_prefix("user:"))
-                .and_then(|id| id.parse::<u64>().ok());
-            let name = match by {
-                Some(id) => User::find(id).await?.map(|user| user.name),
-                None => None,
-            };
-            Some(json!({ "by": name, "reason": payload["reason"], "at": event.created_at }))
+            Some(json!({ "by": person(&payload).await?, "reason": payload["reason"], "at": event.created_at }))
         }
         None => None,
     };
@@ -267,7 +326,9 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             code,
             canApprove => can_approve,
             canDecline => can_decline,
+            canSendBack => can_send_back,
             declined,
+            attempts,
             approvedByYou => approved_by_you,
             stillNeeded => still_needed,
             gateway,

@@ -468,6 +468,9 @@ fn review_rules(label: &str, document: &RuleDocument) -> laravel::Result<(Review
     for reviewer in &review.reviewers {
         rules = rules.reviewer(reviewer_rule(reviewer)?);
     }
+    if let Some(attempts) = review.attempts {
+        rules = rules.attempts(attempts).map_err(invalid_rules)?;
+    }
     Ok((rules, review.reviewers.clone()))
 }
 

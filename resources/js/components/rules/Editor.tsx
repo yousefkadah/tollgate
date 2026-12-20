@@ -75,7 +75,8 @@ const isEmptyReview = (review: ReviewDocument) =>
     review.sensitive.length === 0 &&
     review.require.length === 0 &&
     review.high_risk === null &&
-    (review.reviewers ?? []).length === 0;
+    (review.reviewers ?? []).length === 0 &&
+    review.attempts == null;
 
 const nameProblem = (name: string) =>
     /^[a-z0-9][a-z0-9._-]{0,63}$/.test(name) ? null : 'Use lowercase letters, digits, dots, dashes or underscores.';
@@ -150,6 +151,9 @@ export function readDocument(value: unknown): RuleDocument | string {
             isWhole(entry.approvals ?? 1);
         if (review.reviewers !== undefined && !isList(review.reviewers, isReviewer)) {
             return 'Each AI reviewer needs a “name” and an “agent”.';
+        }
+        if (review.attempts != null && !(isWhole(review.attempts) && review.attempts >= 1 && review.attempts <= 10)) {
+            return '“review.attempts” must be null or a whole number from 1 to 10.';
         }
         document.review = {
             ...review,
@@ -357,6 +361,34 @@ export default function RulesEditor({ document, onChange, options }: Props) {
                                 max={10}
                                 onChange={(approvals) => setReview({ approvals })}
                                 unit={review.approvals === 1 ? 'person' : 'people'}
+                            />
+                        )}
+                    </div>
+                </Field>
+                <Field
+                    label="Attempts per change"
+                    hint="How many times an agent may try, the first included, when people send its change back with notes. Three when no level says; the fewest any level allows wins."
+                >
+                    <div className="flex flex-wrap items-center gap-3">
+                        <Segmented
+                            label="Set the attempts per change"
+                            value={review?.attempts == null ? 'unset' : 'set'}
+                            options={[
+                                { value: 'unset', label: 'Not set here' },
+                                { value: 'set', label: 'Set' },
+                            ]}
+                            onChange={(choice) =>
+                                setReview({ attempts: choice === 'unset' ? undefined : (review?.attempts ?? 3) })
+                            }
+                        />
+                        {review?.attempts != null && (
+                            <Stepper
+                                label="attempts per change"
+                                value={review.attempts}
+                                min={1}
+                                max={10}
+                                onChange={(attempts) => setReview({ attempts })}
+                                unit={review.attempts === 1 ? 'attempt' : 'attempts'}
                             />
                         )}
                     </div>

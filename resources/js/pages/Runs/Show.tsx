@@ -1,5 +1,5 @@
 import { Form, Link, usePoll } from '@inertiajs/react';
-import { type ReactNode, useEffect } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 
 import Layout, { Badge, Hash, Section } from '../../components/Layout';
 import { Stepper, groupOf, stepDetail, whereItIs } from '../../components/progress';
@@ -17,7 +17,7 @@ import type {
     Severity,
     Verdict,
 } from '../../types';
-import { Icon } from '../../components/icons';
+import { Icon, type IconName } from '../../components/icons';
 import { Logo, agentLogos } from '../../components/logos';
 import { HiddenText } from './Create';
 
@@ -36,6 +36,17 @@ interface ApprovalRow {
     approver: { id: number; name: string } | null;
 }
 
+/** One attempt at the change, first to latest. */
+interface AttemptRow {
+    id: number;
+    number: number;
+    status: AgentRun['status'];
+    /** The notes this attempt answers, and who wrote them. */
+    notes: string | null;
+    by: string | null;
+    at: string | null;
+}
+
 interface Props {
     run: AgentRun;
     project: Project;
@@ -47,6 +58,8 @@ interface Props {
     code: string | null;
     canApprove: boolean;
     canDecline: boolean;
+    canSendBack: boolean;
+    attempts: { max: number; list: AttemptRow[] };
     /** Who declined the change and why, once someone has. */
     declined: { by: string | null; reason: string; at: string | null } | null;
     approvedByYou: boolean;
@@ -69,12 +82,15 @@ export default function Show({
     code,
     canApprove,
     canDecline,
+    canSendBack,
+    attempts,
     declined,
     approvedByYou,
     stillNeeded,
     gateway,
     steps,
 }: Props) {
+    const next = attempts.list.find((attempt) => attempt.number === run.attempt + 1);
     const live = groupOf[run.status] === 'in_progress';
     const { start, stop } = usePoll(REFRESH_MS, {}, { autoStart: false });
     useEffect(() => {
@@ -122,7 +138,9 @@ export default function Show({
             <section
                 aria-label="Progress"
                 className={`mb-6 rounded-xl border bg-white p-5 shadow-sm ${
-                    steps.some((step) => step.state === 'failed') ? 'border-stop/40' : 'border-rule'
+                    steps.some((step) => step.state === 'failed') && run.status !== 'sent_back'
+                        ? 'border-stop/40'
+                        : 'border-rule'
                 }`}
             >
                 <div className="mb-4 flex items-center justify-between gap-4">
@@ -138,18 +156,50 @@ export default function Show({
                     )}
                 </div>
                 <Stepper
-                    items={steps.map((step) => ({
-                        label:
-                            step.state === 'failed' && step.key === 'merged'
-                                ? 'Closed'
-                                : step.state === 'failed' && run.status === 'declined'
-                                  ? 'Declined'
-                                  : step.label,
-                        detail: stepDetail(run, step),
-                        state: step.state,
-                    }))}
+                    items={steps.map((step) => {
+                        // Sending back ends this attempt without failing it: the change goes on.
+                        const sentBack = step.state === 'failed' && run.status === 'sent_back';
+                        return {
+                            label:
+                                step.state === 'failed' && step.key === 'merged'
+                                    ? 'Closed'
+                                    : step.state === 'failed' && run.status === 'declined'
+                                      ? 'Declined'
+                                      : sentBack
+                                        ? 'Sent back'
+                                        : step.label,
+                            detail: stepDetail(run, step),
+                            state: sentBack ? 'done' : step.state,
+                            icon: sentBack ? 'reverted' : undefined,
+                            warn: sentBack,
+                        };
+                    })}
                 />
             </section>
+
+            {attempts.list.length > 1 && <Attempts attempts={attempts} current={run.id} />}
+
+            {next && (
+                <div className="mb-6 flex flex-wrap items-start gap-3 rounded-xl border border-amber/60 bg-amber/10 px-4 py-3 text-sm">
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-amber text-ink">
+                        <Icon name="reverted" className="size-4" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                        <p className="font-medium">
+                            Sent back{next.by && <> by {next.by}</>}
+                            {next.at && <> · {new Date(next.at).toLocaleString()}</>}
+                        </p>
+                        {next.notes && <p className="mt-0.5 whitespace-pre-wrap">{next.notes}</p>}
+                    </div>
+                    <Link
+                        href={`/runs/${next.id}`}
+                        className="flex shrink-0 items-center gap-1.5 self-center rounded-lg bg-sign px-3 py-1.5 font-medium text-white hover:bg-sign-deep"
+                    >
+                        Attempt {next.number}
+                        <Icon name="arrow" className="size-4" />
+                    </Link>
+                </div>
+            )}
 
             {declined ? (
                 <div className="mb-6 flex items-start gap-3 rounded-xl border border-stop/40 bg-stop/10 px-4 py-3 text-sm">
@@ -216,6 +266,8 @@ export default function Show({
                     code={code}
                     canApprove={canApprove}
                     canDecline={canDecline}
+                    canSendBack={canSendBack}
+                    attemptsLeft={attempts.max - run.attempt}
                     approvedByYou={approvedByYou}
                     stillNeeded={stillNeeded}
                 />
@@ -400,6 +452,8 @@ function ApprovalPanel({
     code,
     canApprove,
     canDecline,
+    canSendBack,
+    attemptsLeft,
     approvedByYou,
     stillNeeded,
 }: {
@@ -407,6 +461,8 @@ function ApprovalPanel({
     code: string;
     canApprove: boolean;
     canDecline: boolean;
+    canSendBack: boolean;
+    attemptsLeft: number;
     approvedByYou: boolean;
     stillNeeded: Requirement[];
 }) {
@@ -471,49 +527,219 @@ function ApprovalPanel({
                         : 'You cannot approve this change.'}
                 </p>
             )}
-            {canDecline && <DeclineForm runId={runId} />}
+            {canDecline && <NotReady runId={runId} canSendBack={canSendBack} attemptsLeft={attemptsLeft} />}
         </section>
     );
 }
 
-/** Declining, folded away under the approval form so it is a deliberate second step. */
-function DeclineForm({ runId }: { runId: number }) {
+/**
+ * Sending back and declining, behind a second click under the approval form so neither
+ * is done by reflex.
+ */
+function NotReady({ runId, canSendBack, attemptsLeft }: { runId: number; canSendBack: boolean; attemptsLeft: number }) {
+    const [open, setOpen] = useState<'send-back' | 'decline' | null>(null);
+    const toggle = (form: 'send-back' | 'decline') => setOpen(open === form ? null : form);
+    const choice = (form: 'send-back' | 'decline', active: string, idle: string) =>
+        `flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium ${open === form ? active : idle}`;
     return (
-        <details className="group mt-5 border-t border-rule pt-4">
-            <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 text-sm text-stop hover:underline">
-                <Icon name="blocked" className="size-4" />
-                Decline this change
-            </summary>
-            <Form action={`/runs/${runId}/decline`} method="post" className="mt-3 max-w-xl">
-                {({ errors, processing }) => (
-                    <>
-                        <label htmlFor="reason" className="mb-1 block text-sm font-medium">
-                            Why are you declining it?
-                        </label>
-                        <p className="mb-2 text-xs text-muted">
-                            The run ends and nothing is delivered. The reason is kept in the run&apos;s journal.
-                        </p>
-                        <textarea
-                            id="reason"
-                            name="reason"
-                            rows={3}
-                            maxLength={2000}
-                            required
-                            className="w-full rounded-lg border border-rule p-3 text-sm"
-                        />
-                        {errors.reason && <p className="mt-1 text-sm text-stop">{errors.reason}</p>}
-                        <button
-                            type="submit"
-                            disabled={processing}
-                            className="mt-2 flex items-center gap-1.5 rounded-lg border border-stop px-4 py-2 text-sm font-medium text-stop hover:bg-stop hover:text-white disabled:opacity-60"
-                        >
-                            <Icon name="blocked" className="size-4" />
-                            Decline
-                        </button>
-                    </>
+        <div className="mt-5 border-t border-rule pt-4">
+            <p className="mb-2 text-sm text-muted">Not ready to approve it?</p>
+            <div className="flex flex-wrap gap-2">
+                {canSendBack ? (
+                    <button
+                        type="button"
+                        aria-expanded={open === 'send-back'}
+                        onClick={() => toggle('send-back')}
+                        className={choice(
+                            'send-back',
+                            'border-amber bg-amber/20 text-ink',
+                            'border-rule text-ink hover:border-amber',
+                        )}
+                    >
+                        <Icon name="reverted" className="size-4" />
+                        Send back with notes
+                    </button>
+                ) : (
+                    <span className="flex items-center gap-1.5 rounded-lg border border-dashed border-rule px-3 py-1.5 text-sm text-muted">
+                        <Icon name="reverted" className="size-4" />
+                        No attempts left to send it back
+                    </span>
                 )}
-            </Form>
-        </details>
+                <button
+                    type="button"
+                    aria-expanded={open === 'decline'}
+                    onClick={() => toggle('decline')}
+                    className={choice(
+                        'decline',
+                        'border-stop bg-stop/10 text-stop',
+                        'border-rule text-stop hover:border-stop',
+                    )}
+                >
+                    <Icon name="blocked" className="size-4" />
+                    Decline this change
+                </button>
+            </div>
+            {open === 'send-back' && (
+                <Form action={`/runs/${runId}/send-back`} method="post" className="mt-4 max-w-xl">
+                    {({ errors, processing }) => (
+                        <>
+                            <label htmlFor="notes" className="mb-1 block text-sm font-medium">
+                                What should the agent change?
+                            </label>
+                            <p className="mb-2 text-xs text-muted">
+                                The agent tries again from the same source with your notes and its last change. The new
+                                attempt is checked and verified again and needs its own approvals.{' '}
+                                {attemptsLeft === 1
+                                    ? 'This is the last attempt the rules allow.'
+                                    : `The rules allow ${attemptsLeft} more attempts.`}
+                            </p>
+                            <textarea
+                                id="notes"
+                                name="notes"
+                                rows={4}
+                                maxLength={4000}
+                                required
+                                className="w-full rounded-lg border border-rule p-3 text-sm"
+                            />
+                            {errors.notes && <p className="mt-1 text-sm text-stop">{errors.notes}</p>}
+                            <button
+                                type="submit"
+                                disabled={processing}
+                                className="mt-2 flex items-center gap-1.5 rounded-lg bg-amber px-4 py-2 text-sm font-medium text-ink hover:brightness-95 disabled:opacity-60"
+                            >
+                                <Icon name="reverted" className="size-4" />
+                                Send back
+                            </button>
+                        </>
+                    )}
+                </Form>
+            )}
+            {open === 'decline' && (
+                <Form action={`/runs/${runId}/decline`} method="post" className="mt-4 max-w-xl">
+                    {({ errors, processing }) => (
+                        <>
+                            <label htmlFor="reason" className="mb-1 block text-sm font-medium">
+                                Why are you declining it?
+                            </label>
+                            <p className="mb-2 text-xs text-muted">
+                                The run ends and nothing is delivered. The reason is kept in the run&apos;s journal.
+                            </p>
+                            <textarea
+                                id="reason"
+                                name="reason"
+                                rows={3}
+                                maxLength={2000}
+                                required
+                                className="w-full rounded-lg border border-rule p-3 text-sm"
+                            />
+                            {errors.reason && <p className="mt-1 text-sm text-stop">{errors.reason}</p>}
+                            <button
+                                type="submit"
+                                disabled={processing}
+                                className="mt-2 flex items-center gap-1.5 rounded-lg border border-stop px-4 py-2 text-sm font-medium text-stop hover:bg-stop hover:text-white disabled:opacity-60"
+                            >
+                                <Icon name="blocked" className="size-4" />
+                                Decline
+                            </button>
+                        </>
+                    )}
+                </Form>
+            )}
+        </div>
+    );
+}
+
+/** How an attempt ended, or where it is, as an icon and a few words. */
+function attemptState(status: AgentRun['status']): { icon: IconName; label: string; tone: string } {
+    switch (status) {
+        case 'sent_back':
+            return { icon: 'reverted', label: 'Sent back', tone: 'bg-amber text-ink' };
+        case 'awaiting_approval':
+            return { icon: 'waiting', label: 'Waiting for approval', tone: 'bg-amber/30 text-ink' };
+        case 'delivered':
+        case 'completed':
+            return {
+                icon: 'check',
+                label: status === 'delivered' ? 'Delivered' : 'Finished',
+                tone: 'bg-sign text-white',
+            };
+        case 'declined':
+            return { icon: 'blocked', label: 'Declined', tone: 'bg-stop text-white' };
+        case 'rejected':
+        case 'failed':
+        case 'blocked':
+            return { icon: 'stop', label: 'Stopped', tone: 'bg-stop/15 text-stop' };
+        default:
+            return { icon: 'progress', label: 'In progress', tone: 'bg-live/30 text-ink' };
+    }
+}
+
+/** Every attempt at the change as a row of cards, with the attempts the rules still allow. */
+function Attempts({ attempts, current }: { attempts: Props['attempts']; current: number }) {
+    const left = Math.max(attempts.max - attempts.list.length, 0);
+    return (
+        <section aria-label="Attempts" className="mb-6 rounded-xl border border-rule bg-white p-5 shadow-sm">
+            <div className="mb-3 flex items-baseline justify-between gap-4">
+                <h2 className="text-sm font-medium">Attempts</h2>
+                <p className="text-xs text-muted">
+                    {attempts.list.length} of {attempts.max} the rules allow
+                </p>
+            </div>
+            <ol className="flex flex-wrap items-stretch gap-2">
+                {attempts.list.map((attempt, index) => {
+                    const state = attemptState(attempt.status);
+                    const here = attempt.id === current;
+                    return (
+                        <li key={attempt.id} className="flex items-center gap-2">
+                            {index > 0 && <span aria-hidden className="h-px w-4 bg-rule" />}
+                            <Link
+                                href={`/runs/${attempt.id}`}
+                                aria-current={here ? 'page' : undefined}
+                                className={`flex items-center gap-2.5 rounded-lg border px-3 py-2 text-sm ${
+                                    here ? 'border-sign ring-2 ring-sign/30' : 'border-rule hover:border-sign/60'
+                                }`}
+                            >
+                                <span
+                                    className={`flex size-7 shrink-0 items-center justify-center rounded-full ${state.tone}`}
+                                >
+                                    <Icon name={state.icon} className="size-3.5" />
+                                </span>
+                                <span>
+                                    <span className="block font-medium">Attempt {attempt.number}</span>
+                                    <span className="block text-xs text-muted">
+                                        {state.label} · run #{attempt.id}
+                                    </span>
+                                </span>
+                            </Link>
+                        </li>
+                    );
+                })}
+                {Array.from({ length: left }, (_, index) => (
+                    <li key={`left-${index}`} className="flex items-center gap-2">
+                        <span aria-hidden className="h-px w-4 bg-rule" />
+                        <span className="flex items-center gap-2.5 rounded-lg border border-dashed border-rule px-3 py-2 text-sm text-muted">
+                            <span className="flex size-7 items-center justify-center rounded-full border border-dashed border-rule">
+                                {attempts.list.length + index + 1}
+                            </span>
+                            Still allowed
+                        </span>
+                    </li>
+                ))}
+            </ol>
+            {attempts.list
+                .filter((attempt) => attempt.id === current && attempt.notes)
+                .map((attempt) => (
+                    <blockquote
+                        key={attempt.id}
+                        className="mt-4 rounded-lg border-l-4 border-amber bg-amber/10 px-4 py-3 text-sm"
+                    >
+                        <p className="mb-1 text-xs font-medium text-muted">
+                            This attempt answers the notes{attempt.by && <> from {attempt.by}</>}:
+                        </p>
+                        <p className="whitespace-pre-wrap">{attempt.notes}</p>
+                    </blockquote>
+                ))}
+        </section>
     );
 }
 

@@ -126,8 +126,16 @@ export default function Index({ runs, projects, steps, summary }: Props) {
                                                     <Dot color={group.dot} pulse={group.key === 'in_progress'} />
                                                 </span>
                                                 <span className="min-w-0">
-                                                    <span className="block truncate font-medium">
-                                                        {run.ticket_source?.title ?? run.ticket}
+                                                    <span className="flex min-w-0 items-center gap-2">
+                                                        <span className="truncate font-medium">
+                                                            {run.ticket_source?.title ?? run.ticket}
+                                                        </span>
+                                                        {run.attempt > 1 && (
+                                                            <span className="flex shrink-0 items-center gap-1 rounded-full bg-amber/25 px-2 py-0.5 text-xs font-medium">
+                                                                <Icon name="reverted" className="size-3" />
+                                                                Attempt {run.attempt}
+                                                            </span>
+                                                        )}
                                                     </span>
                                                     <span className="block truncate text-xs text-muted">
                                                         #{run.id} · {projectName(run.project_id)} · {run.mode} ·{' '}

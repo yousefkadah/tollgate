@@ -14,8 +14,8 @@ use laravel::workflow::{self, Token};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tollgate_core::agent::{Report as AgentReport, acp};
-use tollgate_core::candidate::{Approval as Grant, ApprovalPolicy, Candidate};
-use tollgate_core::hash::sha256;
+use tollgate_core::candidate::{Approval as Grant, ApprovalPolicy, Attempt, Candidate};
+use tollgate_core::hash::{Digest, sha256};
 use tollgate_core::patch::Patch;
 use tollgate_core::review::{Approver, Assessment, Shortfall};
 use tollgate_core::sandbox::{
@@ -105,8 +105,33 @@ pub struct NewRun {
     pub improvement: Option<ImprovementKind>,
 }
 
+/// The most of a sent-back change its next attempt's task quotes. Bigger changes are
+/// left out: the task reaches the agent in an environment variable.
+const PREVIOUS_CHANGE_LIMIT: usize = 32 * 1024;
+
+/// The next attempt at a change that was sent back: which one, the notes it answers and
+/// the commit the attempt it answers sealed, so it starts from the same source.
+struct NextAttempt {
+    previous: u64,
+    number: i32,
+    notes: String,
+    base_commit: String,
+}
+
 /// Records a run under the rules in force now and starts its workflow. Callers authorize.
 pub async fn submit(project: &Project, requester: &User, new: NewRun) -> laravel::Result<AgentRun> {
+    let (run, on_workers) = record(project, requester, new, None).await?;
+    launch(run, on_workers).await
+}
+
+/// Checks and records a run under the rules in force now, without starting it. Returns
+/// it with whether workers run it.
+async fn record(
+    project: &Project,
+    requester: &User,
+    new: NewRun,
+    attempt: Option<NextAttempt>,
+) -> laravel::Result<(AgentRun, bool)> {
     let Some(agent) = Agent::named(&new.agent) else {
         return Err(laravel::abort_with(
             422,
@@ -164,9 +189,13 @@ pub async fn submit(project: &Project, requester: &User, new: NewRun) -> laravel
             .map_or(0, |r| i64::try_from(r.cents).unwrap_or(i64::MAX)),
         budget_month: reservation.as_ref().map(|r| r.month.clone()),
         routing: reservation.as_ref().map(|r| laravel::db::Json(r.considered.clone())),
+        attempt: attempt.as_ref().map_or(1, |next| next.number),
+        previous_run_id: attempt.as_ref().map(|next| next.previous),
+        notes: attempt.as_ref().map(|next| next.notes.clone()),
+        base_commit: attempt.as_ref().map(|next| next.base_commit.clone()),
     })
     .await;
-    let mut run = match created {
+    let run = match created {
         Ok(run) => run,
         Err(error) => {
             if let Some(reservation) = &reservation {
@@ -194,10 +223,22 @@ pub async fn submit(project: &Project, requester: &User, new: NewRun) -> laravel
     if let Some(kind) = run.improvement {
         submitted["improvement"] = json!(kind);
     }
+    if let Some(next) = &attempt {
+        submitted["attempt"] = json!({
+            "number": next.number,
+            "previous": next.previous,
+            "notes": sha256(next.notes.as_bytes()).to_hex(),
+            "base_commit": next.base_commit,
+        });
+    }
     journal::record(&run, "run.submitted", submitted).await?;
 
     announce(&run, format!("Tollgate run #{} started: {}", run.id, run_url(run.id))).await?;
+    Ok((run, on_workers))
+}
 
+/// Starts a recorded run's workflow.
+async fn launch(mut run: AgentRun, on_workers: bool) -> laravel::Result<AgentRun> {
     let mut start = RunAgent {
         agent_run_id: run.id,
         mode: run.mode,
@@ -231,10 +272,13 @@ pub async fn seal(run_id: u64) -> laravel::Result<()> {
 
     let dirs = RunDirs::of(run_id);
     let sealed = dirs.sealed.clone();
+    // A later attempt is recorded with the commit the attempt it answers sealed, so both
+    // start from the same source even if the branch has moved since.
+    let pinned = run.base_commit.clone();
     let seal = match project.code_host.provider() {
         None => {
             let repo = PathBuf::from(&project.repo);
-            let base = run.base_ref.clone();
+            let base = pinned.unwrap_or_else(|| run.base_ref.clone());
             task::spawn_blocking(move || -> laravel::Result<Seal> {
                 fresh(&dirs.root)?;
                 Ok(Seal::create(&repo, &base, &[], &sealed)?)
@@ -243,7 +287,10 @@ pub async fn seal(run_id: u64) -> laravel::Result<()> {
         }
         Some(provider) => {
             let connection = Connection::for_organization(project.organization_id, provider).await?;
-            let commit = code_host::resolve(&connection, &project, &run.base_ref).await?;
+            let commit = match pinned {
+                Some(commit) => commit,
+                None => code_host::resolve(&connection, &project, &run.base_ref).await?,
+            };
             let remote = code_host::remote_url(&connection, &project);
             let authorization = connection.git_authorization();
             let protocols = settings().git_protocols.clone();
@@ -347,12 +394,41 @@ pub async fn agent_job(run: &mut AgentRun, read_only: Vec<String>) -> laravel::R
         agent: run.agent.clone(),
         image: project.image.clone(),
         command: project.agent_command.0.clone(),
-        ticket: run.ticket.clone(),
+        ticket: agent_task(run).await?,
         mode: run.mode,
         read_only,
         timeout_seconds: settings().agent_timeout_seconds,
         gateway,
     }))
+}
+
+/// What a run's agent is asked to do: the ticket and, for a later attempt, the notes it
+/// answers and the change that was sent back, which it no longer has.
+pub async fn agent_task(run: &AgentRun) -> laravel::Result<String> {
+    let mut task = task_with_notes(run);
+    if let Some(previous) = run.previous_run_id
+        && let Some(patch) = AgentRun::find_or_fail(previous).await?.patch_text()
+        && patch.len() <= PREVIOUS_CHANGE_LIMIT
+    {
+        task.push_str(&format!(
+            "\nThe change that was sent back, for reference. You start again from the original source, without it:\n\n```diff\n{}\n```\n",
+            patch.trim_end()
+        ));
+    }
+    Ok(task)
+}
+
+/// The ticket and, for a later attempt, the notes it answers: what the change is for.
+pub fn task_with_notes(run: &AgentRun) -> String {
+    match &run.notes {
+        None => run.ticket.clone(),
+        Some(notes) => format!(
+            "{}\n\n---\n\nThis is attempt {} at the task above. A reviewer sent the previous attempt back with these notes:\n\n{}\n",
+            run.ticket,
+            run.attempt,
+            notes.trim()
+        ),
+    }
 }
 
 /// Records what the agent did and whether the run goes on: the journal entry, an analyze
@@ -930,6 +1006,7 @@ pub async fn assess(run: &AgentRun) -> laravel::Result<(Candidate, Assessment)> 
     let (base_commit, seal_hash) = sealed(run)?;
     let agent = agent_identity(run);
     let requested_by = requester_identity(run);
+    let attempt = attempt_of(run).await?;
 
     task::spawn_blocking(move || -> laravel::Result<(Candidate, Assessment)> {
         let seal = load_seal(&dirs, &base_commit, &seal_hash)?;
@@ -937,9 +1014,26 @@ pub async fn assess(run: &AgentRun) -> laravel::Result<(Candidate, Assessment)> 
         let assessment = rules
             .review
             .assess(&seal.manifest, &changes, &patch, rules.checks.len(), &verdicts)?;
-        Ok((candidate.reviewed(assessment.verdicts()), assessment))
+        Ok((candidate.reviewed(assessment.verdicts()).attempted(attempt), assessment))
     })
     .await?
+}
+
+/// What a later attempt's candidate binds: its number, the notes it answers and the
+/// candidate that was sent back. `None` for a first attempt.
+async fn attempt_of(run: &AgentRun) -> laravel::Result<Option<Attempt>> {
+    let (Some(previous), Some(notes)) = (run.previous_run_id, &run.notes) else {
+        return Ok(None);
+    };
+    let previous = AgentRun::find_or_fail(previous).await?;
+    let Some(sent_back) = previous.candidate_hash.as_deref().and_then(Digest::from_hex) else {
+        return Err(laravel::abort_with(
+            409,
+            "The attempt this one answers has no candidate.",
+        ));
+    };
+    let number = u32::try_from(run.attempt).unwrap_or_default();
+    Ok(Some(Attempt::after(sent_back, number, notes)?))
 }
 
 /// The confirmation code for a run waiting on approval.
@@ -1168,6 +1262,79 @@ pub async fn decline(run: &AgentRun, by: &User, reason: &str) -> laravel::Result
     end(&mut run, RunStatus::Declined, reason).await?;
     workflow::resume(token, Decision { approval_id: None }).await?;
     Ok(())
+}
+
+/// Sends the change waiting for approval back to its agent with `notes`. The run ends as
+/// sent back, and the next attempt starts as a run of its own, under the rules in force
+/// now, from the same commit, with the notes in its task. Callers authorize, as for
+/// declining. Refused once the change has had the attempts its rules allow.
+pub async fn send_back(run: &AgentRun, by: &User, notes: &str) -> laravel::Result<AgentRun> {
+    let candidate = match (&run.status, &run.candidate_hash) {
+        (RunStatus::AwaitingApproval, Some(candidate)) => candidate.clone(),
+        _ => return Err(laravel::abort_with(409, "This run is not waiting for approval.")),
+    };
+    let review = rules::for_run(run).await?.review;
+    let attempt = u32::try_from(run.attempt).unwrap_or(u32::MAX);
+    if !review.may_send_back(attempt) {
+        invalid!(notes => format!(
+            "This is attempt {attempt} of the {} the rules allow, so it can't be sent back again. Approve the change or decline it.",
+            review.attempts()
+        ));
+    }
+    let (base_commit, _) = sealed(run)?;
+    let token = approval_token(run.id, &candidate);
+    if workflow::waiting_for(&token).await?.is_none() {
+        return Err(laravel::abort_with(409, "No run is waiting for this approval."));
+    }
+    let waiting = AgentRun::query().filter(AgentRun::id.eq(run.id) & AgentRun::status.eq(RunStatus::AwaitingApproval));
+    let claimed = update!(waiting {
+        status: RunStatus::SentBack
+    })
+    .await?;
+    if claimed == 0 {
+        return Err(laravel::abort_with(409, "This run is no longer waiting for approval."));
+    }
+
+    let project = Project::find_or_fail(run.project_id).await?;
+    let requester = User::find_or_fail(run.requested_by_id).await?;
+    let again = NewRun {
+        ticket: run.ticket.clone(),
+        mode: run.mode,
+        agent: run.agent.clone(),
+        base_ref: Some(run.base_ref.clone()),
+        ticket_source: run.ticket_source.as_ref().map(|source| source.0.clone()),
+        improvement: run.improvement,
+    };
+    let next = NextAttempt {
+        previous: run.id,
+        number: run.attempt + 1,
+        notes: notes.to_string(),
+        base_commit,
+    };
+    let (next, on_workers) = match record(&project, &requester, again, Some(next)).await {
+        Ok(recorded) => recorded,
+        Err(error) => {
+            // The next attempt can't start, so nothing has moved on: the change waits for
+            // a decision again.
+            let sent = AgentRun::query().filter(AgentRun::id.eq(run.id) & AgentRun::status.eq(RunStatus::SentBack));
+            update!(sent {
+                status: RunStatus::AwaitingApproval
+            })
+            .await?;
+            return Err(error);
+        }
+    };
+
+    let mut run = AgentRun::find_or_fail(run.id).await?;
+    journal::record(
+        &run,
+        "sent_back",
+        json!({ "by": user_identity(by.id), "candidate": candidate, "notes": notes, "next": next.id }),
+    )
+    .await?;
+    end(&mut run, RunStatus::SentBack, "").await?;
+    workflow::resume(token, Decision { approval_id: None }).await?;
+    launch(next, on_workers).await
 }
 
 /// Delivers an approved change after rebuilding its candidate from stored artifacts.
@@ -1418,6 +1585,7 @@ pub fn is_finished(status: RunStatus) -> bool {
             | RunStatus::Delivered
             | RunStatus::Blocked
             | RunStatus::Declined
+            | RunStatus::SentBack
     )
 }
 
