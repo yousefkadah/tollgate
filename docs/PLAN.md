@@ -214,7 +214,7 @@ Acceptance tests:
 | V2 Distributed execution | Coordinator plus local, private and cloud workers; gVisor, Kata and E2B sandbox drivers; Bitbucket and Azure DevOps |
 | V3 Review gate | Deterministic mandatory rules plus an explainable risk score; outside AI reviewers as inputs; post-merge audits calibrate the score |
 | V4 Continuous improvement | Propose missing tests, alerts and docs from production signals (Sentry, PagerDuty, Datadog), through the same gate |
-| V5 Review loop (in progress) | Decline a change or send it back to the agent with notes; tell people when they're needed; services for checks; agent scorecards |
+| V5 Review loop | Decline a change or send it back to the agent with notes; tell people when they're needed; services for checks; agent scorecards |
 
 ### V2 Distributed execution (built; Kata and the real E2B still to test)
 
@@ -266,14 +266,14 @@ Acceptance tests:
 - [x] Two weeks after a proposal's change merges, Tollgate asks its source once whether the signal came back: the error seen again, another incident a person reported on the service, the same incident or monitor firing again. It records how long a recurring incident took to resolve against the original, journals the outcome on the run, and shows it on the proposal and metrics pages. Proposals not started, not merged, merged too recently or too long ago aren't followed up (`tests/proposal_outcomes.rs`)
 - [x] Resolved Sentry errors become proposals once, only for projects whose rules name test paths, and the agent's text leaves out variables and source lines. Starting one needs a person who may start runs, the text they read and their word on any hidden part; it starts once, as a build run whose scope is narrowed to the test paths, so a change outside them is rejected. A dismissed proposal can't be started (`tests/improvements.rs`)
 
-### V5 Review loop and team workflow (in progress)
+### V5 Review loop and team workflow (done)
 
 Today a change waiting for approval can only be approved. Nobody can turn it down or ask the agent to fix it, and nobody hears that it is waiting unless they open the console. V5 closes the loop between the agent and the people who review its work.
 
 - [x] Decline or send back a change. A reviewer can decline a waiting change, which ends the run with their reason in the journal, or send it back with notes. Sending it back starts a new attempt, from the same seal, with the ticket and the notes as the task, under the rules in force when the attempt starts. Each attempt is scope-checked, verified and reviewed on its own, holds its own budget and gets its own candidate. The candidate binds the attempt and the notes it answers, so no approval carries over from an earlier attempt, even when the patch comes out the same. The rules cap attempts per run (three unless they say otherwise). Declining and sending back need a browser session and a role that may approve, as approving does. Each attempt is a run of its own, linked to the one it answers, and the runs list shows each change once (DECISIONS.md, 0050 and 0051)
 - [x] Tell people when they're needed. When a change waits for someone who can approve it, a rule version waits for a second admin, a proposal waits to be started, or a run fails or is blocked, Tollgate tells the people who can act: by email, and in Slack or Microsoft Teams through an organization's or team's incoming webhook. A message carries the run's title, project, risk score and what is still needed, with a link to the console, and never the patch, the task or hidden text. Nothing can be approved from a message. Each person chooses which events reach them, and signed outbound webhooks send the same events to other systems (DECISIONS.md, 0052)
 - [x] Services for checks. A project can declare the services its checks need, such as PostgreSQL or Redis, from images pinned by digest. Verification starts them beside its sandbox on a network that reaches nothing else, with credentials made for that run, and removes them after. Where the rules allow it, the agent gets its own copies, never verification's. Services are declared in the console, never read from the repository, and a sandbox driver that can't isolate them refuses the run
-- [ ] Agent scorecards. For each agent and model route, by project and overall: runs, the share delivered, the share approved on the first attempt, what became of delivered changes after audit (kept, reworked, reverted), cost per kept change and time to delivery, on the metrics page. Scorecards only report: they change no route and no rule
+- [x] Agent scorecards. For each agent and model route, by project and overall: runs, the share delivered, the share approved on the first attempt, what became of delivered changes after audit (kept, reworked, reverted), cost per kept change and time to delivery, on the metrics page. Scorecards only report: they change no route and no rule (DECISIONS.md, 0054)
 
 Acceptance tests:
 
@@ -281,7 +281,7 @@ Acceptance tests:
 - [x] A declined run ends with who declined it and why, and can't be approved or delivered afterwards. A run sent back starts its next attempt from the same seal with the notes in its task. The attempt is scope-checked and verified again, approvals start from zero, and a run at its attempt cap can't be sent back. An API token can't decline or send back a change, and neither can someone who can't approve it. The run page shows every attempt with its notes and outcome (`tests/attempts.rs`)
 - [x] A run waiting for approval tells the people who can approve it, and only them, on each channel they chose, and a rule version waiting for a second admin tells the admins who didn't propose it. Messages hold no patch, task or hidden text. Slack and Teams webhook addresses are stored encrypted and never logged, a failed message is retried and never holds up a run, and outbound webhooks are signed (`tests/notifications.rs`, against faked Slack, Teams and mail)
 - [x] A check that needs PostgreSQL passes with the declared service. The service can reach neither the network nor the gateway, its credentials are made for the run and gone after it, the agent never reaches verification's services, and a project can't take its services from the repository (`tests/services.rs`, under Docker and on a worker)
-- [ ] Scorecards count each run once, under the agent and route that ran it, with its attempts and audit, and agree with the runs they summarize (`tests/scorecards.rs`)
+- [x] Scorecards count each run once, under the agent and route that ran it, with its attempts and audit, and agree with the runs they summarize (`tests/scorecards.rs`)
 
 ## Open questions
 

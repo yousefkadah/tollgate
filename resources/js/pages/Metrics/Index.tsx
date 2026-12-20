@@ -1,10 +1,13 @@
 import { Link } from '@inertiajs/react';
+import { useState } from 'react';
 
 import Layout, { Section } from '../../components/Layout';
 import { Icon, type IconName } from '../../components/icons';
+import { Logo, agentLogos } from '../../components/logos';
 import { StatTile } from '../../components/overview';
 import { groupOf, groups } from '../../components/progress';
 import { kindLabels, minutes, signalName } from '../../components/proposals';
+import { agentLabels } from '../../components/rules/summary';
 import type { ImprovementKind, Organization, Provider, RunStatus } from '../../types';
 
 interface Spread {
@@ -61,6 +64,31 @@ interface ProposalOutcomes {
     }[];
 }
 
+/** One agent on one model route; each run counts once, whichever attempt it was. */
+interface Scorecard {
+    agent: string;
+    route: string | null;
+    runs: number;
+    delivered: number;
+    sent_back: number;
+    declined: number;
+    stopped: number;
+    going: number;
+    first_attempts_decided: number;
+    first_attempts_approved: number;
+    kept: number;
+    reworked: number;
+    reverted: number;
+    spent_cents: number;
+    cost_per_kept_change_cents: number | null;
+    time_to_delivery: Spread;
+}
+
+interface Scorecards {
+    overall: Scorecard[];
+    projects: { project_id: number; name: string; scorecards: Scorecard[] }[];
+}
+
 interface Metrics {
     days: number;
     runs: number;
@@ -82,6 +110,7 @@ interface Metrics {
     cost_per_delivered_change_cents: number | null;
     audits: Calibration;
     proposals: ProposalOutcomes;
+    scorecards: Scorecards;
     not_measured: string[];
 }
 
@@ -450,6 +479,284 @@ function Audits({ audits, days }: { audits: Calibration; days: number }) {
     );
 }
 
+/** What became of a scorecard's runs, done first. */
+const outcomes = [
+    { key: 'delivered', label: 'Delivered', fill: 'bg-sign' },
+    { key: 'sent_back', label: 'Sent back', fill: 'bg-amber' },
+    { key: 'declined', label: 'Declined', fill: '#7e848f' },
+    { key: 'stopped', label: 'Stopped', fill: 'bg-stop' },
+    { key: 'going', label: 'Still going', fill: 'bg-live' },
+] as const;
+
+/** Fewer runs than this are too few to compare with another scorecard. */
+const COMPARABLE = 10;
+
+const routeName = (card: Scorecard) => card.route ?? 'No model route';
+
+function AgentMark({ agent }: { agent: string }) {
+    const label = agentLabels[agent] ?? agent;
+    if (agentLogos[agent]) {
+        return <Logo service={agentLogos[agent]} name={label} />;
+    }
+    return (
+        <span
+            className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-rule bg-white text-sign"
+            title={label}
+        >
+            <Icon name={agent === 'acp' ? 'protocol' : 'terminal'} className="size-5" />
+        </span>
+    );
+}
+
+/** A share of a whole as one bar on a track. */
+function Meter({ value, total, label }: { value: number; total: number; label: string }) {
+    return (
+        <div className="my-1 h-2.5 rounded-full bg-paper" role="img" aria-label={`${label}: ${value} of ${total}`}>
+            {total > 0 && value > 0 && (
+                <div className="h-2.5 rounded-full bg-sign" style={{ width: `${(value * 100) / total}%` }} />
+            )}
+        </div>
+    );
+}
+
+function ScorecardCard({ card, afterDays }: { card: Scorecard; afterDays: number }) {
+    const ended = card.runs - card.going;
+    const audited = card.kept + card.reworked + card.reverted;
+    const label = agentLabels[card.agent] ?? card.agent;
+    return (
+        <li className="flex flex-col gap-4 rounded-xl border border-rule bg-white p-4 shadow-sm">
+            <div className="flex items-center gap-3">
+                <AgentMark agent={card.agent} />
+                <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium">{label}</p>
+                    <p className={`truncate text-xs text-muted ${card.route ? 'font-mono' : ''}`}>{routeName(card)}</p>
+                </div>
+                <div className="shrink-0 text-right">
+                    <p className="text-xl leading-none font-semibold tabular-nums">{card.runs}</p>
+                    <p className="mt-1 text-xs text-muted">{card.runs === 1 ? 'run' : 'runs'}</p>
+                </div>
+            </div>
+            {card.runs < COMPARABLE && (
+                <p className="-mt-2 flex items-center gap-1.5 text-xs text-muted">
+                    <Icon name="warning" className="size-3" />
+                    Fewer than {COMPARABLE} runs: too few to compare
+                </p>
+            )}
+
+            <div>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-4 text-sm">
+                    <span>What became of the runs</span>
+                    <span className="text-xs text-muted">
+                        {ended === 0
+                            ? 'None ended yet'
+                            : `${card.delivered} of ${ended} ended delivered (${share(card.delivered, ended)})`}
+                    </span>
+                </div>
+                <PartsBar
+                    parts={outcomes.map((outcome) => ({ ...outcome, value: card[outcome.key] }))}
+                    total={card.runs}
+                    label={`Runs of ${label} on ${routeName(card)}`}
+                />
+            </div>
+
+            <div>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-4 text-sm">
+                    <span>Approved on the first attempt</span>
+                    <span className="text-xs text-muted">
+                        {card.first_attempts_decided === 0
+                            ? 'No first attempt decided yet'
+                            : `${card.first_attempts_approved} of ${card.first_attempts_decided} decided (${share(
+                                  card.first_attempts_approved,
+                                  card.first_attempts_decided,
+                              )})`}
+                    </span>
+                </div>
+                <Meter
+                    value={card.first_attempts_approved}
+                    total={card.first_attempts_decided}
+                    label="First attempts approved"
+                />
+            </div>
+
+            <div>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-4 text-sm">
+                    <span>After audit</span>
+                    <span className="text-xs text-muted">
+                        {card.delivered === 0
+                            ? 'Nothing delivered'
+                            : audited === 0
+                              ? `None audited yet, ${afterDays} days after merging`
+                              : `${audited} of ${card.delivered} delivered audited`}
+                    </span>
+                </div>
+                <PartsBar
+                    parts={fates.map((fate) => ({ ...fate, value: card[fate.key] }))}
+                    total={audited}
+                    label="Audited changes"
+                />
+            </div>
+
+            <dl className="mt-auto grid grid-cols-3 grid-rows-[auto_auto_auto] gap-x-3 border-t border-rule pt-3 text-xs">
+                <div className="row-span-3 grid grid-rows-subgrid">
+                    <dt className="text-muted">Per kept change</dt>
+                    <dd className="mt-0.5 text-base font-semibold tabular-nums">
+                        {dollars(card.cost_per_kept_change_cents)}
+                    </dd>
+                </div>
+                <div className="row-span-3 grid grid-rows-subgrid">
+                    <dt className="text-muted">To delivery</dt>
+                    <dd className="mt-0.5 text-base font-semibold tabular-nums">
+                        {duration(card.time_to_delivery.median_seconds)}
+                    </dd>
+                    {card.time_to_delivery.count > 1 && (
+                        <dd className="text-muted">90th {duration(card.time_to_delivery.p90_seconds)}</dd>
+                    )}
+                </div>
+                <div className="row-span-3 grid grid-rows-subgrid">
+                    <dt className="text-muted">Spent</dt>
+                    <dd className="mt-0.5 text-base font-semibold tabular-nums">{dollars(card.spent_cents)}</dd>
+                </div>
+            </dl>
+        </li>
+    );
+}
+
+function AgentScorecards({ scorecards, days, afterDays }: { scorecards: Scorecards; days: number; afterDays: number }) {
+    const [projectId, setProjectId] = useState<number | null>(null);
+    const project = scorecards.projects.find((candidate) => candidate.project_id === projectId);
+    const cards = project ? project.scorecards : scorecards.overall;
+    const choices = [
+        { id: null, name: 'All projects' },
+        ...scorecards.projects.map((p) => ({ id: p.project_id, name: p.name })),
+    ];
+    return (
+        <Section title="Agent scorecards">
+            <p className="mb-3 text-sm text-muted">
+                Each agent on each model route, from the build runs started in the last {days} days. A run counts once,
+                under the agent and route it ran with, sent-back attempts included. Cost per kept change is everything
+                the agent spent over the changes audits found kept. Scorecards only report: they change no route and no
+                rule.
+            </p>
+            {scorecards.overall.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-rule bg-white p-4 text-sm text-muted">
+                    No build runs in the last {days} days.
+                </p>
+            ) : (
+                <>
+                    {scorecards.projects.length > 1 && (
+                        <div
+                            role="group"
+                            aria-label="Project"
+                            className="mb-3 flex gap-1 overflow-x-auto rounded-lg border border-rule bg-white p-1 text-sm sm:inline-flex sm:max-w-full"
+                        >
+                            {choices.map((choice) => (
+                                <button
+                                    key={choice.id ?? 'all'}
+                                    type="button"
+                                    aria-pressed={choice.id === (project?.project_id ?? null)}
+                                    onClick={() => setProjectId(choice.id)}
+                                    className={`shrink-0 rounded-md px-3 py-1.5 whitespace-nowrap ${
+                                        choice.id === (project?.project_id ?? null)
+                                            ? 'bg-sign text-white'
+                                            : 'text-muted hover:bg-paper hover:text-ink'
+                                    }`}
+                                >
+                                    {choice.name}
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                    <div className="mb-3 flex flex-wrap gap-x-8 gap-y-2 rounded-xl border border-rule bg-white px-4 py-3">
+                        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                            <span className="text-xs font-medium">Runs</span>
+                            <Legend parts={[...outcomes]} />
+                        </div>
+                        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                            <span className="text-xs font-medium">After audit</span>
+                            <Legend parts={[...fates]} />
+                        </div>
+                    </div>
+                    <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                        {cards.map((card) => (
+                            <ScorecardCard
+                                key={`${card.agent} ${card.route ?? ''}`}
+                                card={card}
+                                afterDays={afterDays}
+                            />
+                        ))}
+                    </ul>
+                    <details className="mt-2 text-sm">
+                        <summary className="cursor-pointer text-muted hover:text-ink">
+                            Show the numbers as a table
+                        </summary>
+                        <div className="mt-2 overflow-x-auto rounded-lg border border-rule bg-white">
+                            <table className="w-full text-sm">
+                                <thead className="text-left text-xs whitespace-nowrap text-muted">
+                                    <tr className="border-b border-rule">
+                                        <th className="px-3 py-2 font-normal">Agent</th>
+                                        <th className="px-3 py-2 font-normal">Route</th>
+                                        <th className="px-3 py-2 text-right font-normal">Runs</th>
+                                        {outcomes.map((outcome) => (
+                                            <th key={outcome.key} className="px-3 py-2 text-right font-normal">
+                                                {outcome.label}
+                                            </th>
+                                        ))}
+                                        <th className="px-3 py-2 text-right font-normal">First attempts approved</th>
+                                        {fates.map((fate) => (
+                                            <th key={fate.key} className="px-3 py-2 text-right font-normal">
+                                                {fate.label}
+                                            </th>
+                                        ))}
+                                        <th className="px-3 py-2 text-right font-normal">Per kept change</th>
+                                        <th className="px-3 py-2 text-right font-normal">To delivery</th>
+                                        <th className="px-3 py-2 text-right font-normal">Spent</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="tabular-nums">
+                                    {cards.map((card) => (
+                                        <tr
+                                            key={`${card.agent} ${card.route ?? ''}`}
+                                            className="border-b border-rule last:border-0"
+                                        >
+                                            <td className="px-3 py-2 whitespace-nowrap">
+                                                {agentLabels[card.agent] ?? card.agent}
+                                            </td>
+                                            <td className="px-3 py-2 font-mono text-xs whitespace-nowrap">
+                                                {routeName(card)}
+                                            </td>
+                                            <td className="px-3 py-2 text-right">{card.runs}</td>
+                                            {outcomes.map((outcome) => (
+                                                <td key={outcome.key} className="px-3 py-2 text-right">
+                                                    {card[outcome.key]}
+                                                </td>
+                                            ))}
+                                            <td className="px-3 py-2 text-right whitespace-nowrap">
+                                                {card.first_attempts_approved} of {card.first_attempts_decided}
+                                            </td>
+                                            {fates.map((fate) => (
+                                                <td key={fate.key} className="px-3 py-2 text-right">
+                                                    {card[fate.key]}
+                                                </td>
+                                            ))}
+                                            <td className="px-3 py-2 text-right">
+                                                {dollars(card.cost_per_kept_change_cents)}
+                                            </td>
+                                            <td className="px-3 py-2 text-right">
+                                                {duration(card.time_to_delivery.median_seconds)}
+                                            </td>
+                                            <td className="px-3 py-2 text-right">{dollars(card.spent_cents)}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    </details>
+                </>
+            )}
+        </Section>
+    );
+}
+
 type KindOutcome = ProposalOutcomes['kinds'][number];
 
 /** What became of the proposals of one kind, as parts of one whole, done first. */
@@ -791,6 +1098,12 @@ export default function Index({ organizations, days }: Props) {
                     >
                         <ReviewLoad reviewers={metrics.approvals_by_reviewer} />
                     </Section>
+
+                    <AgentScorecards
+                        scorecards={metrics.scorecards}
+                        days={days}
+                        afterDays={metrics.audits.after_days}
+                    />
 
                     <Audits audits={metrics.audits} days={days} />
 

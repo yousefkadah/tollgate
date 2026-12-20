@@ -610,3 +610,15 @@ A project's checks often need a database or a cache, and until now they could on
 - **Agents get their own copies where the rules allow.** `agent_services` lets an agent work against its own copies of the services, started beside it with passwords of their own, on a network of their own, and removed with it. Any level saying no wins, and saying nothing anywhere means no. The agent never reaches verification's services, so nothing it leaves in a database can change what the checks see.
 
 The console offers PostgreSQL 17, MySQL 8.4 and Redis 7 pinned to images Tollgate was tried with, and any other image pinned by digest.
+
+## 0054 Agent scorecards
+
+A chief engineer choosing between agents and model routes had only the organization's totals to go on. The metrics page now keeps a scorecard for each agent on each model route, for the whole organization and for each project, over the same window as the rest of the page.
+
+- **Build runs only.** Analyze and assist runs deliver nothing, so they have nothing to score.
+- **Each run counts once, under the agent and route it ran with.** A change sent back is another run, and its next attempt can take another route, so a change sent back on one route and delivered on another counts on both, once each. A scorecard shows what became of its runs as parts of one bar (delivered, sent back, declined, stopped, still going), so a sent-back attempt is visible rather than hidden in a share. The share delivered is of the runs that ended.
+- **First attempts are scored on their own.** Of the first attempts a person decided on (approved, declined or sent back), the share approved. A first attempt stopped by the scope check or a failed check never reached a person, and is counted as stopped instead. A run blocked at delivery had been approved.
+- **Audits and cost.** What audits found of the changes a scorecard delivered, and everything its runs spent, failed and sent-back attempts included, over the changes audits found kept. Audits come two weeks after the merge, so recent changes are counted as delivered but not yet audited, and the page says how many were. The agent's own spend is counted, not its reviewers', which the rules choose apart from the agent.
+- **Time to delivery runs from the first attempt**, following each attempt back to the one it answered, so a send-back counts against the change. The organization's time to delivery still runs from each run's own start.
+- **Too few runs are named.** A scorecard with fewer than ten runs says it is too few to compare, as a risk band needs ten audited changes.
+- **Scorecards only report.** No route, rule or budget reads them. Moving runs to another agent or route stays a rule change that a second admin approves, so an agent that does well on paper can't route more work to itself. Sending a share of runs to a challenger route, to compare them fairly, is still an open question.

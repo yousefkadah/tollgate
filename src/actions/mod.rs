@@ -12,4 +12,5 @@ pub mod reviewers;
 pub mod rule_packs;
 pub mod rules;
 pub mod runs;
+pub mod scorecards;
 pub mod tokens;
