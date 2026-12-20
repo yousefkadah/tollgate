@@ -2,6 +2,7 @@ import { Form, Link } from '@inertiajs/react';
 import { useMemo, useState } from 'react';
 
 import Layout from '../../components/Layout';
+import { Icon } from '../../components/icons';
 import RulesEditor, { editorSections, problems, readDocument } from '../../components/rules/Editor';
 import { Segmented, Switch } from '../../components/rules/fields';
 import { ChangeList, changes } from '../../components/rules/summary';
@@ -193,7 +194,10 @@ export default function Create({ ruleSet, document: original, basedOn, options }
                                     }
                                     className="mt-4 w-full rounded-lg bg-sign px-4 py-2.5 font-medium text-white hover:bg-sign-deep disabled:cursor-not-allowed disabled:opacity-50"
                                 >
-                                    {processing ? 'Proposing…' : 'Propose for approval'}
+                                    <span className="flex items-center justify-center gap-2">
+                                        <Icon name="check" className="size-4" />
+                                        {processing ? 'Proposing…' : 'Propose for approval'}
+                                    </span>
                                 </button>
                                 <p className="mt-2 text-center text-xs text-muted">
                                     {edited || basedOn === null
@@ -212,8 +216,9 @@ export default function Create({ ruleSet, document: original, basedOn, options }
                                     <li key={section.id}>
                                         <a
                                             href={`#${section.id}`}
-                                            className="block rounded px-2 py-1 text-muted hover:bg-white hover:text-ink"
+                                            className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-muted hover:bg-white hover:text-ink"
                                         >
+                                            <Icon name={section.icon} className="size-4" />
                                             {section.title}
                                         </a>
                                     </li>

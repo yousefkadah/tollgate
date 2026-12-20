@@ -1,5 +1,7 @@
 import { useState, type KeyboardEvent, type ReactNode } from 'react';
 
+import { Icon, type IconName } from '../icons';
+
 /** Why a path can't be a rule pattern, or null when it can. The server checks again. */
 export function pathProblem(path: string): string | null {
     if (path.startsWith('/')) return 'Paths start at the repository root, without a leading /.';
@@ -13,22 +15,29 @@ export function pathProblem(path: string): string | null {
 /** A card holding one part of the rules. */
 export function EditorSection({
     id,
+    icon,
     title,
     description,
     children,
 }: {
     id: string;
+    icon: IconName;
     title: string;
     description: string;
     children: ReactNode;
 }) {
     return (
         <section id={id} aria-labelledby={`${id}-title`} className="scroll-mt-6 rounded-xl border border-rule bg-white">
-            <header className="border-b border-rule px-5 py-4">
-                <h2 id={`${id}-title`} className="font-semibold">
-                    {title}
-                </h2>
-                <p className="mt-0.5 text-sm text-muted">{description}</p>
+            <header className="flex items-start gap-3 border-b border-rule px-5 py-4">
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-tint text-sign">
+                    <Icon name={icon} className="size-5" />
+                </span>
+                <div>
+                    <h2 id={`${id}-title`} className="font-semibold">
+                        {title}
+                    </h2>
+                    <p className="mt-0.5 text-sm text-muted">{description}</p>
+                </div>
             </header>
             <div className="divide-y divide-rule/60 px-5">{children}</div>
         </section>

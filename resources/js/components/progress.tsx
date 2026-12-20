@@ -7,7 +7,7 @@ export interface StepperItem {
     detail: string;
     state: StepState;
     /** Shown in a done step's circle instead of a check. */
-    icon?: string;
+    icon?: IconName;
     /** A done step that needs attention, such as a signal that came back. */
     warn?: boolean;
 }
@@ -52,7 +52,7 @@ export function Stepper({ items }: { items: StepperItem[] }) {
                         >
                             {step.state === 'done' ? (
                                 step.icon ? (
-                                    step.icon
+                                    <Icon name={step.icon} className="size-4" />
                                 ) : (
                                     <Icon name="check" className="size-4" />
                                 )

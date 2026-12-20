@@ -1,10 +1,20 @@
 import { Form, Link } from '@inertiajs/react';
 
 import Layout, { Badge, Section } from '../../components/Layout';
+import { Icon } from '../../components/icons';
+import { Logo } from '../../components/logos';
 import { Stepper, type StepperItem } from '../../components/progress';
-import { followUp, kindLabels, kindPaths, seenIn, signalName, whatWasRead } from '../../components/proposals';
+import {
+    followUp,
+    kindLabels,
+    kindPaths,
+    seenIn,
+    signalName,
+    sourceName,
+    whatWasRead,
+} from '../../components/proposals';
 import type { Improvement } from '../../types';
-import { HiddenText } from '../Runs/Create';
+import { AgentPicker, HiddenText } from '../Runs/Create';
 
 interface Props {
     improvement: Improvement;
@@ -42,19 +52,11 @@ function steps(improvement: Improvement, mergedAt: string | null, followUpDays: 
                   label: improvement.outcome === 'came_back' ? 'Came back' : 'Stayed away',
                   detail: improvement.followed_up_at ? `Asked ${day(improvement.followed_up_at)}` : '',
                   state: 'done',
-                  icon: improvement.outcome === 'came_back' ? '↺' : '✓',
+                  icon: improvement.outcome === 'came_back' ? 'reverted' : 'check',
                   warn: improvement.outcome === 'came_back',
               },
     ];
 }
-
-const agentLabels: Record<string, string> = {
-    command: "The project's own command",
-    'claude-code': 'Claude Code (Anthropic route)',
-    codex: 'Codex CLI (OpenAI route)',
-    gemini: 'Gemini CLI (Google route)',
-    acp: "ACP agent (the project's command)",
-};
 
 export default function Show({
     improvement,
@@ -75,6 +77,7 @@ export default function Show({
                 / {project.name}
             </p>
             <div className="mt-1 mb-6 flex flex-wrap items-center gap-3">
+                <Logo service={improvement.provider} name={sourceName(improvement.provider)} size="size-10" />
                 <h1 className="text-2xl font-semibold">
                     {kindLabels[improvement.kind]} for {signalName(improvement.provider, improvement.reference)}
                 </h1>
@@ -82,55 +85,81 @@ export default function Show({
             </div>
 
             <Section title="The signal">
-                <div className="rounded-lg border border-rule bg-white p-4 text-sm">
-                    <p className="font-medium">{improvement.title}</p>
-                    <p className="mt-1 text-muted">
-                        {seenIn(improvement.provider)}
-                        {improvement.url && (
-                            <>
-                                {' · '}
-                                <a
-                                    href={improvement.url}
-                                    className="text-sign hover:underline"
-                                    target="_blank"
-                                    rel="noreferrer"
-                                >
-                                    open {improvement.reference}
-                                </a>
-                            </>
-                        )}
-                    </p>
+                <div className="flex items-start gap-3 rounded-xl border border-rule bg-white p-4 text-sm shadow-sm">
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-tint text-sign">
+                        <Icon name={improvement.provider === 'sentry' ? 'warning' : 'clock'} className="size-4" />
+                    </span>
+                    <div className="min-w-0">
+                        <p className="font-medium">{improvement.title}</p>
+                        <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-muted">
+                            <Logo
+                                service={improvement.provider}
+                                name={sourceName(improvement.provider)}
+                                bare
+                                size="size-3.5"
+                            />
+                            {seenIn(improvement.provider)}
+                            {improvement.url && (
+                                <>
+                                    {' · '}
+                                    <a
+                                        href={improvement.url}
+                                        className="inline-flex items-center gap-1 text-sign hover:underline"
+                                        target="_blank"
+                                        rel="noreferrer"
+                                    >
+                                        open {improvement.reference}
+                                        <Icon name="arrow" className="size-3.5" />
+                                    </a>
+                                </>
+                            )}
+                        </p>
+                    </div>
                 </div>
             </Section>
 
             <Section title="What the agent will read">
-                <div className="rounded-lg border border-rule bg-white p-4">
-                    <pre className="font-sans text-sm whitespace-pre-wrap">{improvement.task}</pre>
-                    <p className="mt-3 text-xs text-muted">{whatWasRead(improvement.provider)}</p>
+                <div className="rounded-xl border border-rule bg-white shadow-sm">
+                    <pre className="p-4 font-sans text-sm whitespace-pre-wrap">{improvement.task}</pre>
+                    <p className="flex items-start gap-2 border-t border-rule bg-paper/60 px-4 py-3 text-xs text-muted">
+                        <Icon name="shadow" className="mt-px size-4 shrink-0" />
+                        {whatWasRead(improvement.provider)}
+                    </p>
                 </div>
                 {improvement.hidden.length > 0 && <HiddenText items={improvement.hidden} subject="signal" />}
             </Section>
 
             <Section title="What the run may change">
                 {paths.length === 0 ? (
-                    <p className="rounded-lg border border-dashed border-rule bg-white p-4 text-sm text-muted">
+                    <p className="flex items-center gap-2 rounded-xl border border-dashed border-rule bg-white p-4 text-sm text-muted">
+                        <Icon name="blocked" className="size-4 shrink-0" />
                         The rules in force no longer give {kindPaths[improvement.kind]} any paths
                         {improvement.state === 'proposed' ? ', so this proposal can’t start.' : '.'}
                     </p>
                 ) : (
-                    <div className="rounded-lg border border-rule bg-white p-4 text-sm">
-                        <p className="mb-2 text-muted">
-                            Only paths every level below allows, within the rules&apos; own writable paths. Protected
-                            paths stay protected.
-                        </p>
-                        <ul className="space-y-1">
+                    <div className="rounded-xl border border-rule bg-white text-sm shadow-sm">
+                        <ul className="divide-y divide-rule/60">
                             {paths.map((level) => (
-                                <li key={level.level}>
-                                    <span className="font-medium">{level.level}</span>:{' '}
-                                    <span className="font-mono text-xs">{level.paths.join(', ')}</span>
+                                <li key={level.level} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+                                    <span className="flex w-40 items-center gap-2 font-medium">
+                                        <Icon name="rules" className="size-4 text-sign" />
+                                        {level.level}
+                                    </span>
+                                    <span className="flex flex-wrap gap-1.5">
+                                        {level.paths.map((path) => (
+                                            <code key={path} className="rounded bg-tint px-1.5 py-0.5 text-xs text-ink">
+                                                {path}
+                                            </code>
+                                        ))}
+                                    </span>
                                 </li>
                             ))}
                         </ul>
+                        <p className="flex items-start gap-2 border-t border-rule bg-paper/60 px-4 py-3 text-xs text-muted">
+                            <Icon name="guard" className="mt-px size-4 shrink-0" />
+                            Only paths every level allows, within the rules&apos; own writable paths. Protected paths
+                            stay protected.
+                        </p>
                     </div>
                 )}
             </Section>
@@ -138,7 +167,7 @@ export default function Show({
             {improvement.state === 'started' && (
                 <Section title="Whether it helped">
                     <div
-                        className={`rounded-lg border bg-white p-5 text-sm ${improvement.outcome === 'came_back' ? 'border-amber/60' : 'border-rule'}`}
+                        className={`rounded-xl border bg-white p-5 text-sm shadow-sm ${improvement.outcome === 'came_back' ? 'border-amber/60' : 'border-rule'}`}
                     >
                         <Stepper items={steps(improvement, mergedAt, followUpDays)} />
                         <p className="mt-5 border-t border-rule pt-4">{followUp(improvement)}</p>
@@ -153,21 +182,34 @@ export default function Show({
             )}
 
             {improvement.state !== 'proposed' ? (
-                <p className="rounded-lg border border-rule bg-white p-4 text-sm">
+                <p className="flex flex-wrap items-center gap-2 rounded-xl border border-rule bg-white p-4 text-sm shadow-sm">
+                    <span
+                        className={`flex size-7 items-center justify-center rounded-full ${
+                            improvement.state === 'started' ? 'bg-sign text-white' : 'bg-rule text-muted'
+                        }`}
+                        aria-hidden="true"
+                    >
+                        <Icon name={improvement.state === 'started' ? 'runs' : 'stop'} className="size-4" />
+                    </span>
                     {improvement.state === 'started' ? 'Started' : 'Dismissed'}
                     {decidedBy && <> by {decidedBy}</>}.
                     {improvement.agent_run_id && (
                         <>
                             {' '}
-                            <Link href={`/runs/${improvement.agent_run_id}`} className="text-sign hover:underline">
+                            <Link
+                                href={`/runs/${improvement.agent_run_id}`}
+                                className="inline-flex items-center gap-1 text-sign hover:underline"
+                            >
                                 Open run #{improvement.agent_run_id}
+                                <Icon name="arrow" className="size-3.5" />
                             </Link>
                         </>
                     )}
                 </p>
             ) : !canStart ? (
                 paths.length > 0 && (
-                    <p className="rounded-lg border border-rule bg-white p-4 text-sm text-muted">
+                    <p className="flex items-center gap-2 rounded-xl border border-rule bg-white p-4 text-sm text-muted">
+                        <Icon name="people" className="size-4 shrink-0" />
                         Only people who start runs can start or dismiss a proposal.
                     </p>
                 )
@@ -177,26 +219,15 @@ export default function Show({
                         <Form
                             action={`/improvements/${improvement.id}/run`}
                             method="post"
-                            className="flex-1 rounded-lg border border-rule bg-white p-5"
+                            className="flex-1 rounded-xl border border-rule bg-white p-5 shadow-sm"
                         >
                             {({ errors, processing }) => (
                                 <>
                                     <input type="hidden" name="digest" value={improvement.digest} />
-                                    <label htmlFor="agent" className="mb-1 block text-sm">
-                                        Agent
-                                    </label>
-                                    <select
-                                        id="agent"
-                                        name="agent"
-                                        defaultValue={agents[0]}
-                                        className="rounded border border-rule px-3 py-2"
-                                    >
-                                        {agents.map((agent) => (
-                                            <option key={agent} value={agent}>
-                                                {agentLabels[agent] ?? agent}
-                                            </option>
-                                        ))}
-                                    </select>
+                                    <fieldset>
+                                        <legend className="mb-2 text-sm font-medium">Agent</legend>
+                                        <AgentPicker allowed={agents} />
+                                    </fieldset>
                                     {improvement.hidden.length > 0 && (
                                         <label className="mt-4 flex items-start gap-2 text-sm">
                                             <input
@@ -218,8 +249,9 @@ export default function Show({
                                     <button
                                         type="submit"
                                         disabled={processing}
-                                        className="mt-5 rounded bg-sign px-4 py-2 font-medium text-white hover:bg-sign-deep disabled:opacity-60"
+                                        className="mt-5 flex items-center gap-2 rounded-lg bg-sign px-5 py-2.5 font-medium text-white shadow-sm hover:bg-sign-deep disabled:opacity-60"
                                     >
+                                        <Icon name="build" />
                                         Start a build run
                                     </button>
                                 </>
@@ -228,14 +260,15 @@ export default function Show({
                         <Form
                             action={`/improvements/${improvement.id}/dismissal`}
                             method="post"
-                            className="rounded-lg border border-rule bg-white p-5"
+                            className="rounded-xl border border-rule bg-white p-5 shadow-sm"
                         >
                             {({ processing }) => (
                                 <button
                                     type="submit"
                                     disabled={processing}
-                                    className="rounded border border-rule px-4 py-2 hover:bg-paper disabled:opacity-60"
+                                    className="flex items-center gap-1.5 rounded-lg border border-rule px-4 py-2 hover:bg-paper disabled:opacity-60"
                                 >
+                                    <Icon name="stop" className="size-4" />
                                     Dismiss
                                 </button>
                             )}

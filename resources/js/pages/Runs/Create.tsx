@@ -71,6 +71,45 @@ function Choice({
     );
 }
 
+/**
+ * The agents as cards for a form's `agent` field: all of them, or only `allowed` in that order.
+ * The first is chosen to start with.
+ */
+export function AgentPicker({ allowed }: { allowed?: string[] }) {
+    const shown = allowed
+        ? allowed.map(
+              (value) =>
+                  agents.find((agent) => agent.value === value) ?? {
+                      value,
+                      label: value,
+                      note: '',
+                      icon: 'terminal' as IconName,
+                  },
+          )
+        : agents;
+    return (
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {shown.map((agent, index) => (
+                <Choice
+                    key={agent.value}
+                    name="agent"
+                    value={agent.value}
+                    defaultChecked={index === 0}
+                    mark={
+                        agent.logo ? (
+                            <Logo service={agent.logo} name={agent.label} />
+                        ) : (
+                            <IconTile name={agent.icon ?? 'terminal'} />
+                        )
+                    }
+                    label={agent.label}
+                    note={agent.note}
+                />
+            ))}
+        </div>
+    );
+}
+
 /** An icon in the same tile a logo sits in. */
 function IconTile({ name }: { name: IconName }) {
     return (
@@ -251,25 +290,7 @@ export default function Create({ projects, preview, ticket, agentText, previewEr
 
                         <fieldset className="mt-5">
                             <legend className="mb-2 text-sm font-medium">Agent</legend>
-                            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                                {agents.map((agent) => (
-                                    <Choice
-                                        key={agent.value}
-                                        name="agent"
-                                        value={agent.value}
-                                        defaultChecked={agent.value === 'command'}
-                                        mark={
-                                            agent.logo ? (
-                                                <Logo service={agent.logo} name={agent.label} />
-                                            ) : (
-                                                <IconTile name={agent.icon ?? 'terminal'} />
-                                            )
-                                        }
-                                        label={agent.label}
-                                        note={agent.note}
-                                    />
-                                ))}
-                            </div>
+                            <AgentPicker />
                         </fieldset>
 
                         <div className="mt-5 max-w-sm">
