@@ -419,7 +419,7 @@ function EventChips({ events, chosen }: { events: EventInfo[]; chosen: EventKey[
 function newSecret(): string {
     const bytes = new Uint8Array(24);
     crypto.getRandomValues(bytes);
-    return `whsec_${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+    return `tgwh_${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
 }
 
 function AddChannel({ events, organizations }: { events: EventInfo[]; organizations: OrganizationInfo[] }) {

@@ -25,7 +25,7 @@ const SLACK: &str = "https://hooks.slack.com/services/T0001/B0001/PersonalSlackS
 const SHARED_SLACK: &str = "https://hooks.slack.com/services/T0001/B0002/SharedSlackSecret02";
 const TEAMS: &str = "https://acme.webhook.office.com/webhookb2/a1/IncomingWebhook/b2/TeamsSecret03";
 const HOOK: &str = "https://hooks.example.com/tollgate";
-const SECRET: &str = "whsec_9c1b3f0e2d4a5b6c7d8e9f001122334455667788";
+const SECRET: &str = "tgwh_test_only_not_a_real_signing_secret_0000";
 
 use NotificationEvent::*;
 
