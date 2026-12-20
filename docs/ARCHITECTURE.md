@@ -135,6 +135,7 @@ Approval is bound to a single hash over:
 - agent identity
 - requester
 - the AI reviewers' verdicts, where the rules name reviewers
+- for a change sent back, the attempt's number, its notes and the candidate it answers
 
 See `crates/tollgate-core/src/candidate.rs`. Delivery rebuilds the candidate from stored artifacts and refuses to deliver if the hash changed.
 

@@ -222,6 +222,11 @@ pub struct ReviewDocument {
     /// it needs. Left out of the fingerprint when empty, so older versions keep theirs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reviewers: Vec<ReviewerSpec>,
+    /// How many attempts a change gets, the first included, before it must be approved
+    /// or declined. Three when no level says; the fewest any level allows wins. Left out
+    /// of the fingerprint when unset, so older versions keep theirs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempts: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -2,12 +2,13 @@
 //!
 //! A [`Candidate`] is everything a human is asked to approve: the sealed source, the
 //! patch, the verification results, the rules in force, who or what produced it and,
-//! where the rules ask for reviewers, their verdicts.
+//! where the rules ask for reviewers, their verdicts, and for a change sent back to its
+//! agent, which attempt it is and the notes it answers.
 //! Its hash is what the approval is bound to. At delivery time the candidate is
 //! rebuilt from the stored artifacts; if a single byte of the patch, the checks or the
 //! rules differs, [`Approval::check`] fails and nothing is delivered.
 
-use crate::hash::{Digest, FieldHasher};
+use crate::hash::{Digest, FieldHasher, sha256};
 use crate::patch::Patch;
 use crate::seal::Seal;
 use crate::verify::Report;
@@ -33,6 +34,43 @@ pub struct Candidate {
     /// The digest of the reviewers' verdicts (`review::Assessment::verdicts`), when the
     /// rules ask for reviewers.
     pub reviews: Option<Digest>,
+    /// Which later attempt this is, when someone sent an earlier one back.
+    pub attempt: Option<Attempt>,
+}
+
+/// A later attempt at a change someone sent back to its agent: its number, the notes it
+/// answers and the candidate those notes were written about. Bound in the candidate, so
+/// no approval of an earlier attempt applies to it, even when the patch is the same.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attempt {
+    /// 2 for the first attempt after one was sent back, and so on.
+    pub number: u32,
+    /// SHA-256 of the notes the attempt answers.
+    pub notes: Digest,
+    /// The hash of the candidate that was sent back.
+    pub previous: Digest,
+}
+
+impl Attempt {
+    /// The attempt numbered `number` that answers `notes`, written about the candidate
+    /// hashed `previous`. Refuses a first attempt, which answers no notes, and blank notes.
+    pub fn after(previous: Digest, number: u32, notes: &str) -> Result<Attempt> {
+        if number < 2 {
+            return Err(Error::InvalidAttempt {
+                reason: "only a change sent back has a later attempt, numbered from 2",
+            });
+        }
+        if notes.trim().is_empty() {
+            return Err(Error::InvalidAttempt {
+                reason: "a change is sent back with notes saying what to change",
+            });
+        }
+        Ok(Attempt {
+            number,
+            notes: sha256(notes.as_bytes()),
+            previous,
+        })
+    }
 }
 
 impl Candidate {
@@ -73,6 +111,7 @@ impl Candidate {
             agent: agent.to_string(),
             requested_by: requested_by.to_string(),
             reviews: None,
+            attempt: None,
         })
     }
 
@@ -81,9 +120,32 @@ impl Candidate {
         Candidate { reviews, ..self }
     }
 
-    /// The hash every approval is bound to. A candidate without reviewers hashes as it
-    /// always has; one with them is a new version that binds their verdicts too.
+    /// The same candidate, as the later attempt `attempt`, or a first attempt for `None`.
+    pub fn attempted(self, attempt: Option<Attempt>) -> Candidate {
+        Candidate { attempt, ..self }
+    }
+
+    /// The hash every approval is bound to. A first attempt without reviewers hashes as
+    /// candidates always have, and one with them binds their verdicts too. A later
+    /// attempt is a third version that also binds its number, its notes and the
+    /// candidate it answers.
     pub fn hash(&self) -> Digest {
+        if let Some(attempt) = &self.attempt {
+            let mut hasher = FieldHasher::new("tollgate.candidate.v3");
+            hasher
+                .text(&self.base_commit)
+                .digest(&self.seal)
+                .digest(&self.patch)
+                .digest(&self.verification)
+                .digest(&self.rules)
+                .text(&self.agent)
+                .text(&self.requested_by)
+                .field(self.reviews.as_ref().map_or(&[][..], |reviews| &reviews.0[..]))
+                .text(&attempt.number.to_string())
+                .digest(&attempt.notes)
+                .digest(&attempt.previous);
+            return hasher.finish();
+        }
         let domain = match self.reviews {
             None => "tollgate.candidate.v1",
             Some(_) => "tollgate.candidate.v2",
@@ -204,6 +266,7 @@ mod tests {
             agent: "agent:claude-code".into(),
             requested_by: "user:42".into(),
             reviews: None,
+            attempt: None,
         }
     }
 

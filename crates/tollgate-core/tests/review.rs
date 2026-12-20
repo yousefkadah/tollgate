@@ -838,3 +838,31 @@ fn reviewer_rules_that_make_no_sense_are_refused() {
     assert!(Review::resolve(vec![five.clone()]).is_ok());
     assert!(invalid(Review::resolve(vec![five.reviewer(rule("f"))]).map(drop)));
 }
+
+// A change can be sent back to its agent until it reaches the rules' attempt cap: three
+// attempts unless a level says otherwise, and the strictest level wins.
+#[test]
+fn the_rules_cap_attempts_at_three_unless_they_say_otherwise() {
+    let review = Review::resolve(vec![org()]).unwrap();
+    assert_eq!(review.attempts(), 3);
+    assert!(review.may_send_back(1));
+    assert!(review.may_send_back(2));
+    assert!(!review.may_send_back(3));
+
+    let review = Review::resolve(vec![
+        org().attempts(5).unwrap(),
+        ReviewRules::new("repo:api").attempts(2).unwrap(),
+    ])
+    .unwrap();
+    assert_eq!(review.attempts(), 2, "a lower level narrows the cap");
+    assert!(review.may_send_back(1));
+    assert!(!review.may_send_back(2));
+
+    let review = Review::resolve(vec![org().attempts(1).unwrap()]).unwrap();
+    assert!(!review.may_send_back(1), "one attempt means nothing is sent back");
+
+    let invalid = |result: tollgate_core::Result<ReviewRules>| matches!(result, Err(Error::InvalidReview { .. }));
+    assert!(invalid(org().attempts(0)));
+    assert!(invalid(org().attempts(11)));
+    assert!(org().attempts(10).is_ok());
+}

@@ -144,6 +144,12 @@ export function settings(document: Partial<RuleDocument>): Setting[] {
             unset: review?.approvals == null,
         },
         {
+            key: 'review.attempts',
+            label: 'Attempts per change',
+            value: review?.attempts == null ? 'Not set here' : plural(review.attempts, 'attempt', 'attempts'),
+            unset: review?.attempts == null,
+        },
+        {
             key: 'review.sensitive',
             label: 'Sensitive paths',
             value: review?.sensitive ?? [],

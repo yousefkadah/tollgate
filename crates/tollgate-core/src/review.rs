@@ -42,6 +42,12 @@ pub const HIGH_RISK: u32 = 50;
 /// The most reviewers the rules may ask for: each one is a model run on every change.
 pub const MAX_REVIEWERS: usize = 5;
 
+/// How many attempts a change gets, the first included, when no level says.
+pub const DEFAULT_ATTEMPTS: u32 = 3;
+
+/// The most attempts a level may allow: each one is another agent run.
+pub const MAX_ATTEMPTS: u32 = 10;
+
 /// The longest reviewer's answer that is read, in bytes.
 pub const MAX_ANSWER: usize = 256 * 1024;
 
@@ -208,6 +214,7 @@ pub struct ReviewRules {
     require: Vec<PathRule>,
     high_risk: Option<HighRisk>,
     reviewers: Vec<ReviewerRule>,
+    attempts: Option<u32>,
 }
 
 impl ReviewRules {
@@ -220,7 +227,20 @@ impl ReviewRules {
             require: Vec::new(),
             high_risk: None,
             reviewers: Vec::new(),
+            attempts: None,
         }
+    }
+
+    /// A change gets at most `attempts` attempts, the first included, before it must be
+    /// approved or declined.
+    pub fn attempts(mut self, attempts: u32) -> Result<ReviewRules> {
+        if !(1..=MAX_ATTEMPTS).contains(&attempts) {
+            return Err(Error::InvalidReview {
+                reason: format!("{attempts} attempts: a rule allows 1 to {MAX_ATTEMPTS}"),
+            });
+        }
+        self.attempts = Some(attempts);
+        Ok(self)
     }
 
     /// Every change needs at least `approvals` approvals.
@@ -282,6 +302,21 @@ impl Review {
             });
         }
         Ok(review)
+    }
+
+    /// How many attempts a change gets, the first included: the fewest any level
+    /// allows, or [`DEFAULT_ATTEMPTS`] when none says.
+    pub fn attempts(&self) -> u32 {
+        self.levels
+            .iter()
+            .filter_map(|level| level.attempts)
+            .min()
+            .unwrap_or(DEFAULT_ATTEMPTS)
+    }
+
+    /// Whether the change made in attempt `attempt` may be sent back for another one.
+    pub fn may_send_back(&self, attempt: u32) -> bool {
+        attempt < self.attempts()
     }
 
     /// The reviewers every change goes to, by name, most general level first.

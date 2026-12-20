@@ -69,6 +69,13 @@ pub struct AgentRun {
     pub audited_at: Option<Timestamp>,
     /// The kind of improvement the run was proposed as, whose paths narrow its scope.
     pub improvement: Option<crate::models::ImprovementKind>,
+    /// Which attempt at the change this run is: 1, or more once earlier ones were sent back.
+    #[default]
+    pub attempt: i32,
+    /// The attempt that was sent back for this one.
+    pub previous_run_id: Option<u64>,
+    /// The notes the previous attempt was sent back with, which this one answers.
+    pub notes: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -123,6 +130,8 @@ pub enum RunStatus {
     Blocked,
     /// A person declined the change that was waiting for approval.
     Declined,
+    /// A person sent the change back to its agent with notes; the next attempt is another run.
+    SentBack,
 }
 
 /// One entry in a run's hash-chained journal.

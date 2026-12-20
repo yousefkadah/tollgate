@@ -87,7 +87,7 @@ pub async fn jobs(run: &mut AgentRun, rules: &Rules, sandbox: &str) -> laravel::
     let project = Project::find_or_fail(run.project_id).await?;
     let patch = runs::stored_patch(run)?;
     let changes = rules::stored_changes(run)?;
-    let task = reviewer_task(&run.ticket, &patch, &changes);
+    let task = reviewer_task(&runs::task_with_notes(run), &patch, &changes);
     let mut jobs = Vec::new();
     for spec in &rules.reviewers {
         let existing =
