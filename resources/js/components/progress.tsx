@@ -119,6 +119,7 @@ export function whereItIs(run: Pick<AgentRun, 'status'>, steps: RunStep[]): stri
     const current = steps.find((step) => step.state === 'current');
     const failed = steps.find((step) => step.state === 'failed');
     if (failed) {
+        if (run.status === 'declined') return 'Declined';
         if (failed.key === 'merged') return 'Closed without merging';
         if (failed.key === 'delivered') return 'Delivery refused';
         if (failed.key === 'scope') return 'Stopped by the scope rules';
@@ -140,7 +141,10 @@ export function whereItIs(run: Pick<AgentRun, 'status'>, steps: RunStep[]): stri
 export function stepDetail(run: Pick<AgentRun, 'status'>, step: RunStep): string {
     if (step.state === 'done' || step.state === 'failed') {
         const at = step.at ? new Date(step.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '';
-        if (step.state === 'failed') return step.key === 'merged' ? `Closed ${at}` : `Stopped ${at}`;
+        if (step.state === 'failed') {
+            if (step.key === 'merged') return `Closed ${at}`;
+            return run.status === 'declined' ? `Declined ${at}` : `Stopped ${at}`;
+        }
         return at;
     }
     if (step.state === 'current') {
@@ -165,6 +169,7 @@ export const groupOf: Record<RunStatus, RunGroup> = {
     rejected: 'stopped',
     failed: 'stopped',
     blocked: 'stopped',
+    declined: 'stopped',
 };
 
 export const groups: { key: RunGroup; label: string; icon: IconName; dot: string }[] = [

@@ -121,6 +121,8 @@ pub enum RunStatus {
     Delivered,
     /// Delivery found the stored artifacts no longer match the approval.
     Blocked,
+    /// A person declined the change that was waiting for approval.
+    Declined,
 }
 
 /// One entry in a run's hash-chained journal.

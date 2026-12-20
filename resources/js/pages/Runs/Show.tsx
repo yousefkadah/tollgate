@@ -17,6 +17,7 @@ import type {
     Severity,
     Verdict,
 } from '../../types';
+import { Icon } from '../../components/icons';
 import { Logo, agentLogos } from '../../components/logos';
 import { HiddenText } from './Create';
 
@@ -45,6 +46,9 @@ interface Props {
     patch: string | null;
     code: string | null;
     canApprove: boolean;
+    canDecline: boolean;
+    /** Who declined the change and why, once someone has. */
+    declined: { by: string | null; reason: string; at: string | null } | null;
     approvedByYou: boolean;
     stillNeeded: Requirement[];
     gateway: GatewayRequest[];
@@ -64,6 +68,8 @@ export default function Show({
     patch,
     code,
     canApprove,
+    canDecline,
+    declined,
     approvedByYou,
     stillNeeded,
     gateway,
@@ -133,17 +139,38 @@ export default function Show({
                 </div>
                 <Stepper
                     items={steps.map((step) => ({
-                        label: step.key === 'merged' && step.state === 'failed' ? 'Closed' : step.label,
+                        label:
+                            step.state === 'failed' && step.key === 'merged'
+                                ? 'Closed'
+                                : step.state === 'failed' && run.status === 'declined'
+                                  ? 'Declined'
+                                  : step.label,
                         detail: stepDetail(run, step),
                         state: step.state,
                     }))}
                 />
             </section>
 
-            {run.failure && (
-                <p className="mb-6 rounded border border-stop/40 bg-stop/10 px-4 py-3 text-sm text-stop">
-                    {run.failure}
-                </p>
+            {declined ? (
+                <div className="mb-6 flex items-start gap-3 rounded-xl border border-stop/40 bg-stop/10 px-4 py-3 text-sm">
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-stop text-white">
+                        <Icon name="blocked" className="size-4" />
+                    </span>
+                    <div>
+                        <p className="font-medium text-stop">
+                            Declined{declined.by && <> by {declined.by}</>}
+                            {declined.at && <> · {new Date(declined.at).toLocaleString()}</>}
+                        </p>
+                        <p className="mt-0.5 whitespace-pre-wrap text-ink">{declined.reason}</p>
+                        <p className="mt-1 text-xs text-muted">The run has ended. Nothing was delivered.</p>
+                    </div>
+                </div>
+            ) : (
+                run.failure && (
+                    <p className="mb-6 rounded border border-stop/40 bg-stop/10 px-4 py-3 text-sm text-stop">
+                        {run.failure}
+                    </p>
+                )
             )}
 
             {run.delivery && (
@@ -188,6 +215,7 @@ export default function Show({
                     runId={run.id}
                     code={code}
                     canApprove={canApprove}
+                    canDecline={canDecline}
                     approvedByYou={approvedByYou}
                     stillNeeded={stillNeeded}
                 />
@@ -371,12 +399,14 @@ function ApprovalPanel({
     runId,
     code,
     canApprove,
+    canDecline,
     approvedByYou,
     stillNeeded,
 }: {
     runId: number;
     code: string;
     canApprove: boolean;
+    canDecline: boolean;
     approvedByYou: boolean;
     stillNeeded: Requirement[];
 }) {
@@ -441,7 +471,49 @@ function ApprovalPanel({
                         : 'You cannot approve this change.'}
                 </p>
             )}
+            {canDecline && <DeclineForm runId={runId} />}
         </section>
+    );
+}
+
+/** Declining, folded away under the approval form so it is a deliberate second step. */
+function DeclineForm({ runId }: { runId: number }) {
+    return (
+        <details className="group mt-5 border-t border-rule pt-4">
+            <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 text-sm text-stop hover:underline">
+                <Icon name="blocked" className="size-4" />
+                Decline this change
+            </summary>
+            <Form action={`/runs/${runId}/decline`} method="post" className="mt-3 max-w-xl">
+                {({ errors, processing }) => (
+                    <>
+                        <label htmlFor="reason" className="mb-1 block text-sm font-medium">
+                            Why are you declining it?
+                        </label>
+                        <p className="mb-2 text-xs text-muted">
+                            The run ends and nothing is delivered. The reason is kept in the run&apos;s journal.
+                        </p>
+                        <textarea
+                            id="reason"
+                            name="reason"
+                            rows={3}
+                            maxLength={2000}
+                            required
+                            className="w-full rounded-lg border border-rule p-3 text-sm"
+                        />
+                        {errors.reason && <p className="mt-1 text-sm text-stop">{errors.reason}</p>}
+                        <button
+                            type="submit"
+                            disabled={processing}
+                            className="mt-2 flex items-center gap-1.5 rounded-lg border border-stop px-4 py-2 text-sm font-medium text-stop hover:bg-stop hover:text-white disabled:opacity-60"
+                        >
+                            <Icon name="blocked" className="size-4" />
+                            Decline
+                        </button>
+                    </>
+                )}
+            </Form>
+        </details>
     );
 }
 
