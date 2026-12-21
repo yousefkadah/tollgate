@@ -23,7 +23,7 @@ pub const AFTER_DAYS: i64 = 14;
 
 /// Merges older than this are no longer audited: what a branch looks like months later
 /// says little about the change.
-const UNTIL_DAYS: i64 = 90;
+pub const UNTIL_DAYS: i64 = 90;
 
 /// What one check found.
 #[derive(Debug, Default)]

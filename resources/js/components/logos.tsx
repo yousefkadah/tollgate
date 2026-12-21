@@ -351,6 +351,12 @@ const logos: Record<string, () => ReactNode> = {
     ),
 };
 
+/** A service's logo as a drawing alone, for use inside another one. */
+export function LogoMark({ service }: { service: string }) {
+    const Drawing = logos[service];
+    return Drawing ? <Drawing /> : null;
+}
+
 /**
  * A service's logo in a white tile, or its initials when Tollgate has no logo for it.
  * `bare` draws the logo alone, inline with text, and nothing when there is no logo.

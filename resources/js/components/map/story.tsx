@@ -1,0 +1,514 @@
+import { Link } from '@inertiajs/react';
+import type { ReactNode } from 'react';
+
+import type { AgentRun, GatewayRequest, LoopRules, Project, RunEvent, RunStep } from '../../types';
+import { Hash } from '../Layout';
+import { agentLogos } from '../logos';
+import { OWN_COMPUTER, agentLabels } from '../rules/summary';
+import { tokens } from '../tokens';
+import { type Movement, type Place, hostNames, inWords, lasting } from './LoopScene';
+import type { NoteRow, Tone } from './drawing';
+
+/** What the run's page knows that its map tells. */
+export interface Told {
+    run: AgentRun;
+    project: Project;
+    steps: RunStep[];
+    events: RunEvent[];
+    gateway: GatewayRequest[];
+    loopRules: LoopRules | null;
+    /** How much of their week the person reading this used, when their own plan pays for the run. */
+    week: { used_percent: number | null; limit_percent: number | null } | null;
+    /** How the agent's work on a person's own computer stands: whether it is this person's, and open. */
+    ownComputer: { yours: boolean; opened: boolean } | null;
+    requester: { name: string; you: boolean };
+    /** Who approved the change, in the order they did. */
+    approvers: string[];
+    canApprove: boolean;
+    approvedByYou: boolean;
+    /** How many approvals the change has, of how many it needs. Unknown until it is scored. */
+    approvals: { have: number; need: number } | null;
+    declinedFor: string | null;
+    /** The attempt that answers the notes this one was sent back with. */
+    next: { id: number; number: number } | null;
+    /** The most model calls the page is sent. */
+    mostCalls: number;
+}
+
+/** The part of the loop's rules that a step is about. */
+export type RuleKey = 'protected' | 'checks' | 'reviewers' | 'approval' | 'attempts' | 'limit';
+
+/** One step of the run, told in plain words and drawn on the map. */
+export interface Story {
+    at: Place;
+    title: string;
+    text: string;
+    tag: string;
+    tone: Tone;
+    facts: [string, ReactNode][];
+    moving: Movement[];
+    note?: { title: string; rows: NoteRow[] };
+    rules: RuleKey[];
+    action?: ReactNode;
+}
+
+const placeOf: Record<string, Place> = {
+    sealed: 'agent',
+    agent: 'agent',
+    scope: 'gate',
+    verified: 'checks',
+    approved: 'you',
+    delivered: 'host',
+    merged: 'host',
+    finished: 'you',
+};
+
+/** What each step will do, for one the run hasn't reached. */
+const ahead: Record<string, [string, string]> = {
+    agent: ['Then the agent works', 'It gets the sealed copy and the task. It never sees the real code.'],
+    scope: [
+        'Then the gate compares every file',
+        'Tollgate looks at what changed itself. A change to a protected file stops there.',
+    ],
+    verified: [
+        'Then your checks run in a clean room',
+        'A fresh sandbox the agent never touched runs them on the exact change.',
+    ],
+    approved: ['Then someone decides', 'They approve the exact change, send it back with notes, or decline it.'],
+    delivered: ['Then it is delivered', 'Tollgate checks every hash one last time and delivers what was approved.'],
+    merged: ['Then it is merged', 'That happens on the code host. Tollgate asks there every 15 minutes.'],
+    finished: ['Then the run ends', 'Nothing is delivered from a run like this. You read what it found.'],
+};
+
+const count = (value: number, one: string, more = `${one}s`) => `${value} ${value === 1 ? one : more}`;
+
+/** The last entry of `kind` in the journal, as the server wrote it. */
+function entry(events: RunEvent[], kind: string): Record<string, unknown> {
+    const found = events.filter((event) => event.kind === kind).pop();
+    return found ? (JSON.parse(found.payload) as Record<string, unknown>) : {};
+}
+
+/** The change's size, from the lines its patch adds and removes. */
+export function lines(patch: string | null): { added: number; removed: number } | null {
+    if (patch === null) return null;
+    const all = patch.split('\n');
+    return {
+        added: all.filter((line) => line.startsWith('+') && !line.startsWith('+++')).length,
+        removed: all.filter((line) => line.startsWith('-') && !line.startsWith('---')).length,
+    };
+}
+
+export const agentName = (agent: string) => (agent === OWN_COMPUTER ? 'Claude Code' : (agentLabels[agent] ?? agent));
+
+/** An agent's name where there is room for a word or two. */
+export const agentShort = (agent: string) => (agentLogos[agent] ? agentName(agent) : 'Your agent');
+
+const button =
+    'flex min-h-10 flex-1 items-center justify-center rounded-lg bg-sign px-3 py-2 text-center text-sm font-medium text-white hover:bg-sign-deep';
+
+/** The first few of a list as lines of a note, and how many more there are. */
+function rows<T>(items: T[], row: (item: T) => NoteRow): NoteRow[] {
+    const shown = items.slice(0, items.length > 4 ? 3 : 4).map(row);
+    if (items.length > shown.length) shown.push({ text: `${items.length - shown.length} more`, mark: 'busy' });
+    return shown;
+}
+
+const tail = (path: string) => (path.length > 26 ? `…${path.slice(-25)}` : path);
+
+export function tell(step: RunStep, told: Told, patch: string | null): Story {
+    const { run } = told;
+    const base = {
+        at: placeOf[step.key] ?? 'agent',
+        facts: [] as [string, ReactNode][],
+        moving: [] as Movement[],
+        rules: [] as RuleKey[],
+    };
+    if (step.state === 'waiting') {
+        const [title, text] = ahead[step.key] ?? [step.label, ''];
+        const over = told.steps.some((other) => other.state === 'failed');
+        return { ...base, title, text, tag: over ? 'Not reached' : 'Not yet', tone: 'now' };
+    }
+    const failed = step.state === 'failed';
+    const now = step.state === 'current';
+    const said = {
+        ...base,
+        tag: failed ? 'Stopped' : now ? 'Now' : 'Done',
+        tone: (failed ? 'bad' : now ? 'now' : 'done') as Tone,
+    };
+    const why = run.failure ?? 'The run’s journal says more, further down this page.';
+
+    switch (step.key) {
+        case 'sealed':
+            return { ...said, ...sealed(told, now, failed, why) };
+        case 'agent':
+            return { ...said, ...atWork(step, told, now, failed, why) };
+        case 'scope':
+            return { ...said, ...gate(told, patch, now, failed) };
+        case 'verified':
+            return { ...said, ...checks(told, now, failed, why) };
+        case 'approved':
+            return now && run.status === 'running'
+                ? { ...said, ...reviewers(told) }
+                : { ...said, ...decision(step, told, now, failed, why) };
+        case 'delivered':
+            return { ...said, ...delivery(told, now, failed, why) };
+        case 'merged':
+            return { ...said, ...merge(told, now, failed) };
+        default:
+            return { ...said, ...ended(run, now) };
+    }
+}
+
+type Part = Partial<Story> & Pick<Story, 'title' | 'text'>;
+
+function sealed({ run, events }: Told, now: boolean, failed: boolean, why: string): Part {
+    const files = entry(events, 'sealed').files;
+    const queued = now && run.status === 'queued';
+    return {
+        title: failed
+            ? 'The code couldn’t be sealed'
+            : queued
+              ? 'Waiting to start'
+              : now
+                ? 'Sealing your code'
+                : 'Your code is sealed',
+        text: failed
+            ? why
+            : queued
+              ? 'It starts as soon as Tollgate is free to run it.'
+              : 'Tollgate copies the exact commit and locks the copy with a hash. The agent works on that copy, never on your real code.',
+        facts: [
+            [
+                'Commit',
+                <>
+                    <Hash value={run.base_commit} length={7} /> on {run.base_ref}
+                </>,
+            ],
+            ...(typeof files === 'number' ? [['Files', `${files}, sealed`] as [string, ReactNode]] : []),
+        ],
+        moving: failed ? [] : [{ way: 'seal', kind: 'copy' }],
+    };
+}
+
+function atWork(step: RunStep, told: Told, now: boolean, failed: boolean, why: string): Part {
+    const { run, events, gateway, ownComputer, requester } = told;
+    const name = agentName(run.agent);
+    const own = run.agent === OWN_COMPUTER;
+    const facts: [string, ReactNode][] = [];
+    const since = told.steps.find((other) => other.key === 'sealed')?.at;
+    const took = entry(events, 'agent.finished').duration_ms;
+    if (now && since) facts.push([own ? 'Waiting for' : 'Working for', lasting(since)]);
+    if (!now && typeof took === 'number' && took >= 1000) facts.push(['Worked for', inWords(Math.round(took / 1000))]);
+    if (gateway.length > 0) {
+        const used = gateway.reduce((sum, call) => sum + (call.input_tokens ?? 0) + (call.output_tokens ?? 0), 0);
+        facts.push([
+            'Calls to its model',
+            gateway.length >= told.mostCalls ? `${told.mostCalls} or more` : gateway.length,
+        ]);
+        if (used > 0) facts.push(['Tokens', tokens(used)]);
+    }
+    if (told.week && told.week.used_percent !== null)
+        facts.push(['Your Claude week', `${told.week.used_percent}% used`]);
+
+    const talks = own ? (ownComputer?.opened ?? !now) : run.route !== null || gateway.length > 0;
+    const part = {
+        facts,
+        moving: talks && !failed ? [{ way: 'talk', kind: 'talk', both: true } as Movement] : [],
+        rules: ['protected', 'limit'] as RuleKey[],
+    };
+    if (failed) return { ...part, title: `${name} stopped`, text: why };
+    if (own && now) {
+        const yours = ownComputer?.yours ?? requester.you;
+        return {
+            ...part,
+            tag: yours ? 'Your turn' : 'Waiting',
+            tone: 'you',
+            title: ownComputer?.opened
+                ? `Claude Code is open on ${yours ? 'your' : `${requester.name}’s`} computer`
+                : yours
+                  ? 'Open Claude Code to start'
+                  : `Waiting for ${requester.name}`,
+            text: ownComputer?.opened
+                ? 'Tollgate hears from it again when the change is handed over.'
+                : 'It runs on their own computer and Claude plan. One command opens it, with the task and a sealed copy of the project.'.replace(
+                      'their',
+                      yours ? 'your' : 'their',
+                  ),
+            action: ownComputer ? (
+                <a href="#own-computer" className={button}>
+                    {yours ? 'Show the command' : 'See what it waits for'}
+                </a>
+            ) : undefined,
+        };
+    }
+    if (now) {
+        return {
+            ...part,
+            title: `${name} is working`,
+            text: talks
+                ? 'It edits the copy inside its sandbox, and reaches its model only through Tollgate’s gateway.'
+                : 'It edits the copy inside its sandbox.',
+        };
+    }
+    return {
+        ...part,
+        title: `${name} handed its work over`,
+        text: own
+            ? 'It ran outside Tollgate’s sandbox, so Tollgate rebuilds the change on its own copy and trusts nothing else.'
+            : 'What it says about its work counts for nothing here. Tollgate looks at the files itself.',
+    };
+}
+
+function gate({ run }: Told, patch: string | null, now: boolean, failed: boolean): Part {
+    const changes = run.changes ?? [];
+    const broken = run.violations ?? [];
+    const size = lines(patch);
+    const facts: [string, ReactNode][] = [];
+    if (!now) {
+        facts.push(['Changed', `${count(changes.length, 'file')}${size ? `, +${size.added} −${size.removed}` : ''}`]);
+        facts.push(['Rules broken', broken.length === 0 ? 'none' : broken.length]);
+    }
+    const breaks = (path: string) => broken.some((violation) => violation.includes(path));
+    // The files that broke a rule come first, so that they show.
+    const listed = [...changes].sort((a, b) => Number(breaks(b.path)) - Number(breaks(a.path)));
+    return {
+        title: now ? 'The gate compares every file' : failed ? 'The gate stayed shut' : 'The gate opened',
+        text: now
+            ? 'Tollgate looks at what changed itself. It doesn’t take the agent’s word for it.'
+            : failed
+              ? 'The change breaks your rules, so it stops here. Nobody has to review it, and nothing reached your code.'
+              : changes.length === 0
+                ? 'The agent changed nothing.'
+                : 'Every changed file is one your rules allow.',
+        facts,
+        moving: failed ? [] : [{ way: 'patch', kind: 'change' }],
+        note:
+            listed.length > 0
+                ? {
+                      title: 'What changed',
+                      rows: rows(listed, (change) => ({
+                          text: tail(change.path),
+                          mark: breaks(change.path) ? 'no' : 'ok',
+                      })),
+                  }
+                : undefined,
+        rules: ['protected'],
+    };
+}
+
+function checks({ run, loopRules }: Told, now: boolean, failed: boolean, why: string): Part {
+    const ran = run.report?.checks ?? [];
+    const names = loopRules?.checks ?? [];
+    return {
+        title: now ? 'Your checks run in a clean room' : failed ? 'The checks didn’t pass' : 'Your checks passed',
+        text: failed
+            ? `${why} Nobody is asked to approve it.`
+            : 'A fresh sandbox the agent never touched runs them on the exact change.',
+        facts: ran
+            .slice(0, 5)
+            .map((check) => [
+                check.name,
+                check.passed ? `passed in ${(check.duration_ms / 1000).toFixed(1)} s` : 'failed',
+            ]),
+        moving: [{ way: 'through', kind: 'change' }],
+        note:
+            ran.length + names.length > 0
+                ? {
+                      title: 'Checks you asked for',
+                      rows:
+                          ran.length > 0
+                              ? rows(ran, (check) => ({ text: tail(check.name), mark: check.passed ? 'ok' : 'no' }))
+                              : rows(names, (name) => ({ text: tail(name), mark: 'busy' })),
+                  }
+                : undefined,
+        rules: ['checks'],
+    };
+}
+
+function reviewers({ loopRules, events }: Told): Part {
+    const names = loopRules?.reviewers ?? [];
+    const finished = events
+        .filter((event) => event.kind === 'reviewed')
+        .map((event) => (JSON.parse(event.payload) as { reviewer?: string }).reviewer);
+    return {
+        at: 'checks',
+        title: 'AI reviewers read the change',
+        text: 'The checks passed. What the reviewers find can ask for more approvals, never for fewer.',
+        facts: [['Finished', `${finished.length} of ${Math.max(names.length, finished.length)}`]],
+        moving: [{ way: 'through', kind: 'change' }],
+        note:
+            names.length > 0
+                ? {
+                      title: 'Reviewers',
+                      rows: rows(names, (name) => ({
+                          text: tail(name),
+                          mark: finished.includes(name) ? 'ok' : 'busy',
+                      })),
+                  }
+                : undefined,
+        rules: ['reviewers'],
+    };
+}
+
+function decision(step: RunStep, told: Told, now: boolean, failed: boolean, why: string): Part {
+    const { run, approvals, approvers, next } = told;
+    const facts: [string, ReactNode][] = [];
+    const since = told.steps.find((other) => other.key === 'verified')?.at;
+    const risk = run.review?.risk;
+    if (now && since) facts.push(['Waiting for', lasting(since)]);
+    if (approvals && !failed) facts.push(['Approvals', `${approvals.have} of ${approvals.need}`]);
+    if (approvers.length > 0) facts.push(['Approved by', approvers.join(', ')]);
+    if (risk) facts.push(['Risk', `${risk.tier}, ${risk.score} points`]);
+    const part = {
+        facts,
+        moving: [{ way: 'result', kind: 'result' } as Movement],
+        rules: ['approval'] as RuleKey[],
+    };
+    if (run.status === 'sent_back' && failed) {
+        return {
+            ...part,
+            tag: 'Sent back',
+            tone: 'you',
+            title: 'Sent back with notes',
+            text: `The notes go to the agent with the same sealed source. ${next ? `Attempt ${next.number}` : 'The next attempt'} goes through every step again.`,
+            moving: [{ way: 'back', kind: 'note' }],
+            rules: ['attempts'],
+            action: next ? (
+                <Link href={`/runs/${next.id}`} className={button}>
+                    Go to attempt {next.number}
+                </Link>
+            ) : undefined,
+        };
+    }
+    if (failed) {
+        const declined = run.status === 'declined';
+        return {
+            ...part,
+            tag: declined ? 'Declined' : 'Stopped',
+            title: declined ? 'The change was declined' : 'It stopped before a decision',
+            text: declined ? `${told.declinedFor ? `“${told.declinedFor}” ` : ''}Nothing was delivered.` : why,
+            moving: [],
+        };
+    }
+    if (!now) {
+        return {
+            ...part,
+            title: 'Approved',
+            text: 'The approval fits only this exact change. If one byte were different later, nothing would be delivered.',
+        };
+    }
+    const decide = (
+        <a href="#approve" className={button}>
+            {told.canApprove ? 'Read it and decide' : 'See what it needs'}
+        </a>
+    );
+    if (told.canApprove) {
+        return {
+            ...part,
+            tag: 'Waiting for you',
+            tone: 'you',
+            title: 'It’s your turn',
+            text: 'Nothing moves until you decide. Approve this exact change, send it back with notes, or decline it.',
+            action: decide,
+        };
+    }
+    return {
+        ...part,
+        tag: 'Waiting',
+        tone: 'you',
+        title: told.approvedByYou ? 'You approved it' : 'It waits for an approval',
+        text: told.approvedByYou
+            ? 'The rules ask for more people, so it waits for them.'
+            : 'Someone the rules allow has to approve it, send it back or decline it.',
+        action: decide,
+    };
+}
+
+function delivery({ run, project }: Told, now: boolean, failed: boolean, why: string): Part {
+    const home = project.code_host === 'local';
+    return {
+        title: now
+            ? 'On its way out'
+            : failed
+              ? 'The delivery was refused'
+              : home
+                ? 'Ready for your folder'
+                : 'Delivered as a draft',
+        text: now
+            ? 'Tollgate checks every hash one last time, then delivers exactly what was approved.'
+            : failed
+              ? why
+              : home
+                ? 'One command puts exactly what was approved on a new branch there.'
+                : 'Exactly the approved change, on a branch of its own, with signed evidence of how it got there.',
+        facts: run.delivery
+            ? [
+                  ['Branch', <code className="font-mono text-xs">{run.delivery.branch}</code>],
+                  ['Commit', <Hash value={run.delivery.commit} length={7} />],
+              ]
+            : home && !now && !failed
+              ? [['Branch', <code className="font-mono text-xs">tollgate/run-{run.id}</code>]]
+              : [],
+        moving: failed ? [] : [{ way: 'ship', kind: 'change' }],
+        action:
+            home && !now && !failed ? (
+                <a href="#take-home" className={button}>
+                    Show the command
+                </a>
+            ) : (
+                opened(run)
+            ),
+    };
+}
+
+const opened = (run: AgentRun) =>
+    run.delivery ? (
+        <a href={run.delivery.url} target="_blank" rel="noreferrer" className={button}>
+            Open {run.delivery.number === null ? 'the draft' : `#${run.delivery.number}`} on{' '}
+            {hostNames[run.delivery.provider]}
+        </a>
+    ) : undefined;
+
+const fates = {
+    kept: 'still there',
+    reworked: 'changed since',
+    reverted: 'taken out again',
+} as const;
+
+function merge({ run }: Told, now: boolean, failed: boolean): Part {
+    const host = run.delivery ? hostNames[run.delivery.provider] : 'the code host';
+    return {
+        tag: failed ? 'Closed' : now ? 'Open' : 'Done',
+        title: now ? 'Open for review' : failed ? 'Closed without merging' : 'Merged',
+        text: now
+            ? `It is merged on ${host}, not here. Tollgate asks there every 15 minutes.`
+            : failed
+              ? `It was closed on ${host}. Nothing reached the branch.`
+              : run.audit
+                ? 'Two weeks after the merge, Tollgate looked whether the change lasted.'
+                : 'Two weeks after the merge, Tollgate looks whether the change lasted.',
+        facts: [
+            ...(run.outcome
+                ? [
+                      [
+                          run.outcome.state === 'merged' ? 'Merged' : 'Closed',
+                          new Date(run.outcome.at).toLocaleDateString([], { dateStyle: 'medium' }),
+                      ] as [string, ReactNode],
+                  ]
+                : []),
+            ...(run.audit ? [['Two weeks later', fates[run.audit.fate]] as [string, ReactNode]] : []),
+        ],
+        action: opened(run),
+    };
+}
+
+function ended(run: AgentRun, now: boolean): Part {
+    const analysis = run.mode === 'analyze';
+    return {
+        title: now ? 'Finishing' : analysis ? 'The findings are ready' : 'The change is ready to read',
+        text: analysis
+            ? 'The agent read the code and changed nothing.'
+            : 'A run in assist mode ends here. The change is checked, and nothing is delivered.',
+        moving: [{ way: analysis ? 'read' : 'result', kind: 'result' }],
+    };
+}

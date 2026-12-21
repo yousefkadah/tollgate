@@ -1,0 +1,227 @@
+//! What the live map draws beyond a run's own steps: the loop its rules set, and where
+//! every run is now beside the systems it goes through. Like [`progress`], it decides
+//! nothing and only reports what the rules, the journal and the code host said.
+
+use std::collections::BTreeMap;
+
+use laravel::time::{Timestamp, ToSpan};
+use serde::Serialize;
+use tollgate_core::rules::ALWAYS_PROTECTED;
+
+use crate::actions::progress::{self, Step, StepState};
+use crate::actions::rules::Rules;
+use crate::actions::{audits, waiting};
+use crate::integrations::OutcomeState;
+use crate::models::{
+    AgentRun, CodeHost, Improvement, ImprovementState, Integration, JobKind, JobStatus, Organization, Project,
+    Provider, RunStatus, WorkerJob,
+};
+
+/// How many runs of a kind are placed, newest first.
+const PLACED: u64 = 50;
+
+/// How many agents stand on the map: the ones that worked last.
+const AGENTS: usize = 3;
+
+/// How many of the last runs say which agents those are.
+const LOOKED_AT: u64 = 100;
+
+/// The systems work comes from: trackers, then production signals. Azure DevOps and
+/// Bitbucket only host code here.
+const SOURCES: [Provider; 7] = [
+    Provider::Github,
+    Provider::Gitlab,
+    Provider::Jira,
+    Provider::Linear,
+    Provider::Sentry,
+    Provider::Pagerduty,
+    Provider::Datadog,
+];
+
+/// What a run's rules make of its loop, in the terms its page shows.
+#[derive(Debug, Serialize)]
+pub struct LoopRules {
+    /// The paths no change may touch: the rules' own, then the ones Tollgate always protects.
+    pub protected: Vec<String>,
+    pub max_changed_files: Option<u32>,
+    /// The checks every change must pass, by name.
+    pub checks: Vec<String>,
+    /// The AI reviewers that read every change, by name.
+    pub reviewers: Vec<String>,
+    pub requester_may_approve: bool,
+    /// How many attempts a change gets, the first included.
+    pub attempts: u32,
+}
+
+impl LoopRules {
+    pub fn of(rules: &Rules) -> LoopRules {
+        let mut protected = distinct(rules.scope.protected().map(|(_, pattern)| pattern.as_str().to_string()));
+        protected.sort_by_key(|pattern| ALWAYS_PROTECTED.contains(&pattern.as_str()));
+        LoopRules {
+            protected,
+            max_changed_files: rules.scope.max_changed_files(),
+            checks: rules.checks.iter().map(|check| check.name.clone()).collect(),
+            reviewers: rules.review.reviewers().into_iter().map(str::to_string).collect(),
+            requester_may_approve: rules.requester_may_approve,
+            attempts: rules.review.attempts(),
+        }
+    }
+}
+
+/// Every run where it is now, and the systems around it.
+#[derive(Debug, Serialize)]
+pub struct Map {
+    /// The connected systems work comes from: trackers and production signals.
+    pub sources: Vec<Provider>,
+    /// Where the projects' code lives.
+    pub hosts: Vec<CodeHost>,
+    /// The agents that worked last, latest first.
+    pub agents: Vec<String>,
+    /// How many proposals nobody has started or dismissed.
+    pub proposals: u64,
+    pub runs: Vec<Placed>,
+}
+
+/// One run on the map.
+#[derive(Debug, Serialize)]
+pub struct Placed {
+    pub id: u64,
+    pub title: String,
+    pub project: Option<String>,
+    pub agent: String,
+    pub attempt: i32,
+    pub status: RunStatus,
+    /// The step it is on, or `reviewers` while they read its change, or `audit` once it
+    /// is merged and its audit is still to come.
+    pub at: &'static str,
+    /// Since when it is there.
+    pub since: Timestamp,
+    /// Whether it still waits for its person to open Claude Code on their computer.
+    pub unopened: bool,
+}
+
+/// The map of `projects`, all of them in `organizations`.
+pub async fn of(organizations: &[Organization], projects: &[Project]) -> laravel::Result<Map> {
+    let ids: Vec<u64> = projects.iter().map(|project| project.id).collect();
+    let connected = Integration::query()
+        .filter(Integration::organization_id.is_in(organizations.iter().map(|o| o.id).collect::<Vec<_>>()))
+        .pluck(Integration::provider)
+        .await?;
+    let latest = AgentRun::query()
+        .filter(AgentRun::project_id.is_in(ids.clone()))
+        .latest(AgentRun::id)
+        .limit(LOOKED_AT)
+        .pluck(AgentRun::agent)
+        .await?;
+    let mut agents = distinct(latest);
+    agents.truncate(AGENTS);
+
+    Ok(Map {
+        sources: SOURCES
+            .into_iter()
+            .filter(|source| connected.contains(source))
+            .collect(),
+        hosts: distinct(projects.iter().map(|project| project.code_host)),
+        agents,
+        proposals: Improvement::query()
+            .filter(Improvement::project_id.is_in(ids.clone()) & Improvement::state.eq(ImprovementState::Proposed))
+            .count()
+            .await?,
+        runs: placed(projects, &ids).await?,
+    })
+}
+
+/// The runs under way or waiting, then the requests open for review, then the merged
+/// changes whose audit is still to come. Newest first in each.
+async fn placed(projects: &[Project], ids: &[u64]) -> laravel::Result<Vec<Placed>> {
+    let of_projects = || AgentRun::query().filter(AgentRun::project_id.is_in(ids.to_vec()));
+    let active = of_projects()
+        .filter(AgentRun::status.is_in([
+            RunStatus::Queued,
+            RunStatus::Running,
+            RunStatus::AwaitingApproval,
+            RunStatus::Approved,
+        ]))
+        .latest(AgentRun::id)
+        .limit(PLACED)
+        .get()
+        .await?;
+    // A change for a folder on this computer has no request, so it ends when it is delivered.
+    let requested =
+        || of_projects().filter(AgentRun::status.eq(RunStatus::Delivered) & AgentRun::delivery.is_not_null());
+    let open = requested()
+        .filter(AgentRun::outcome.is_null())
+        .latest(AgentRun::id)
+        .limit(PLACED)
+        .get()
+        .await?;
+    let ended = requested()
+        .filter(AgentRun::outcome.is_not_null() & AgentRun::audit.is_null())
+        .latest(AgentRun::id)
+        .limit(PLACED)
+        .get()
+        .await?;
+
+    let hosts: BTreeMap<u64, CodeHost> = projects.iter().map(|p| (p.id, p.code_host)).collect();
+    let steps = progress::of_each(&active, &hosts).await?;
+    let unopened = WorkerJob::query()
+        .filter(
+            WorkerJob::agent_run_id.is_in(active.iter().map(|run| run.id).collect::<Vec<_>>())
+                & WorkerJob::kind.eq(JobKind::Person)
+                & WorkerJob::status.eq(JobStatus::Queued),
+        )
+        .pluck(WorkerJob::agent_run_id)
+        .await?;
+    let place = |run: &AgentRun, at: &'static str, since: Timestamp| Placed {
+        id: run.id,
+        title: waiting::title(run),
+        project: projects.iter().find(|p| p.id == run.project_id).map(|p| p.name.clone()),
+        agent: run.agent.clone(),
+        attempt: run.attempt,
+        status: run.status,
+        at,
+        since,
+        unopened: unopened.contains(&run.id),
+    };
+
+    let mut placed: Vec<Placed> = active
+        .iter()
+        .filter_map(|run| {
+            let steps = steps.get(&run.id)?;
+            let current = steps.iter().position(|step| step.state == StepState::Current)?;
+            let since = current.checked_sub(1).and_then(|before| steps[before].at);
+            Some(place(
+                run,
+                station(run, &steps[current]),
+                since.unwrap_or(run.created_at),
+            ))
+        })
+        .collect();
+    placed.extend(open.iter().map(|run| place(run, "merged", run.updated_at)));
+    let oldest = (laravel::now() - audits::UNTIL_DAYS.days()).timestamp();
+    placed.extend(ended.iter().filter_map(|run| {
+        let outcome = &run.outcome.as_ref()?.0;
+        let watched = outcome.state == OutcomeState::Merged && outcome.at >= oldest;
+        watched.then(|| place(run, "audit", outcome.at))
+    }));
+    Ok(placed)
+}
+
+/// Where a run on `step` is. Its reviewers read the change after its checks passed and
+/// before anyone is asked to approve it.
+fn station(run: &AgentRun, step: &Step) -> &'static str {
+    match step.key {
+        "approved" if run.status == RunStatus::Running => "reviewers",
+        key => key,
+    }
+}
+
+fn distinct<T: PartialEq>(items: impl IntoIterator<Item = T>) -> Vec<T> {
+    let mut seen = Vec::new();
+    for item in items {
+        if !seen.contains(&item) {
+            seen.push(item);
+        }
+    }
+    seen
+}

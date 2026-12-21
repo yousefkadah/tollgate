@@ -365,6 +365,17 @@ Acceptance tests:
 
 - [x] A change is listed as waiting only for someone who may approve it now, a rule version never for whoever proposed it, a run only for the person whose computer it needs. Another organization's work shows nowhere, and the budget only to people who manage it. A delivery counts on the day it was made, also after its merge
 
+### V12 Live map
+
+People should see at a glance where they stand, where each agent is and what happened in the loop they set.
+
+- [x] Each run's page draws the run on a map, with every step's story and the loop its own rules set (0065)
+- [x] The dashboard draws the whole system and every agent, with what runs by itself and what needs a person (0065)
+
+Acceptance tests:
+
+- [x] A run shows the loop of the rules it started under, also after they changed, and still opens when they no longer read. Only the person whose Claude plan pays sees how much of their week is used. The dashboard places each run where its journal says it is, tells an agent nobody has opened yet from one at work, and shows only the person's own organizations and never a token or an address of a connected system (`tests/live_map.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

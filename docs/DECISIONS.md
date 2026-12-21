@@ -852,3 +852,20 @@ v0.1.0 was an early preview, and everything planned for 1.0 has been built since
 - **The README installs the release with `gh release download`.** The Mac binary isn't signed with an Apple certificate, and macOS refuses such a program when a browser downloaded it. The GitHub CLI is already what checks the release's provenance.
 
 **Trade-off:** a beta invites people to try features that only faked services have tested. They are named instead of held back, because trying them needs accounts the project doesn't have.
+
+## 0065 A live map of the loop
+
+**Decided:** December 2026.
+
+The dashboard and the stepper say how far a run has got, in lists and bars. They don't show what the parts are, how a change goes round between them, or which rule made it stop. The owner asked to see where they stand, where the agent is now and what happens in the loop they set, and named the aim: all the systems working together toward development that runs by itself.
+
+- **One drawing, three views.** The run's page shows one run in its loop. The dashboard shows the whole system, or every agent at once. The run's map takes the place of the stepper's section, and the stepper stays under it as the way to pick a step.
+- **It shows only what is true.** A run's place comes from its journal, like the stepper's. Something moves only where work is under way: a run that ended lies still, and moves only while someone looks back at a step. A step that nothing is connected for says so and isn't counted as running by itself.
+- **It says who does each step.** Ten steps, of which seven run by themselves and three need a person: starting the work, approving the exact change and merging it. The map names those three because they are the product's promise, not a gap in it. Automation planned but not built isn't drawn.
+- **The loop is the run's own.** The page shows the rules the run started under, not today's, because those are what judge it. If they no longer read, the map says that nobody can approve the run.
+- **The person's week stays theirs.** How much of a Claude plan is used shows only to the person who pays for the run.
+- **Drawn with our own code.** The map is SVG in React components, with no package added. On a phone it shows the part around the current step and glides when that moves. Nothing moves for people who asked for less motion, every step's story is also in words beside it, and a button pauses it.
+- **The README and the website show the same drawing**, exported from a trial copy with made-up runs.
+- No dependency was added.
+
+**Trade-off:** the pictures in `site/` are copies, so they have to be exported again when the drawing changes much.

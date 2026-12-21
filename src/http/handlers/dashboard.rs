@@ -6,7 +6,7 @@ use laravel::time::ToSpan;
 use serde_json::{Value, json};
 
 use crate::actions::budgets::current_month;
-use crate::actions::{own_computer, plans, progress, waiting};
+use crate::actions::{live_map, own_computer, plans, progress, waiting};
 use crate::http::handlers::runs;
 use crate::models::{AgentRun, Budget, CodeHost, Membership, ModelRoutePolicy, Organization, Project, RunStatus, User};
 
@@ -36,6 +36,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         props! {
             waiting => waiting::of(&user, &projects, &names).await?,
             counts => progress::counts(&ids).await?,
+            map => live_map::of(&organizations, &projects).await?,
             running => running(&projects, &ids).await?,
             delivered => delivered(&projects, &ids).await?,
             history => progress::history(&ids, since).await?,

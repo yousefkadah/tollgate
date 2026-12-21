@@ -2,6 +2,12 @@
 
 What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](docs/DECISIONS.md) says why.
 
+## Not released yet
+
+- **A live map.** Each run's page now draws the run: where its agent is in the loop, what happened at every step, and the rules you set for it. Pick a step to go back to it, or play the run from its start.
+- **Your whole system on the dashboard.** One map of everything Tollgate connects, which of its ten steps run by themselves, which need you, and what is at each now. A second view shows every agent at once.
+- While AI reviewers read a change, its run says so instead of "Waiting for approval".
+
 ## 1.0.0-beta.1 (December 2026)
 
 The first beta of 1.0. It has everything planned for 1.0, and one person can now set it up and use it alone.

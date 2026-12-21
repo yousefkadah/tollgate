@@ -6,6 +6,7 @@ use laravel::validation::invalid;
 use serde::Serialize;
 use serde_json::json;
 
+use crate::actions::live_map::LoopRules;
 use crate::actions::runs::{self as stages, NewRun};
 use crate::actions::{own_computer, plans, progress, rules};
 use crate::integrations::{Connection, TicketSource, tickets};
@@ -297,10 +298,11 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
     let may_decide = awaiting && user.can(AgentRunPolicy::approve, &agent_run).await?;
     let can_decline = may_decide;
     // The page still shows a run whose rules no longer read; sending back checks them itself.
-    let review = rules::for_run(&agent_run).await.ok().map(|rules| rules.review);
+    let in_force = rules::for_run(&agent_run).await.ok();
+    let review = in_force.as_ref().map(|rules| &rules.review);
     let attempt = u32::try_from(agent_run.attempt).unwrap_or(u32::MAX);
-    let can_send_back = may_decide && review.as_ref().is_some_and(|review| review.may_send_back(attempt));
-    let max = review.as_ref().map_or(DEFAULT_ATTEMPTS, |review| review.attempts());
+    let can_send_back = may_decide && review.is_some_and(|review| review.may_send_back(attempt));
+    let max = review.map_or(DEFAULT_ATTEMPTS, |review| review.attempts());
     let attempts = json!({ "max": max, "list": attempts_of(&agent_run).await? });
     let declined = match events.iter().find(|event| event.kind == "declined") {
         Some(event) => {
@@ -336,6 +338,16 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
         standing["command"] = json!(null);
         standing["can_stop"] = json!(user.can(AgentRunPolicy::approve, &agent_run).await?);
     }
+    // How much of a plan is used is its owner's to see.
+    let week = match agent_run.on_own_computer() && agent_run.requested_by_id == user.id {
+        true => own_computer::account(user.id).await?.map(|account| {
+            json!({
+                "used_percent": account.week().map(|week| week.percent()),
+                "limit_percent": account.week_limit_percent,
+            })
+        }),
+        false => None,
+    };
     let take_home = match agent_run.requested_by_id == user.id {
         true => stages::take_home(&agent_run, &project),
         false => None,
@@ -364,6 +376,8 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             ownComputer => own_computer,
             takeHome => take_home,
             steps,
+            loopRules => in_force.as_ref().map(LoopRules::of),
+            week,
         },
     ))
 }

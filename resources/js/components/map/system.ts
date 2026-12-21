@@ -1,0 +1,75 @@
+import type { Provider, RunStatus } from '../../types';
+import { OWN_COMPUTER } from '../rules/summary';
+
+/** One run on the dashboard's map. */
+export interface PlacedRun {
+    id: number;
+    title: string;
+    project: string | null;
+    agent: string;
+    attempt: number;
+    status: RunStatus;
+    /** The step it is on, or `reviewers` while they read its change, or `audit` until its look back. */
+    at:
+        | 'sealed'
+        | 'agent'
+        | 'scope'
+        | 'verified'
+        | 'reviewers'
+        | 'approved'
+        | 'delivered'
+        | 'merged'
+        | 'finished'
+        | 'audit';
+    since: string;
+    /** Whether it still waits for its person to open Claude Code on their computer. */
+    unopened: boolean;
+}
+
+/** Everything the dashboard's map draws, as the server read it. */
+export interface SystemMapData {
+    sources: Provider[];
+    hosts: string[];
+    /** The agents that worked last, latest first. */
+    agents: string[];
+    /** How many proposals nobody has started or dismissed. */
+    proposals: number;
+    runs: PlacedRun[];
+}
+
+/** What waits for the person reading the page, by what it is. */
+export interface WaitingRef {
+    kind: 'change' | 'own_computer' | 'rules' | 'proposal';
+    id: number;
+}
+
+/** The most runs of a kind the server places. */
+export const MOST = 50;
+
+/** What a run on the map is doing, in a few words. */
+export function doing(run: PlacedRun, yours: boolean): string {
+    switch (run.at) {
+        case 'sealed':
+            return run.status === 'queued' ? 'Waiting to start' : 'Sealing a copy';
+        case 'agent':
+            if (run.agent !== OWN_COMPUTER) return 'Working';
+            if (run.unopened) return yours ? 'Waits for you to open Claude Code' : 'Waits for its person';
+            return yours ? 'Open on your computer' : 'On its person’s computer';
+        case 'scope':
+            return 'At the gate';
+        case 'verified':
+            return 'Checks are running';
+        case 'reviewers':
+            return 'Reviewers are reading';
+        case 'approved':
+            return yours ? 'Waits for you' : 'Waits for an approval';
+        case 'delivered':
+            return 'On its way out';
+        case 'merged':
+            return 'Open for review';
+        case 'finished':
+            return 'Finishing';
+        case 'audit':
+            return 'Merged';
+    }
+}
