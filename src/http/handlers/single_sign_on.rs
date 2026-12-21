@@ -4,7 +4,7 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 
 use crate::config::sso::Sso;
-use crate::http::handlers::runs;
+use crate::http::handlers::dashboard;
 use crate::models::{Membership, Organization, User};
 use crate::sso::{PROVIDER, role_for};
 
@@ -70,7 +70,7 @@ pub async fn callback(auth: Auth<User>) -> laravel::Result<Redirect> {
     }
 
     auth.login(&user).await?;
-    Ok(Redirect::intended(runs::index, ()))
+    Ok(Redirect::intended(dashboard::index, ()))
 }
 
 /// The account this identity signs in to. An existing password account is linked by

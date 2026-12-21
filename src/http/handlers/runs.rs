@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
-use laravel::time::{Timestamp, ToSpan};
 use laravel::validation::invalid;
 use serde::Serialize;
 use serde_json::json;
@@ -49,7 +48,6 @@ pub struct StartRun {
     acknowledge_hidden: bool,
 }
 
-#[laravel::auth::page(home)]
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let organizations: Vec<u64> = Membership::of(&user).await?.iter().map(|m| m.organization_id).collect();
     let projects = Project::query()
@@ -61,37 +59,18 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     // An attempt that was sent back lives on in the next one, so each change is listed
     // once, at its latest attempt.
     let runs = AgentRun::query()
-        .filter(AgentRun::project_id.is_in(project_ids.clone()) & AgentRun::status.ne(RunStatus::SentBack))
+        .filter(AgentRun::project_id.is_in(project_ids) & AgentRun::status.ne(RunStatus::SentBack))
         .latest(AgentRun::created_at)
         .limit(100)
         .get()
         .await?;
-    let events = RunEvent::query()
-        .filter(
-            RunEvent::agent_run_id.is_in(runs.iter().map(|run| run.id).collect::<Vec<_>>())
-                & RunEvent::kind.is_in(progress::KINDS),
-        )
-        .get()
-        .await?;
     let hosts: BTreeMap<u64, CodeHost> = projects.iter().map(|p| (p.id, p.code_host)).collect();
-    let steps: BTreeMap<u64, Vec<progress::Step>> = runs
-        .iter()
-        .map(|run| (run.id, progress::of(run, hosts[&run.project_id], &events)))
-        .collect();
-
-    use RunStatus::*;
-    let week = (laravel::now() - 7.days()).timestamp();
-    let summary = json!({
-        "in_progress": count(&project_ids, &[Queued, Running, Approved], None).await?,
-        "awaiting_approval": count(&project_ids, &[AwaitingApproval], None).await?,
-        "done_this_week": count(&project_ids, &[Delivered, Completed], Some(week)).await?,
-        "stopped_this_week": count(&project_ids, &[Rejected, Failed, Blocked, Declined], Some(week)).await?,
-    });
+    let steps = progress::of_each(&runs, &hosts).await?;
 
     let add_project = where_to_add(&user).await?;
     Ok(inertia::render(
         "Runs/Index",
-        props! { runs, projects, steps, summary, addProject => add_project },
+        props! { runs, projects, steps, addProject => add_project },
     ))
 }
 
@@ -150,16 +129,6 @@ async fn person(payload: &serde_json::Value) -> laravel::Result<Option<String>> 
         Some(id) => User::find(id).await?.map(|user| user.name),
         None => None,
     })
-}
-
-/// Runs of `projects` in one of `statuses`, last changed since `since` if given.
-async fn count(projects: &[u64], statuses: &[RunStatus], since: Option<Timestamp>) -> laravel::Result<usize> {
-    let mut query = AgentRun::query()
-        .filter(AgentRun::project_id.is_in(projects.to_vec()) & AgentRun::status.is_in(statuses.to_vec()));
-    if let Some(since) = since {
-        query = query.filter(AgentRun::updated_at.ge(since));
-    }
-    Ok(query.count().await? as usize)
 }
 
 pub async fn create(
@@ -222,7 +191,7 @@ pub async fn create(
 }
 
 /// The organization `user` may add a project to in the console, if there is one.
-async fn where_to_add(user: &User) -> laravel::Result<Option<u64>> {
+pub(crate) async fn where_to_add(user: &User) -> laravel::Result<Option<u64>> {
     for membership in Membership::of(user).await? {
         let organization = Organization::find_or_fail(membership.organization_id).await?;
         if user.can(OrganizationPolicy::add_projects, &organization).await? {

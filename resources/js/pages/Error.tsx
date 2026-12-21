@@ -29,10 +29,10 @@ export default function Error({ error }: Props) {
                     <p className="mt-4 text-4xl font-semibold tabular-nums">{error.status}</p>
                     <p className="mt-1 text-sm text-muted">{error.message}</p>
                     <Link
-                        href="/runs"
+                        href="/dashboard"
                         className="mt-6 inline-flex items-center gap-1.5 rounded-lg bg-sign px-4 py-2 text-sm font-medium text-white hover:bg-sign-deep"
                     >
-                        Back to runs
+                        Back to the dashboard
                         <Icon name="arrow" className="size-4" />
                     </Link>
                 </main>

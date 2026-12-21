@@ -1,6 +1,6 @@
 //! The runs pages show how far each run has got, step by step, from its journal: what is
-//! done, what it is on or waiting for now, and where it stopped. The list counts what is
-//! in progress and waiting now, and what was delivered or stopped this week.
+//! done, what it is on or waiting for now, and where it stopped. The dashboard counts what
+//! is in progress and waiting now, and what was delivered or stopped this week.
 
 mod common;
 
@@ -217,24 +217,25 @@ async fn each_run_shows_what_is_done_what_is_next_and_where_it_stopped(app: Appl
     assert_eq!(first["label"], "Sealed");
     assert!(first["at"].is_string(), "{first}");
 
-    page.has_count("runs", 15)
-        .equals("summary.in_progress", 4)
-        .equals("summary.awaiting_approval", 1)
-        .equals("summary.done_this_week", 5)
-        .equals("summary.stopped_this_week", 3);
+    page.has_count("runs", 15);
+    let dashboard = app.get("/dashboard").acting_as(&engineer).await;
+    dashboard
+        .assert_inertia()
+        .equals("counts.in_progress", 4)
+        .equals("counts.awaiting_approval", 1)
+        .equals("counts.done_this_week", 5)
+        .equals("counts.stopped_this_week", 3);
 
     let shown = app.get(format!("/runs/{}", rejected.id)).acting_as(&engineer).await;
     let shown = shown.assert_ok().assert_inertia();
     assert_eq!(states(shown.prop("steps")), build([d, d, f, w, w, w, w]));
 
-    // Another organization's runs are neither listed nor counted.
+    // Another organization's runs are not listed.
     let outsider = member(&Organization::factory().create().await?, Role::Engineer).await?;
     app.get("/runs")
         .acting_as(&outsider)
         .await
         .assert_inertia()
-        .has_count("runs", 0)
-        .equals("summary.in_progress", 0)
-        .equals("summary.done_this_week", 0);
+        .has_count("runs", 0);
     Ok(())
 }

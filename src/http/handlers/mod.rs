@@ -3,6 +3,7 @@ pub mod api;
 pub mod chatgpt_accounts;
 pub mod chatgpt_sign_ins;
 pub mod claude_accounts;
+pub mod dashboard;
 pub mod evidence_key;
 pub mod export_attempts;
 pub mod exports;

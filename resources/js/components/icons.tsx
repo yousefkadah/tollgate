@@ -5,6 +5,27 @@ import type { ReactNode } from 'react';
  * Contributors, with parts derived from Feather (MIT). The license text is in LICENSES/lucide-ISC.txt.
  */
 const shapes = {
+    dashboard: (
+        <>
+            <rect width="7" height="9" x="3" y="3" rx="1" />
+            <rect width="7" height="5" x="14" y="3" rx="1" />
+            <rect width="7" height="9" x="14" y="12" rx="1" />
+            <rect width="7" height="5" x="3" y="16" rx="1" />
+        </>
+    ),
+    menu: (
+        <>
+            <path d="M4 5h16" />
+            <path d="M4 12h16" />
+            <path d="M4 19h16" />
+        </>
+    ),
+    sidebar: (
+        <>
+            <rect width="18" height="18" x="3" y="3" rx="2" />
+            <path d="M9 3v18" />
+        </>
+    ),
     runs: (
         <>
             <path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" />

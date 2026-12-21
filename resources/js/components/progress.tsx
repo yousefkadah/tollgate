@@ -115,6 +115,14 @@ export function StepStrip({ steps }: { steps: (RunStep & { warn?: boolean })[] }
     );
 }
 
+const doing: Record<string, string> = {
+    sealed: 'Sealing a copy',
+    scope: 'Checking the scope',
+    verified: 'Running the checks',
+    delivered: 'Delivering',
+    finished: 'Finishing',
+};
+
 /** Where a run is now, in a few words: the step it is on or stopped at, or that it ended. */
 export function whereItIs(run: Pick<AgentRun, 'status' | 'agent'>, steps: RunStep[]): string {
     const current = steps.find((step) => step.state === 'current');
@@ -135,7 +143,7 @@ export function whereItIs(run: Pick<AgentRun, 'status' | 'agent'>, steps: RunSte
         if (current.key === 'agent') {
             return run.agent === OWN_COMPUTER ? 'Waiting for Claude Code on a person’s computer' : 'Agent at work';
         }
-        return `${current.label}…`;
+        return doing[current.key] ?? `${current.label}…`;
     }
     const last = steps[steps.length - 1];
     return last?.key === 'merged' ? 'Merged' : last?.key === 'delivered' ? 'Delivered' : 'Finished';

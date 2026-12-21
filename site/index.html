@@ -554,6 +554,140 @@
                 text-align: center;
             }
 
+            /* The dashboard, drawn */
+            .board {
+                display: grid;
+                grid-template-columns: 132px minmax(0, 1fr);
+                max-width: 920px;
+                margin-top: 40px;
+                border: 2px solid var(--rule);
+                border-radius: 14px;
+                background: #edf4fd;
+                font-size: 0.92rem;
+                line-height: 1.35;
+                overflow: hidden;
+            }
+            .board p,
+            .board ul {
+                margin: 0;
+                padding: 0;
+                list-style: none;
+            }
+            .board .menu {
+                padding: 16px 12px;
+                border-right: 2px solid var(--rule);
+                background: #fff;
+                color: var(--muted);
+            }
+            .board .menu li {
+                padding: 7px 10px;
+                border-radius: 7px;
+            }
+            .board .menu .here {
+                background: #dde9fc;
+                color: var(--sign);
+                font-weight: 700;
+            }
+            .board .page {
+                display: grid;
+                grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+                gap: 14px;
+                padding: 18px;
+            }
+            .board .hello {
+                grid-column: 1 / -1;
+                font-size: 1.25rem;
+                font-weight: 800;
+            }
+            .board .card {
+                border: 2px solid var(--rule);
+                border-radius: 11px;
+                background: #fff;
+                overflow: hidden;
+            }
+            .board .card > b {
+                display: block;
+                padding: 11px 14px;
+            }
+            .board .card li {
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                gap: 12px;
+                padding: 10px 14px;
+                border-top: 2px solid var(--rule);
+            }
+            .board .card li small {
+                display: block;
+                color: var(--muted);
+                font-size: 0.82rem;
+            }
+            .board .card li em {
+                flex: none;
+                color: var(--sign);
+                font-style: normal;
+                font-weight: 700;
+            }
+            .board .steps {
+                display: flex;
+                gap: 3px;
+                margin-top: 7px;
+            }
+            .board .steps i {
+                width: 20px;
+                height: 6px;
+                border-radius: 3px;
+                background: #d3e0f1;
+            }
+            .board .steps .on {
+                background: var(--sign);
+            }
+            .board .steps .now {
+                background: #7692ff;
+            }
+            .board .days {
+                display: flex;
+                align-items: flex-end;
+                gap: 4px;
+                height: 92px;
+                padding: 0 14px;
+            }
+            .board .under {
+                grid-column: 1 / -1;
+            }
+            .board .days span {
+                display: flex;
+                flex: 1;
+                flex-direction: column;
+                justify-content: flex-end;
+                gap: 2px;
+                height: 100%;
+            }
+            .board .days i {
+                border-radius: 3px 3px 0 0;
+                background: var(--sign);
+            }
+            .board .days .bad {
+                background: var(--stop);
+            }
+            .board .key {
+                padding: 10px 14px 12px;
+                color: var(--muted);
+                font-size: 0.82rem;
+            }
+            .board .key i {
+                display: inline-block;
+                width: 9px;
+                height: 9px;
+                margin-right: 5px;
+                border-radius: 50%;
+                background: var(--sign);
+            }
+            .board .key .bad {
+                margin-left: 12px;
+                background: var(--stop);
+            }
+
             /* Controls */
             .controls {
                 display: grid;
@@ -706,6 +840,15 @@
                 .works {
                     grid-template-columns: 1fr;
                     gap: 22px;
+                }
+            }
+            @media (max-width: 680px) {
+                .board,
+                .board .page {
+                    grid-template-columns: minmax(0, 1fr);
+                }
+                .board .menu {
+                    display: none;
                 }
             }
             @media (max-width: 520px) {
@@ -864,11 +1007,81 @@
                     </li>
                 </ol>
                 <p class="lede">
-                    The console shows each run's progress through these stops as it happens: what is running, what waits
-                    for a person, and where a run stopped. When a change waits for someone who can approve it, or a run
-                    fails, Tollgate tells the people who can act by email, Slack or Teams, with a link back. A message
-                    never carries the patch or the task, and nothing can be approved from it.
+                    The console opens on a dashboard: what waits for you, how far each run has got, and what the last
+                    two weeks brought. When a change waits for someone who can approve it, or a run fails, Tollgate
+                    tells the people who can act by email, Slack or Teams, with a link back. A message never carries the
+                    patch or the task, and nothing can be approved from it.
                 </p>
+                <div
+                    class="board"
+                    role="img"
+                    aria-label="The dashboard. Three things wait for you: a change to approve, a run that needs your Claude Code, and rules to approve. One run is under way. A chart shows the runs done and stopped each day."
+                >
+                    <ul class="menu">
+                        <li class="here">Dashboard</li>
+                        <li>Runs</li>
+                        <li>Proposals</li>
+                        <li>Rules</li>
+                        <li>Models</li>
+                        <li>Integrations</li>
+                        <li>Metrics</li>
+                    </ul>
+                    <div class="page">
+                        <p class="hello">3 things wait for you</p>
+                        <div class="card">
+                            <b>Waiting for you</b>
+                            <ul>
+                                <li>
+                                    <span>Round fees up to the next half hour<small>Change to approve</small></span>
+                                    <em>Review</em>
+                                </li>
+                                <li>
+                                    <span>Say what a lost ticket costs<small>Waits for your Claude Code</small></span>
+                                    <em>Open</em>
+                                </li>
+                                <li>
+                                    <span>Rules for every project, version 4<small>Rules to approve</small></span>
+                                    <em>Read</em>
+                                </li>
+                            </ul>
+                        </div>
+                        <div class="card">
+                            <b>Last two weeks</b>
+                            <div class="days">
+                                <span><i style="height: 18%"></i></span>
+                                <span><i style="height: 36%"></i></span>
+                                <span></span>
+                                <span><i style="height: 54%"></i></span>
+                                <span><i style="height: 36%"></i></span>
+                                <span></span>
+                                <span><i style="height: 54%"></i></span>
+                                <span><i class="bad" style="height: 18%"></i><i style="height: 36%"></i></span>
+                                <span><i style="height: 18%"></i></span>
+                                <span><i class="bad" style="height: 18%"></i></span>
+                                <span><i style="height: 54%"></i></span>
+                                <span><i class="bad" style="height: 18%"></i><i style="height: 72%"></i></span>
+                                <span></span>
+                                <span><i style="height: 36%"></i></span>
+                            </div>
+                            <p class="key"><i></i>Done<i class="bad"></i>Stopped</p>
+                        </div>
+                        <div class="card under">
+                            <b>Under way</b>
+                            <ul>
+                                <li>
+                                    <span>
+                                        Speed up the search for a free space
+                                        <span class="steps">
+                                            <i class="on"></i><i class="on"></i><i class="on"></i><i class="now"></i
+                                            ><i></i><i></i><i></i>
+                                        </span>
+                                    </span>
+                                    <small>Running the checks</small>
+                                </li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
             </section>
 
             <section class="wrap" aria-labelledby="solo-title">

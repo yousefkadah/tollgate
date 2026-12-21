@@ -5,7 +5,7 @@ use laravel::prelude::*;
 use laravel::rate_limit::Limit;
 
 use crate::actions::setup;
-use crate::http::handlers::runs;
+use crate::http::handlers::dashboard;
 use crate::models::User;
 use crate::support::program_here;
 
@@ -33,7 +33,7 @@ pub async fn store(auth: Auth<User>, form: Valid<Login>) -> laravel::Result<Redi
         .throttle(Limit::per_minute(5))
         .await?;
 
-    Ok(Redirect::intended(runs::index, ()))
+    Ok(Redirect::intended(dashboard::index, ()))
 }
 
 pub async fn destroy(auth: Auth<User>, inertia: Inertia) -> laravel::Result<Redirect> {
