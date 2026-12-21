@@ -4,7 +4,18 @@
 
 Tollgate is an open-source control plane for AI coding agents. A chief engineer sets one set of rules for every agent and repository. Tollgate then runs each agent in a sandbox under those rules, verifies its work independently, and delivers only the exact diff a human approved.
 
-> **Status: early development.** Built and tested so far: the trust core (milestone 1), sealing, the Docker sandbox and agent adapters for Claude Code, Codex CLI, Gemini CLI and Agent Client Protocol agents (milestone 2), independent verification (milestone 3), the control plane with its rules console, approvals and run workflow (milestone 4), and integrations (milestone 5): GitHub and GitLab delivery as draft pull or merge requests, tickets from GitHub, GitLab, Jira and Linear, and single sign-on through OpenID Connect, and budgets and model routing (milestone 6): each run takes the cheapest model route its rules allow, holds budget against a monthly limit, and reaches its model only through Tollgate's gateway, on a network with no other way out. Evidence and observability (milestone 7): every delivered change gets a signed in-toto statement, agent runs and model calls are traced as OpenTelemetry GenAI spans, and a metrics page shows what the gate did. Hardening (milestone 8): path handling and the manifest scanner are fuzzed, a quickstart runs on SQLite, four rule packs are ready to propose, and releases carry signed build provenance. Since then: distributed execution (V2) on self-hosted workers, under gVisor or in E2B, with Bitbucket and Azure DevOps delivery; and the review gate (V3): review rules with an explainable risk score, AI reviewers whose findings can only add to what a change needs, and post-merge audits that show what became of each risk band's changes. Continuous improvement (V4): Tollgate proposes a regression test for each error Sentry resolved, an alert for each PagerDuty incident a person reported, and a runbook for each incident monitoring raised or Datadog monitor that fired, for a person to start through the same gate, and two weeks after each merges it checks whether the signal came back. The review loop (V5): a change can be declined or sent back to its agent with notes, people hear by email, Slack or Teams when they're needed, checks get their own databases and caches, and the metrics page keeps a scorecard for each agent and model route. Rules as code and compliance (V6): rules can come from a policy repository, still put in force by people in the console, each organization's journal and evidence can be exported to a SIEM or an S3-compatible bucket, and the rules can send a share of build runs to a challenger agent or model route, to compare it with the usual one on the scorecards. Personal accounts (V7): Codex runs can use the ChatGPT plan of whoever starts them, and people can run Claude Code themselves, on their own computer and Claude plan, for a run that goes through the same gate, each within a weekly limit the person sets. Working alone (V8): one person can set Tollgate up from a link, add a project from a folder and approve their own rule changes, each marked as self-approved, for as long as nobody else is in the organization. The setup helper (V9): a guide shows how far the setup is and what comes next, and an AI on every page answers questions and fills in the forms, which a person reads and sends. Connect by allowing it (V10): GitHub connects with one click and no token, and projects are picked from its repositories. A run has gone from an issue on the real GitHub, through Claude Code on a real Claude plan, to a draft pull request there. The other integrations and model providers are tested against faked APIs, not yet against live services. The first release, [v0.1.0](https://github.com/yousefkadah/tollgate/releases/tag/v0.1.0), is an early preview. An outside review of the threat model and a tested disclosure process are still to come. See [docs/PLAN.md](docs/PLAN.md). Not ready for production use.
+> **Status: 1.0 beta.** Everything planned for 1.0 is built and tested, and [v1.0.0-beta.1](https://github.com/yousefkadah/tollgate/releases/tag/v1.0.0-beta.1) is out. Try it on real projects, but don't rely on it in production yet.
+
+What it does today:
+
+- **The gate.** Agents run in a sandbox under your rules: Claude Code, Codex CLI, Gemini CLI or any Agent Client Protocol agent. Tollgate checks the result itself, and people approve the exact change, decline it or send it back.
+- **For one developer.** Set it up from a link, add a project from a folder or a GitHub repository, run Claude Code on your own plan, and see on a dashboard what waits for you. A helper fills in the forms for you to check.
+- **For a team.** Roles, single sign-on, rules that ask for more approvals as risk rises, AI reviewers, budgets and model routes, notifications, and rules from a Git repository.
+- **Where it works.** GitHub, GitLab, Bitbucket and Azure DevOps for code, and tickets from GitHub, GitLab, Jira and Linear. Runs can go to your own workers, gVisor or E2B.
+- **Proof.** Signed evidence for each delivered change, a hash-chained journal you can export, audits of what became of each merged change, and scorecards for each agent.
+- **Follow-up from production.** Proposals from Sentry, PagerDuty and Datadog for a test, an alert or a runbook, each started by a person.
+
+Tried for real, and not yet: a run has gone from an issue on GitHub, through Claude Code on a Claude plan, to a draft pull request there. Codex on a ChatGPT plan and the setup helper's chat haven't met the real services yet, and the other integrations and model providers are tested against faked ones. An outside review of the threat model and a tested disclosure process are still to come. [CHANGELOG.md](CHANGELOG.md) says what is new, and [docs/PLAN.md](docs/PLAN.md) what is left.
 
 ## Why
 
@@ -32,7 +43,18 @@ Tollgate is a neutral layer that works across code hosts and agents, and you run
 
 ## Quickstart
 
-See the gate stop an agent in about ten minutes, with one binary and a SQLite file. Needs Docker and Git. Download and check [the latest release](https://github.com/yousefkadah/tollgate/releases/latest) (see [SECURITY.md](SECURITY.md#verifying-a-release)), unpack it, and in its folder run:
+See the gate stop an agent in about ten minutes, with one binary and a SQLite file. Needs Docker and Git.
+
+Download [the beta](https://github.com/yousefkadah/tollgate/releases/tag/v1.0.0-beta.1) for your computer. With the [GitHub CLI](https://cli.github.com), on a Mac with an Apple chip (use `x86_64-unknown-linux-gnu` or `aarch64-unknown-linux-gnu` on Linux):
+
+```sh
+gh release download v1.0.0-beta.1 --repo yousefkadah/tollgate --pattern '*aarch64-apple-darwin*'
+gh attestation verify tollgate-v1.0.0-beta.1-aarch64-apple-darwin.tar.gz --repo yousefkadah/tollgate
+tar -xzf tollgate-v1.0.0-beta.1-aarch64-apple-darwin.tar.gz
+cd tollgate-v1.0.0-beta.1-aarch64-apple-darwin
+```
+
+The second command checks that this repository's release workflow built the file ([SECURITY.md](SECURITY.md#verifying-a-release)). A Mac may refuse to open the program if you download it in a browser instead, because it isn't signed with an Apple certificate. Then, in that folder:
 
 ```sh
 cp .env.example .env
@@ -53,15 +75,14 @@ Open http://localhost:8000, sign in as `chief@example.com` with the password `pa
 
 ## Use it alone, on your own projects
 
-If you look after your projects by yourself, you hold every role: you set the rules, start the runs and approve the changes. Needs Docker, Git, Rust 1.99 or newer and Node 24. This isn't in v0.1.0, so build it from a checkout:
+If you look after your projects by yourself, you hold every role: you set the rules, start the runs and approve the changes. Needs Docker and Git. Download and unpack the release as in the [quickstart](#quickstart), and in its folder run:
 
 ```sh
-npm ci && npm run build
 cp .env.example .env
-cargo run --release -- key:generate
-cargo run --release -- migrate
-cargo run --release -- tollgate:setup
-cargo run --release -- serve
+./tollgate key:generate
+./tollgate migrate
+./tollgate tollgate:setup
+./tollgate serve
 ```
 
 1. **Your account.** Open the link `tollgate:setup` printed. It works for an hour, and only until someone has an account. The form makes your account, your organization and the rules to start from.
@@ -142,7 +163,7 @@ If you have a ChatGPT plan, Codex runs can use it instead of an API key. On **Yo
 If you have a Claude plan and run Tollgate on your own computer, you can do a run yourself in Claude Code, signed in as you. Allow it in the rules (Agents and models, "Claude Code on people's own computers"), start a run with "Claude Code on your computer" (`--agent claude-code-local`), and paste the command from the run's page into a terminal:
 
 ```sh
-cargo run -- tollgate:claude
+./tollgate tollgate:claude
 ```
 
 It opens your own Claude Code in a copy of the source, with the task. Claude Code first asks whether you trust that folder. Leave with `/exit` and hand the change over. If you closed the terminal instead, your work is kept, and the same command offers to hand it over: Tollgate checks its scope, runs the checks in the sandbox and waits for approval, as for any agent. On **Your accounts**, set how much of your Claude week it may reach, such as 80%; Claude Code reports the week as it works, and stops there. Tollgate never reads your sign-in. This agent runs outside Tollgate's sandbox, so read what Claude Code asks before you allow it, and use a sandboxed agent for tickets from people you don't trust. It has been tried with Claude Code 2.1.353 on a real Claude plan ([DECISIONS.md](docs/DECISIONS.md), 0059).

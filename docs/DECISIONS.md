@@ -839,3 +839,16 @@ People landed on the list of runs. It said how many changes waited for approval,
 - **The menu looks like the starter kit's, but is Tollgate's own.** The kit's sidebar needs shadcn/ui, Radix and Lucide's React package. Tollgate adds no packages for looks, so the menu is one small component with the icons already here. It has three groups, shrinks to icons on narrower windows, beside the open helper or when the person says so, and slides in from the left on a phone. Whether it is shrunk is remembered in the browser.
 - The setup guide's progress shows at the foot of the menu on every other page until the first approval.
 - No dependency was added.
+
+## 0064 The 1.0 beta
+
+**Decided:** December 2026.
+
+v0.1.0 was an early preview, and everything planned for 1.0 has been built since. What is left needs people or accounts outside the project: a review of the threat model, a ChatGPT plan that OpenAI accepts, an API key for the setup helper, an E2B account.
+
+- **It is `v1.0.0-beta.1`, a pre-release on GitHub.** The release workflow marks any tag with a hyphen that way. GitHub's "latest release" link skips pre-releases, so the README and the website link to the beta itself.
+- **The release says what hasn't met a real service.** The changelog, the README and the website each name Codex on a ChatGPT plan, the helper's chat and the integrations tested only against faked services. A beta people can judge is worth more than one that sounds finished.
+- **A database moves forward only.** Migrations carry a 0.1.0 database to the beta and there is no way back, so the changelog asks for a backup first.
+- **The README installs the release with `gh release download`.** The Mac binary isn't signed with an Apple certificate, and macOS refuses such a program when a browser downloaded it. The GitHub CLI is already what checks the release's provenance.
+
+**Trade-off:** a beta invites people to try features that only faked services have tested. They are named instead of held back, because trying them needs accounts the project doesn't have.
