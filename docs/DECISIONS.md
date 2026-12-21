@@ -644,7 +644,7 @@ Compliance teams keep their records in a SIEM or in object storage, not in Tollg
   - An `evidence` record is a delivered change's signed DSSE envelope. It follows the `evidence.issued` event whose statement digest it matches.
   - An `organization_event` comes from the organization's own journal, new in this change and chained the same way. It records rule versions proposed and approved (put in force, with the versions they retired), policy repositories linked and unlinked, exports added and removed, and retention changes, each with who did it.
 
-  Journal payloads already hold only hashes of what agents and checks printed, of the task, of send-back notes and of findings, and they name a ticket by its reference and digest. So events go out verbatim, and nothing exported holds the patch, the task, hidden text, tokens or keys.
+  Journal payloads hold only hashes of what agents and checks printed, of the task and of findings, and they name a ticket by its reference and digest. The exceptions are what a reviewer writes in the console: the notes a change is sent back with and the reason it is declined go as written, because a payload must stay exactly as it was hashed. (The next attempt's own `run.submitted` holds only the notes' hash.) So events go out verbatim, and nothing exported holds the patch, the task, hidden text, tokens or keys.
 - **A receiver checks the chain itself.** `hash` is SHA-256 over five fields, each written as its length in 8 big-endian bytes and then its bytes:
   1. `tollgate.journal.v1`;
   2. `seq` in decimal;
@@ -679,3 +679,35 @@ Compliance teams keep their records in a SIEM or in object storage, not in Tollg
   - No API token reaches any of it.
 
 See THREAT-MODEL.md, T30.
+
+## 0057 Challenger routes
+
+Every build run takes the cheapest route its rules allow, so the scorecards only ever show the agents and routes the rules already pick. To compare another agent or model fairly, a level of the rules can now send a share of build runs to a challenger.
+
+- **The rules name it.** Any level can say `"challenger": {"agent": "codex", "route": "opus", "share": 10}`.
+  - It names an agent, a model route or both. The share is the percent of build runs it gets, from 0 to 100.
+  - The most specific level that names one decides. A share of 0 turns off a challenger that a more general level names.
+  - A version is refused when it's proposed if the share is over 100, if it gives a share but names neither an agent nor a route, or if it names an agent Tollgate doesn't have. Whether the route exists, and whether every level allows the challenger, is checked for each run, since routes and other levels change.
+  - The challenger is part of the rule version, so it goes in force only once a second admin approves it. It isn't part of the fingerprint a candidate binds (scope, checks and services), so naming one or changing its share never reshuffles the draw: only the share moves.
+- **Nobody picks which runs go.** The trust core's `routing::draws_challenger` hashes the change's first run ID with the rule fingerprint, under its own domain, `tollgate.challenger.v1`. It takes the first 8 bytes as a big-endian number. The change goes to the challenger when that number modulo 10,000 is under the share times 100.
+  - The same change always draws the same way.
+  - Raising the share only adds changes, so a run drawn at 10% is still drawn at 20%.
+  - The run ID comes from the database, after the run is recorded, so neither the requester nor the agent chooses it.
+  - Analyze and assist runs never draw.
+- **Every attempt of a change stays on its side.** A sent-back attempt takes its first attempt's draw. It starts from the usual agent, then moves to the challenger again only if the draw sent it there.
+  - If the rules no longer name the same challenger, an attempt drawn for it takes the usual route, and its draw says "the rules no longer name this challenger".
+  - A change that drew the usual route stays there.
+- **A challenger runs only where every level allows it.** The trust core's `routing::challenge` decides, before the run starts.
+  - Every level must allow its agent, and every level must accept the run's sandbox. A worker's sandbox is checked as it takes the job, as for any run.
+  - The named route must exist and pass the same checks as any route: the models every level allows, the repository's data class, the agent's provider, and the run's budget for its estimate. With no route named, the cheapest route that passes is taken.
+  - An ACP challenger needs the project's command.
+  - Otherwise the run keeps its usual agent and route, and its draw says why, in Tollgate's own words ("opus: the rules do not allow this model").
+  - The budget held for the run is the same either way.
+- **The same gate.** A challenger's run is checked, verified and approved like any other run, under the same rules. The draw is in the run's `run.submitted` event and in a new `agent_runs.challenger` column: the level, the challenger, its share, whether the change was drawn, why it didn't run if it didn't, and the usual agent. The run page marks a challenger's run, and its approval form says so.
+- **The scorecards only report.** The metrics page adds a comparison for each challenger. It covers the build runs in the window whose rules named that challenger, so both sides come from the same projects, the same window and the same rules.
+  - The challenger's side is the runs that drew it and ran it. The usual side is everything else: runs that drew the usual route, and runs drawn for the challenger that a level didn't allow.
+  - Each side shows what became of its runs, the first attempts approved, what audits found, the cost per kept change and the time to delivery, with a warning under ten runs.
+  - Nothing reads the comparison. Making the challenger the usual route is a change to the rules' agents or models, which a second admin approves.
+- No dependency was added.
+
+See THREAT-MODEL.md, T31.

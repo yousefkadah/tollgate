@@ -55,6 +55,18 @@ export interface Setting {
     unset: boolean;
 }
 
+/** A challenger as the summary words it. */
+export function challengerText(challenger: RuleDocument['challenger']): string {
+    if (challenger == null) return 'Left to other levels';
+    if (challenger.share === 0) return 'None here';
+    const agent = challenger.agent ? (agentLabels[challenger.agent] ?? challenger.agent) : null;
+    const who =
+        agent && challenger.route
+            ? `${agent} on ${challenger.route}`
+            : (agent ?? (challenger.route ? `The ${challenger.route} route` : 'Unnamed'));
+    return `${who}, for ${challenger.share}% of build runs`;
+}
+
 export function settings(document: Partial<RuleDocument>): Setting[] {
     const review = document.review ?? null;
     const proposals = (key: 'tests' | 'alerts' | 'docs') => document.improvements?.[key] ?? [];
@@ -140,6 +152,12 @@ export function settings(document: Partial<RuleDocument>): Setting[] {
                 ? (dataClassLabels[document.data_class]?.label ?? document.data_class)
                 : 'Not set here',
             unset: !document.data_class,
+        },
+        {
+            key: 'challenger',
+            label: 'Challenger',
+            value: challengerText(document.challenger),
+            unset: document.challenger == null,
         },
         {
             key: 'budget_cents',

@@ -3,6 +3,7 @@ use laravel::time::ToSpan;
 use serde::Serialize;
 use tollgate_core::hash::Digest;
 use tollgate_core::review::{HighRisk, PathRule, Review, ReviewRules, ReviewerRule, Severity};
+use tollgate_core::routing;
 use tollgate_core::rules::{DataClass, EffectiveScope, ScopeRules};
 use tollgate_core::sandbox::{Image, Service, Services};
 use tollgate_core::scope;
@@ -12,8 +13,8 @@ use tollgate_core::verify::{self, Checks, RequiredCheck};
 use crate::actions::agents::Agent;
 use crate::actions::{journal, notifications};
 use crate::models::{
-    AgentRun, ImprovementKind, ImprovementsDocument, Organization, Project, ReviewerSpec, Role, RuleDocument,
-    RuleLevel, RuleSet, RuleStatus, RuleVersion, User,
+    AgentRun, ChallengerDocument, ImprovementKind, ImprovementsDocument, Organization, Project, ReviewerSpec, Role,
+    RuleDocument, RuleLevel, RuleSet, RuleStatus, RuleVersion, User,
 };
 
 /// The levels that give one kind of proposal paths, each with its paths.
@@ -46,6 +47,20 @@ pub struct Rules {
     pub proposal_paths: Vec<(ImprovementKind, ProposalPaths)>,
     /// What the candidate binds: scope rules, checks and services.
     pub fingerprint: Digest,
+    /// The challenger build runs draw for, if the rules name one.
+    pub challenger: Option<NamedChallenger>,
+}
+
+/// The challenger the rules name: the most specific level's that names one, unless it
+/// gives it no share.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedChallenger {
+    /// The level that names it.
+    pub level: String,
+    pub agent: Option<String>,
+    pub route: Option<String>,
+    /// Percent of build runs, from 1 to 100.
+    pub share: u8,
 }
 
 impl Rules {
@@ -125,6 +140,7 @@ fn combine_documents(
     let mut max_data_class: Option<DataClass> = None;
     let mut requester_may_approve = None;
     let mut budget_cents: Option<u64> = None;
+    let mut challenger: Option<NamedChallenger> = None;
     let mut proposal_paths: Vec<(ImprovementKind, ProposalPaths)> =
         ImprovementKind::ALL.iter().map(|kind| (*kind, Vec::new())).collect();
 
@@ -177,6 +193,9 @@ fn combine_documents(
         if let Some(limit) = document.budget_cents {
             budget_cents = Some(budget_cents.map_or(limit, |current| current.min(limit)));
         }
+        if let Some(named) = &document.challenger {
+            challenger = challenger_rule(label, named)?;
+        }
     }
 
     if let Some(kind) = improvement {
@@ -215,6 +234,7 @@ fn combine_documents(
         reviewers,
         proposal_paths,
         fingerprint,
+        challenger,
     };
     // A reviewer is an agent on the code like any other.
     if let Some(reviewer) = rules.reviewers.iter().find(|r| !rules.allows_agent(&r.agent)) {
@@ -552,6 +572,43 @@ fn review_rules(label: &str, document: &RuleDocument) -> laravel::Result<(Review
         rules = rules.attempts(attempts).map_err(invalid_rules)?;
     }
     Ok((rules, review.reviewers.clone()))
+}
+
+/// The challenger a level names, if it gives it a share. Whether it may run is decided
+/// for each run it's drawn for, since routes and other levels change.
+fn challenger_rule(label: &str, named: &ChallengerDocument) -> laravel::Result<Option<NamedChallenger>> {
+    let refuse = |why: String| Err(laravel::abort_with(422, format!("{label}: {why}")));
+    let share = match u8::try_from(named.share) {
+        Ok(share) if share <= routing::MAX_SHARE => share,
+        _ => {
+            return refuse(format!(
+                "a challenger takes at most {}% of build runs.",
+                routing::MAX_SHARE
+            ));
+        }
+    };
+    if share > 0 && named.agent.is_none() && named.route.is_none() {
+        return refuse("a challenger names an agent, a model route or both.".to_string());
+    }
+    if let Some(agent) = &named.agent
+        && Agent::named(agent).is_none()
+    {
+        return refuse(format!(
+            "the challenger names {agent:?}, which is not an agent. Use one of {}.",
+            Agent::NAMES.join(", ")
+        ));
+    }
+    if let Some(route) = &named.route
+        && (route.trim().is_empty() || route.trim() != route || route.len() > 100)
+    {
+        return refuse("the challenger's model route needs its name, as the organization gives it.".to_string());
+    }
+    Ok((share > 0).then(|| NamedChallenger {
+        level: label.to_string(),
+        agent: named.agent.clone(),
+        route: named.route.clone(),
+        share,
+    }))
 }
 
 /// The trust core's rule for a reviewer, once Tollgate can run it as written.

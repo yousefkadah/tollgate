@@ -64,10 +64,8 @@ interface ProposalOutcomes {
     }[];
 }
 
-/** One agent on one model route; each run counts once, whichever attempt it was. */
-interface Scorecard {
-    agent: string;
-    route: string | null;
+/** What became of a set of build runs. */
+interface Outcomes {
     runs: number;
     delivered: number;
     sent_back: number;
@@ -84,9 +82,28 @@ interface Scorecard {
     time_to_delivery: Spread;
 }
 
+/** One agent on one model route; each run counts once, whichever attempt it was. */
+interface Scorecard extends Outcomes {
+    agent: string;
+    route: string | null;
+}
+
+/** A challenger beside the usual route, over the same projects and window. */
+interface Comparison {
+    agent: string | null;
+    route: string | null;
+    share: number;
+    projects: string[];
+    challenger: Outcomes;
+    usual: Outcomes;
+    /** Runs drawn for the challenger that some level didn't allow it. */
+    refused: number;
+}
+
 interface Scorecards {
     overall: Scorecard[];
     projects: { project_id: number; name: string; scorecards: Scorecard[] }[];
+    challengers: Comparison[];
 }
 
 interface Metrics {
@@ -621,6 +638,192 @@ function ScorecardCard({ card, afterDays }: { card: Scorecard; afterDays: number
     );
 }
 
+/** The challenger's name: its agent, its route, or both. */
+function challengerName(comparison: Comparison) {
+    const agent = comparison.agent ? (agentLabels[comparison.agent] ?? comparison.agent) : null;
+    if (agent && comparison.route) return `${agent} on ${comparison.route}`;
+    return agent ?? `The ${comparison.route} route`;
+}
+
+interface Measure {
+    label: string;
+    /** The side's value as text, and a number to size its bar by. */
+    of: (side: Outcomes) => { text: string; value: number | null; note?: string };
+    /** Whether a smaller value is better, so the bar shows the smaller one as the larger. */
+    lower?: boolean;
+}
+
+const rate = (part: number, whole: number) => (whole === 0 ? null : (part * 100) / whole);
+
+const measures: Measure[] = [
+    {
+        label: 'Delivered',
+        of: (side) => {
+            const ended = side.runs - side.going;
+            return {
+                text: share(side.delivered, ended),
+                value: rate(side.delivered, ended),
+                note: `of ${ended} ended`,
+            };
+        },
+    },
+    {
+        label: 'Approved on the first attempt',
+        of: (side) => ({
+            text: share(side.first_attempts_approved, side.first_attempts_decided),
+            value: rate(side.first_attempts_approved, side.first_attempts_decided),
+            note: `of ${side.first_attempts_decided} decided`,
+        }),
+    },
+    {
+        label: 'Kept after audit',
+        of: (side) => {
+            const audited = side.kept + side.reworked + side.reverted;
+            return { text: share(side.kept, audited), value: rate(side.kept, audited), note: `of ${audited} audited` };
+        },
+    },
+    {
+        label: 'Cost per kept change',
+        of: (side) => ({ text: dollars(side.cost_per_kept_change_cents), value: side.cost_per_kept_change_cents }),
+        lower: true,
+    },
+    {
+        label: 'Median time to delivery',
+        of: (side) => ({
+            text: duration(side.time_to_delivery.median_seconds),
+            value: side.time_to_delivery.median_seconds,
+        }),
+        lower: true,
+    },
+];
+
+/** Two bars, the challenger's above the usual route's, sized against each other. */
+function Versus({ measure, comparison }: { measure: Measure; comparison: Comparison }) {
+    const sides = [
+        { key: 'challenger', label: 'Challenger', fill: 'bg-live', ...measure.of(comparison.challenger) },
+        { key: 'usual', label: 'Usual route', fill: 'bg-sign', ...measure.of(comparison.usual) },
+    ];
+    const known = sides.map((side) => side.value).filter((value): value is number => value !== null);
+    const least = Math.min(...known);
+    // Rates are percents already. Where smaller is better, the better side gets the full bar.
+    const width = (value: number | null) => {
+        if (value === null) return 0;
+        if (!measure.lower) return value;
+        return value === 0 ? 100 : (least * 100) / value;
+    };
+    return (
+        <div>
+            <p className="text-sm">{measure.label}</p>
+            <div className="mt-1 space-y-1">
+                {sides.map((side) => (
+                    <div key={side.key} className="grid grid-cols-[6.5rem_1fr_auto] items-center gap-2 text-xs">
+                        <span className="text-muted">{side.label}</span>
+                        <div
+                            className="h-2.5 rounded-full bg-paper"
+                            role="img"
+                            aria-label={`${side.label}: ${side.text}${side.note ? ` ${side.note}` : ''}`}
+                        >
+                            {width(side.value) > 0 && (
+                                <div
+                                    className={`h-2.5 rounded-full ${side.fill}`}
+                                    style={{ width: `${Math.max(width(side.value), 2)}%` }}
+                                />
+                            )}
+                        </div>
+                        <span className="w-24 text-right tabular-nums">
+                            <span className="font-semibold">{side.text}</span>
+                            {side.note && <span className="ml-1 text-muted">{side.note}</span>}
+                        </span>
+                    </div>
+                ))}
+            </div>
+        </div>
+    );
+}
+
+function Challengers({ comparisons, days }: { comparisons: Comparison[]; days: number }) {
+    return (
+        <Section title="Challengers">
+            <p className="mb-3 text-sm text-muted">
+                Each challenger the rules name, beside the usual route, from the build runs started in the last {days}{' '}
+                days in the projects whose rules name it. Which changes go is a draw no one picks. This only reports:
+                making a challenger the usual route is a rule change a second admin approves.
+            </p>
+            <ul className="grid gap-3 lg:grid-cols-2">
+                {comparisons.map((comparison) => {
+                    const total = comparison.challenger.runs + comparison.usual.runs;
+                    const few = Math.min(comparison.challenger.runs, comparison.usual.runs) < COMPARABLE;
+                    return (
+                        <li
+                            key={`${comparison.agent ?? ''} ${comparison.route ?? ''}`}
+                            className="flex min-w-0 flex-col gap-4 rounded-xl border border-rule bg-white p-4 shadow-sm"
+                        >
+                            <div className="flex items-start gap-3">
+                                {comparison.agent ? (
+                                    <AgentMark agent={comparison.agent} />
+                                ) : (
+                                    <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-rule bg-white text-sign">
+                                        <Icon name="models" className="size-5" />
+                                    </span>
+                                )}
+                                <div className="min-w-0 flex-1">
+                                    <p className="font-medium break-words">{challengerName(comparison)}</p>
+                                    <p className="text-xs break-words text-muted">
+                                        {comparison.projects.join(', ') || 'No project'}
+                                    </p>
+                                </div>
+                                <span className="shrink-0 rounded-full bg-live/20 px-2.5 py-0.5 text-xs font-medium">
+                                    {comparison.share}% of build runs
+                                </span>
+                            </div>
+
+                            <div>
+                                <div className="flex items-baseline justify-between text-sm">
+                                    <span>Runs on each side</span>
+                                    <span className="text-xs text-muted tabular-nums">
+                                        {comparison.challenger.runs} challenger · {comparison.usual.runs} usual
+                                    </span>
+                                </div>
+                                <div
+                                    className="mt-1 flex h-3 gap-0.5 overflow-hidden rounded-full bg-paper"
+                                    role="img"
+                                    aria-label={`${comparison.challenger.runs} of ${total} runs went to the challenger`}
+                                >
+                                    {comparison.challenger.runs > 0 && (
+                                        <div
+                                            className="h-full bg-live"
+                                            style={{ width: `${(comparison.challenger.runs * 100) / total}%` }}
+                                        />
+                                    )}
+                                    {comparison.usual.runs > 0 && <div className="h-full flex-1 bg-sign" />}
+                                </div>
+                                {few && (
+                                    <p className="mt-1.5 flex items-center gap-1.5 text-xs text-muted">
+                                        <Icon name="warning" className="size-3" />
+                                        Fewer than {COMPARABLE} runs on a side: too few to compare
+                                    </p>
+                                )}
+                                {comparison.refused > 0 && (
+                                    <p className="mt-1.5 flex items-center gap-1.5 text-xs text-muted">
+                                        <Icon name="blocked" className="size-3" />
+                                        {comparison.refused} {comparison.refused === 1 ? 'run' : 'runs'} drawn for the
+                                        challenger took the usual route, since some level didn’t allow it. Each run’s
+                                        journal says why.
+                                    </p>
+                                )}
+                            </div>
+
+                            {measures.map((measure) => (
+                                <Versus key={measure.label} measure={measure} comparison={comparison} />
+                            ))}
+                        </li>
+                    );
+                })}
+            </ul>
+        </Section>
+    );
+}
+
 function AgentScorecards({ scorecards, days, afterDays }: { scorecards: Scorecards; days: number; afterDays: number }) {
     const [projectId, setProjectId] = useState<number | null>(null);
     const project = scorecards.projects.find((candidate) => candidate.project_id === projectId);
@@ -1104,6 +1307,10 @@ export default function Index({ organizations, days }: Props) {
                         days={days}
                         afterDays={metrics.audits.after_days}
                     />
+
+                    {metrics.scorecards.challengers.length > 0 && (
+                        <Challengers comparisons={metrics.scorecards.challengers} days={days} />
+                    )}
 
                     <Audits audits={metrics.audits} days={days} />
 

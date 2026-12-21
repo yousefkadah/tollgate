@@ -1,9 +1,11 @@
 //! How each agent has done on each model route, overall and in each project, from the
 //! build runs started in a window: what became of each run, how often a person approved
 //! a first attempt, what audits found of what it delivered, what a kept change cost and
-//! how long delivery took. Scorecards only report: no route and no rule reads them.
+//! how long delivery took. Where the rules name a challenger, each challenger is set
+//! beside the usual route, over the same projects and window. Scorecards only report: no
+//! route and no rule reads them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use laravel::time::{Dates, Timestamp};
 use serde::Serialize;
@@ -17,6 +19,28 @@ pub struct Scorecards {
     pub overall: Vec<Scorecard>,
     /// Each project with build runs in the window, by name.
     pub projects: Vec<ProjectScorecards>,
+    /// Each challenger the window's build runs drew for, beside the usual route.
+    pub challengers: Vec<Comparison>,
+}
+
+/// A challenger beside the usual route: the build runs in the window that drew for it,
+/// all in projects whose rules named it, on each side. Each run counts on the side it
+/// ran.
+#[derive(Debug, Serialize)]
+pub struct Comparison {
+    pub agent: Option<String>,
+    pub route: Option<String>,
+    /// The share of build runs the latest draw gave it, in percent.
+    pub share: u8,
+    /// The projects whose runs drew for it, by name.
+    pub projects: Vec<String>,
+    /// Runs that drew the challenger and ran it.
+    pub challenger: Outcomes,
+    /// Runs that drew the usual route, and runs that drew the challenger but weren't
+    /// allowed it.
+    pub usual: Outcomes,
+    /// Runs drawn for the challenger that took the usual route instead.
+    pub refused: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -33,6 +57,13 @@ pub struct Scorecard {
     pub agent: String,
     /// None for runs that reached no model, such as a project's own command.
     pub route: Option<String>,
+    #[serde(flatten)]
+    pub outcomes: Outcomes,
+}
+
+/// What became of a set of build runs.
+#[derive(Debug, Serialize)]
+pub struct Outcomes {
     pub runs: usize,
     pub delivered: usize,
     /// Sent back to the agent with notes; the next attempt is another run.
@@ -111,6 +142,12 @@ impl Tally {
         Scorecard {
             agent,
             route,
+            outcomes: self.outcomes(),
+        }
+    }
+
+    fn outcomes(self) -> Outcomes {
+        Outcomes {
             runs: self.runs,
             delivered: self.delivered,
             sent_back: self.sent_back,
@@ -132,8 +169,19 @@ impl Tally {
 fn ranked(tallies: BTreeMap<Key, Tally>) -> Vec<Scorecard> {
     let mut scorecards: Vec<Scorecard> = tallies.into_iter().map(|(key, tally)| tally.scorecard(key)).collect();
     // The map is ordered by agent and route already, and the sort is stable.
-    scorecards.sort_by_key(|scorecard| std::cmp::Reverse(scorecard.runs));
+    scorecards.sort_by_key(|scorecard| std::cmp::Reverse(scorecard.outcomes.runs));
     scorecards
+}
+
+/// One challenger's runs while they are counted.
+#[derive(Default)]
+struct Challenged {
+    challenger: Tally,
+    usual: Tally,
+    refused: usize,
+    /// The latest draw's time and share.
+    latest: Option<(Timestamp, u8)>,
+    projects: BTreeSet<u64>,
 }
 
 pub async fn for_projects(projects: &[Project], since: Timestamp) -> laravel::Result<Scorecards> {
@@ -162,11 +210,26 @@ pub async fn for_projects(projects: &[Project], since: Timestamp) -> laravel::Re
     let known: BTreeMap<u64, &AgentRun> = runs.iter().map(|run| (run.id, run)).collect();
     let mut overall: BTreeMap<Key, Tally> = BTreeMap::new();
     let mut by_project: BTreeMap<u64, BTreeMap<Key, Tally>> = BTreeMap::new();
+    let mut challengers: BTreeMap<(Option<String>, Option<String>), Challenged> = BTreeMap::new();
     for run in &runs {
         let to_delivery = match delivered_at.get(&run.id) {
             Some(at) => Some(first_started(run, &known).await?.diff_in_seconds(at)),
             None => None,
         };
+        if let Some(draw) = &run.challenger {
+            let draw = &draw.0;
+            let challenged = challengers.entry((draw.agent.clone(), draw.route.clone())).or_default();
+            if draw.ran() {
+                challenged.challenger.add(run, to_delivery);
+            } else {
+                challenged.usual.add(run, to_delivery);
+            }
+            challenged.refused += usize::from(draw.drawn && draw.refused.is_some());
+            if challenged.latest.is_none_or(|(at, _)| at < run.created_at) {
+                challenged.latest = Some((run.created_at, draw.share));
+            }
+            challenged.projects.insert(run.project_id);
+        }
         let key: Key = (run.agent.clone(), run.route.clone());
         overall.entry(key.clone()).or_default().add(run, to_delivery);
         by_project
@@ -182,7 +245,33 @@ pub async fn for_projects(projects: &[Project], since: Timestamp) -> laravel::Re
         .filter(|project| by_project.contains_key(&project.id))
         .collect();
     named.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+    let names: BTreeMap<u64, &str> = projects
+        .iter()
+        .map(|project| (project.id, project.name.as_str()))
+        .collect();
+    let challengers = challengers
+        .into_iter()
+        .map(|((agent, route), challenged)| {
+            let mut projects: Vec<String> = challenged
+                .projects
+                .iter()
+                .filter_map(|id| names.get(id).map(|name| name.to_string()))
+                .collect();
+            projects.sort();
+            projects.dedup();
+            Comparison {
+                agent,
+                route,
+                share: challenged.latest.map_or(0, |(_, share)| share),
+                projects,
+                challenger: challenged.challenger.outcomes(),
+                usual: challenged.usual.outcomes(),
+                refused: challenged.refused,
+            }
+        })
+        .collect();
     Ok(Scorecards {
+        challengers,
         overall: ranked(overall),
         projects: named
             .into_iter()

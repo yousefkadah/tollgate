@@ -7,6 +7,7 @@ import { kindPaths } from '../../components/proposals';
 import type {
     AgentRun,
     Audit,
+    ChallengerDraw,
     GatewayRequest,
     Project,
     Requirement,
@@ -19,6 +20,7 @@ import type {
 } from '../../types';
 import { Icon, type IconName } from '../../components/icons';
 import { Logo, agentLogos } from '../../components/logos';
+import { agentLabels } from '../../components/rules/summary';
 import { HiddenText } from './Create';
 
 interface RuleRef {
@@ -132,8 +134,18 @@ export default function Show({
                         </p>
                     )}
                 </div>
-                <Badge value={run.status} />
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:flex-col sm:items-end">
+                    <Badge value={run.status} />
+                    {run.challenger && challengerRan(run.challenger) && (
+                        <span className="flex items-center gap-1 rounded-full bg-live/20 px-2.5 py-0.5 text-xs font-medium">
+                            <Icon name="analyze" className="size-3" />
+                            Challenger
+                        </span>
+                    )}
+                </div>
             </div>
+
+            {run.challenger && <ChallengerNote draw={run.challenger} />}
 
             <section
                 aria-label="Progress"
@@ -270,6 +282,7 @@ export default function Show({
                     attemptsLeft={attempts.max - run.attempt}
                     approvedByYou={approvedByYou}
                     stillNeeded={stillNeeded}
+                    challenger={run.challenger && challengerRan(run.challenger) ? run.challenger : null}
                 />
             )}
 
@@ -481,6 +494,63 @@ export default function Show({
     );
 }
 
+/** Whether the run is the challenger's: drawn for it and allowed it. */
+const challengerRan = (draw: ChallengerDraw) => draw.drawn && draw.refused === null;
+
+/** The challenger's name: its agent, its route, or both. */
+function challengerName(draw: ChallengerDraw) {
+    const agent = draw.agent ? (agentLabels[draw.agent] ?? draw.agent) : null;
+    if (agent && draw.route) return `${agent} on the ${draw.route} route`;
+    return agent ?? `the ${draw.route} route`;
+}
+
+/** What the run drew: the challenger's run, the usual route, or drawn but not allowed it. */
+function ChallengerNote({ draw }: { draw: ChallengerDraw }) {
+    const ran = challengerRan(draw);
+    const level = draw.level === 'org' ? 'the organization' : draw.level.replace(/^(team|repo):/, '$1 ');
+    return (
+        <section
+            aria-label="Challenger"
+            className={`mb-6 flex flex-col gap-3 rounded-xl border p-4 shadow-sm sm:flex-row sm:items-center ${
+                ran ? 'border-live bg-live/10' : 'border-rule bg-white'
+            }`}
+        >
+            <div className="flex min-w-0 flex-1 items-start gap-3">
+                <span
+                    className={`flex size-9 shrink-0 items-center justify-center rounded-lg ${
+                        ran ? 'bg-live/30' : draw.refused ? 'bg-amber/25' : 'bg-paper'
+                    }`}
+                >
+                    <Icon name={draw.refused ? 'blocked' : 'analyze'} className="size-5" />
+                </span>
+                <div className="min-w-0 text-sm">
+                    <p className="font-medium">
+                        {ran
+                            ? `A challenger’s run: ${challengerName(draw)}`
+                            : draw.drawn
+                              ? `Drawn for ${challengerName(draw)}, but it took the usual route`
+                              : 'Drawn for the usual route'}
+                    </p>
+                    <p className="mt-0.5 text-muted">
+                        {draw.refused
+                            ? `Why: ${draw.refused}.`
+                            : `The rules of ${level} send ${draw.share}% of build runs to ${challengerName(draw)}, so the scorecards can set it beside the usual route. Which changes go is a draw no one picks, and every attempt stays on its side.`}
+                    </p>
+                </div>
+            </div>
+            <div className="w-full shrink-0 sm:w-40" aria-hidden="true">
+                <div className="flex h-2.5 gap-0.5 overflow-hidden rounded-full bg-paper">
+                    <div className="h-full bg-live" style={{ width: `${draw.share}%` }} />
+                    {draw.share < 100 && <div className="h-full flex-1 bg-sign" />}
+                </div>
+                <p className="mt-1 text-xs text-muted tabular-nums">
+                    {draw.share}% challenger · {100 - draw.share}% usual
+                </p>
+            </div>
+        </section>
+    );
+}
+
 function ApprovalPanel({
     runId,
     code,
@@ -490,6 +560,7 @@ function ApprovalPanel({
     attemptsLeft,
     approvedByYou,
     stillNeeded,
+    challenger,
 }: {
     runId: number;
     code: string;
@@ -499,6 +570,7 @@ function ApprovalPanel({
     attemptsLeft: number;
     approvedByYou: boolean;
     stillNeeded: Requirement[];
+    challenger: ChallengerDraw | null;
 }) {
     const [last] = stillNeeded;
     const delivers = stillNeeded.length === 1 && !last.role && last.approvals - (last.have ?? 0) === 1;
@@ -511,6 +583,15 @@ function ApprovalPanel({
                 Read the diff and the verification below. Approval binds to this candidate only: any later change to the
                 patch, the report or the rules voids it.
             </p>
+            {challenger && (
+                <p className="mt-2 flex items-start gap-2 rounded-lg bg-live/10 p-2.5 text-sm">
+                    <Icon name="analyze" className="mt-0.5 size-4 shrink-0" />
+                    <span>
+                        This is a challenger’s run, sent to {challengerName(challenger)} by the draw. It went through
+                        the same checks, and needs the same approvals as any other.
+                    </span>
+                </p>
+            )}
             {stillNeeded.length > 0 && (
                 <div className="mt-3 text-sm">
                     <p className="font-medium">Still needed before delivery:</p>

@@ -14,7 +14,9 @@ mod rule;
 mod user;
 mod worker;
 
-pub use agent_run::{AgentRun, AgentRunFactory, AgentRunPolicy, Approval, RunEvent, RunMode, RunStatus};
+pub use agent_run::{
+    AgentRun, AgentRunFactory, AgentRunPolicy, Approval, ChallengerDraw, RunEvent, RunMode, RunStatus,
+};
 pub use api_token::{ApiToken, Scope, TokenScopes};
 pub use budget::{Budget, GatewayRequest};
 pub use export::{ExportDestination, ExportDestinationPolicy, ExportKind, ExportSettings, ObjectLock};
@@ -29,9 +31,9 @@ pub use policy_repository::{PolicyProblem, PolicyRepository};
 pub use project::{CodeHost, Project, ProjectFactory, ProjectPolicy};
 pub use reviewer_run::ReviewerRun;
 pub use rule::{
-    CheckSpec, HighRiskReview, ImprovementsDocument, PathReview, ReviewDocument, ReviewerSpec, RuleDocument, RuleDraft,
-    RuleDraftPolicy, RuleDraftStatus, RuleLevel, RuleSet, RuleSetFactory, RuleSetPolicy, RuleStatus, RuleVersion,
-    RuleVersionFactory, RuleVersionPolicy, ServiceSpec,
+    ChallengerDocument, CheckSpec, HighRiskReview, ImprovementsDocument, PathReview, ReviewDocument, ReviewerSpec,
+    RuleDocument, RuleDraft, RuleDraftPolicy, RuleDraftStatus, RuleLevel, RuleSet, RuleSetFactory, RuleSetPolicy,
+    RuleStatus, RuleVersion, RuleVersionFactory, RuleVersionPolicy, ServiceSpec,
 };
 pub use user::{User, UserFactory};
 pub use worker::{JobKind, JobStatus, Worker, WorkerJob, WorkerLocation};

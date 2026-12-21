@@ -41,13 +41,13 @@ pub async fn create(user: Authenticated<User>, rule_set: RuleSet) -> laravel::Re
 
 /// The values the editor offers, each one the trust core accepts.
 async fn options(rule_set: &RuleSet) -> laravel::Result<Value> {
-    let mut models: Vec<String> = ModelRoute::query()
+    let routes = ModelRoute::query()
         .filter(ModelRoute::organization_id.eq(rule_set.organization_id))
+        .order_by(ModelRoute::name.asc())
         .get()
-        .await?
-        .into_iter()
-        .map(|route| route.model)
-        .collect();
+        .await?;
+    let route_names: Vec<String> = routes.iter().map(|route| route.name.clone()).collect();
+    let mut models: Vec<String> = routes.into_iter().map(|route| route.model).collect();
     models.sort();
     models.dedup();
     let data_classes = [
@@ -72,6 +72,7 @@ async fn options(rule_set: &RuleSet) -> laravel::Result<Value> {
         "approving_roles": roles.into_iter().filter(|r| r.approves_changes()).map(Role::label).collect::<Vec<_>>(),
         "severities": severities.map(Severity::as_str),
         "models": models,
+        "routes": route_names,
     }))
 }
 

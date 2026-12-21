@@ -76,6 +76,8 @@ pub struct AgentRun {
     pub previous_run_id: Option<u64>,
     /// The notes the previous attempt was sent back with, which this one answers.
     pub notes: Option<String>,
+    /// What the run drew when its rules named a challenger.
+    pub challenger: Option<Json<ChallengerDraw>>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -91,6 +93,33 @@ impl AgentRun {
         self.patch
             .as_deref()
             .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+    }
+}
+
+/// What a build run drew when its rules named a challenger. Every attempt of a change
+/// keeps the draw of its first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChallengerDraw {
+    /// The level of the rules that names the challenger, such as `org` or `repo:api`.
+    pub level: String,
+    /// The challenger's agent, if it names one.
+    pub agent: Option<String>,
+    /// The challenger's model route, if it names one.
+    pub route: Option<String>,
+    /// The percent of build runs it takes.
+    pub share: u8,
+    /// Whether the change was drawn for the challenger.
+    pub drawn: bool,
+    /// Why a change drawn for the challenger took its usual route instead.
+    pub refused: Option<String>,
+    /// The agent the change runs on its usual route.
+    pub usual_agent: String,
+}
+
+impl ChallengerDraw {
+    /// Whether the run is the challenger's: drawn for it, and allowed to run it.
+    pub fn ran(&self) -> bool {
+        self.drawn && self.refused.is_none()
     }
 }
 

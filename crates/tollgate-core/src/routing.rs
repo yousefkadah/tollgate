@@ -5,10 +5,20 @@
 //! a run and records why every other route was passed over. Prices are in micro-dollars
 //! per million tokens, so a model at $3 per million input tokens has an input price of
 //! 3,000,000. Budgets are in cents, and costs round up to the next cent.
+//!
+//! Rules can name a challenger, another agent or route or both, for a share of build
+//! runs, so the scorecards have something to compare the usual route with. Which changes
+//! go is a draw no one picks ([`draws_challenger`]), and a drawn challenger runs only
+//! where every level of the rules allows it ([`challenge`]).
 
 use std::fmt;
 
+use crate::hash::{Digest, FieldHasher};
 use crate::rules::DataClass;
+use crate::sandbox;
+
+/// The largest share of build runs a challenger can take, in percent.
+pub const MAX_SHARE: u8 = 100;
 
 /// One way to reach one model.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -186,6 +196,145 @@ pub fn choose(routes: &[Route], need: &Need<'_>) -> Decision {
     Decision {
         chosen: chosen.map(|index| considered[index].route.clone()),
         considered,
+    }
+}
+
+/// Whether the change whose first attempt is the run `change` goes to a challenger that
+/// takes `share` percent of build runs, under rules whose fingerprint is `fingerprint`.
+///
+/// The draw is SHA-256 over the change and the fingerprint, so no one picks it, the same
+/// change always draws the same way, and anyone with the journal can draw it again. A
+/// larger share keeps every change a smaller one drew. Later attempts of a change keep
+/// its first attempt's draw rather than drawing again.
+pub fn draws_challenger(change: u64, fingerprint: &Digest, share: u8) -> bool {
+    let mut hasher = FieldHasher::new("tollgate.challenger.v1");
+    hasher.text(&change.to_string()).digest(fingerprint);
+    let digest = hasher.finish();
+    let mut first = [0_u8; 8];
+    first.copy_from_slice(&digest.0[..8]);
+    u64::from_be_bytes(first) % 10_000 < u64::from(share.min(MAX_SHARE)) * 100
+}
+
+/// The side of a run a drawn challenger would take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Challenge<'a> {
+    /// The agent the challenger's side runs: the challenger's own, or the run's when the
+    /// challenger names only a route.
+    pub agent: &'a str,
+    /// The route the challenger names, if it names one.
+    pub route: Option<&'a str>,
+}
+
+/// What every level of the rules allows, beyond what [`Need`] covers.
+#[derive(Clone, Copy, Debug)]
+pub struct Allowed<'a> {
+    /// Agents every level allows; `None` when no level restricts agents.
+    pub agents: Option<&'a [String]>,
+    /// The sandbox the run will use, or `None` when a worker's sandbox is checked as it
+    /// takes the job, as for every run.
+    pub sandbox: Option<&'a str>,
+    /// Sandboxes every level accepts; `None` when no level restricts them, which still
+    /// leaves out a hosted sandbox.
+    pub sandboxes: Option<&'a [String]>,
+}
+
+/// Why a drawn challenger didn't run. The run takes its usual route instead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// Some level doesn't allow the challenger's agent.
+    AgentNotAllowed {
+        /// The challenger's agent.
+        agent: String,
+    },
+    /// Some level doesn't accept the sandbox the run would use.
+    SandboxNotAccepted {
+        /// The run's sandbox.
+        sandbox: String,
+    },
+    /// The organization has no route by the challenger's name.
+    NoSuchRoute {
+        /// The name the challenger gives.
+        route: String,
+    },
+    /// The challenger's route would be passed over for this run.
+    Route {
+        /// The challenger's route.
+        route: String,
+        /// Why.
+        passed: Passed,
+    },
+    /// No route allows the challenger's agent on this run.
+    NoRoute,
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Refused::AgentNotAllowed { agent } => write!(f, "not every level of the rules allows the agent {agent}"),
+            Refused::SandboxNotAccepted { sandbox } => {
+                write!(f, "not every level of the rules accepts the {sandbox} sandbox")
+            }
+            Refused::NoSuchRoute { route } => write!(f, "the organization has no model route named {route}"),
+            Refused::Route { route, passed } => write!(f, "{route}: {passed}"),
+            Refused::NoRoute => f.write_str("no model route allows the challenger's agent on this run"),
+        }
+    }
+}
+
+/// The route a drawn challenger runs on, or why it can't run. `need` is what the run
+/// needs from a route, with the provider `challenge.agent` calls. A challenger that names
+/// a route runs on that route or not at all; one that names only an agent runs on the
+/// cheapest route the rules allow it, as any run does.
+pub fn challenge(
+    challenge: &Challenge<'_>,
+    routes: &[Route],
+    need: &Need<'_>,
+    allowed: &Allowed<'_>,
+) -> Result<Decision, Refused> {
+    if allowed
+        .agents
+        .is_some_and(|agents| !agents.iter().any(|agent| agent == challenge.agent))
+    {
+        return Err(Refused::AgentNotAllowed {
+            agent: challenge.agent.to_string(),
+        });
+    }
+    if let Some(name) = allowed.sandbox {
+        let accepted = match allowed.sandboxes {
+            None => !sandbox::hosted(name),
+            Some(sandboxes) => sandboxes.iter().any(|accepted| accepted == name),
+        };
+        if !accepted {
+            return Err(Refused::SandboxNotAccepted {
+                sandbox: name.to_string(),
+            });
+        }
+    }
+    let decision = match challenge.route {
+        Some(name) => {
+            let Some(route) = routes.iter().find(|route| route.name == name) else {
+                return Err(Refused::NoSuchRoute {
+                    route: name.to_string(),
+                });
+            };
+            choose(std::slice::from_ref(route), need)
+        }
+        None => choose(routes, need),
+    };
+    if decision.chosen.is_some() || (routes.is_empty() && need.provider.is_none()) {
+        return Ok(decision);
+    }
+    match (challenge.route, decision.considered.into_iter().next()) {
+        (
+            Some(route),
+            Some(Considered {
+                passed: Some(passed), ..
+            }),
+        ) => Err(Refused::Route {
+            route: route.to_string(),
+            passed,
+        }),
+        _ => Err(Refused::NoRoute),
     }
 }
 

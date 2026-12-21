@@ -207,6 +207,8 @@ export interface AgentRun {
     improvement: ImprovementKind | null;
     route: string | null;
     routing: { route: string; estimate_cents: number; passed: string | null }[] | null;
+    /** What the run drew when its rules named a challenger. */
+    challenger: ChallengerDraw | null;
     budget_month: string | null;
     settled_at: string | null;
     evidence: Evidence | null;
@@ -330,6 +332,25 @@ export interface ReviewDocument {
 }
 
 /** One rule version's document, as the server stores it. */
+/** What a build run drew when its rules named a challenger; every attempt keeps the first's. */
+export interface ChallengerDraw {
+    level: string;
+    agent: string | null;
+    route: string | null;
+    share: number;
+    drawn: boolean;
+    /** Why a change drawn for the challenger took its usual route instead. */
+    refused: string | null;
+    usual_agent: string;
+}
+
+/** Another agent, model route or both that a share of build runs goes to. */
+export interface ChallengerDocument {
+    agent?: string;
+    route?: string;
+    share: number;
+}
+
 export interface RuleDocument {
     writable: string[] | null;
     protected: string[];
@@ -346,6 +367,7 @@ export interface RuleDocument {
     services?: ServiceSpec[];
     /** Whether the agent gets its own copies of the services. Any level saying no wins. */
     agent_services?: boolean | null;
+    challenger?: ChallengerDocument | null;
     [field: string]: unknown;
 }
 
@@ -357,6 +379,8 @@ export interface RuleOptions {
     approving_roles: string[];
     severities: string[];
     models: string[];
+    /** The organization's model routes, by name. */
+    routes: string[];
 }
 
 export interface RuleVersion {
