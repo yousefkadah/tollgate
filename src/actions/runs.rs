@@ -18,6 +18,7 @@ use tollgate_core::candidate::{Approval as Grant, ApprovalPolicy, Attempt, Candi
 use tollgate_core::hash::{Digest, sha256};
 use tollgate_core::patch::Patch;
 use tollgate_core::review::{Approver, Assessment, Shortfall};
+use tollgate_core::routing::{self, Challenge};
 use tollgate_core::sandbox::{
     DockerSandbox, Exit, GATEWAY_HOST, GATEWAY_PORT, Image, LocalSandbox, Outcome, RunSpec, RunningServices, Runtime,
     Sandbox, Services,
@@ -34,8 +35,8 @@ use crate::integrations::code_host::{self, Proposal};
 use crate::integrations::repository::fetch_commit;
 use crate::integrations::{BranchRules, Connection, OwnedPath, Review, TicketSource, tickets};
 use crate::models::{
-    AgentRun, Approval, CodeHost, ImprovementKind, JobKind, Membership, ModelProvider, ModelRoute, Project, Role,
-    RunMode, RunStatus, ServiceSpec, User, Worker,
+    AgentRun, Approval, ChallengerDraw, CodeHost, ImprovementKind, JobKind, Membership, ModelProvider, ModelRoute,
+    Project, Role, RunMode, RunStatus, ServiceSpec, User, Worker,
 };
 use crate::support::artifacts::{
     StoredAssessment, StoredChange, StoredReport, StoredRequirement, digest, exit_code, parse_exit,
@@ -158,9 +159,14 @@ async fn record(
         ));
     }
     let on_workers = settings().uses_workers()?;
-    if on_workers {
+    // A worker's sandbox is checked as it takes each job.
+    let local_sandbox = if on_workers {
         coordinator::require_worker(project).await?;
-    } else if let Some(refusal) = rules.sandbox_refusal(sandbox()?.name()) {
+        None
+    } else {
+        Some(sandbox()?.name().to_string())
+    };
+    if let Some(refusal) = local_sandbox.as_deref().and_then(|name| rules.sandbox_refusal(name)) {
         return Err(laravel::abort_with(422, refusal));
     }
     if new.mode.core().verifies() && rules.checks.is_empty() {
@@ -196,7 +202,7 @@ async fn record(
         base_commit: attempt.as_ref().map(|next| next.base_commit.clone()),
     })
     .await;
-    let run = match created {
+    let mut run = match created {
         Ok(run) => run,
         Err(error) => {
             if let Some(reservation) = &reservation {
@@ -205,6 +211,11 @@ async fn record(
             return Err(error);
         }
     };
+    let previous = match &attempt {
+        Some(next) => Some(AgentRun::find_or_fail(next.previous).await?),
+        None => None,
+    };
+    let challenger = draw_challenger(project, &rules, &mut run, previous.as_ref(), local_sandbox.as_deref()).await?;
 
     let ticket = run
         .ticket_source
@@ -224,6 +235,9 @@ async fn record(
     if let Some(kind) = run.improvement {
         submitted["improvement"] = json!(kind);
     }
+    if let Some(draw) = &challenger {
+        submitted["challenger"] = json!(draw);
+    }
     if let Some(next) = &attempt {
         submitted["attempt"] = json!({
             "number": next.number,
@@ -236,6 +250,90 @@ async fn record(
 
     announce(&run, format!("Tollgate run #{} started: {}", run.id, run_url(run.id))).await?;
     Ok((run, on_workers))
+}
+
+/// What a build run draws when its rules name a challenger, with the run moved to the
+/// challenger's agent and route where it drew one that may run. Every later attempt of a
+/// change keeps its first attempt's draw, as long as the rules still name that challenger;
+/// a change that drew nothing draws nothing later. `sandbox` is the run's, unless a
+/// worker's is checked as it takes the job.
+async fn draw_challenger(
+    project: &Project,
+    rules: &rules::Rules,
+    run: &mut AgentRun,
+    previous: Option<&AgentRun>,
+    sandbox: Option<&str>,
+) -> laravel::Result<Option<ChallengerDraw>> {
+    if run.mode != RunMode::Build {
+        return Ok(None);
+    }
+    let named = rules.challenger.as_ref();
+    let usual_agent = run.agent.clone();
+    let mut draw = match previous {
+        Some(previous) => {
+            let Some(earlier) = previous.challenger.as_ref().map(|draw| &draw.0) else {
+                return Ok(None);
+            };
+            let still = named.filter(|named| named.agent == earlier.agent && named.route == earlier.route);
+            ChallengerDraw {
+                level: still.map_or_else(|| earlier.level.clone(), |named| named.level.clone()),
+                agent: earlier.agent.clone(),
+                route: earlier.route.clone(),
+                share: still.map_or(earlier.share, |named| named.share),
+                drawn: earlier.drawn,
+                refused: (earlier.drawn && still.is_none())
+                    .then(|| "the rules no longer name this challenger".to_string()),
+                usual_agent,
+            }
+        }
+        None => {
+            let Some(named) = named else {
+                return Ok(None);
+            };
+            ChallengerDraw {
+                level: named.level.clone(),
+                agent: named.agent.clone(),
+                route: named.route.clone(),
+                share: named.share,
+                drawn: routing::draws_challenger(run.id, &rules.fingerprint, named.share),
+                refused: None,
+                usual_agent,
+            }
+        }
+    };
+
+    if draw.ran() {
+        let agent_name = draw.agent.clone().unwrap_or_else(|| draw.usual_agent.clone());
+        draw.refused = match Agent::named(&agent_name) {
+            None => Some(format!("Tollgate has no agent named {agent_name}")),
+            Some(Agent::Acp) if project.agent_command.is_empty() => {
+                Some("the project has no command that starts an ACP agent".to_string())
+            }
+            Some(agent) => {
+                let challenge = Challenge {
+                    agent: &agent_name,
+                    route: draw.route.as_deref(),
+                };
+                match budgets::challenger_route(project, rules, &challenge, agent.provider(), sandbox).await? {
+                    Ok((route, considered)) => {
+                        update!(run {
+                            agent: agent_name.clone(),
+                            route,
+                            routing: Some(laravel::db::Json(considered)),
+                        })
+                        .await?;
+                        None
+                    }
+                    Err(why) => Some(why),
+                }
+            }
+        };
+    }
+    update!(run {
+        challenger: Some(laravel::db::Json(draw.clone()))
+    })
+    .await?;
+    Ok(Some(draw))
 }
 
 /// Starts a recorded run's workflow.
@@ -1358,7 +1456,11 @@ pub async fn send_back(run: &AgentRun, by: &User, notes: &str) -> laravel::Resul
     let again = NewRun {
         ticket: run.ticket.clone(),
         mode: run.mode,
-        agent: run.agent.clone(),
+        // The next attempt starts from the usual agent and keeps its change's draw.
+        agent: run
+            .challenger
+            .as_ref()
+            .map_or_else(|| run.agent.clone(), |draw| draw.0.usual_agent.clone()),
         base_ref: Some(run.base_ref.clone()),
         ticket_source: run.ticket_source.as_ref().map(|source| source.0.clone()),
         improvement: run.improvement,

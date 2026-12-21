@@ -4,6 +4,7 @@ import { Icon, type IconName } from '../icons';
 import { Logo } from '../logos';
 
 import type {
+    ChallengerDocument,
     CheckSpec,
     ImprovementsDocument,
     PathReview,
@@ -66,6 +67,7 @@ export const editorSections: { id: string; title: string; icon: IconName }[] = [
     { id: 'checks', title: 'Checks', icon: 'check' },
     { id: 'approvals', title: 'Approvals', icon: 'people' },
     { id: 'agents', title: 'Agents and models', icon: 'models' },
+    { id: 'challenger', title: 'Challenger', icon: 'analyze' },
     { id: 'budget', title: 'Budget', icon: 'cost' },
     { id: 'proposals', title: 'Proposals from production', icon: 'proposals' },
 ];
@@ -231,6 +233,16 @@ export function readDocument(value: unknown): RuleDocument | string {
     if (document.agent_services != null && typeof document.agent_services !== 'boolean') {
         return '“agent_services” must be null, true or false.';
     }
+    if (document.challenger != null) {
+        const challenger = document.challenger;
+        if (!isRecord(challenger)) return '“challenger” must be null or an object.';
+        if (!isWhole(challenger.share ?? 0)) return '“challenger.share” must be a whole number.';
+        for (const key of ['agent', 'route'] as const) {
+            if (challenger[key] !== undefined && !isText(challenger[key])) {
+                return `“challenger.${key}” must be text.`;
+            }
+        }
+    }
     if (document.improvements != null) {
         if (!isRecord(document.improvements)) return '“improvements” must be null or an object.';
         for (const kind of ['tests', 'alerts', 'docs'] as const) {
@@ -316,6 +328,13 @@ export function problems(document: RuleDocument): string[] {
             found.push(`AI reviewers: ${label} needs a command to run.`);
         }
     });
+    const challenger = document.challenger;
+    if (challenger) {
+        if (challenger.share > 100) found.push('Challenger: a challenger takes at most 100% of build runs.');
+        if (challenger.share > 0 && !challenger.agent && !challenger.route) {
+            found.push('Challenger: pick an agent, a model route or both.');
+        }
+    }
     if (document.improvements) {
         const improvements = document.improvements;
         const named = proposalKinds.filter((kind) => improvements[kind.key] !== undefined);
@@ -333,6 +352,160 @@ interface Props {
     document: RuleDocument;
     onChange: (document: RuleDocument) => void;
     options: RuleOptions;
+}
+
+type ChallengerChoice = 'none' | 'named' | 'off';
+
+/** A share of build runs as one bar: the challenger's part, then the usual route's. */
+function ShareBar({ share }: { share: number }) {
+    return (
+        <div className="mt-3">
+            <div
+                className="flex h-3 gap-0.5 overflow-hidden rounded-full bg-paper"
+                role="img"
+                aria-label={`${share}% of build runs go to the challenger, ${100 - share}% take the usual route`}
+            >
+                {share > 0 && <div className="h-full bg-live" style={{ width: `${share}%` }} />}
+                {share < 100 && <div className="h-full flex-1 bg-sign" />}
+            </div>
+            <div className="mt-1 flex justify-between text-xs text-muted tabular-nums">
+                <span className="flex items-center gap-1.5">
+                    <span className="size-2 rounded-full bg-live" aria-hidden="true" />
+                    Challenger {share}%
+                </span>
+                <span className="flex items-center gap-1.5">
+                    Usual route {100 - share}%
+                    <span className="size-2 rounded-full bg-sign" aria-hidden="true" />
+                </span>
+            </div>
+        </div>
+    );
+}
+
+function ChallengerSection({
+    challenger,
+    onChange,
+    options,
+}: {
+    challenger: ChallengerDocument | null;
+    onChange: (challenger: ChallengerDocument | null) => void;
+    options: RuleOptions;
+}) {
+    const choice: ChallengerChoice =
+        challenger === null
+            ? 'none'
+            : challenger.share === 0 && !challenger.agent && !challenger.route
+              ? 'off'
+              : 'named';
+    const patch = (next: Partial<ChallengerDocument>) => {
+        const merged: ChallengerDocument = { share: 10, ...challenger, ...next };
+        if (!merged.agent) delete merged.agent;
+        if (!merged.route) delete merged.route;
+        onChange(merged);
+    };
+    return (
+        <EditorSection
+            id="challenger"
+            icon="analyze"
+            title="Challenger"
+            description="Send a share of build runs to another agent, model route or both, so the scorecards can set it beside the usual route. Which changes go is a draw no one picks, and every attempt of a change stays on its side. The most specific level that names a challenger decides."
+        >
+            <Field label="At this level">
+                <Segmented
+                    label="Challenger at this level"
+                    value={choice}
+                    options={[
+                        { value: 'none', label: 'Leave it to other levels' },
+                        { value: 'named', label: 'Name a challenger' },
+                        { value: 'off', label: 'No challenger here' },
+                    ]}
+                    onChange={(next) => {
+                        if (next === 'none') onChange(null);
+                        else if (next === 'off') onChange({ share: 0 });
+                        else
+                            onChange({
+                                route: options.routes[0],
+                                share: 10,
+                            });
+                    }}
+                />
+                {choice === 'off' && (
+                    <p className="mt-2 text-sm text-muted">
+                        Runs here take their usual route, even where a more general level names a challenger.
+                    </p>
+                )}
+            </Field>
+            {choice === 'named' && challenger && (
+                <>
+                    <Field
+                        label="Agent"
+                        htmlFor="challenger_agent"
+                        hint="Every level must allow it, or the run takes its usual route."
+                    >
+                        <select
+                            id="challenger_agent"
+                            value={challenger.agent ?? ''}
+                            onChange={(event) => patch({ agent: event.target.value || undefined })}
+                            className={`${selectClass} w-full`}
+                        >
+                            <option value="">The agent the run asked for</option>
+                            {options.agents.map((agent) => (
+                                <option key={agent} value={agent}>
+                                    {agentLabels[agent] ?? agent}
+                                </option>
+                            ))}
+                        </select>
+                    </Field>
+                    <Field
+                        label="Model route"
+                        htmlFor="challenger_route"
+                        hint="Its model and data class must be allowed, and its estimate within the budget."
+                    >
+                        <select
+                            id="challenger_route"
+                            value={challenger.route ?? ''}
+                            onChange={(event) => patch({ route: event.target.value || undefined })}
+                            className={`${selectClass} w-full`}
+                        >
+                            <option value="">The cheapest route allowed</option>
+                            {options.routes.map((route) => (
+                                <option key={route} value={route}>
+                                    {route}
+                                </option>
+                            ))}
+                        </select>
+                    </Field>
+                    <Field label="Share of build runs">
+                        <div className="flex flex-wrap items-center gap-3">
+                            <input
+                                type="range"
+                                min={1}
+                                max={100}
+                                value={challenger.share}
+                                aria-label="Share of build runs, in percent"
+                                onChange={(event) => patch({ share: Number(event.target.value) })}
+                                className="w-full max-w-xs accent-[var(--color-live-deep)]"
+                            />
+                            <Stepper
+                                label="Share of build runs"
+                                value={challenger.share}
+                                min={1}
+                                max={100}
+                                unit="%"
+                                onChange={(share) => patch({ share })}
+                            />
+                        </div>
+                        <ShareBar share={challenger.share} />
+                    </Field>
+                    <p className="my-4 flex items-start gap-2 rounded-lg bg-paper p-3 text-sm text-muted">
+                        <Icon name="guard" className="mt-0.5 size-4 shrink-0 text-sign" />
+                        Challenger runs go through the same gate, and their approvers see that a run is a challenger’s.
+                        The scorecards only report: making it the usual route is a rule change a second admin approves.
+                    </p>
+                </>
+            )}
+        </EditorSection>
+    );
 }
 
 export default function RulesEditor({ document, onChange, options }: Props) {
@@ -694,6 +867,12 @@ export default function RulesEditor({ document, onChange, options }: Props) {
                     )}
                 </Field>
             </EditorSection>
+
+            <ChallengerSection
+                challenger={document.challenger ?? null}
+                onChange={(challenger) => set({ challenger })}
+                options={options}
+            />
 
             <EditorSection
                 id="budget"

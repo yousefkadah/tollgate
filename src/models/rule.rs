@@ -230,6 +230,27 @@ pub struct RuleDocument {
     /// and saying nothing anywhere means no. Left out of the fingerprint when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_services: Option<bool>,
+    /// Another agent, model route or both that a share of build runs goes to, so the
+    /// scorecards can set it beside the usual route. The most specific level that names
+    /// one decides. Left out of the fingerprint when absent, like `sandboxes`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub challenger: Option<ChallengerDocument>,
+}
+
+/// A challenger as a level of the rules names it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChallengerDocument {
+    /// The agent the challenger's runs use in place of the one asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// The model route the challenger's runs use in place of the cheapest one allowed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
+    /// Percent of build runs, from 0 to 100. A share of 0 turns off a challenger a more
+    /// general level names.
+    #[serde(default)]
+    pub share: u32,
 }
 
 /// A level's paths for each kind of proposal. A run proposed as one kind may change only

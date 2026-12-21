@@ -5,7 +5,7 @@ use laravel::db;
 use laravel::model::update;
 use laravel::time::Dates;
 use serde_json::json;
-use tollgate_core::routing::{self, Need, Usage};
+use tollgate_core::routing::{self, Allowed, Challenge, Decision, Need, Usage};
 use tollgate_core::rules::DataClass;
 
 use crate::actions::journal;
@@ -64,28 +64,8 @@ pub async fn route_and_reserve(
 
     let config = laravel::config().section::<Tollgate>().clone();
     let core: Vec<_> = routes.iter().map(ModelRoute::core).collect();
-    let decision = routing::choose(
-        &core,
-        &Need {
-            data_class,
-            models: rules.models.as_deref(),
-            estimate: Usage {
-                input_tokens: config.route_estimate_input_tokens,
-                output_tokens: config.route_estimate_output_tokens,
-            },
-            budget_cents: rules.budget_cents,
-            provider,
-        },
-    );
-    let considered: Vec<RouteConsidered> = decision
-        .considered
-        .iter()
-        .map(|c| RouteConsidered {
-            route: c.route.clone(),
-            estimate_cents: c.estimate_cents,
-            passed: c.passed.as_ref().map(ToString::to_string),
-        })
-        .collect();
+    let decision = routing::choose(&core, &need(data_class, rules, provider, &config));
+    let considered = considered(&decision);
     let Some(route) = decision.chosen else {
         let reasons: Vec<String> = considered
             .iter()
@@ -106,6 +86,65 @@ pub async fn route_and_reserve(
         month,
         considered,
     }))
+}
+
+/// The route a challenger drawn for a run on `project` runs on, with how every route
+/// fared, or why it can't run. `provider` is the one provider the challenger's agent
+/// calls, if it is tied to one, and `sandbox` the run's, unless a worker's is checked as
+/// it takes the job. The run's budget was reserved already, and is the same either way.
+pub async fn challenger_route(
+    project: &Project,
+    rules: &Rules,
+    challenge: &Challenge<'_>,
+    provider: Option<&str>,
+    sandbox: Option<&str>,
+) -> laravel::Result<Result<(Option<String>, Vec<RouteConsidered>), String>> {
+    let data_class = DataClass::parse(&project.data_class).unwrap_or(DataClass::Restricted);
+    let routes = ModelRoute::query()
+        .filter(ModelRoute::organization_id.eq(project.organization_id))
+        .order_by(ModelRoute::name.asc())
+        .get()
+        .await?;
+    let core: Vec<_> = routes.iter().map(ModelRoute::core).collect();
+    let config = laravel::config().section::<Tollgate>().clone();
+    let allowed = Allowed {
+        agents: rules.agents.as_deref(),
+        sandbox,
+        sandboxes: rules.sandboxes.as_deref(),
+    };
+    Ok(
+        match routing::challenge(challenge, &core, &need(data_class, rules, provider, &config), &allowed) {
+            Ok(decision) => Ok((decision.chosen.clone(), considered(&decision))),
+            Err(refused) => Err(refused.to_string()),
+        },
+    )
+}
+
+/// What a run under `rules` needs from a route.
+fn need<'a>(data_class: DataClass, rules: &'a Rules, provider: Option<&'a str>, config: &Tollgate) -> Need<'a> {
+    Need {
+        data_class,
+        models: rules.models.as_deref(),
+        estimate: Usage {
+            input_tokens: config.route_estimate_input_tokens,
+            output_tokens: config.route_estimate_output_tokens,
+        },
+        budget_cents: rules.budget_cents,
+        provider,
+    }
+}
+
+/// How each route fared, as the run page shows it.
+fn considered(decision: &Decision) -> Vec<RouteConsidered> {
+    decision
+        .considered
+        .iter()
+        .map(|c| RouteConsidered {
+            route: c.route.clone(),
+            estimate_cents: c.estimate_cents,
+            passed: c.passed.as_ref().map(ToString::to_string),
+        })
+        .collect()
 }
 
 /// Reserves `cents` from the organization's budget for `month`, in one conditional
