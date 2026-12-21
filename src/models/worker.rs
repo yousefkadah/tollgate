@@ -90,6 +90,9 @@ pub enum JobKind {
     Agent,
     Checks,
     Review,
+    /// The agent again, but run by the person who started the run, on their own computer.
+    /// No worker is ever given it.
+    Person,
 }
 
 impl JobKind {
@@ -98,6 +101,7 @@ impl JobKind {
             JobKind::Agent => "agent",
             JobKind::Checks => "checks",
             JobKind::Review => "review",
+            JobKind::Person => "person",
         }
     }
 }

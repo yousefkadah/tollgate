@@ -26,7 +26,8 @@ pub async fn run(
     /// analyze, assist or build.
     #[arg(long, default_value = "build")]
     mode: String,
-    /// The agent to run: `command`, `claude-code`, `codex`, `gemini` or `acp`.
+    /// The agent to run: `command`, `claude-code`, `codex`, `gemini`, `acp`, or
+    /// `claude-code-local` for Claude Code on your own computer.
     #[arg(long, default_value = "command")]
     agent: String,
     /// The branch, tag or commit to start from. Defaults to the project's default branch.

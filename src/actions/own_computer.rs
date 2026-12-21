@@ -1,0 +1,684 @@
+//! Claude Code on the computer of whoever started a run, signed in as them.
+//!
+//! `tollgate:claude` lays a run's sealed source out in a folder, starts the person's own
+//! Claude Code there with the task, and takes the change back when they leave it. Tollgate
+//! never reads, keeps or passes on their sign-in, and their Claude Code gets none of
+//! Tollgate's own secrets. What comes back is worth no more than a worker's answer: the
+//! control plane rebuilds it on its own seal, checks its scope and verifies it.
+//!
+//! While it runs, Claude Code's status line says how much of the person's week is used.
+//! Its hooks stop it once that reaches the share the person set. Both only move files in
+//! a folder beside the source; the decision is the trust core's.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::os::unix::fs::{DirBuilderExt, symlink};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use laravel::model::{create, update};
+use laravel::task;
+use laravel::time::Timestamp;
+use serde_json::{Value, json};
+use tollgate_core::bundle::Bundle;
+use tollgate_core::hash::sha256;
+use tollgate_core::own_computer::{self as core, WeekUse};
+use tollgate_core::sandbox::Exit;
+use tollgate_core::scope::{self, Inspection};
+use tollgate_core::tree::{Manifest, remove_tree};
+
+use crate::actions::runs::{self, AgentRan, RunDirs};
+use crate::actions::{journal, rules};
+use crate::models::{AgentRun, ClaudeAccount, JobKind, JobStatus, ModelRoute, Project, RunStatus, WorkerJob};
+use crate::support::artifacts::exit_code;
+use crate::workers::coordinator;
+
+/// What Claude Code and the system leave in a folder that is never part of a change.
+const LEFTOVERS: [&str; 2] = [".claude/settings.local.json", ".DS_Store"];
+
+/// Tollgate's own settings that hold secrets, withheld wherever they were set.
+const SECRETS: [&str; 4] = ["APP_KEY", "APP_PREVIOUS_KEYS", "DATABASE_URL", "SSO_CLIENT_SECRET"];
+
+/// A run laid out on this computer for its person's Claude Code.
+pub struct Session {
+    pub run: AgentRun,
+    pub project: Project,
+    /// The source, where Claude Code works.
+    pub folder: PathBuf,
+    /// Everything of this run on this computer; removed once it is handed over.
+    root: PathBuf,
+    /// Where Claude Code's status line and hooks exchange files with Tollgate.
+    control: PathBuf,
+    job: WorkerJob,
+}
+
+/// What a session made, ready to hand over.
+pub struct Made {
+    /// The change as the control plane will inspect it, with what the rules refuse.
+    pub inspection: Inspection,
+    /// Git repositories inside the folder, which can't be part of a change.
+    pub repositories: Vec<String>,
+    changes: Vec<u8>,
+}
+
+/// What a person does once they leave Claude Code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Next {
+    HandOver,
+    GoOn,
+    Later,
+    GiveUp,
+}
+
+/// The runs waiting for their person, oldest first.
+pub async fn waiting() -> laravel::Result<Vec<AgentRun>> {
+    let jobs = WorkerJob::query()
+        .filter(WorkerJob::kind.eq(JobKind::Person) & WorkerJob::status.is_in([JobStatus::Queued, JobStatus::Claimed]))
+        .order_by(WorkerJob::id.asc())
+        .get()
+        .await?;
+    let ids: Vec<u64> = jobs.iter().map(|job| job.agent_run_id).collect();
+    AgentRun::query()
+        .filter(AgentRun::id.is_in(ids) & AgentRun::status.eq(RunStatus::Running))
+        .order_by(AgentRun::id.asc())
+        .get()
+        .await
+}
+
+/// The version of the person's Claude Code, or `None` if this computer has none.
+pub fn version() -> Option<String> {
+    let output = Command::new(runs::settings().claude).arg("--version").output().ok()?;
+    let version = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (output.status.success() && !version.is_empty()).then(|| version.chars().take(100).collect())
+}
+
+/// Lays the run's source out for its person, or finds it as they left it. Refuses a run
+/// that isn't waiting for them, and any run once their week has reached its limit.
+pub async fn open(run_id: u64, claude_version: &str) -> laravel::Result<Session> {
+    let run = AgentRun::find(run_id)
+        .await?
+        .ok_or_else(|| laravel::abort_with(404, format!("There is no run {run_id}.")))?;
+    let Some(mut job) = coordinator::persons_job(&run).await? else {
+        return Err(laravel::abort_with(
+            409,
+            format!("Run {run_id} is not waiting for Claude Code on a person's computer."),
+        ));
+    };
+    let account = account(run.requested_by_id).await?;
+    if let Some(account) = account.filter(ClaudeAccount::stopped) {
+        return Err(laravel::abort_with(409, stop_reason(&account)));
+    }
+
+    let project = Project::find_or_fail(run.project_id).await?;
+    let root = own_dir()?.join(folder_name(&run)?);
+    let session = Session {
+        folder: root.join(plain_name(&project.name)),
+        control: root.join(".tollgate"),
+        root,
+        run,
+        project,
+        job: job.clone(),
+    };
+    session.lay_out().await?;
+
+    if job.status == JobStatus::Queued {
+        update!(job {
+            status: JobStatus::Claimed,
+            sandbox: Some(core::NAME.to_string()),
+            claimed_at: Some(laravel::now()),
+        })
+        .await?;
+        journal::record(
+            &session.run,
+            "own_computer.opened",
+            json!({ "job": job.id, "claude_code": claude_version }),
+        )
+        .await?;
+    }
+    Ok(session)
+}
+
+impl Session {
+    async fn lay_out(&self) -> laravel::Result<()> {
+        let rules = rules::for_run(&self.run).await?;
+        let (base_commit, seal_hash) = runs::sealed(&self.run)?;
+        let dirs = RunDirs::of(self.run.id);
+        let mode = self.run.mode.core();
+        let (root, folder, control) = (self.root.clone(), self.folder.clone(), self.control.clone());
+        let read_only = task::spawn_blocking(move || -> laravel::Result<Vec<String>> {
+            // Source code, so for this person's eyes only.
+            fs::DirBuilder::new().recursive(true).mode(0o700).create(&root)?;
+            fs::create_dir_all(&control)?;
+            if fs::symlink_metadata(&folder).is_err() {
+                runs::load_seal(&dirs, &base_commit, &seal_hash)?.restore(&folder)?;
+            }
+            Ok(scope::read_only_paths(mode, &rules.scope, &folder)?)
+        })
+        .await??;
+
+        let task = runs::agent_task(&self.run).await?;
+        fs::write(
+            self.control.join("task.md"),
+            prompt(&self.run, &self.project, &read_only, &task),
+        )?;
+        fs::write(
+            self.control.join("settings.json"),
+            self.settings(&read_only)?.to_string(),
+        )?;
+        let control = quoted(&self.control);
+        fs::write(
+            self.control.join("status.sh"),
+            format!(
+                "d={control}\ncat > \"$d/status.$$\" && mv -f \"$d/status.$$\" \"$d/status.json\"\ncat \"$d/line\" 2>/dev/null\nexit 0\n"
+            ),
+        )?;
+        for (script, answer) in [("on-tool.sh", "stop-tool.json"), ("on-prompt.sh", "stop-prompt.json")] {
+            fs::write(
+                self.control.join(script),
+                format!("cat {control}/{answer} 2>/dev/null\nexit 0\n"),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// What Tollgate asks of this session, on top of the person's own settings: report the
+    /// week, stop at their limit, keep to the paths the rules allow, stay out of Tollgate's
+    /// own files, and use Claude Code's own sandbox for commands. None of it is what the
+    /// change is judged by.
+    fn settings(&self, read_only: &[String]) -> laravel::Result<Value> {
+        let run = |script: &str| json!({ "type": "command", "command": format!("sh {}", quoted(&self.control.join(script))) });
+        let folder = fs::canonicalize(&self.folder)?;
+        // `//` starts an absolute path in Claude Code's rules.
+        let rule = |path: &Path| literal(&path.display().to_string());
+        let mut denied: Vec<String> = read_only
+            .iter()
+            .flat_map(|path| {
+                let path = rule(&folder.join(path));
+                [format!("Edit(/{path})"), format!("Edit(/{path}/**)")]
+            })
+            .collect();
+        // This computer also runs Tollgate: its secrets, its database and the sealed
+        // copies are no business of an agent.
+        let here = std::env::current_dir()?;
+        denied.push(format!("Read(/{})", rule(&here.join(".env"))));
+        for own in [here, runs::settings().work_dir(), self.control.clone()] {
+            let own = fs::canonicalize(own)?;
+            if !folder.starts_with(&own) {
+                let own = rule(&own);
+                denied.extend([format!("Read(/{own}/**)"), format!("Edit(/{own}/**)")]);
+            }
+        }
+        Ok(json!({
+            "statusLine": run("status.sh"),
+            "hooks": {
+                "PreToolUse": [{ "matcher": "*", "hooks": [run("on-tool.sh")] }],
+                "UserPromptSubmit": [{ "hooks": [run("on-prompt.sh")] }],
+            },
+            "permissions": { "deny": denied },
+            "sandbox": { "enabled": true },
+        }))
+    }
+
+    /// The person's own Claude Code, in the run's folder: with the task the first time, and
+    /// going on with the conversation after that. It gets their environment without what
+    /// Tollgate added to it.
+    pub fn command(&self, withheld: &BTreeSet<String>) -> laravel::Result<Command> {
+        let mut command = Command::new(runs::settings().claude);
+        command
+            .current_dir(&self.folder)
+            .arg("--settings")
+            .arg(self.control.join("settings.json"));
+        if self.control.join("status.json").exists() {
+            command.arg("--continue");
+        } else {
+            command.arg(fs::read_to_string(self.control.join("task.md"))?);
+        }
+        for name in withheld {
+            command.env_remove(name);
+        }
+        Ok(command)
+    }
+
+    /// Reads what Claude Code last reported, keeps it, and tells it whether to stop.
+    pub async fn watch(&self) -> laravel::Result<()> {
+        let user_id = self.run.requested_by_id;
+        if let Some(week) = reported(&self.control.join("status.json")) {
+            record_week(user_id, week).await?;
+        }
+        let account = account(user_id).await?;
+        let stopped = account.as_ref().filter(|account| account.stopped());
+        let reason = stopped.map(stop_reason);
+        let tool = reason.as_ref().map(|reason| {
+            json!({
+                "continue": false,
+                "stopReason": reason,
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": reason,
+                },
+            })
+        });
+        let prompt = reason
+            .as_ref()
+            .map(|reason| json!({ "decision": "block", "reason": reason }));
+        for (file, answer) in [("stop-tool.json", tool), ("stop-prompt.json", prompt)] {
+            put(
+                &self.control.join(file),
+                answer.map(|answer| answer.to_string()).as_deref(),
+            )?;
+        }
+        put(&self.control.join("line"), Some(&line(self.run.id, account.as_ref())))
+    }
+
+    /// What the person made: every file but the ones the folder's own `.gitignore` hides,
+    /// such as installed packages, unless they were part of the source.
+    pub async fn made(&self) -> laravel::Result<Made> {
+        let rules = rules::for_run(&self.run).await?;
+        let (base_commit, seal_hash) = runs::sealed(&self.run)?;
+        let dirs = RunDirs::of(self.run.id);
+        let mode = self.run.mode.core();
+        let (folder, control) = (self.folder.clone(), self.control.clone());
+        let outgoing = self.root.join(".outgoing");
+        task::spawn_blocking(move || -> laravel::Result<Made> {
+            let seal = runs::load_seal(&dirs, &base_commit, &seal_hash)?;
+            remove_tree(&outgoing)?;
+            let repositories = gather(&folder, &control, &seal.manifest, &outgoing)?;
+            let inspection = scope::inspect(mode, &rules.scope, &seal.manifest, &outgoing)?;
+            let changes = Bundle::changes(&seal.manifest, &outgoing)?.to_bytes();
+            remove_tree(&outgoing)?;
+            Ok(Made {
+                inspection,
+                repositories,
+                changes,
+            })
+        })
+        .await?
+    }
+
+    /// Hands the change to the control plane, which takes the run on from there, and
+    /// removes it from this computer.
+    pub async fn hand_over(self, made: Made, exit: Exit, worked: Duration) -> laravel::Result<AgentRun> {
+        // Nobody recorded what was said: it is the person's own conversation.
+        let nothing = sha256(b"").to_hex();
+        let ran = AgentRan {
+            sandbox: core::NAME.to_string(),
+            isolated: false,
+            command: vec!["claude".to_string()],
+            exit: exit_code(exit),
+            duration_ms: u64::try_from(worked.as_millis()).unwrap_or(u64::MAX),
+            stdout: nothing.clone(),
+            stderr: nothing,
+            truncated: false,
+            answer: None,
+            failure: None,
+        };
+        coordinator::accept_from_person(&self.run, &self.job, Ok((ran, made.changes))).await?;
+        remove_tree(&self.root)?;
+        AgentRun::find_or_fail(self.run.id).await
+    }
+}
+
+/// Stops a run that waits for its person, and removes it from this computer.
+pub async fn give_up(run: &AgentRun, by: &str) -> laravel::Result<()> {
+    let job = coordinator::persons_job(run)
+        .await?
+        .ok_or_else(|| laravel::abort_with(409, "This run is no longer waiting for you."))?;
+    let reason = format!("{by} gave this run up before handing a change over.");
+    coordinator::accept_from_person(run, &job, Err(reason)).await?;
+    tidy().await
+}
+
+/// Removes what finished runs left on this computer: given up in the browser, or never
+/// handed over in time.
+pub async fn tidy() -> laravel::Result<()> {
+    let Ok(listing) = fs::read_dir(own_dir()?) else {
+        return Ok(());
+    };
+    for item in listing.flatten() {
+        let name = item.file_name().to_string_lossy().into_owned();
+        let Some(id) = name.split('-').next().and_then(|id| id.parse::<u64>().ok()) else {
+            continue;
+        };
+        // Another Tollgate on this computer may have a run with the same number.
+        let Some(run) = AgentRun::find(id).await? else { continue };
+        if folder_name(&run).is_ok_and(|expected| expected == name) && coordinator::persons_job(&run).await?.is_none() {
+            remove_tree(&item.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Where the person stands with a run that waits for them, for its page.
+pub async fn standing(run: &AgentRun) -> laravel::Result<Option<Value>> {
+    let Some(job) = coordinator::persons_job(run).await? else {
+        return Ok(None);
+    };
+    let (here, program) = (std::env::current_dir()?, std::env::current_exe()?);
+    let program = match program.strip_prefix(&here) {
+        Ok(inside) => word(&Path::new(".").join(inside)),
+        Err(_) => word(&program),
+    };
+    Ok(Some(json!({
+        "command": format!("cd {} && {program} tollgate:claude {}", word(&here), run.id),
+        "can_stop": true,
+        "opened_at": job.claimed_at,
+        "waits_until": job.created_at + coordinator::patience(JobKind::Person),
+    })))
+}
+
+pub async fn account(user_id: u64) -> laravel::Result<Option<ClaudeAccount>> {
+    ClaudeAccount::first_where(ClaudeAccount::user_id.eq(user_id)).await
+}
+
+/// The person's account, made if they have none.
+pub async fn account_of(user_id: u64) -> laravel::Result<ClaudeAccount> {
+    match account(user_id).await? {
+        Some(account) => Ok(account),
+        None => create!(ClaudeAccount { user_id }).await,
+    }
+}
+
+async fn record_week(user_id: u64, week: WeekUse) -> laravel::Result<()> {
+    let mut account = account_of(user_id).await?;
+    if account.week() == Some(week) {
+        return Ok(());
+    }
+    let resets_at = i64::try_from(week.resets_at())
+        .ok()
+        .and_then(|seconds| Timestamp::from_second(seconds).ok());
+    update!(account {
+        week_used_percent: Some(i32::from(week.percent())),
+        week_resets_at: resets_at,
+        reported_at: Some(laravel::now()),
+    })
+    .await
+}
+
+/// The week in what Claude Code gave its status line, if it said. It says so only for a
+/// plan, and only after its first answer.
+fn reported(status: &Path) -> Option<WeekUse> {
+    let status: Value = serde_json::from_slice(&fs::read(status).ok()?).ok()?;
+    let week = &status["rate_limits"]["seven_day"];
+    let now = u64::try_from(laravel::now().timestamp().as_second()).ok()?;
+    WeekUse::reported(week["used_percentage"].as_f64()?, week["resets_at"].as_u64()?, now)
+}
+
+fn stop_reason(account: &ClaudeAccount) -> String {
+    let limit = account.limit().unwrap_or_default();
+    match account.week() {
+        Some(week) => format!(
+            "{}% of your Claude week is used, and you set Tollgate to stop at {limit}%. Raise the limit under Your accounts, or go on after the week resets.",
+            week.percent()
+        ),
+        None => {
+            format!("You set Tollgate to stop at {limit}% of your Claude week. Raise the limit under Your accounts.")
+        }
+    }
+}
+
+/// What the status line shows.
+fn line(run_id: u64, account: Option<&ClaudeAccount>) -> String {
+    let week = account.and_then(|account| account.week().map(|week| (week, account.limit())));
+    let week = match week {
+        Some((week, Some(limit))) => format!(" · {}% of your week used, stops at {limit}%", week.percent()),
+        Some((week, None)) => format!(" · {}% of your week used", week.percent()),
+        None => String::new(),
+    };
+    format!("Tollgate run {run_id}{week} · /exit to hand the change over\n")
+}
+
+/// The task as Claude Code gets it. It never starts with the ticket's own words, so a
+/// ticket can't pass for a command or an option.
+fn prompt(run: &AgentRun, project: &Project, read_only: &[String], task: &str) -> String {
+    let mut text = format!(
+        "This is Tollgate run {} on {}. Do the task below in this folder, which holds a copy of the source without its Git history. When it is done, tell me to leave with /exit: Tollgate then checks the change.\n",
+        run.id, project.name
+    );
+    if !read_only.is_empty() {
+        let shown: Vec<&str> = read_only.iter().take(40).map(String::as_str).collect();
+        text.push_str(&format!(
+            "The rules protect these paths, and a change that touches one is refused: {}{}\n",
+            shown.join(", "),
+            if read_only.len() > shown.len() {
+                " and more."
+            } else {
+                "."
+            }
+        ));
+    }
+    text.push_str("\nThe task:\n\n");
+    text.push_str(task);
+    text
+}
+
+/// Copies what may be part of the change from `folder` to `outgoing`, never following a
+/// symlink, and returns the Git repositories it left out.
+fn gather(folder: &Path, control: &Path, seal: &Manifest, outgoing: &Path) -> laravel::Result<Vec<String>> {
+    let mut paths: BTreeSet<String> = seal.iter().map(|(path, _)| path.to_string()).collect();
+    let mut repositories = Vec::new();
+    for path in unignored(folder, control)? {
+        let leftover = LEFTOVERS
+            .iter()
+            .any(|name| path == *name || path.ends_with(&format!("/{name}")));
+        match path.strip_suffix('/') {
+            Some(repository) => repositories.push(repository.to_string()),
+            None if leftover => {}
+            None => {
+                paths.insert(path);
+            }
+        }
+    }
+    fs::create_dir(outgoing)?;
+    for path in paths {
+        let Some(from) = inside(folder, &path) else { continue };
+        let Ok(found) = fs::symlink_metadata(&from) else {
+            continue;
+        };
+        let to = outgoing.join(&path);
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        if found.is_symlink() {
+            symlink(fs::read_link(&from)?, &to)?;
+        } else if found.is_file() {
+            fs::copy(&from, &to)?;
+        }
+    }
+    Ok(repositories)
+}
+
+/// `path` in `folder`, unless one of its directories became a symlink: what lies behind it
+/// is not the person's change.
+fn inside(folder: &Path, path: &str) -> Option<PathBuf> {
+    let mut found = folder.to_path_buf();
+    let mut parts = path.split('/').peekable();
+    while let Some(part) = parts.next() {
+        found.push(part);
+        if parts.peek().is_some() && !fs::symlink_metadata(&found).is_ok_and(|entry| entry.is_dir()) {
+            return None;
+        }
+    }
+    Some(found)
+}
+
+/// Every file in `folder` its `.gitignore` files don't hide, read by Git with a Git
+/// directory outside it. A repository inside it is named once, with a `/` after it.
+fn unignored(folder: &Path, control: &Path) -> laravel::Result<Vec<String>> {
+    let git_dir = control.join("git");
+    let git = |arguments: &[&std::ffi::OsStr]| -> laravel::Result<Vec<u8>> {
+        let mut command = Command::new("git");
+        for (name, _) in std::env::vars_os().filter(|(name, _)| name.to_string_lossy().starts_with("GIT_")) {
+            command.env_remove(name);
+        }
+        let output = command.current_dir(folder).args(arguments).output()?;
+        if !output.status.success() {
+            return Err(laravel::Error::msg(format!(
+                "git could not list the change: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
+        Ok(output.stdout)
+    };
+    if !git_dir.exists() {
+        git(&[
+            "init".as_ref(),
+            "--quiet".as_ref(),
+            "--bare".as_ref(),
+            git_dir.as_os_str(),
+        ])?;
+    }
+    let listed = git(&[
+        "--git-dir".as_ref(),
+        git_dir.as_os_str(),
+        "--work-tree".as_ref(),
+        folder.as_os_str(),
+        "ls-files".as_ref(),
+        "--others".as_ref(),
+        "--exclude-standard".as_ref(),
+        "-z".as_ref(),
+    ])?;
+    let listed = String::from_utf8(listed)
+        .map_err(|_| laravel::Error::msg("a file's name is not valid UTF-8, so it can't be part of a change"))?;
+    Ok(listed
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(String::from)
+        .collect())
+}
+
+/// The variables Claude Code must not inherit: whatever Tollgate's `.env` added, Tollgate's
+/// own settings, and every key its model routes use. With one of those keys Claude Code
+/// would spend the organization's money instead of the person's plan.
+pub async fn withheld() -> laravel::Result<BTreeSet<String>> {
+    let mut names: BTreeSet<String> = SECRETS.iter().map(ToString::to_string).collect();
+    if let Ok(file) = fs::read_to_string(".env") {
+        names.extend(assigned(&file));
+    }
+    names.extend(
+        std::env::vars_os()
+            .filter_map(|(name, _)| name.into_string().ok())
+            .filter(|name| name.starts_with("TOLLGATE_")),
+    );
+    let credentials = ModelRoute::query().pluck(ModelRoute::credential).await?;
+    names.extend(
+        credentials
+            .iter()
+            .filter_map(|credential| credential.strip_prefix("env:"))
+            .map(String::from),
+    );
+    Ok(names)
+}
+
+/// The variables a `.env` file sets.
+fn assigned(file: &str) -> Vec<String> {
+    file.trim_start_matches('\u{feff}')
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim_start();
+            let line = line.strip_prefix("export ").unwrap_or(line);
+            let name = line.split_once('=')?.0.trim();
+            let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.');
+            plain.then(|| name.to_string())
+        })
+        .collect()
+}
+
+fn own_dir() -> laravel::Result<PathBuf> {
+    let set = runs::settings().own_computer_dir.filter(|dir| !dir.trim().is_empty());
+    let dir = match set {
+        Some(dir) => PathBuf::from(dir.trim()),
+        None => std::env::home_dir()
+            .ok_or_else(|| laravel::Error::msg("this computer has no home directory: set TOLLGATE_OWN_COMPUTER_DIR"))?
+            .join(".tollgate/runs"),
+    };
+    Ok(std::path::absolute(dir)?)
+}
+
+/// A run's folder on this computer, which another Tollgate's run of the same number
+/// doesn't share.
+fn folder_name(run: &AgentRun) -> laravel::Result<String> {
+    let (_, seal_hash) = runs::sealed(run)?;
+    Ok(format!("{}-{}", run.id, seal_hash.chars().take(12).collect::<String>()))
+}
+
+fn plain_name(name: &str) -> String {
+    let plain: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(64)
+        .collect();
+    if plain.is_empty() { "source".to_string() } else { plain }
+}
+
+/// Writes a file whole, so whoever reads it never sees half of it, or removes it.
+fn put(path: &Path, content: Option<&str>) -> laravel::Result<()> {
+    match content {
+        Some(content) if fs::read_to_string(path).is_ok_and(|now| now == content) => Ok(()),
+        Some(content) => {
+            let next = path.with_extension("next");
+            fs::write(&next, content)?;
+            Ok(fs::rename(next, path)?)
+        }
+        None => match fs::remove_file(path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(()),
+        },
+    }
+}
+
+/// `path` as one word for a person to read in a command, quoted only if it needs it.
+fn word(path: &Path) -> String {
+    let plain = path.display().to_string();
+    if plain.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+".contains(c)) {
+        plain
+    } else {
+        quoted(path)
+    }
+}
+
+/// `path` as one word for `sh`.
+fn quoted(path: &Path) -> String {
+    format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
+}
+
+/// `path` with the characters that mean something in a `.gitignore` pattern escaped.
+fn literal(path: &str) -> String {
+    let mut text = String::new();
+    for c in path.chars() {
+        if matches!(c, '*' | '?' | '[' | ']' | '\\') {
+            text.push('\\');
+        }
+        text.push(c);
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn env_files_name_what_they_set() {
+        let file = "\u{feff}APP_KEY=base64:x\n# HIDDEN=1\nexport ANTHROPIC_API_KEY = \"k\"\n\nnot a line\nA B=1\n";
+        assert_eq!(assigned(file), ["APP_KEY", "ANTHROPIC_API_KEY"]);
+    }
+
+    #[test]
+    fn paths_are_one_word_and_mean_themselves() {
+        assert_eq!(quoted(Path::new("/a b/it's")), r"'/a b/it'\''s'");
+        assert_eq!(word(Path::new("./target/debug/tollgate")), "./target/debug/tollgate");
+        assert_eq!(word(Path::new("/a b/$(x)")), "'/a b/$(x)'");
+        assert_eq!(literal("/app/[slug]/*.ts"), r"/app/\[slug\]/\*.ts");
+        assert_eq!(plain_name("My app/../x"), "My-app----x");
+        assert_eq!(plain_name(".."), "--");
+        assert_eq!(plain_name(""), "source");
+    }
+}

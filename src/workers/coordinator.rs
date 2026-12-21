@@ -73,11 +73,16 @@ pub async fn require_worker(project: &Project) -> laravel::Result<()> {
     Ok(())
 }
 
+/// The days a run waits for the person who started it to run its agent.
+pub const PERSON_DAYS: i64 = 7;
+
 /// How long a run waits for its job of `kind` before it stops: the time a worker may
-/// take to pick it up, plus the time it may run, plus a minute to answer.
+/// take to pick it up, plus the time it may run, plus a minute to answer. A person has
+/// [`PERSON_DAYS`].
 pub fn patience(kind: JobKind) -> Span {
     let settings = runs::settings();
     let running = match kind {
+        JobKind::Person => return (PERSON_DAYS * 24).hours(),
         JobKind::Agent => settings.agent_timeout_seconds,
         JobKind::Checks => settings.check_timeout_seconds,
         JobKind::Review => {
@@ -119,7 +124,11 @@ pub async fn claim(worker: &Worker, sandbox: &str) -> laravel::Result<Option<Ass
     })
     .await?;
     let queued = WorkerJob::query()
-        .filter(WorkerJob::organization_id.eq(worker.organization_id) & WorkerJob::status.eq(JobStatus::Queued))
+        .filter(
+            WorkerJob::organization_id.eq(worker.organization_id)
+                & WorkerJob::status.eq(JobStatus::Queued)
+                & WorkerJob::kind.ne(JobKind::Person),
+        )
         .order_by(WorkerJob::id.asc())
         .limit(100)
         .get()
@@ -170,8 +179,10 @@ async fn may_take(worker: &Worker, sandbox: &str, job: &WorkerJob, run: &AgentRu
         return Ok(false);
     }
     if matches!(job.kind, JobKind::Checks | JobKind::Review) {
-        let agent =
-            WorkerJob::first_where(WorkerJob::agent_run_id.eq(run.id) & WorkerJob::kind.eq(JobKind::Agent)).await?;
+        let agent = WorkerJob::first_where(
+            WorkerJob::agent_run_id.eq(run.id) & WorkerJob::kind.is_in([JobKind::Agent, JobKind::Person]),
+        )
+        .await?;
         if agent.is_none_or(|agent| agent.worker_id == Some(worker.id)) {
             return Ok(false);
         }
@@ -182,6 +193,7 @@ async fn may_take(worker: &Worker, sandbox: &str, job: &WorkerJob, run: &AgentRu
 async fn assign(job: &WorkerJob, mut run: AgentRun, sandbox: &str) -> laravel::Result<Assignment> {
     let (base_commit, seal) = runs::sealed(&run)?;
     let work = match job.kind {
+        JobKind::Person => return Err(laravel::Error::msg("a person runs this agent, never a worker")),
         JobKind::Agent => {
             let rules = rules::for_run(&run).await?;
             let sealed = RunDirs::of(run.id).sealed;
@@ -284,9 +296,54 @@ pub async fn accept(worker: &Worker, job: &WorkerJob, result: JobResult) -> lara
         // The agent or reviewers are done, so their gateway tokens stop working now.
         JobKind::Agent => budgets::settle(&run).await?,
         JobKind::Review => budgets::settle_reviewers(&run).await?,
-        JobKind::Checks => {}
+        JobKind::Checks | JobKind::Person => {}
     }
     workflow::resume(finished(run.id, job.kind), JobDone { job: job.id }).await?;
+    Ok(())
+}
+
+/// The job that waits for the person who started `run` to run its agent, if it still does.
+pub async fn persons_job(run: &AgentRun) -> laravel::Result<Option<WorkerJob>> {
+    if run.status != RunStatus::Running {
+        return Ok(None);
+    }
+    WorkerJob::first_where(
+        WorkerJob::agent_run_id.eq(run.id)
+            & WorkerJob::kind.eq(JobKind::Person)
+            & WorkerJob::status.is_in([JobStatus::Queued, JobStatus::Claimed]),
+    )
+    .await
+}
+
+/// Takes what a person made of a run on their own computer, or why they gave it up, and
+/// wakes the run. Like [`accept`], it only stores it.
+pub async fn accept_from_person(
+    run: &AgentRun,
+    job: &WorkerJob,
+    made: Result<(AgentRan, Vec<u8>), String>,
+) -> laravel::Result<()> {
+    let stored = match made {
+        Ok((ran, changes)) => {
+            let path = RunDirs::of(run.id).root.join(CHANGES);
+            task::spawn_blocking(move || fs::write(path, changes)).await??;
+            json!({ "ran": ran })
+        }
+        Err(reason) => json!({ "error": reason }),
+    };
+    let answered = update!(WorkerJob::query().filter(
+        WorkerJob::id.eq(job.id)
+            & WorkerJob::kind.eq(JobKind::Person)
+            & WorkerJob::status.is_in([JobStatus::Queued, JobStatus::Claimed])
+    ) {
+        status: JobStatus::Done,
+        result: Some(laravel::db::Json(stored)),
+        finished_at: Some(laravel::now()),
+    })
+    .await?;
+    if answered == 0 {
+        return Err(laravel::abort_with(409, "This run is no longer waiting for you."));
+    }
+    workflow::resume(finished(run.id, JobKind::Person), JobDone { job: job.id }).await?;
     Ok(())
 }
 
@@ -340,7 +397,12 @@ pub async fn finish_agent(run_id: u64, job_id: u64) -> laravel::Result<bool> {
     })
     .await??;
     if let Err(error) = applied {
-        return refuse(&mut run, &format!("The worker's changes were refused: {error}.")).await;
+        let whose = if job.kind == JobKind::Person {
+            "The changes"
+        } else {
+            "The worker's changes"
+        };
+        return refuse(&mut run, &format!("{whose} were refused: {error}.")).await;
     }
     runs::agent_finished(&mut run, &ran, worker.as_ref()).await
 }
@@ -439,8 +501,14 @@ async fn close(job_id: u64) -> laravel::Result<WorkerJob> {
 
 /// The worker's stored answer, or `None` with the run stopped if there is none to use.
 async fn answer(run: &mut AgentRun, job: &WorkerJob, task: &str) -> laravel::Result<Option<serde_json::Value>> {
+    let by_person = job.kind == JobKind::Person;
     if job.status == JobStatus::Expired {
         journal::record(run, "job.expired", json!({ "job": job.id, "kind": job.kind })).await?;
+        if by_person {
+            let failure = format!("Claude Code handed nothing back within {PERSON_DAYS} days.");
+            runs::end(run, RunStatus::Failed, &failure).await?;
+            return Ok(None);
+        }
         let failure = format!(
             "No worker could {task} in time. A worker takes a job only for code no more sensitive than its limit, in a sandbox the rules accept, and never the checks of a run whose agent it ran."
         );
@@ -449,7 +517,12 @@ async fn answer(run: &mut AgentRun, job: &WorkerJob, task: &str) -> laravel::Res
     }
     let answer = job.result.as_ref().map(|result| result.0.clone()).unwrap_or_default();
     if let Some(error) = answer.get("error").and_then(|error| error.as_str()) {
-        runs::end(run, RunStatus::Failed, &format!("The worker could not {task}: {error}")).await?;
+        let failure = if by_person {
+            error.to_string()
+        } else {
+            format!("The worker could not {task}: {error}")
+        };
+        runs::end(run, RunStatus::Failed, &failure).await?;
         return Ok(None);
     }
     Ok(Some(answer))

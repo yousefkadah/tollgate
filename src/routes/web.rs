@@ -2,12 +2,12 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    accounts, chatgpt_accounts, chatgpt_sign_ins, export_attempts, exports, improvement_dismissals, improvement_runs,
-    improvements, integrations, metrics, model_routes, notification_channels, notification_settings, notifications,
-    organization_budgets, organization_exports, organization_policy_repositories, organization_retention,
-    organization_rule_packs, policy_repository_checks, rule_draft_proposals, rule_drafts, rule_sets,
-    rule_version_approvals, rule_version_files, rule_version_replays, rule_versions, run_approvals, run_declines,
-    run_evidence, run_send_backs, runs, sessions, single_sign_on,
+    accounts, chatgpt_accounts, chatgpt_sign_ins, claude_accounts, export_attempts, exports, improvement_dismissals,
+    improvement_runs, improvements, integrations, metrics, model_routes, notification_channels, notification_settings,
+    notifications, organization_budgets, organization_exports, organization_policy_repositories,
+    organization_retention, organization_rule_packs, policy_repository_checks, rule_draft_proposals, rule_drafts,
+    rule_sets, rule_version_approvals, rule_version_files, rule_version_replays, rule_versions, run_approvals,
+    run_declines, run_evidence, run_own_computers, run_send_backs, runs, sessions, single_sign_on,
 };
 use crate::http::middleware::require_browser_session;
 
@@ -40,6 +40,7 @@ pub fn routes(route: &mut Router) {
             route.post("/runs/{agent_run}/decline", run_declines::store);
             route.post("/runs/{agent_run}/send-back", run_send_backs::store);
             route.get("/runs/{agent_run}/evidence", run_evidence::show);
+            route.delete("/runs/{agent_run}/own-computer", run_own_computers::destroy);
 
             route.get("/improvements", improvements::index);
             route.get("/improvements/{improvement}", improvements::show);
@@ -63,6 +64,7 @@ pub fn routes(route: &mut Router) {
             route.delete("/accounts/chatgpt/sign-in", chatgpt_sign_ins::destroy);
             route.put("/accounts/chatgpt", chatgpt_accounts::update);
             route.delete("/accounts/chatgpt", chatgpt_accounts::destroy);
+            route.put("/accounts/claude", claude_accounts::update);
 
             route.get("/integrations", integrations::index);
             route.post("/integrations", integrations::store);

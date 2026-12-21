@@ -296,7 +296,7 @@ pub async fn for_organization(organization: &Organization, days: i64) -> laravel
     // others look cheaper than they were.
     let paid_for = runs
         .iter()
-        .filter(|run| run.status == RunStatus::Delivered && run.plan_token_limit.is_none())
+        .filter(|run| run.status == RunStatus::Delivered && !run.on_own_plan())
         .count();
 
     Ok(Metrics {

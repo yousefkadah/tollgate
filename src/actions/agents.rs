@@ -19,11 +19,21 @@ pub enum Agent {
     Acp,
     /// A coding CLI in headless mode, with the task on its standard input.
     Cli(Cli),
+    /// Claude Code on the computer of whoever started the run, run by them and signed in
+    /// as them. Tollgate never starts it: see [`crate::actions::own_computer`].
+    OwnComputer,
 }
 
 impl Agent {
     /// Every agent a run may name.
-    pub const NAMES: [&'static str; 5] = ["command", "claude-code", "codex", "gemini", "acp"];
+    pub const NAMES: [&'static str; 6] = ["command", "claude-code", "codex", "gemini", "acp", Agent::OWN_COMPUTER];
+
+    /// The agents Tollgate runs itself, in its sandbox. Only these can review a change or
+    /// be a challenger, since nobody is there to start one.
+    pub const SANDBOXED: [&'static str; 5] = ["command", "claude-code", "codex", "gemini", "acp"];
+
+    /// The name of [`Agent::OwnComputer`].
+    pub const OWN_COMPUTER: &'static str = "claude-code-local";
 
     pub fn named(name: &str) -> Option<Agent> {
         match name {
@@ -32,15 +42,21 @@ impl Agent {
             "claude-code" => Some(Agent::Cli(Cli::ClaudeCode)),
             "codex" => Some(Agent::Cli(Cli::Codex)),
             "gemini" => Some(Agent::Cli(Cli::Gemini)),
+            Agent::OWN_COMPUTER => Some(Agent::OwnComputer),
             _ => None,
         }
+    }
+
+    /// [`named`](Agent::named), for an agent Tollgate runs in its sandbox.
+    pub fn sandboxed(name: &str) -> Option<Agent> {
+        Agent::named(name).filter(|agent| *agent != Agent::OwnComputer)
     }
 
     /// The provider whose models the agent calls, for agents tied to their vendor's API.
     pub fn provider(self) -> Option<&'static str> {
         match self {
             Agent::Cli(cli) => Some(cli.provider()),
-            Agent::Command | Agent::Acp => None,
+            Agent::Command | Agent::Acp | Agent::OwnComputer => None,
         }
     }
 
@@ -73,6 +89,11 @@ impl Agent {
                 if let Some(gateway) = gateway {
                     give_key(spec, gateway.key_variable(), Secret::new(gateway.token.clone()))?;
                 }
+            }
+            Agent::OwnComputer => {
+                return Err(tollgate_core::Error::InvalidRunSpec {
+                    reason: "Claude Code on a person's own computer never runs in a sandbox".into(),
+                });
             }
             Agent::Cli(cli) => {
                 let Some(gateway) = gateway else {
@@ -165,6 +186,10 @@ mod tests {
         for name in Agent::NAMES {
             assert!(Agent::named(name).is_some(), "{name}");
         }
+        for name in Agent::SANDBOXED {
+            assert!(Agent::sandboxed(name).is_some(), "{name}");
+        }
+        assert_eq!(Agent::sandboxed(Agent::OWN_COMPUTER), None);
         assert_eq!(Agent::named("claude"), None);
         assert_eq!(Agent::named("Command"), None);
     }

@@ -110,6 +110,7 @@ async fn waiting_workflow(app: &Application, run: &AgentRun, candidate: &str) ->
         agent_run_id: run.id,
         mode: RunMode::Build,
         on_workers: false,
+        on_own_computer: false,
     })
     .with_step("seal", ())
     .with_step("agent", true)

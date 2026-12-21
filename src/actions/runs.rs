@@ -16,6 +16,7 @@ use serde_json::json;
 use tollgate_core::agent::{Report as AgentReport, acp};
 use tollgate_core::candidate::{Approval as Grant, ApprovalPolicy, Attempt, Candidate};
 use tollgate_core::hash::{Digest, sha256};
+use tollgate_core::own_computer;
 use tollgate_core::patch::Patch;
 use tollgate_core::review::{Approver, Assessment, Shortfall};
 use tollgate_core::routing::{self, Challenge};
@@ -158,6 +159,11 @@ async fn record(
             format!("The rules do not allow the agent {:?}.", new.agent),
         ));
     }
+    if agent == Agent::OwnComputer
+        && let Err(refusal) = own_computer::may_run(rules.own_computer, new.mode.core())
+    {
+        return Err(laravel::abort_with(422, refusal.to_string()));
+    }
     let on_workers = settings().uses_workers()?;
     // A worker's sandbox is checked as it takes each job.
     let local_sandbox = if on_workers {
@@ -178,7 +184,14 @@ async fn record(
 
     let rule_version_ids: Vec<u64> = levels.iter().map(|(_, version)| version.id).collect();
     let base_ref = new.base_ref.unwrap_or_else(|| project.default_branch.clone());
-    let reservation = budgets::route_and_reserve(project, requester.id, &rules, agent.provider()).await?;
+    let reservation = if agent == Agent::OwnComputer {
+        // The person's own Claude Code reaches its model by itself, so there is no route to
+        // choose and nothing to reserve. How sensitive the code may be still holds.
+        budgets::allowed_class(project, &rules)?;
+        None
+    } else {
+        budgets::route_and_reserve(project, requester.id, &rules, agent.provider()).await?
+    };
     let created = create!(AgentRun {
         project_id: project.id,
         requested_by_id: requester.id,
@@ -273,7 +286,8 @@ async fn draw_challenger(
     previous: Option<&AgentRun>,
     sandbox: Option<&str>,
 ) -> laravel::Result<Option<ChallengerDraw>> {
-    if run.mode != RunMode::Build {
+    // Whoever asked to run the agent themselves gets to.
+    if run.mode != RunMode::Build || run.on_own_computer() {
         return Ok(None);
     }
     let named = rules.challenger.as_ref();
@@ -313,7 +327,7 @@ async fn draw_challenger(
 
     if draw.ran() {
         let agent_name = draw.agent.clone().unwrap_or_else(|| draw.usual_agent.clone());
-        draw.refused = match Agent::named(&agent_name) {
+        draw.refused = match Agent::sandboxed(&agent_name) {
             None => Some(format!("Tollgate has no agent named {agent_name}")),
             Some(Agent::Acp) if project.agent_command.is_empty() => {
                 Some("the project has no command that starts an ACP agent".to_string())
@@ -357,6 +371,7 @@ async fn launch(mut run: AgentRun, on_workers: bool) -> laravel::Result<AgentRun
         agent_run_id: run.id,
         mode: run.mode,
         on_workers,
+        on_own_computer: run.on_own_computer(),
     }
     .start();
     if on_workers {
@@ -365,6 +380,9 @@ async fn launch(mut run: AgentRun, on_workers: bool) -> laravel::Result<AgentRun
         start = start
             .claim(workers::finished(run.id, JobKind::Agent))
             .claim(workers::finished(run.id, JobKind::Checks));
+    }
+    if run.on_own_computer() {
+        start = start.claim(workers::finished(run.id, JobKind::Person));
     }
     let workflow_run_id = start.await?;
     update!(run {
@@ -798,6 +816,7 @@ impl Machine {
         let model = task.gateway.as_ref().map(|gateway| gateway.model.as_str());
         let mut finished = match task.agent {
             Agent::Command => Finished::command(sandbox.run(&spec)?),
+            Agent::OwnComputer => return Err(laravel::Error::msg("a person runs this agent, never a sandbox")),
             Agent::Cli(cli) => Finished::report(cli.parse(sandbox.run(&spec)?)),
             Agent::Acp => Finished::report(acp::run(sandbox, &spec, &task.ticket, model)?),
         };

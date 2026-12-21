@@ -63,7 +63,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, improvement: Improve
         .collect();
     let agents: Vec<&str> = Agent::NAMES
         .into_iter()
-        .filter(|agent| rules.allows_agent(agent))
+        .filter(|agent| rules.allows_agent(agent) && (*agent != Agent::OWN_COMPUTER || rules.own_computer))
         .collect();
     let can_start = improvement.state == ImprovementState::Proposed
         && !paths.is_empty()

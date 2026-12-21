@@ -81,6 +81,8 @@ interface Outcomes {
     spent_cents: number;
     /** Runs their requester's own plan paid for, and the tokens they used of it. */
     own_plan: number;
+    /** Those of them on people's own computers, whose tokens nobody counted. */
+    unmeasured: number;
     plan_tokens: number;
     /** Null when a plan paid for any of the runs, since their cost isn't known. */
     cost_per_kept_change_cents: number | null;
@@ -163,9 +165,13 @@ const perKept = (side: Outcomes) =>
 
 /** What the runs used, in money, in tokens of people's own plans, or both. */
 const spent = (side: Outcomes) => {
-    if (side.own_plan === 0) return dollars(side.spent_cents);
-    const used = `${tokens(side.plan_tokens)} tokens`;
-    return side.own_plan === side.runs && side.spent_cents === 0 ? used : `${dollars(side.spent_cents)} + ${used}`;
+    if (side.unmeasured > 0 && side.unmeasured === side.runs) return 'Not measured';
+    const parts = [
+        (side.own_plan < side.runs || side.spent_cents > 0 || side.own_plan === 0) && dollars(side.spent_cents),
+        side.own_plan > side.unmeasured && `${tokens(side.plan_tokens)} tokens`,
+        side.unmeasured > 0 && 'unmeasured',
+    ];
+    return parts.filter(Boolean).join(' + ');
 };
 
 interface Part {

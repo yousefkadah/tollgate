@@ -2,6 +2,7 @@ use laravel::model::{create, update};
 use laravel::time::ToSpan;
 use serde::Serialize;
 use tollgate_core::hash::Digest;
+use tollgate_core::own_computer;
 use tollgate_core::review::{HighRisk, PathRule, Review, ReviewRules, ReviewerRule, Severity};
 use tollgate_core::routing;
 use tollgate_core::rules::{DataClass, EffectiveScope, ScopeRules};
@@ -28,6 +29,8 @@ pub struct Rules {
     pub services: Services,
     /// Whether the agent gets its own copies of `services`.
     pub agent_services: bool,
+    /// Whether people may run Claude Code on their own computer, outside the sandbox.
+    pub own_computer: bool,
     /// Agents every level allows. `None` when no level restricts agents.
     pub agents: Option<Vec<String>>,
     /// Models every level allows. `None` when no level restricts models.
@@ -132,6 +135,7 @@ fn combine_documents(
     let mut checks = Vec::new();
     let mut services = Vec::new();
     let mut agent_services = None;
+    let mut own_levels = Vec::new();
     let mut reviews = Vec::new();
     let mut reviewers = Vec::new();
     let mut agents: Option<Vec<String>> = None;
@@ -159,6 +163,10 @@ fn combine_documents(
         if let Some(allowed) = document.agent_services {
             agent_services = Some(agent_services.unwrap_or(true) && allowed);
         }
+        own_levels.push(own_computer::Level {
+            says: document.own_computer,
+            restricts: !document.sandboxes.is_empty() || !document.models.is_empty(),
+        });
         let (review, specs) = review_rules(label, document)?;
         reviews.push(review);
         reviewers.extend(specs);
@@ -224,6 +232,7 @@ fn combine_documents(
         checks,
         agent_services: agent_services.unwrap_or(false) && !services.is_empty(),
         services,
+        own_computer: own_computer::allowed(&own_levels),
         agents,
         models,
         sandboxes,
@@ -591,11 +600,11 @@ fn challenger_rule(label: &str, named: &ChallengerDocument) -> laravel::Result<O
         return refuse("a challenger names an agent, a model route or both.".to_string());
     }
     if let Some(agent) = &named.agent
-        && Agent::named(agent).is_none()
+        && Agent::sandboxed(agent).is_none()
     {
         return refuse(format!(
-            "the challenger names {agent:?}, which is not an agent. Use one of {}.",
-            Agent::NAMES.join(", ")
+            "the challenger names {agent:?}, which is not an agent Tollgate can run by itself. Use one of {}.",
+            Agent::SANDBOXED.join(", ")
         ));
     }
     if let Some(route) = &named.route
@@ -619,11 +628,11 @@ fn reviewer_rule(reviewer: &ReviewerSpec) -> laravel::Result<ReviewerRule> {
             format!("The {} reviewer {why}", reviewer.name),
         ))
     };
-    let Some(agent) = Agent::named(&reviewer.agent) else {
+    let Some(agent) = Agent::sandboxed(&reviewer.agent) else {
         return refuse(format!(
-            "names {:?}, which is not an agent. Use one of {}.",
+            "names {:?}, which is not an agent Tollgate can run by itself. Use one of {}.",
             reviewer.agent,
-            Agent::NAMES.join(", ")
+            Agent::SANDBOXED.join(", ")
         ));
     };
     if matches!(agent, Agent::Command | Agent::Acp) && reviewer.command.is_empty() {

@@ -16,6 +16,9 @@ pub struct RunAgent {
     /// deployment. Fixed when the run starts.
     #[serde(default)]
     pub on_workers: bool,
+    /// Whether the person who started the run runs its agent, on their own computer.
+    #[serde(default)]
+    pub on_own_computer: bool,
 }
 
 #[workflow(name = "tollgate.agent_run")]
@@ -27,13 +30,17 @@ impl RunAgent {
         // request's own stack.
         run.step("seal", Box::pin(runs::seal(id))).await?;
 
+        // Who runs the agent when this deployment doesn't.
+        let elsewhere = match (self.on_own_computer, self.on_workers) {
+            (true, _) => Some(JobKind::Person),
+            (false, true) => Some(JobKind::Agent),
+            (false, false) => None,
+        };
         // Agents are billed per call, so a failed attempt is never retried...
-        let ran = if self.on_workers {
-            let job = run
-                .step("agent job", Box::pin(coordinator::queue(id, JobKind::Agent)))
-                .await?;
-            run.wait_for(finished(id, JobKind::Agent))
-                .timeout(coordinator::patience(JobKind::Agent))
+        let ran = if let Some(kind) = elsewhere {
+            let job = run.step("agent job", Box::pin(coordinator::queue(id, kind))).await?;
+            run.wait_for(finished(id, kind))
+                .timeout(coordinator::patience(kind))
                 .await?;
             run.step("agent", Box::pin(coordinator::finish_agent(id, job)))
                 .tries(1)

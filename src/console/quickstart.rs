@@ -205,6 +205,9 @@ async fn organization() -> laravel::Result<(Organization, User)> {
         writable: Some(vec!["**".into()]),
         protected: vec!["tests/**".into()],
         max_changed_files: Some(10),
+        // The demo runs on the computer of whoever tries it, so they may use their own
+        // Claude Code there.
+        own_computer: Some(true),
         checks: vec![CheckSpec {
             name: "tests".into(),
             command: vec!["sh".into(), "tests/total_test.sh".into()],

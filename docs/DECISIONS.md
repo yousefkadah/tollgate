@@ -737,3 +737,23 @@ Many developers already pay for a ChatGPT plan that includes Codex, and a single
 - No dependency was added.
 
 See THREAT-MODEL.md, T32.
+
+## 0059 Claude Code on the person's own computer
+
+Someone with a Claude plan wants to use it for Tollgate's runs, as 0058 does for ChatGPT. Anthropic doesn't allow the same design: other products may not offer a Claude sign-in or route requests through a person's plan. Anyone may run the unmodified Claude Code signed in as themselves, though. So for this agent the person runs it, on their own computer, and Tollgate takes the change from there.
+
+- **It is an agent, `claude-code-local`, whose job goes to a person.** The run seals its source and then waits, for up to seven days. Whoever started it runs `tollgate:claude`, which lays the sealed source out in a folder and starts their Claude Code there with the task. When they leave it, the command shows what changed and asks whether to hand it over, go on, leave it for later or give the run up.
+  - It works where Tollgate runs on the person's own computer, since the command reads Tollgate's database. A shared server can't use it yet. Like every Tollgate command, it trusts whoever can run Tollgate there, and doesn't ask which of its users they are.
+  - The folder is under `~/.tollgate/runs`, away from any project whose instructions Claude Code would read, and is removed after the hand-over. Files its `.gitignore` hides, such as installed packages, aren't part of the change unless they were in the source.
+- **Tollgate never touches the sign-in.** It starts the program the person installed, without changing it, choosing how it signs in or passing any option that skips its permission prompts. It takes Tollgate's own settings, everything its `.env` set and every key its model routes use out of the program's environment, so Claude Code neither sees them nor spends the organization's API key by mistake.
+- **It leaves the sandbox, so the rules must say so.** A rule, `own_computer`, allows it. The trust core's `own_computer::allowed` decides: any level saying no wins, saying nothing anywhere means no, and a level that limits sandboxes or models must allow it itself, because this agent escapes both limits. The model isn't checked, since only the person's Claude Code knows it. How sensitive the code may be still holds. It can't analyze, because all it hands back is a change, and it can't be a reviewer or a challenger, because nobody would be there to start one.
+- **What comes back is checked like a worker's answer** (0036). The control plane rebuilds the change on its own seal, checks its scope and runs the checks in the sandbox, and a person approves the exact change. The terminal shows the same scope check first, only so a person learns early. The journal, the evidence, the run page and the approval form say it ran on the person's own computer, with no isolation. What was said in Claude Code isn't recorded: it is their conversation.
+- **The person sets how much of their week it may use**, as a percentage. For a plan, Claude Code tells its status line how much of the week is used and when it resets. Tollgate's status line saves that, and hooks end the turn and refuse new prompts once the trust core's `own_computer::week_reached` says so. A run then doesn't open until the week resets or the person raises the limit. What was done can still be handed over.
+  - The figure covers everything the plan is used for, not only Tollgate. It is off until they set it, and only they see it.
+  - It arrives after each answer, so a long answer can pass the limit before the hooks stop the next step. Claude Code reports nothing for an API key, or before its first answer.
+- **It helps protect the person's computer, but doesn't isolate it.** Tollgate's settings for the session turn on Claude Code's own sandbox for commands, keep it from editing protected paths, and keep it out of Tollgate's own files. The person's own settings and permission prompts apply on top. Anthropic says this sandbox isn't a security boundary, and on Linux it needs extra packages.
+- **It is never shown as free.** Nobody counted its tokens or its cost, so scorecards say "not measured" and give no cost per kept change.
+- Tested with a stand-in for Claude Code that takes its options, status line and hooks as its documentation describes them, not yet with the real program and a real plan.
+- No dependency was added.
+
+See THREAT-MODEL.md, T33.

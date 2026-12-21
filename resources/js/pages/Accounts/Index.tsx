@@ -20,9 +20,21 @@ interface ChatGpt {
     weekly_token_limit: number | null;
 }
 
+/** What a person's own Claude Code last said of their week, and where they want it to stop. */
+interface Claude {
+    week_limit_percent: number | null;
+    /** Null until Claude Code reports a week, and once that week is over. */
+    week_used_percent: number | null;
+    week_resets_at: string | null;
+    reported_at: string | null;
+    stopped: boolean;
+}
+
 interface Place {
     id: number;
     name: string;
+    /** Whether some project's rules allow it, and the organization's rules if this person may change them. */
+    own_computer: { allowed: boolean; rule_set: number | null };
     /** The routes people's own plans pay for. */
     routes: ModelRoute[];
     can_add: boolean;
@@ -35,6 +47,7 @@ interface Day {
 
 interface Props {
     chatgpt: ChatGpt | null;
+    claude: Claude | null;
     sign_in: { url: string; returns_here: boolean } | null;
     days: Day[];
     models: { slug: string; name: string }[];
@@ -46,7 +59,7 @@ const primary =
 const secondary =
     'inline-flex items-center gap-2 rounded-lg border border-rule bg-white px-3 py-1.5 text-sm hover:bg-paper disabled:opacity-60';
 
-export default function Index({ chatgpt, sign_in, days, models, organizations }: Props) {
+export default function Index({ chatgpt, claude, sign_in, days, models, organizations }: Props) {
     const standing = chatgpt?.standing ?? 'not_connected';
     const connected = standing === 'ready' || standing === 'week_used';
     const routed = organizations.filter((place) => place.routes.length > 0);
@@ -56,10 +69,11 @@ export default function Index({ chatgpt, sign_in, days, models, organizations }:
         <Layout title="Your accounts">
             <h1 className="mb-2 text-2xl font-semibold">Your accounts</h1>
             <p className="mb-6 max-w-3xl text-sm text-muted">
-                Use a plan you already pay for instead of an API key. Only runs you start use it, and the agent never
-                sees your sign-in: Tollgate adds it to each request after the request has passed the gateway&apos;s
-                checks.
+                Use a plan you already pay for instead of an API key. Only runs you start use it, and you decide how
+                much of it they may take each week.
             </p>
+
+            <ClaudePlan claude={claude} organizations={organizations} />
 
             <section className="rounded-2xl border border-rule bg-white shadow-sm" aria-labelledby="chatgpt">
                 <header className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-rule p-5">
@@ -151,6 +165,252 @@ export default function Index({ chatgpt, sign_in, days, models, organizations }:
     );
 }
 
+/** Claude Code on the person's own computer: allow it, start a run, and see the week it reports. */
+function ClaudePlan({ claude, organizations }: { claude: Claude | null; organizations: Place[] }) {
+    const allowed = organizations.some((place) => place.own_computer.allowed);
+    const mine = organizations.find((place) => place.own_computer.rule_set !== null);
+    const used = claude?.week_used_percent ?? null;
+    const [text, style, icon] = claude?.stopped
+        ? (['Weekly limit reached', 'bg-amber text-ink', 'warning'] as const)
+        : allowed
+          ? (['Ready', 'bg-good/60 text-ink', 'connected'] as const)
+          : (['Not allowed yet', 'bg-rule/50 text-muted', 'lock'] as const);
+    return (
+        <section className="mb-6 rounded-2xl border border-rule bg-white shadow-sm" aria-labelledby="claude">
+            <header className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-rule p-5">
+                <Logo service="claude" name="Claude" size="size-11" />
+                <div className="min-w-44 flex-1">
+                    <h2 id="claude" className="text-lg font-semibold">
+                        Claude plan
+                    </h2>
+                    <p className="text-sm text-muted">You run Claude Code on your own computer, signed in as you</p>
+                </div>
+                <span className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${style}`}>
+                    <Icon name={icon} className="size-3.5" />
+                    {text}
+                </span>
+            </header>
+
+            <div className="border-b border-rule p-5">
+                <Stepper
+                    items={[
+                        {
+                            label: 'Allow it',
+                            detail: allowed ? 'Your rules allow it' : 'In your rules',
+                            state: allowed ? 'done' : 'current',
+                        },
+                        {
+                            label: 'Start a run',
+                            detail: 'Choose Claude Code on your computer',
+                            state: claude?.reported_at ? 'done' : allowed ? 'current' : 'waiting',
+                        },
+                        {
+                            label: 'Open it',
+                            detail: 'With the command on the run’s page',
+                            state: claude?.reported_at ? 'done' : 'waiting',
+                        },
+                    ]}
+                />
+            </div>
+
+            <div className="grid gap-6 p-5 lg:grid-cols-[3fr_2fr] lg:gap-8">
+                <div className="min-w-0">
+                    {used === null ? (
+                        <div className="flex items-start gap-3">
+                            <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-tint text-sign">
+                                <Icon name="gauge" className="size-5" />
+                            </span>
+                            <div className="text-sm">
+                                <p className="font-medium">
+                                    {claude?.reported_at ? 'A new week has started' : 'Your week shows here'}
+                                </p>
+                                <p className="mt-0.5 text-muted">
+                                    Claude Code says how much of your week is used after its first answer in a run.
+                                </p>
+                            </div>
+                        </div>
+                    ) : (
+                        <Week claude={claude!} used={used} />
+                    )}
+                    <div className="mt-5">
+                        {allowed ? (
+                            <Link href="/runs/create" className={primary}>
+                                <Icon name="runs" className="size-3.5" />
+                                Start a run
+                            </Link>
+                        ) : mine ? (
+                            <>
+                                <Link
+                                    href={`/rule-sets/${mine.own_computer.rule_set}/versions/create#agents`}
+                                    className={primary}
+                                >
+                                    <Icon name="rules" className="size-3.5" />
+                                    Allow it in the rules
+                                </Link>
+                                <p className="mt-2 text-xs text-muted">
+                                    Under Agents and models: “Claude Code on people’s own computers”.
+                                </p>
+                            </>
+                        ) : (
+                            <p className="text-sm text-muted">
+                                A chief engineer can allow it in the rules, under Agents and models.
+                            </p>
+                        )}
+                    </div>
+                </div>
+
+                <div className="grid content-start gap-5">
+                    <WeekShare limit={claude?.week_limit_percent ?? null} />
+                    <ul className="grid gap-2 text-sm text-muted">
+                        <li className="flex items-start gap-2">
+                            <Icon name="lock" className="mt-0.5 size-4 shrink-0 text-sign" />
+                            Your sign-in stays in Claude Code. Tollgate never reads it.
+                        </li>
+                        <li className="flex items-start gap-2">
+                            <Icon name="warning" className="mt-0.5 size-4 shrink-0 text-sign" />
+                            It runs outside Tollgate&apos;s sandbox, so Claude Code&apos;s own questions protect your
+                            computer.
+                        </li>
+                    </ul>
+                </div>
+            </div>
+        </section>
+    );
+}
+
+/** The week as Claude Code reported it, with a mark where the person wants it to stop. */
+function Week({ claude, used }: { claude: Claude; used: number }) {
+    const limit = claude.week_limit_percent;
+    const when = (at: string) =>
+        new Date(at).toLocaleString([], { weekday: 'long', hour: 'numeric', minute: '2-digit' });
+    const label = limit === null ? `${used}% of your week used` : `${used}% of your week used, stops at ${limit}%`;
+    return (
+        <>
+            <p className="mb-2">
+                <span className="text-3xl font-semibold tabular-nums">{used}%</span>{' '}
+                <span className="text-sm text-muted">of your Claude week is used</span>
+            </p>
+            <div className="relative" role="img" aria-label={label} title={label}>
+                <div className="h-2.5 overflow-hidden rounded-full bg-paper">
+                    <div
+                        className={`h-full rounded-full ${claude.stopped ? 'bg-amber' : 'bg-sign'}`}
+                        style={{ width: `${Math.min(100, Math.max(used, 1.5))}%` }}
+                    />
+                </div>
+                {limit !== null && (
+                    <span
+                        className="absolute -top-1 -bottom-1 w-0.5 -translate-x-1/2 rounded bg-ink"
+                        style={{ left: `${limit}%` }}
+                    />
+                )}
+            </div>
+            <div className="mt-2 flex flex-wrap justify-between gap-x-4 gap-y-1 text-xs text-muted">
+                <span>{claude.week_resets_at && <>Resets {when(claude.week_resets_at)}</>}</span>
+                <span>{limit !== null && <>Stops at {limit}%</>}</span>
+            </div>
+            {claude.stopped && (
+                <p className="mt-3 flex items-start gap-2 rounded-lg border border-amber bg-amber/15 px-3 py-2 text-sm">
+                    <Icon name="warning" className="mt-0.5 size-4 shrink-0" />
+                    Runs on your computer stop here until the week resets or you raise the limit.
+                </p>
+            )}
+            <p className="mt-3 text-xs text-muted">
+                Everything your plan covers counts, not only Tollgate. Last reported{' '}
+                {claude.reported_at &&
+                    new Date(claude.reported_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                .
+            </p>
+        </>
+    );
+}
+
+const shares = [
+    { label: '50%', value: '50' },
+    { label: '80%', value: '80' },
+    { label: '95%', value: '95' },
+    { label: 'No limit', value: '' },
+];
+
+function WeekShare({ limit }: { limit: number | null }) {
+    const saved = limit === null ? '' : `${limit}`;
+    const form = useForm({ week_limit_percent: saved });
+    const save = (value: string) => {
+        form.setData('week_limit_percent', value);
+        form.transform(() => ({ week_limit_percent: value }));
+        form.put('/accounts/claude', { preserveScroll: true });
+    };
+    return (
+        <form
+            onSubmit={(event) => {
+                event.preventDefault();
+                save(form.data.week_limit_percent);
+            }}
+        >
+            <label htmlFor="share" className="mb-2 block text-sm font-medium">
+                Stop at this much of your week
+            </label>
+            <div className="mb-2 flex flex-wrap gap-1.5">
+                {shares.map((share) => (
+                    <Preset
+                        key={share.label}
+                        label={share.label}
+                        chosen={saved === share.value}
+                        disabled={form.processing}
+                        onChoose={() => save(share.value)}
+                    />
+                ))}
+            </div>
+            <div className="flex items-center gap-2 text-sm">
+                <input
+                    id="share"
+                    inputMode="numeric"
+                    value={form.data.week_limit_percent}
+                    onChange={(event) => form.setData('week_limit_percent', event.target.value)}
+                    placeholder="none"
+                    className="w-20 rounded-lg border border-rule px-3 py-1.5 tabular-nums"
+                />
+                <span className="text-muted">% of the week</span>
+                {form.data.week_limit_percent !== saved && (
+                    <button type="submit" disabled={form.processing} className={secondary}>
+                        Save
+                    </button>
+                )}
+            </div>
+            {form.errors.week_limit_percent && (
+                <p className="mt-1 text-xs text-stop">{form.errors.week_limit_percent}</p>
+            )}
+            <p className="mt-2 text-xs text-muted">Leaves the rest of your week for your own work.</p>
+        </form>
+    );
+}
+
+/** One ready-made limit, saved as soon as it is chosen. */
+function Preset({
+    label,
+    chosen,
+    disabled,
+    onChoose,
+}: {
+    label: string;
+    chosen: boolean;
+    disabled: boolean;
+    onChoose: () => void;
+}) {
+    return (
+        <button
+            type="button"
+            disabled={disabled}
+            aria-pressed={chosen}
+            onClick={onChoose}
+            className={`rounded-full border px-3 py-1 text-xs font-medium ${
+                chosen ? 'border-sign bg-sign text-white' : 'border-rule bg-white hover:bg-paper'
+            }`}
+        >
+            {label}
+        </button>
+    );
+}
+
 /** From nothing to a first run: connect, let Codex use the plan, start a run. */
 function steps(standing: Standing, routed: boolean) {
     const connected = standing === 'ready' || standing === 'week_used';
@@ -209,7 +469,7 @@ function Connect({ expired }: { expired: boolean }) {
             <ul className="mt-4 grid gap-x-6 gap-y-2 text-sm text-muted sm:grid-cols-3">
                 <li className="flex items-start gap-2">
                     <Icon name="lock" className="mt-0.5 size-4 shrink-0 text-sign" />
-                    You sign in at OpenAI. Tollgate never sees your password.
+                    You sign in at OpenAI. Tollgate never sees your password, and the agent never sees your sign-in.
                 </li>
                 <li className="flex items-start gap-2">
                     <Icon name="gauge" className="mt-0.5 size-4 shrink-0 text-sign" />
@@ -463,20 +723,13 @@ function WeeklyLimit({ limit }: { limit: number | null }) {
             </label>
             <div className="mb-2 flex flex-wrap gap-1.5">
                 {presets.map((preset) => (
-                    <button
+                    <Preset
                         key={preset.label}
-                        type="button"
+                        label={preset.label}
+                        chosen={saved === preset.value}
                         disabled={form.processing}
-                        aria-pressed={saved === preset.value}
-                        onClick={() => save(preset.value)}
-                        className={`rounded-full border px-3 py-1 text-xs font-medium ${
-                            saved === preset.value
-                                ? 'border-sign bg-sign text-white'
-                                : 'border-rule bg-white hover:bg-paper'
-                        }`}
-                    >
-                        {preset.label}
-                    </button>
+                        onChoose={() => save(preset.value)}
+                    />
                 ))}
             </div>
             <div className="flex items-center gap-2 text-sm">

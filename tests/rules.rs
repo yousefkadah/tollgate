@@ -233,7 +233,7 @@ async fn the_rules_editor_works_on_the_document_and_keeps_refusals_on_the_form(
         .equals("document.budget_cents", Value::Null)
         .equals(
             "options.agents",
-            json!(["command", "claude-code", "codex", "gemini", "acp"]),
+            json!(["command", "claude-code", "codex", "gemini", "acp", "claude-code-local"]),
         )
         .equals("options.sandboxes", json!(["docker", "gvisor", "kata", "e2b"]))
         .equals(

@@ -32,6 +32,7 @@ async fn metrics_count_what_the_gate_did_and_name_what_they_cannot_measure(app: 
             agent_run_id: fixture.run.id,
             mode: RunMode::Build,
             on_workers: false,
+            on_own_computer: false,
         })
         .with_step("seal", ())
         .with_step("agent", true)

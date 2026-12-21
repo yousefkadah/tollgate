@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::actions::runs::{self as stages, NewRun};
-use crate::actions::{plans, progress, rules};
+use crate::actions::{own_computer, plans, progress, rules};
 use crate::integrations::{Connection, TicketSource, tickets};
 use crate::models::{
     AgentRun, AgentRunPolicy, Approval, GatewayRequest, Membership, Project, ProjectPolicy, Provider, RuleSet,
@@ -192,9 +192,24 @@ pub async fn create(
         }
     }
 
+    let mut own_computer = Vec::new();
+    for project in &projects {
+        let levels = rules::in_force(project).await?;
+        if rules::combine(&levels).is_ok_and(|rules| rules.own_computer) {
+            own_computer.push(project.id);
+        }
+    }
+
     Ok(inertia::render(
         "Runs/Create",
-        props! { projects, preview, ticket, agentText => agent_text, previewError => preview_error },
+        props! {
+            projects,
+            preview,
+            ticket,
+            agentText => agent_text,
+            previewError => preview_error,
+            ownComputer => own_computer,
+        },
     ))
 }
 
@@ -231,7 +246,7 @@ pub async fn store(
         }
     };
 
-    let run = stages::submit(
+    let submitted = stages::submit(
         &project,
         &user,
         NewRun {
@@ -243,7 +258,12 @@ pub async fn store(
             improvement: None,
         },
     )
-    .await?;
+    .await;
+    let run = match submitted {
+        // Said beside the choice it refuses, not on a page of its own.
+        Err(error) if error.status().as_u16() == 422 => invalid!(agent => error.to_string()),
+        submitted => submitted?,
+    };
 
     Ok(redirect!(show, &run).with("status", "Run started."))
 }
@@ -320,6 +340,14 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
         .get()
         .await?;
     let steps = progress::of(&agent_run, &events);
+    // The command names folders on this machine, so only whoever runs it sees it.
+    let mut own_computer = own_computer::standing(&agent_run).await?;
+    if let Some(standing) = &mut own_computer
+        && agent_run.requested_by_id != user.id
+    {
+        standing["command"] = json!(null);
+        standing["can_stop"] = json!(user.can(AgentRunPolicy::approve, &agent_run).await?);
+    }
 
     Ok(inertia::render(
         "Runs/Show",
@@ -341,6 +369,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             stillNeeded => still_needed,
             gateway,
             planTokens => plan_tokens,
+            ownComputer => own_computer,
             steps,
         },
     ))

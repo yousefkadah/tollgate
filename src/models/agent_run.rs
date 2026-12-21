@@ -90,6 +90,17 @@ pub struct AgentRun {
 }
 
 impl AgentRun {
+    /// Whether the person who started the run runs its agent, on their own computer.
+    pub fn on_own_computer(&self) -> bool {
+        self.agent == crate::actions::agents::Agent::OWN_COMPUTER
+    }
+
+    /// Whether the plan of the person who started the run pays for its agent, so what it
+    /// cost the organization says nothing about what it used.
+    pub fn on_own_plan(&self) -> bool {
+        self.plan_token_limit.is_some() || self.on_own_computer()
+    }
+
     /// The patch as text for review. Binary hunks are already base85 in a Git patch.
     pub fn patch_text(&self) -> Option<String> {
         self.patch
