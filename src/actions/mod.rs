@@ -3,6 +3,7 @@ pub mod audits;
 pub mod budgets;
 pub mod evidence;
 pub mod exports;
+pub mod github_connection;
 pub mod guide;
 pub mod helper;
 pub mod improvements;

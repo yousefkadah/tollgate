@@ -1,10 +1,14 @@
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use serde_json::json;
+use serde_json::{Value, json};
+use tollgate_core::solo::Source;
 
+use crate::actions::github_connection;
 use crate::integrations::{datadog, sentry};
-use crate::models::{Integration, IntegrationPolicy, Membership, Organization, Provider, User};
+use crate::models::{
+    GithubAppSetup, Integration, IntegrationPolicy, Membership, Organization, OrganizationPolicy, Provider, User,
+};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -47,7 +51,16 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     }
 
     let mut integrations = Vec::new();
+    let mut github_setups: Vec<GithubAppSetup> = Vec::new();
+    // Where this person may add a project from what they just connected.
+    let mut adds_projects = Vec::new();
     for organization in &managed {
+        github_setups.extend(github_connection::under_way(organization).await?);
+        if user.can(OrganizationPolicy::add_projects, organization).await?
+            && organization.may_add_project(Source::CodeHost).await?.is_ok()
+        {
+            adds_projects.push(organization.id);
+        }
         let rows = Integration::query()
             .filter(Integration::organization_id.eq(organization.id))
             .get()
@@ -65,7 +78,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 
     Ok(inertia::render(
         "Integrations/Index",
-        props! { organizations => managed, integrations },
+        props! { organizations => managed, integrations, github_setups, adds_projects },
     ))
 }
 
@@ -134,7 +147,13 @@ pub async fn store(
     } else {
         form.token.clone()
     };
-    let settings = json!({
+    let token = token.filter(|token| !token.is_empty());
+    let existing = Integration::query()
+        .filter(Integration::organization_id.eq(organization.id))
+        .filter(Integration::provider.eq(form.provider))
+        .first()
+        .await?;
+    let mut settings = json!({
         "url": form.url,
         "api_url": form.api_url,
         "email": form.email,
@@ -142,16 +161,27 @@ pub async fn store(
         "installation_id": form.installation_id,
         "organization": sentry_organization,
     });
-    let existing = Integration::query()
-        .filter(Integration::organization_id.eq(organization.id))
-        .filter(Integration::provider.eq(form.provider))
-        .first()
-        .await?;
+    if form.provider == Provider::Github {
+        if token.is_some() {
+            github_connection::give_up(&organization).await?;
+        }
+        match (&token, &existing) {
+            // An app's settings only mean something next to its key.
+            (Some(token), _) if !token.contains("PRIVATE KEY") => {
+                settings["app_id"] = Value::Null;
+                settings["installation_id"] = Value::Null;
+            }
+            (None, Some(existing)) if existing.settings["app_id"].is_string() => {
+                settings = existing.settings.clone();
+            }
+            _ => {}
+        }
+    }
 
     match existing {
         Some(mut integration) => {
             update!(integration { settings }).await?;
-            if let Some(token) = token.as_ref().filter(|token| !token.is_empty()) {
+            if let Some(token) = &token {
                 update!(integration { token: token }).await?;
             }
         }
@@ -167,4 +197,16 @@ pub async fn store(
     }
 
     Ok(Redirect::back().with("status", "Integration saved."))
+}
+
+/// Forgets a connection and its token. Projects on that host stay, and need it again.
+pub async fn destroy(Authenticated(user): Authenticated<User>, integration: Integration) -> laravel::Result<Redirect> {
+    let organization = Organization::find_or_fail(integration.organization_id).await?;
+    user.authorize(IntegrationPolicy::manage, &organization).await?;
+    let service = integration.provider.label();
+    if integration.provider == Provider::Github {
+        github_connection::give_up(&organization).await?;
+    }
+    integration.delete().await?;
+    Ok(Redirect::back().with("status", format!("{service} is disconnected and its token is deleted.")))
 }

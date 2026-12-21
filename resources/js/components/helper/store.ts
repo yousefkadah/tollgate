@@ -2,6 +2,7 @@ import { router } from '@inertiajs/react';
 import { useEffect, useSyncExternalStore } from 'react';
 
 import type { RuleDocument } from '../../types';
+import { send, words } from '../api';
 import type { EventKey } from '../events';
 
 /** What each form gets filled in. The server decides which of these there may be. */
@@ -111,32 +112,8 @@ export function useHelper(): State {
     );
 }
 
-/** Asks this server, as Inertia does: with the session, and the token that proves the page is ours. */
-async function call(method: string, body?: unknown): Promise<Record<string, unknown>> {
-    const token = /(?:^|; )XSRF-TOKEN=([^;]*)/.exec(document.cookie)?.[1] ?? '';
-    const response = await fetch('/helper/messages', {
-        method,
-        headers: {
-            accept: 'application/json',
-            'content-type': 'application/json',
-            'x-xsrf-token': decodeURIComponent(token),
-        },
-        body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    const answer = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-    if (response.ok) return answer;
-    const errors = answer.errors as Record<string, string | string[]> | undefined;
-    const first = Object.values(errors ?? {})
-        .flat()
-        .at(0);
-    if (first) throw new Error(first);
-    if (response.status === 429) throw new Error('That was a lot of questions at once. Wait a minute.');
-    if (response.status === 401 || response.status === 419) throw new Error('Your session ended. Load the page again.');
-    throw new Error(typeof answer.message === 'string' ? answer.message : 'The helper could not answer. Ask again.');
-}
-
-const words = (error: unknown) =>
-    error instanceof TypeError ? 'Tollgate could not be reached.' : error instanceof Error ? error.message : '';
+const call = (method: string, body?: unknown) =>
+    send(method, '/helper/messages', 'The helper could not answer. Ask again.', body);
 
 /** Starts with the conversation of whoever is logged in, and forgets anyone else's. */
 export function beginAs(user: number) {

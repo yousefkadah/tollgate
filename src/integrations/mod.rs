@@ -34,6 +34,8 @@ pub struct Connection {
     email: Option<String>,
     /// The organization's slug, for services that put it in every path (Sentry).
     pub organization: Option<String>,
+    /// Whether it signs in as a GitHub App's installation, rather than with a token.
+    pub as_app: bool,
 }
 
 impl Connection {
@@ -63,6 +65,7 @@ impl Connection {
                 .ok_or_else(|| laravel::abort_with(422, "The GitHub App integration has no private key."))?;
             let token = github_app::installation_token(&connection.api_url, app_id, installation, &key).await?;
             connection.token = Some(token);
+            connection.as_app = true;
         }
         Ok(connection)
     }
@@ -76,7 +79,7 @@ impl Connection {
         };
         let web_url = setting("url").unwrap_or_else(|| provider.default_url().to_string());
         let api_url = setting("api_url").unwrap_or_else(|| match provider {
-            Provider::Github if web_url == "https://github.com" => "https://api.github.com".into(),
+            Provider::Github if web_url == "https://github.com" => github_app::API.into(),
             Provider::Github => format!("{web_url}/api/v3"),
             Provider::Gitlab => format!("{web_url}/api/v4"),
             Provider::Jira => format!("{web_url}/rest/api/2"),
@@ -96,6 +99,7 @@ impl Connection {
             token,
             email: setting("email"),
             organization: setting("organization"),
+            as_app: false,
         }
     }
 

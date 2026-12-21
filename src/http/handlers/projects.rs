@@ -4,7 +4,8 @@ use laravel::validation::invalid;
 use tollgate_core::solo::Source;
 
 use crate::actions::projects::{self, Found, NewProject};
-use crate::models::{CodeHost, Integration, Organization, OrganizationPolicy, Project, User};
+use crate::integrations::{Connection, github_app};
+use crate::models::{CodeHost, Integration, Organization, OrganizationPolicy, Project, Provider, User};
 
 /// The folder to read on the page that adds a project.
 #[laravel::query]
@@ -50,6 +51,7 @@ pub async fn create(
         }
     }
 
+    let id = organization.id;
     Ok(inertia::render(
         "Projects/Create",
         props! {
@@ -59,6 +61,7 @@ pub async fn create(
             found,
             problem,
             hosts => connected(&organization).await?,
+            repositories => inertia::optional(async move || offered(id).await),
         },
     ))
 }
@@ -143,6 +146,16 @@ pub async fn store(
         "status",
         format!("{} is ready. Give its first run a task.", project.name),
     ))
+}
+
+/// The GitHub repositories to pick from. The path can always be typed instead, so a
+/// GitHub that doesn't answer offers none.
+async fn offered(organization_id: u64) -> laravel::Result<Vec<github_app::Repository>> {
+    let connection = Connection::for_organization(organization_id, Provider::Github).await;
+    Ok(match connection {
+        Ok(connection) => github_app::repositories(&connection).await.unwrap_or_default(),
+        Err(_) => Vec::new(),
+    })
 }
 
 /// The code hosts the organization has a credential for.

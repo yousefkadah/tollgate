@@ -1,5 +1,5 @@
-import { Form, Link, router } from '@inertiajs/react';
-import { type FormEvent, type ReactNode, useState } from 'react';
+import { Form, Link, router, usePage } from '@inertiajs/react';
+import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 
 import CommandBox from '../../components/CommandBox';
 import Layout from '../../components/Layout';
@@ -34,6 +34,8 @@ interface Props {
     problem: string | null;
     /** The code hosts connected on the Integrations page. */
     hosts: Host[];
+    /** The GitHub repositories Tollgate may use, read once GitHub is picked. */
+    repositories?: { name: string; branch: string }[];
 }
 
 const hostNames: Record<Host, { name: string; example: string }> = {
@@ -187,10 +189,17 @@ function Tile({ icon, label, value }: { icon: IconName; label: string; value: st
     );
 }
 
-export default function Create({ organization, folders, folder, found, problem, hosts }: Props) {
+export default function Create({ organization, folders, folder, found, problem, hosts, repositories }: Props) {
+    const { url } = usePage();
     const choices: Host[] = [...(folders ? (['local'] as const) : []), ...hosts];
     const draft = useDraft('project')?.fields;
-    const [host, setHost] = useState<Host | undefined>(choices.find((choice) => choice === draft?.host) ?? choices[0]);
+    const asked = draft?.host ?? new URLSearchParams(url.split('?')[1]).get('host');
+    const [host, setHost] = useState<Host | undefined>(choices.find((choice) => choice === asked) ?? choices[0]);
+    const [picked, setPicked] = useState<{ name: string; branch: string } | null>(null);
+    const listed = repositories !== undefined;
+    useEffect(() => {
+        if (host === 'github' && !listed) router.reload({ only: ['repositories'] });
+    }, [host, listed]);
     const [path, setPath] = useState(folder ?? draft?.folder ?? '');
     const [looking, setLooking] = useState(false);
     const base = `/organizations/${organization.id}/projects`;
@@ -204,6 +213,8 @@ export default function Create({ organization, folders, folder, found, problem, 
             ...(drafted?.protected?.split('\n') ?? []),
         ]),
     ];
+
+    const pick = (name: string) => setPicked(repositories?.find((repository) => repository.name === name) ?? null);
 
     const look = (event: FormEvent) => {
         event.preventDefault();
@@ -356,29 +367,57 @@ export default function Create({ organization, folders, folder, found, problem, 
                                                 id="repo"
                                                 name="repo"
                                                 required
+                                                list={host === 'github' ? 'repositories' : undefined}
                                                 placeholder={hostNames[host].example}
                                                 defaultValue={drafted?.repo}
+                                                onChange={(event) => pick(event.target.value)}
                                                 className={`${input} font-mono text-sm`}
                                             />
+                                            {host === 'github' && (
+                                                <>
+                                                    <datalist id="repositories">
+                                                        {repositories?.map((repository) => (
+                                                            <option key={repository.name} value={repository.name} />
+                                                        ))}
+                                                    </datalist>
+                                                    <p className="mt-1 text-xs text-muted">
+                                                        {!listed
+                                                            ? 'Asking GitHub for your repositories…'
+                                                            : repositories.length > 0
+                                                              ? `Pick one of ${repositories.length}, or type its path.`
+                                                              : 'Type its path. GitHub listed none for Tollgate.'}
+                                                    </p>
+                                                </>
+                                            )}
                                         </Field>
                                     )}
                                     <div className="grid gap-4 sm:grid-cols-2">
                                         <Field name="name" label="Name" error={errors.name}>
                                             <input
+                                                key={picked?.name}
                                                 id="name"
                                                 name="name"
                                                 required
                                                 maxLength={100}
-                                                defaultValue={drafted?.name ?? (local ? found?.name : '')}
+                                                defaultValue={
+                                                    picked?.name.split('/')[1] ??
+                                                    drafted?.name ??
+                                                    (local ? found?.name : '')
+                                                }
                                                 className={input}
                                             />
                                         </Field>
                                         <Field name="branch" label="Branch runs start from" error={errors.branch}>
                                             <input
+                                                key={picked?.name}
                                                 id="branch"
                                                 name="branch"
                                                 required
-                                                defaultValue={drafted?.branch ?? ((local && found?.branch) || 'main')}
+                                                defaultValue={
+                                                    picked?.branch ??
+                                                    drafted?.branch ??
+                                                    ((local && found?.branch) || 'main')
+                                                }
                                                 className={`${input} font-mono text-sm`}
                                             />
                                         </Field>

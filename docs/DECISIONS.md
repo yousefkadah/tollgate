@@ -803,3 +803,21 @@ Setting Tollgate up still meant knowing which of nine pages to open, in which or
 - No dependency was added.
 
 See THREAT-MODEL.md, T35.
+
+## 0062 Connect GitHub by allowing it there
+
+Connecting GitHub meant making a token there, picking its permissions, choosing an expiry and pasting it, and a new token each time it ran out. The owner asked for what other tools do: open the service, allow it, done. The usual way needs an app registered once by the vendor, with a secret on the vendor's server. Tollgate has no such server, and a secret shipped in open source is no secret. GitHub has another way: a **manifest**, from which GitHub makes an app for whoever is asking.
+
+- **Each organization gets an app of its own.** Tollgate sends the person's browser to GitHub with the manifest. They press "Create GitHub App" and choose the repositories, and GitHub hands the app's key straight to Tollgate. Nobody sees or copies a token. Afterwards it is the GitHub App connection Tollgate already had: the key signs in for tokens that last an hour.
+- **The app may do what Tollgate does, and nothing else**: read and write contents, pull requests, commit statuses and issues. No workflows, no administration. It is private, so only the account it was made on can install it. Its webhook is off, and Tollgate drops the client and webhook secrets GitHub also sends, since nothing uses them.
+- **What comes back in the browser decides nothing by itself.** The trust core's `connect` decides:
+  - `accept`: GitHub's code counts only with the random value of a connection this person started, for this organization, within the hour, once. Otherwise a link could slip someone else's app into the browser, and approved code would go out with their key.
+  - `counts`: only the account the app was made on. The address GitHub sends the person back to names an installation, but anyone can write an address, so Tollgate doesn't read it. It asks GitHub, signed in as the app.
+- **What worked before keeps working** until the new connection does. The app's key waits in its own table, encrypted, until GitHub says the app is on a repository, and is deleted when the person gives up and pastes a token or disconnects. A token pasted later takes the app's place.
+- **Whoever connects services does this**, a chief engineer in a browser session, as for a token. They can also disconnect: Tollgate deletes the key. The app stays on GitHub until its owner deletes it there, and the page says so.
+- **A project on GitHub is picked from a list** of the repositories the connection reaches, up to a hundred, with the branch filled in. Any other path can still be typed.
+- **The other services still take a token**, in a panel that opens the right page there, with the permissions filled in where the service allows it. Linear, GitLab and Sentry could work with one click once Tollgate is registered with each of them, which its owner has to do. Jira needs a client secret even then. GitHub Enterprise and GitHub without an app also take a token.
+- Tested with a stand-in for GitHub that answers as its documentation says. In the browser, the button reached GitHub's own page for making the app. The way back from the real GitHub to a Tollgate on `localhost` is still to be tried.
+- No dependency was added.
+
+See THREAT-MODEL.md, T36.
