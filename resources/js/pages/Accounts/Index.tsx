@@ -480,6 +480,10 @@ function Connect({ expired }: { expired: boolean }) {
                     Disconnect at any time. The tokens are deleted.
                 </li>
             </ul>
+            <p className="mt-4 text-sm text-muted">
+                OpenAI decides which ChatGPT plans and workspaces other apps may use. If yours isn&apos;t one, its page
+                says that a permission is unavailable.
+            </p>
         </div>
     );
 }

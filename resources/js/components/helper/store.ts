@@ -176,9 +176,15 @@ const DOCKED = '(min-width: 64rem)';
 export function openDraft(draft: Draft) {
     set({ draft: draft.form === 'page' ? null : draft, shown: false });
     if (!window.matchMedia(DOCKED).matches) setOpen(false);
-    const folder = draft.form === 'project' ? draft.fields.folder : undefined;
+    // Tollgate looks inside what the draft names right away.
+    const named = draft.form === 'project' ? draft.fields : undefined;
+    const data = named?.folder
+        ? { folder: named.folder }
+        : named?.host === 'github' && named.repo
+          ? { host: 'github', repository: named.repo }
+          : {};
     // The note above the form brings itself into view, so the page may not scroll back to its top.
-    router.visit(draft.href, { data: folder ? { folder } : {}, preserveScroll: draft.form !== 'page' });
+    router.visit(draft.href, { data, preserveScroll: draft.form !== 'page' });
 }
 
 /** Empties the form again. */

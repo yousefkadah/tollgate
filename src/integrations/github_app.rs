@@ -219,6 +219,59 @@ pub async fn repositories(connection: &Connection) -> laravel::Result<Vec<Reposi
     Ok(found)
 }
 
+/// What a repository holds, for whoever adds it as a project.
+pub struct Contents {
+    /// Its path as GitHub spells it.
+    pub repo: String,
+    pub branch: String,
+    /// The files on that branch.
+    pub files: Vec<String>,
+    /// Whether that is all of them: GitHub lists only part of a very large repository.
+    pub complete: bool,
+}
+
+/// Reads what the default branch of `repo` holds. `Err` says why it can't be read, for
+/// whoever named it.
+pub async fn contents(connection: &Connection, repo: &str) -> laravel::Result<Result<Contents, String>> {
+    let Some((owner, name)) = repo.split_once('/') else {
+        return Ok(Err("That isn't a repository's path. Use owner/name.".to_string()));
+    };
+    let get = |path: &str| {
+        connection
+            .api()
+            .get(path)
+            .url_parameters([("owner", owner), ("repo", name)])
+    };
+    let response = get("/repos/{owner}/{repo}").await?;
+    if matches!(response.status().as_u16(), 403 | 404) {
+        return Ok(Err(format!(
+            "GitHub shows Tollgate no repository named {repo}. Check its name, or allow Tollgate to use it on GitHub."
+        )));
+    }
+    let about: Value = expect_success(response, Provider::Github, "show the repository")?.json()?;
+    let response = get("/repos/{owner}/{repo}/git/trees/HEAD")
+        .query([("recursive", "1")])
+        .await?;
+    if response.status().as_u16() == 409 {
+        return Ok(Err(
+            "The repository has no commits yet. Tollgate works from what is committed.".to_string(),
+        ));
+    }
+    let tree: Value = expect_success(response, Provider::Github, "list the repository's files")?.json()?;
+    Ok(Ok(Contents {
+        repo: about["full_name"].as_str().unwrap_or(repo).to_string(),
+        branch: about["default_branch"].as_str().unwrap_or("main").to_string(),
+        files: tree["tree"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|entry| entry["type"] == "blob")
+            .filter_map(|entry| Some(entry["path"].as_str()?.to_string()))
+            .collect(),
+        complete: tree["truncated"] == false,
+    }))
+}
+
 /// A request signed in as the app itself, rather than as one of its installations.
 fn as_app(api_url: &str, app_id: &str, private_key_pem: &str) -> laravel::Result<PendingRequest> {
     let now = SystemTime::now()

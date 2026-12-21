@@ -13,13 +13,16 @@ impl inertia::Middleware for HandleInertiaRequests {
         // On the heap: this future is part of every request, also of one that goes on to
         // deliver a change, and that comes close to the end of a thread's stack.
         let (steps, helper) = Box::pin(help_for(user.as_ref())).await?;
+        let said = |key: &str| request.session().ok().and_then(|session| session.get::<String>(key));
 
         Ok(props! {
             name => laravel::config().app.name.clone(),
             auth => json!({ "user": user.map(|u| json!({ "id": u.id, "name": u.name, "email": u.email })) }),
             guide => steps,
             helper,
-            status => request.session().ok().and_then(|session| session.get::<String>("status")),
+            status => said("status"),
+            // What didn't work, so it never looks like something that did.
+            problem => said("problem"),
         })
     }
 

@@ -356,7 +356,7 @@ async fn a_folder_becomes_a_project_with_its_own_rules(app: Application) -> lara
     page.assert_ok()
         .assert_inertia()
         .component("Projects/Create")
-        .equals("found.folder", folder.clone())
+        .equals("found.repo", folder.clone())
         .equals("found.branch", "main")
         .equals("found.stack", "node")
         .equals("found.check", "npm test")
@@ -431,7 +431,7 @@ async fn a_slip_is_explained_beside_its_field_and_adds_nothing(app: Application)
         ))
         .acting_as(&person)
         .await;
-    let problem = page.assert_ok().assert_inertia().prop("problem").cloned().unwrap();
+    let problem = page.assert_ok().assert_inertia().prop("unread").cloned().unwrap();
     assert!(problem.as_str().unwrap().contains("Git"), "{problem}");
 
     let _docker = process::fake()

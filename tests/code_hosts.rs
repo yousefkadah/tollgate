@@ -1,7 +1,8 @@
 mod common;
 
 use app::actions::runs::{RunDirs, approval_token};
-use app::models::{AgentRun, Organization, RunEvent, RunMode, RunStatus};
+use app::integrations::{Connection, code_host};
+use app::models::{AgentRun, Organization, Provider, RunEvent, RunMode, RunStatus};
 use app::workflows::RunAgent;
 use laravel::model::create;
 use laravel::testing::TestRun;
@@ -305,4 +306,37 @@ async fn approve(app: &Application, fixture: &AwaitingApproval) {
         .form([("code", fixture.code.as_str())])
         .await
         .assert_redirect();
+}
+
+#[laravel::test(app = common::app_with_local_remotes)]
+async fn a_private_repository_on_githubs_free_plan_has_no_branch_rules_to_read() -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let organization = Organization::factory().create().await?;
+    let (project, _) = github_project(&organization, &mut scratch).await?;
+    let connection = Connection::for_organization(organization.id, Provider::Github).await?;
+    for (refusal, readable, note) in [
+        (
+            "Upgrade to GitHub Pro or make this repository public to enable this feature.",
+            true,
+            "GitHub has branch rules for private repositories only on a paid plan",
+        ),
+        (
+            "Resource not accessible by integration",
+            false,
+            "GitHub returned HTTP 403",
+        ),
+    ] {
+        let _http = github::fake(Github {
+            rules_refusal: Some(refusal),
+            ..Github::default()
+        });
+        let rules = code_host::branch_rules(&connection, &project).await?;
+        assert_eq!(
+            (rules.readable, rules.note.as_deref()),
+            (readable, Some(note)),
+            "{refusal}"
+        );
+        assert_eq!(rules.required_approvals, None);
+    }
+    Ok(())
 }

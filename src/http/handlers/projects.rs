@@ -7,11 +7,14 @@ use crate::actions::projects::{self, Found, NewProject};
 use crate::integrations::{Connection, github_app};
 use crate::models::{CodeHost, Integration, Organization, OrganizationPolicy, Project, Provider, User};
 
-/// The folder to read on the page that adds a project.
+/// What to read on the page that adds a project.
 #[laravel::query]
 pub struct Look {
     #[validate(max_length(1024))]
     folder: Option<String>,
+    /// A repository on GitHub.
+    #[validate(max_length(255))]
+    repository: Option<String>,
 }
 
 #[laravel::input]
@@ -43,13 +46,22 @@ pub async fn create(
 ) -> laravel::Result<Page> {
     user.authorize(OrganizationPolicy::add_projects, &organization).await?;
     let folders = organization.may_add_project(Source::Folder).await?.is_ok();
-    let (mut found, mut problem): (Option<Found>, Option<String>) = (None, None);
-    if folders && let Some(folder) = look.folder.as_deref().filter(|folder| !folder.trim().is_empty()) {
-        match projects::look(folder).await? {
-            Ok(read) => found = Some(read),
-            Err(error) => problem = Some(error),
-        }
-    }
+    let hosts = connected(&organization).await?;
+    let given = |asked: &Option<String>| asked.clone().filter(|asked| !asked.trim().is_empty());
+    let looked = if folders && let Some(folder) = given(&look.folder) {
+        Some(projects::look(&folder).await?)
+    } else if hosts.contains(&CodeHost::Github)
+        && let Some(repository) = given(&look.repository)
+    {
+        Some(look_on_github(organization.id, &repository).await)
+    } else {
+        None
+    };
+    let (found, problem) = match looked {
+        Some(Ok(found)) => (Some(found), None),
+        Some(Err(problem)) => (None, Some(problem)),
+        None => (None, None),
+    };
 
     let id = organization.id;
     Ok(inertia::render(
@@ -58,9 +70,11 @@ pub async fn create(
             organization => &organization,
             folders,
             folder => look.folder,
+            repository => look.repository,
             found,
-            problem,
-            hosts => connected(&organization).await?,
+            // Said beside the field, unlike the `problem` every page shares.
+            unread => problem,
+            hosts,
             repositories => inertia::optional(async move || offered(id).await),
         },
     ))
@@ -79,10 +93,10 @@ pub async fn store(
             Ok(found) => found,
             Err(problem) => invalid!(repo => problem),
         };
-        if !projects::has_branch(&found.folder, &form.branch).await? {
+        if !projects::has_branch(&found.repo, &form.branch).await? {
             invalid!(branch => format!("The repository has no branch named {}.", form.branch));
         }
-        found.folder
+        found.repo
     } else {
         if !connected(&organization).await?.contains(&form.host) {
             invalid!(host => "Connect this code host on the Integrations page first.");
@@ -146,6 +160,19 @@ pub async fn store(
         "status",
         format!("{} is ready. Give its first run a task.", project.name),
     ))
+}
+
+/// Reads a repository on GitHub. One that doesn't answer is a problem like any other, so
+/// the page still opens.
+async fn look_on_github(organization_id: u64, repository: &str) -> Result<Found, String> {
+    let looked = async {
+        let connection = Connection::for_organization(organization_id, Provider::Github).await?;
+        projects::look_on_github(&connection, repository).await
+    };
+    looked.await.unwrap_or_else(|error: laravel::Error| {
+        tracing::warn!(%error, "a repository on GitHub could not be read");
+        Err("GitHub didn't answer. Try again in a moment.".to_string())
+    })
 }
 
 /// The GitHub repositories to pick from. The path can always be typed instead, so a

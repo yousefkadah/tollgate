@@ -61,13 +61,13 @@ pub async fn show(
         .is_some_and(|attempt| attempt.answered_by(answer.state.as_deref(), &user, &organization));
     let Some(code) = answer.code.filter(|code| asked && !code.is_empty()) else {
         return Ok(back.with(
-            "status",
+            "problem",
             "That answer from GitHub is not from a connection you started. Start again.",
         ));
     };
     session.forget(SESSION_KEY);
     let Some(app) = github_app::collect(&code).await? else {
-        return Ok(back.with("status", "GitHub did not hand over the app. Start again."));
+        return Ok(back.with("problem", "GitHub did not hand over the app. Start again."));
     };
     let setup = github_connection::keep(&organization, app).await?;
     Ok(Redirect::to(github_app::install_url(&setup.slug)))
