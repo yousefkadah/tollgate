@@ -560,6 +560,25 @@ async fn claude_code_stops_at_the_share_of_the_week_the_person_set(app: Applicat
         JobStatus::Queued
     );
 
+    // Not even if the terminal was closed before it was handed over.
+    let mut account = own_computer::account(place.person.id).await?.unwrap();
+    update!(account {
+        week_limit_percent: Some(90)
+    })
+    .await?;
+    app.command(&format!("tollgate:claude {}", next.id))
+        .expects_choice("What next?", Next::Later)
+        .await
+        .assert_successful();
+    update!(account {
+        week_limit_percent: Some(80)
+    })
+    .await?;
+    app.command(&format!("tollgate:claude {}", next.id))
+        .await
+        .assert_successful();
+    assert_eq!(changed(&reloaded(&next).await?), ["src/lib.rs"]);
+
     // Until the person raises the limit, or the week resets.
     let mut account = own_computer::account(place.person.id).await?.unwrap();
     assert!(account.stopped());
@@ -597,7 +616,11 @@ async fn a_session_left_for_later_goes_on_where_it_was(app: Application) -> lara
 
     let again = claude(&mut scratch, None, FIX);
     assert_eq!(seen, again);
-    app.command("tollgate:claude").await;
+    app.command("tollgate:claude")
+        .expects_choice("What next?", Next::GoOn)
+        .expects_choice("What next?", Next::HandOver)
+        .await
+        .assert_successful();
     let arguments = read(seen.join("arguments"));
     assert!(
         arguments.ends_with("--continue\n") && !arguments.contains("Fix add"),
@@ -605,6 +628,54 @@ async fn a_session_left_for_later_goes_on_where_it_was(app: Application) -> lara
     );
     assert_eq!(changed(&reloaded(&run).await?), ["notes.txt", "src/lib.rs"]);
     assert_eq!(runs_here(), 0);
+    Ok(())
+}
+
+// Someone who closed the terminal once Claude Code was done has nothing left to ask it.
+#[laravel::test(app = local_app)]
+async fn a_change_left_behind_is_handed_over_without_opening_claude_code_again(
+    app: Application,
+) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let place = place(&mut scratch, rules()).await?;
+    let seen = claude(&mut scratch, None, FIX);
+    let run = start(&place).await?;
+    app.command("tollgate:claude")
+        .expects_choice("What next?", Next::Later)
+        .await
+        .assert_successful();
+    std::fs::remove_file(seen.join("arguments"))?;
+
+    app.command("tollgate:claude")
+        .expects_choice("What next?", Next::HandOver)
+        .await
+        .assert_successful();
+    assert!(!seen.join("arguments").exists(), "Claude Code was opened again");
+    assert_eq!(changed(&reloaded(&run).await?), ["src/lib.rs"]);
+    assert_eq!(runs_here(), 0);
+    Ok(())
+}
+
+// Claude Code restarts itself to change how it draws, which ends what it was doing.
+#[laravel::test(app = local_app)]
+async fn a_session_that_stopped_before_it_changed_anything_is_told_to_go_on(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let place = place(&mut scratch, rules()).await?;
+    let seen = claude(&mut scratch, None, "true");
+    let run = start(&place).await?;
+    app.command("tollgate:claude")
+        .expects_choice("What next?", Next::Later)
+        .await
+        .assert_successful();
+
+    claude(&mut scratch, None, FIX);
+    app.command("tollgate:claude").await;
+    let arguments = read(seen.join("arguments"));
+    assert!(
+        arguments.ends_with("--continue\nNothing has changed in this folder yet. Go on with the task.\n"),
+        "{arguments}"
+    );
+    assert_eq!(changed(&reloaded(&run).await?), ["src/lib.rs"]);
     Ok(())
 }
 

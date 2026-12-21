@@ -907,8 +907,8 @@ function OnTheirComputer({ standing, runId, requester }: { standing: OwnComputer
                         <CommandBox command={standing.command ?? ''} />
                         <p className="mt-2 text-xs text-muted">
                             {opened
-                                ? 'Closed the terminal? The same command goes on where you were.'
-                                : 'Claude Code runs outside Tollgate’s sandbox, so read what it asks to do before you allow it.'}
+                                ? 'Closed the terminal? Your work is kept. The same command hands it over, or goes on where you were.'
+                                : 'Claude Code first asks whether you trust the folder, which is a copy of your project. It runs outside Tollgate’s sandbox, so read what it asks to do before you allow it.'}
                         </p>
                     </div>
                 )}
