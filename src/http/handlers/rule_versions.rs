@@ -7,9 +7,10 @@ use tollgate_core::rules::DataClass;
 
 use crate::actions::agents::Agent;
 use crate::actions::{metrics, rules};
-use crate::http::handlers::rule_sets;
+use crate::http::handlers::rule_versions;
 use crate::models::{
-    ModelRoute, Role, RuleDocument, RuleSet, RuleSetPolicy, RuleStatus, RuleVersion, RuleVersionPolicy, User,
+    ModelRoute, Organization, Role, RuleDocument, RuleSet, RuleSetPolicy, RuleStatus, RuleVersion, RuleVersionPolicy,
+    User,
 };
 use crate::support::diff;
 
@@ -35,7 +36,7 @@ pub async fn create(user: Authenticated<User>, rule_set: RuleSet) -> laravel::Re
 
     Ok(inertia::render(
         "RuleVersions/Create",
-        props! { ruleSet => &rule_set, document, basedOn => based_on, options },
+        props! { ruleSet => &rule_set, document, basedOn => based_on, options, alone => alone(&rule_set).await? },
     ))
 }
 
@@ -85,14 +86,13 @@ pub async fn store(
         Ok(document) => document,
         Err(error) => invalid!(document => format!("This is not a valid rule document: {error}")),
     };
-    if let Err(error) = rules::propose(&rule_set, &user, document, form.shadow).await {
-        if error.status().as_u16() == 422 {
-            invalid!(document => error.to_string());
-        }
-        return Err(error);
-    }
+    let version = match rules::propose(&rule_set, &user, document, form.shadow).await {
+        Err(error) if error.status().as_u16() == 422 => invalid!(document => error.to_string()),
+        proposed => proposed?,
+    };
 
-    Ok(redirect!(rule_sets::show, &rule_set).with("status", "Proposed. A second admin must approve it."))
+    let next = rules::what_next(rule_set.organization_id).await?;
+    Ok(redirect!(rule_versions::show, &version).with("status", next))
 }
 
 pub async fn show(user: Authenticated<User>, rule_version: RuleVersion) -> laravel::Result<Page> {
@@ -110,6 +110,14 @@ pub async fn show(user: Authenticated<User>, rule_version: RuleVersion) -> larav
     );
     let can_approve =
         user.can(RuleVersionPolicy::approve, &rule_version).await? && rule_version.status == RuleStatus::Pending;
+    let approval = match rule_version.approved_by_id {
+        Some(id) => Some(json!({
+            "by": User::find(id).await?.map(|user| user.name),
+            "self_approved": rule_version.self_approved,
+            "at": rule_version.activated_at,
+        })),
+        None => None,
+    };
     let shadow = match rule_version.status {
         RuleStatus::Shadow => Some(metrics::shadow_report(&rule_version).await?),
         _ => None,
@@ -126,9 +134,16 @@ pub async fn show(user: Authenticated<User>, rule_version: RuleVersion) -> larav
             changes,
             intact => rule_version.is_intact(),
             canApprove => can_approve,
+            alone => alone(&rule_set).await?,
+            approval,
             shadow,
         },
     ))
+}
+
+/// Whether one person is the whole organization, and so approves their own rules.
+async fn alone(rule_set: &RuleSet) -> laravel::Result<bool> {
+    Ok(Organization::people_of(rule_set.organization_id).await?.alone())
 }
 
 /// A pending version is compared with the one it would replace; any other with the

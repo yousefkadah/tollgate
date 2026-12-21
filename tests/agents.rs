@@ -317,12 +317,14 @@ async fn a_run_names_an_agent_tollgate_can_run_with_a_route_it_can_call(app: App
         .await
         .assert_status(422)
         .assert_see("calls google models, and the organization has no model route");
-    app.post("/api/runs")
-        .token(&token)
-        .json(submit(without_command.id, "acp"))
-        .await
-        .assert_status(422)
-        .assert_see("no command that starts an ACP agent");
+    for agent in ["acp", "command"] {
+        app.post("/api/runs")
+            .token(&token)
+            .json(submit(without_command.id, agent))
+            .await
+            .assert_status(422)
+            .assert_see("no command that starts an agent");
+    }
     // A CLI calls its vendor's models, so it needs a route to them.
     app.post("/api/runs")
         .token(&token)

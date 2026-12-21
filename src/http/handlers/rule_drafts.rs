@@ -1,7 +1,9 @@
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
-use crate::models::{PolicyRepository, RuleDraft, RuleDraftPolicy, RuleSet, RuleStatus, RuleVersion, User};
+use crate::models::{
+    Organization, PolicyRepository, RuleDraft, RuleDraftPolicy, RuleSet, RuleStatus, RuleVersion, User,
+};
 use crate::support::diff;
 
 /// A draft read from the policy repository, beside the version in force it would replace.
@@ -38,6 +40,7 @@ pub async fn show(user: Authenticated<User>, rule_draft: RuleDraft) -> laravel::
             changes,
             repository => repository.map(|link| serde_json::json!({ "repo": link.repo, "branch": link.branch })),
             canPropose => can_propose,
+            alone => Organization::people_of(rule_set.organization_id).await?.alone(),
         },
     ))
 }

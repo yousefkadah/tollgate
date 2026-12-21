@@ -36,6 +36,7 @@ export default function Index({
     organizations: Organization[];
     policyRepositories: PolicyEntry[];
 }) {
+    const alone = policyRepositories.length > 0 && policyRepositories.every((entry) => entry.alone);
     const of = (set: RuleSet): Standing => standing[set.id] ?? { active: null, pending: 0, shadow: 0, drafts: 0 };
     const total = (key: 'pending' | 'shadow') => ruleSets.reduce((sum, set) => sum + of(set)[key], 0);
     const inForce = ruleSets.filter((set) => of(set).active !== null).length;
@@ -45,7 +46,8 @@ export default function Index({
             <h1 className="mb-2 text-2xl font-semibold">Rules</h1>
             <p className="mb-6 max-w-2xl text-sm text-muted">
                 Each level can only add restrictions: organization rules apply everywhere, then team rules, then
-                repository rules. Every version is immutable and needs a second admin to take effect.
+                repository rules. Every version is immutable and takes effect once{' '}
+                {alone ? 'you approve' : 'a second admin approves'} it.
             </p>
 
             <div className="mb-8 grid gap-3 sm:grid-cols-3">
@@ -59,7 +61,7 @@ export default function Index({
                 <StatTile
                     icon="waiting"
                     color="bg-amber"
-                    label="Waiting for a second admin"
+                    label={alone ? 'Waiting for you' : 'Waiting for a second admin'}
                     value={total('pending')}
                     note="Proposed versions not in force yet"
                 />
@@ -169,7 +171,7 @@ export default function Index({
                         rules alone.
                     </p>
                     <div className="mb-4 rounded-xl border border-rule bg-white p-4">
-                        <PolicyFlow />
+                        <PolicyFlow alone={alone} />
                     </div>
                     <div className="space-y-4">
                         {policyRepositories
@@ -188,7 +190,7 @@ export default function Index({
             <h2 className="mt-10 mb-2 text-lg font-semibold">Rule packs</h2>
             <p className="mb-4 max-w-2xl text-sm text-muted">
                 Ready-made organization rules for a kind of work. Adding one proposes it as a rule set of its own: it
-                only adds restrictions, and takes effect when a second admin approves it.
+                only adds restrictions, and takes effect when {alone ? 'you approve' : 'a second admin approves'} it.
             </p>
             <ul className="grid gap-4 md:grid-cols-2">
                 {packs.map((pack) => (

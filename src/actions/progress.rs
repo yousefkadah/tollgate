@@ -7,7 +7,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::integrations::OutcomeState;
-use crate::models::{AgentRun, RunEvent, RunMode, RunStatus};
+use crate::models::{AgentRun, CodeHost, RunEvent, RunMode, RunStatus};
 
 /// The journal entries that mark a step done, for loading only those.
 pub const KINDS: [&str; 6] = [
@@ -41,8 +41,8 @@ pub enum StepState {
 }
 
 /// A run's steps for its mode. Analyze runs end after the scope check, assist runs after
-/// verification, and build runs go on to approval, delivery and the merge.
-fn plan(mode: RunMode) -> &'static [(&'static str, &'static str)] {
+/// verification, and build runs go on to approval, delivery and, on a code host, the merge.
+fn plan(mode: RunMode, host: CodeHost) -> &'static [(&'static str, &'static str)] {
     const BUILD: [(&str, &str); 7] = [
         ("sealed", "Sealed"),
         ("agent", "Agent"),
@@ -66,14 +66,17 @@ fn plan(mode: RunMode) -> &'static [(&'static str, &'static str)] {
         ("finished", "Finished"),
     ];
     match mode {
+        // Nothing tells Tollgate when the owner of a local repository merges a change.
+        RunMode::Build if host == CodeHost::Local => &BUILD[..6],
         RunMode::Build => &BUILD,
         RunMode::Assist => &ASSIST,
         RunMode::Analyze => &ANALYZE,
     }
 }
 
-/// `run`'s steps, from its journal entries in `events` (others are ignored).
-pub fn of(run: &AgentRun, events: &[RunEvent]) -> Vec<Step> {
+/// The steps of `run` on a repository at `host`, from its journal entries in `events`
+/// (others are ignored).
+pub fn of(run: &AgentRun, host: CodeHost, events: &[RunEvent]) -> Vec<Step> {
     let first = |kind: &str| {
         events
             .iter()
@@ -121,7 +124,7 @@ pub fn of(run: &AgentRun, events: &[RunEvent]) -> Vec<Step> {
         RunStatus::Rejected | RunStatus::Failed | RunStatus::Blocked | RunStatus::Declined | RunStatus::SentBack
     );
     let mut reached_end = false;
-    plan(run.mode)
+    plan(run.mode, host)
         .iter()
         .map(|&(key, label)| {
             let (state, at) = if reached_end {

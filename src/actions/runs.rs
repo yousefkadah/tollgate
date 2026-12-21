@@ -30,6 +30,7 @@ use tollgate_core::tree::Manifest;
 use tollgate_core::verify::{self, Findings, Report};
 
 use crate::actions::agents::{Agent, Gateway};
+use crate::actions::own_computer::word;
 use crate::actions::{budgets, evidence, journal, notifications, reviewers, rules};
 use crate::config::tollgate::Tollgate;
 use crate::integrations::code_host::{self, Proposal};
@@ -78,6 +79,23 @@ impl RunDirs {
     pub fn delivered_patch(run_id: u64) -> PathBuf {
         settings().work_dir().join("deliveries").join(format!("{run_id}.patch"))
     }
+}
+
+/// The command that puts a change delivered from a repository on this computer on a
+/// branch of its own there, starting from the commit it was made on. Tollgate writes the
+/// approved patch and leaves the repository itself to its owner.
+pub fn take_home(run: &AgentRun, project: &Project) -> Option<String> {
+    let patch = RunDirs::delivered_patch(run.id);
+    if run.status != RunStatus::Delivered || project.code_host != CodeHost::Local || !patch.is_file() {
+        return None;
+    }
+    Some(format!(
+        "cd {} && git switch -c tollgate/run-{} {} && git apply --index {}",
+        word(Path::new(&project.repo)),
+        run.id,
+        run.base_commit.as_deref()?,
+        word(&patch),
+    ))
 }
 
 /// What people decided about the change a run waits on, sent to its workflow.
@@ -145,10 +163,10 @@ async fn record(
             ),
         ));
     };
-    if agent == Agent::Acp && project.agent_command.is_empty() {
+    if matches!(agent, Agent::Acp | Agent::Command) && project.agent_command.is_empty() {
         return Err(laravel::abort_with(
             422,
-            "The project has no command that starts an ACP agent.",
+            "The project has no command that starts an agent. Choose another agent.",
         ));
     }
     let levels = rules::in_force(project).await?;

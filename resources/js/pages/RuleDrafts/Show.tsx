@@ -15,6 +15,8 @@ interface Props {
     changes: { op: ' ' | '-' | '+'; text: string }[];
     repository: { repo: string; branch: string } | null;
     canPropose: boolean;
+    /** Whether one person is the whole organization, and so approves their own rules. */
+    alone: boolean;
 }
 
 const statuses = {
@@ -23,7 +25,17 @@ const statuses = {
     superseded: { label: 'Replaced by a later commit', chip: 'border-rule bg-paper text-muted' },
 };
 
-export default function Show({ ruleSet, draft, current, before, after, changes, repository, canPropose }: Props) {
+export default function Show({
+    ruleSet,
+    draft,
+    current,
+    before,
+    after,
+    changes,
+    repository,
+    canPropose,
+    alone,
+}: Props) {
     const changed = settingChanges(before, after);
     const status = statuses[draft.status];
     const read = new Date(draft.created_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
@@ -69,7 +81,7 @@ export default function Show({ ruleSet, draft, current, before, after, changes, 
             </div>
 
             <div className="mb-6 rounded-xl border border-rule bg-white p-4 shadow-sm">
-                <PolicyFlow at={draft.status === 'open' ? 2 : 3} stopped={draft.status !== 'open'} />
+                <PolicyFlow at={draft.status === 'open' ? 2 : 3} stopped={draft.status !== 'open'} alone={alone} />
             </div>
 
             {draft.status === 'open' && canPropose && (
@@ -85,8 +97,11 @@ export default function Show({ ruleSet, draft, current, before, after, changes, 
                                     <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-amber text-ink">
                                         <Icon name="waiting" />
                                     </span>
-                                    Proposing makes this a version waiting for a second admin, exactly as the repository
-                                    wrote it. Nothing changes until they approve it.
+                                    <span>
+                                        Proposing makes this a version waiting for{' '}
+                                        {alone ? 'your approval' : 'a second admin'}, exactly as the repository wrote
+                                        it. Nothing changes until {alone ? 'you' : 'they'} approve it.
+                                    </span>
                                 </p>
                                 <label className="mt-3 ml-11 flex items-center gap-2 text-muted">
                                     <input type="checkbox" name="shadow" value="1" className="accent-sign" />

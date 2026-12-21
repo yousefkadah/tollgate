@@ -5,6 +5,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use tollgate_core::hash::FieldHasher;
+use tollgate_core::solo::{self, ApprovedBy, Refusal};
 
 use crate::models::organization::access;
 use crate::models::{ImprovementKind, Membership, Organization, Role, User};
@@ -70,6 +71,9 @@ pub struct RuleVersion {
     pub shadow: bool,
     pub proposed_by_id: u64,
     pub approved_by_id: Option<u64>,
+    /// Whether whoever proposed it approved it too, alone in the organization then.
+    #[default]
+    pub self_approved: bool,
     pub activated_at: Option<Timestamp>,
     /// The policy repository commit it was drafted at, when it came from one.
     pub policy_commit: Option<String>,
@@ -89,6 +93,18 @@ impl RuleVersion {
     pub fn is_intact(&self) -> bool {
         self.document.fingerprint() == self.fingerprint
     }
+
+    /// Whose approval `user`'s would be, as the trust core decides, or why they can't give it.
+    pub async fn approval_by(&self, user: &User) -> laravel::Result<Result<ApprovedBy, Refusal>> {
+        let set = RuleSet::find_or_fail(self.rule_set_id).await?;
+        let people = Organization::people_of(set.organization_id).await?;
+        let identity = |id: u64| format!("user:{id}");
+        Ok(solo::approve_rules(
+            &identity(self.proposed_by_id),
+            &identity(user.id),
+            people,
+        ))
+    }
 }
 
 pub struct RuleVersionPolicy;
@@ -100,15 +116,16 @@ impl RuleVersionPolicy {
         access(user, set.organization_id, |_| true).await
     }
 
-    /// Someone other than the proposer, holding a rule-approving role.
+    /// Someone holding a rule-approving role: not the proposer, unless the trust core
+    /// says they are alone in the organization.
     pub async fn approve(user: &User, version: &RuleVersion) -> laravel::Result<Access> {
         let set = RuleSet::find_or_fail(version.rule_set_id).await?;
         Ok(match Membership::role_of(set.organization_id, user.id).await? {
             None => Access::deny_as_not_found(),
-            Some(_) if version.proposed_by_id == user.id => {
-                Access::deny("A second admin must approve a rule version you proposed.")
-            }
-            Some(role) if role.approves_rules() => Access::allow(),
+            Some(role) if role.approves_rules() => match version.approval_by(user).await? {
+                Ok(_) => Access::allow(),
+                Err(refusal) => Access::deny(refusal.to_string()),
+            },
             Some(_) => Access::deny("Your role does not allow this."),
         })
     }
@@ -117,7 +134,7 @@ impl RuleVersionPolicy {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum RuleStatus {
-    /// Proposed and waiting for a second admin.
+    /// Proposed and waiting for approval.
     Pending,
     /// In force.
     Active,

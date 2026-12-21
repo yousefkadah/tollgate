@@ -1,6 +1,7 @@
 import { Form, Link, usePoll } from '@inertiajs/react';
 import { type ReactNode, useEffect, useState } from 'react';
 
+import CommandBox from '../../components/CommandBox';
 import Layout, { Badge, Hash, Section } from '../../components/Layout';
 import { Stepper, groupOf, stepDetail, whereItIs } from '../../components/progress';
 import { kindPaths } from '../../components/proposals';
@@ -72,6 +73,8 @@ interface Props {
     planTokens: number | null;
     /** Set while the run waits for its requester to run Claude Code themselves. */
     ownComputer: OwnComputer | null;
+    /** The command that puts a delivered change on a branch in the requester's own folder. */
+    takeHome: string | null;
     steps: RunStep[];
 }
 
@@ -105,6 +108,7 @@ export default function Show({
     gateway,
     planTokens,
     ownComputer,
+    takeHome,
     steps,
 }: Props) {
     const next = attempts.list.find((attempt) => attempt.number === run.attempt + 1);
@@ -250,6 +254,25 @@ export default function Show({
                         {run.failure}
                     </p>
                 )
+            )}
+
+            {takeHome && (
+                <section
+                    aria-labelledby="take-home"
+                    className="mb-6 rounded-xl border border-sign/40 bg-white p-5 shadow-sm ring-4 ring-sign/5"
+                >
+                    <h2 id="take-home" className="flex items-center gap-3 text-lg font-semibold">
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-sign text-white">
+                            <Icon name="check" className="size-5" />
+                        </span>
+                        Approved. Take the change into your folder
+                    </h2>
+                    <p className="mt-1 mb-4 text-sm text-muted">
+                        This puts exactly what you approved on a new branch,{' '}
+                        <code className="font-mono">tollgate/run-{run.id}</code>, staged for you to commit.
+                    </p>
+                    <CommandBox command={takeHome} />
+                </section>
             )}
 
             {run.delivery && (
@@ -833,15 +856,10 @@ function attemptState(status: AgentRun['status']): { icon: IconName; label: stri
 
 /** The run waits for whoever started it: the command that opens Claude Code, and how to stop. */
 function OnTheirComputer({ standing, runId, requester }: { standing: OwnComputer; runId: number; requester: string }) {
-    const [copied, setCopied] = useState(false);
     const [asking, setAsking] = useState(false);
     const yours = standing.command !== null;
     const opened = standing.opened_at !== null;
     const until = new Date(standing.waits_until).toLocaleDateString(undefined, { dateStyle: 'medium' });
-    const copy = async () => {
-        await navigator.clipboard?.writeText(standing.command ?? '');
-        setCopied(true);
-    };
     return (
         <section
             aria-labelledby="own-computer"
@@ -886,19 +904,7 @@ function OnTheirComputer({ standing, runId, requester }: { standing: OwnComputer
                 />
                 {yours && (
                     <div className="mt-5">
-                        <div className="flex items-stretch overflow-hidden rounded-lg border border-rule bg-ink">
-                            <code className="min-w-0 flex-1 px-4 py-3 font-mono text-sm break-words text-white">
-                                {standing.command}
-                            </code>
-                            <button
-                                type="button"
-                                onClick={copy}
-                                className="flex shrink-0 items-center gap-1.5 bg-sign px-4 text-sm font-medium text-white hover:bg-sign-deep"
-                            >
-                                <Icon name={copied ? 'check' : 'copy'} className="size-4" />
-                                {copied ? 'Copied' : 'Copy'}
-                            </button>
-                        </div>
+                        <CommandBox command={standing.command ?? ''} />
                         <p className="mt-2 text-xs text-muted">
                             {opened
                                 ? 'Closed the terminal? The same command goes on where you were.'

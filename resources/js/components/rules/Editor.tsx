@@ -506,7 +506,7 @@ function ChallengerSection({
                     <p className="my-4 flex items-start gap-2 rounded-lg bg-paper p-3 text-sm text-muted">
                         <Icon name="guard" className="mt-0.5 size-4 shrink-0 text-sign" />
                         Challenger runs go through the same gate, and their approvers see that a run is a challenger’s.
-                        The scorecards only report: making it the usual route is a rule change a second admin approves.
+                        The scorecards only report: making it the usual route is a rule change to propose and approve.
                     </p>
                 </>
             )}

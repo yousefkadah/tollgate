@@ -778,7 +778,7 @@ function Challengers({ comparisons, days }: { comparisons: Comparison[]; days: n
             <p className="mb-3 text-sm text-muted">
                 Each challenger the rules name, beside the usual route, from the build runs started in the last {days}{' '}
                 days in the projects whose rules name it. Which changes go is a draw no one picks. This only reports:
-                making a challenger the usual route is a rule change a second admin approves.
+                making a challenger the usual route is a rule change to propose and approve.
             </p>
             <ul className="grid gap-3 lg:grid-cols-2">
                 {comparisons.map((comparison) => {

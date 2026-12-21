@@ -392,6 +392,55 @@
                 line-height: 1.5;
             }
 
+            /* Working alone */
+            .solo {
+                list-style: none;
+                margin: 0;
+                padding: 0;
+                display: grid;
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+                gap: 24px;
+            }
+            .solo li {
+                padding: 24px;
+                border: 2px solid var(--rule);
+                border-radius: 14px;
+                background: #fff;
+            }
+            .solo svg {
+                display: block;
+                width: 48px;
+                height: 48px;
+                margin-bottom: 14px;
+                fill: none;
+                stroke: var(--sign);
+                stroke-width: 3;
+                stroke-linecap: round;
+                stroke-linejoin: round;
+            }
+            .solo .fill {
+                fill: #d9e6fb;
+            }
+            .solo .amber {
+                fill: var(--amber);
+            }
+            .solo h3 {
+                margin: 0 0 6px;
+                font-size: 1.15rem;
+                font-weight: 800;
+            }
+            .solo p {
+                margin: 0;
+                color: var(--muted);
+            }
+            .solo code {
+                color: var(--ink);
+                font-size: 0.92em;
+            }
+            .solo-note {
+                margin: 24px 0 0;
+            }
+
             /* Controls */
             .controls {
                 display: grid;
@@ -536,6 +585,7 @@
                     top: 0;
                     left: -18px;
                 }
+                .solo,
                 .controls {
                     grid-template-columns: 1fr;
                 }
@@ -596,9 +646,9 @@
                     <div class="advisory">
                         Early preview:
                         <a href="https://github.com/yousefkadah/tollgate/releases/tag/v0.1.0">v0.1.0</a> is out, and the
-                        main branch has since added self-hosted workers, a review gate and proposals from production:
-                        tests, alerts and runbooks. Integrations are tested against faked services, and it isn't ready
-                        for production use.
+                        main branch has since added a setup for one person, self-hosted workers, a review gate and
+                        proposals from production: tests, alerts and runbooks. Integrations are tested against faked
+                        services, and it isn't ready for production use.
                     </div>
                 </div>
             </div>
@@ -706,6 +756,61 @@
                 </p>
             </section>
 
+            <section class="wrap" aria-labelledby="solo-title">
+                <h2 id="solo-title">Start alone, on your own computer</h2>
+                <p class="lede">
+                    One developer looking after their own projects can hold every role. Three steps take you from
+                    nothing to your first approved change, with the Claude plan you already have.
+                </p>
+                <ol class="solo">
+                    <li>
+                        <svg viewBox="0 0 48 48" aria-hidden="true">
+                            <rect x="5" y="9" width="38" height="30" rx="4" class="fill" />
+                            <path d="M12 19l6 5-6 5M22 30h12" />
+                        </svg>
+                        <h3>Open the link</h3>
+                        <p>
+                            <code>tollgate:setup</code> prints a link in your terminal. It makes your account and your
+                            first rules, and stops working once you have an account.
+                        </p>
+                    </li>
+                    <li>
+                        <svg viewBox="0 0 48 48" aria-hidden="true">
+                            <path
+                                d="M5 13a4 4 0 0 1 4-4h9l5 6h16a4 4 0 0 1 4 4v16a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4z"
+                                class="fill"
+                            />
+                            <path d="M17 27l5 5 10-10" />
+                        </svg>
+                        <h3>Point at a folder</h3>
+                        <p>
+                            Tollgate reads what is committed and suggests the tests every change must pass, the paths no
+                            agent may touch, and an image to run them in.
+                        </p>
+                    </li>
+                    <li>
+                        <svg viewBox="0 0 48 48" aria-hidden="true">
+                            <path d="M14 15v18M34 23c0 8-14 4-20 10" />
+                            <circle cx="14" cy="10" r="5" class="fill" />
+                            <circle cx="14" cy="38" r="5" class="fill" />
+                            <circle cx="34" cy="18" r="5" class="amber" />
+                        </svg>
+                        <h3>Approve and take it home</h3>
+                        <p>
+                            Work with your own Claude Code. Once the checks pass and you approve, one command puts the
+                            change on a branch in your folder.
+                        </p>
+                    </li>
+                </ol>
+                <p class="lede solo-note">
+                    In a team, a rule change takes two people. Alone, you approve your own, and each is marked as
+                    self-approved. As soon as someone joins you, a second person is needed again.
+                    <a href="https://github.com/yousefkadah/tollgate#use-it-alone-on-your-own-projects"
+                        >Set it up from the README</a
+                    >.
+                </p>
+            </section>
+
             <section class="wrap" aria-labelledby="rules-title">
                 <h2 id="rules-title">One rulebook for every agent and repository</h2>
                 <p class="lede">
@@ -802,7 +907,7 @@
                             Send a share of build runs to another agent or model, and see it beside the usual route on
                             the same projects. A draw no one picks decides which changes go, every level of the rules
                             must allow the challenger, and its runs pass the same gate. Switching over is still a rule
-                            change a second admin approves.
+                            change for a person to approve.
                         </dd>
                     </div>
                     <div>
@@ -819,7 +924,8 @@
                         <dt>Rule changes</dt>
                         <dd>
                             Every change is listed in plain words for a second admin to approve, keeps its history, and
-                            can run in shadow mode before it is enforced.
+                            can run in shadow mode before it is enforced. Working alone, you approve your own, and each
+                            one is marked as self-approved.
                         </dd>
                     </div>
                 </dl>
@@ -1018,6 +1124,25 @@
                             ><span class="desc"
                                 >Codex on your own ChatGPT plan, and Claude Code on your own computer and Claude plan,
                                 each within a weekly limit you set</span
+                            ></span
+                        >
+                    </li>
+                    <li>
+                        <span class="state done">Done</span
+                        ><span
+                            ><span class="name">Working alone</span
+                            ><span class="desc"
+                                >Setup from a link, projects from a folder, and rule changes one person approves alone,
+                                each marked as self-approved</span
+                            ></span
+                        >
+                    </li>
+                    <li>
+                        <span class="state next">Next</span
+                        ><span
+                            ><span class="name">The 1.0 beta</span
+                            ><span class="desc"
+                                >A full run on live GitHub, OpenAI and Claude accounts, and a new release</span
                             ></span
                         >
                     </li>

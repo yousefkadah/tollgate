@@ -1,7 +1,7 @@
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
-use crate::actions::rule_packs;
+use crate::actions::{rule_packs, rules};
 use crate::http::handlers::rule_versions;
 use crate::models::{Organization, OrganizationPolicy, RuleSet, User};
 
@@ -31,5 +31,6 @@ pub async fn store(
         invalid!(pack => format!("{} already has the {name}.", organization.name));
     }
     let version = rule_packs::add(&organization, &user, pack).await?;
-    Ok(redirect!(rule_versions::show, &version).with("status", "Proposed. A second admin must approve it."))
+    let next = rules::what_next(organization.id).await?;
+    Ok(redirect!(rule_versions::show, &version).with("status", next))
 }

@@ -15,6 +15,8 @@ interface Props {
     previewError: string | null;
     /** The projects whose rules let people run Claude Code on their own computer. */
     ownComputer: number[];
+    /** The organization this person may add a project to here, if there is one. */
+    addProject: number | null;
 }
 
 const providers: { value: Provider; label: string; name: string; example: string }[] = [
@@ -80,12 +82,23 @@ function Choice({
     );
 }
 
+/** The agents that need the project's own command, which one added from the console has none of. */
+const commanded = ['command', 'acp'];
+
 /**
  * The agents as cards for a form's `agent` field: only `allowed` in that order, or else all of them,
- * with the person's own computer only if the rules let them use it.
- * The first is chosen to start with.
+ * with the person's own computer only if the rules let them use it, and the project's command only if
+ * it has one. The first is chosen to start with: their own Claude Code where there is no command.
  */
-export function AgentPicker({ allowed, ownComputer = false }: { allowed?: string[]; ownComputer?: boolean }) {
+export function AgentPicker({
+    allowed,
+    ownComputer = false,
+    command = true,
+}: {
+    allowed?: string[];
+    ownComputer?: boolean;
+    command?: boolean;
+}) {
     const shown = allowed
         ? allowed.map(
               (value) =>
@@ -96,7 +109,10 @@ export function AgentPicker({ allowed, ownComputer = false }: { allowed?: string
                       icon: 'terminal' as IconName,
                   },
           )
-        : agents.filter((agent) => agent.value !== OWN_COMPUTER || ownComputer);
+        : agents
+              .filter((agent) => agent.value !== OWN_COMPUTER || ownComputer)
+              .filter((agent) => command || !commanded.includes(agent.value))
+              .sort((a, b) => (command ? 0 : Number(b.value === OWN_COMPUTER) - Number(a.value === OWN_COMPUTER)));
     return (
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {shown.map((agent, index) => (
@@ -129,8 +145,9 @@ function IconTile({ name }: { name: IconName }) {
     );
 }
 
-export default function Create({ projects, preview, ticket, agentText, previewError, ownComputer }: Props) {
+export default function Create({ projects, preview, ticket, agentText, previewError, ownComputer, addProject }: Props) {
     const [projectId, setProjectId] = useState<number | undefined>(preview.project_id ?? projects[0]?.id);
+    const project = projects.find((candidate) => candidate.id === projectId);
     const [provider, setProvider] = useState<Provider>(preview.provider ?? 'github');
     const [reference, setReference] = useState(preview.reference ?? '');
     const fromTicket = ticket !== null;
@@ -145,10 +162,25 @@ export default function Create({ projects, preview, ticket, agentText, previewEr
     if (projects.length === 0) {
         return (
             <Layout title="Start a run">
-                <p className="rounded border border-dashed border-rule bg-white p-8 text-center text-muted">
-                    You have no projects you can start runs on. Add one with{' '}
-                    <code className="font-mono">tollgate:project</code>.
-                </p>
+                <div className="rounded-xl border border-dashed border-rule bg-white p-8 text-center text-muted">
+                    {addProject === null ? (
+                        <p>
+                            You have no projects you can start runs on. Add one with{' '}
+                            <code className="font-mono">tollgate:project</code>.
+                        </p>
+                    ) : (
+                        <>
+                            <p>A run needs a project to work on.</p>
+                            <Link
+                                href={`/organizations/${addProject}/projects/create`}
+                                className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-sign px-4 py-2 text-sm font-medium text-white hover:bg-sign-deep"
+                            >
+                                <Icon name="folder" />
+                                Add a project
+                            </Link>
+                        </>
+                    )}
+                </div>
             </Layout>
         );
     }
@@ -300,7 +332,11 @@ export default function Create({ projects, preview, ticket, agentText, previewEr
 
                         <fieldset className="mt-5">
                             <legend className="mb-2 text-sm font-medium">Agent</legend>
-                            <AgentPicker ownComputer={projectId !== undefined && ownComputer.includes(projectId)} />
+                            <AgentPicker
+                                key={projectId}
+                                ownComputer={projectId !== undefined && ownComputer.includes(projectId)}
+                                command={project === undefined || project.agent_command.length > 0}
+                            />
                         </fieldset>
 
                         <div className="mt-5 max-w-sm">

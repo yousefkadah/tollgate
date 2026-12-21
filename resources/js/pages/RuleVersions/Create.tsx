@@ -13,6 +13,8 @@ interface Props {
     document: RuleDocument;
     basedOn: number | null;
     options: RuleOptions;
+    /** Whether one person is the whole organization, and so approves their own rules. */
+    alone: boolean;
 }
 
 const levelNotes: Record<RuleSet['level'], string> = {
@@ -23,7 +25,7 @@ const levelNotes: Record<RuleSet['level'], string> = {
 
 const pretty = (document: RuleDocument) => JSON.stringify(document, null, 2);
 
-export default function Create({ ruleSet, document: original, basedOn, options }: Props) {
+export default function Create({ ruleSet, document: original, basedOn, options, alone }: Props) {
     const [document, setDocument] = useState<RuleDocument>(original);
     const [view, setView] = useState<'form' | 'json'>('form');
     const [json, setJson] = useState(() => pretty(original));
@@ -72,8 +74,8 @@ export default function Create({ ruleSet, document: original, basedOn, options }
                     <h1 className="text-2xl font-semibold">Propose a new version</h1>
                     <p className="mt-1 max-w-2xl text-sm text-muted">
                         {basedOn ? `Starts from v${basedOn}, the version in force. ` : ''}
-                        {levelNotes[ruleSet.level]} Lower levels can only add restrictions. Nothing changes until a
-                        second admin approves it.
+                        {levelNotes[ruleSet.level]} Lower levels can only add restrictions. Nothing changes until{' '}
+                        {alone ? 'you approve it on the next page' : 'a second admin approves it'}.
                     </p>
                 </div>
                 <Segmented
@@ -201,7 +203,9 @@ export default function Create({ ruleSet, document: original, basedOn, options }
                                 </button>
                                 <p className="mt-2 text-center text-xs text-muted">
                                     {edited || basedOn === null
-                                        ? 'A second admin approves it before it takes effect.'
+                                        ? alone
+                                            ? 'You approve it on the next page before it takes effect.'
+                                            : 'A second admin approves it before it takes effect.'
                                         : 'Change something to propose a new version.'}
                                 </p>
                             </>

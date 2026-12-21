@@ -259,6 +259,8 @@ export interface Project {
     repo: string;
     default_branch: string;
     image: string;
+    /** The project's own agent command. Empty for one added from the console. */
+    agent_command: string[];
 }
 
 export interface RunEvent {
@@ -399,6 +401,8 @@ export interface RuleVersion {
     shadow: boolean;
     proposed_by_id: number;
     approved_by_id: number | null;
+    /** Whether whoever proposed it approved it too, alone in the organization then. */
+    self_approved: boolean;
     activated_at: string | null;
     /** The policy repository commit it was drafted at, when it came from one. */
     policy_commit: string | null;

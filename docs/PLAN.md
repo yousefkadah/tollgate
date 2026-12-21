@@ -110,7 +110,7 @@ Read the bundled framework docs first (see AGENTS.md). Data model:
 | --- | --- |
 | Organization | name, slug |
 | Membership | organization, user, role: chief_engineer, rule_approver, engineer, viewer, auditor |
-| RuleSet / RuleVersion | level (org, team, repo), scope rules, allowed agents and models, data class, budgets, required checks, review routing; versions are immutable, carry a fingerprint, and need a second admin's approval to activate |
+| RuleSet / RuleVersion | level (org, team, repo), scope rules, allowed agents and models, data class, budgets, required checks, review routing; versions are immutable, carry a fingerprint, and need a second admin's approval to activate (or their proposer's, alone in the organization, marked as such) |
 | Project | organization, code host, repo, default branch, data class |
 | AgentRun | project, ticket, mode, status, rule version, agent, route, base commit, seal hash, patch hash, report, candidate hash, reserved and spent budget. Not called `Run`: that name belongs to the workflow API |
 | RunEvent | run, seq, kind, payload, prev hash, hash (chained with `tollgate_core::journal`) |
@@ -130,7 +130,7 @@ Acceptance tests (feature tests):
 - [x] An API token cannot approve, change rules or read integration tokens (`tests/api_tokens.rs`)
 - [x] A wrong confirmation code is rejected; a correct one resumes the workflow (`tests/approvals.rs`, which also tampers with a patch after approval and checks delivery refuses it)
 - [x] Editing a stored run event makes `tollgate:verify-journal` fail (`tests/journal.rs`)
-- [x] A rule version cannot activate without a second admin (`tests/rules.rs`; a database check constraint backs the policy)
+- [x] A rule version cannot activate without a second admin (`tests/rules.rs`; a database check constraint backs the policy). V8 lets someone alone in their organization approve their own, marked as such
 - [x] End to end in Docker: an honest run is verified, approved and delivered; a cheating agent can't touch the protected test and fails verification; writes outside the writable paths are rejected; analyze runs change nothing (`tests/runs.rs`)
 
 ### M5 Integrations (done)
@@ -310,6 +310,21 @@ Acceptance tests:
 
 - [x] Only the person who connected a plan has runs on it, and those reserve no budget. Forged, replayed, expired and mismatched sign-ins connect nothing. The sign-in reaches only OpenAI, whatever address the route holds, and never a page, the journal or a sandbox. The run's limit and the weekly limit each stop a run, use that can't be read counts in full, and a refresh token is used once. A route edited during a run never changes who pays. Scorecards never show plan runs as free (`tests/chatgpt_plans.rs`, `crates/tollgate-core/tests/plan.rs`; the real Codex CLI in `tests/agent_images.rs`)
 - [x] Claude Code runs on a person's computer only where the rules allow it, and never as a worker's job, a reviewer or a challenger. None of Tollgate's secrets or model keys reach it. Only the change comes back, and it passes the scope check, the sandboxed checks and approval like any other. It stops at the share of the week the person set. A run can be left and picked up again, given up, or ends after seven days. It is never shown as free (`tests/own_computer.rs`, with a stand-in for Claude Code; `crates/tollgate-core/tests/own_computer.rs`)
+
+### V8 Working alone
+
+One developer looking after their own projects holds every role. A rule that needs a second person would stop them for good, and setting Tollgate up shouldn't take a demo's people or commands with ten options. V8 takes them from an empty database to their first approved change, without loosening anything for a team.
+
+- [x] Approving your own rule changes, only while you are the whole organization. The trust core decides, the version is marked as self-approved for good, and a second admin is needed again as soon as someone joins (0060)
+- [x] Setting up from a link. `tollgate:setup` prints a signed link that makes the first account, its organization and starting rules, for an hour and only until someone has an account (0060)
+- [x] Adding a project in the console, for someone alone: a folder on their computer, read to suggest the check, the protected paths and an image, or a repository on a connected code host. The image is pinned by digest, and its rules go in force with it (0060)
+- [x] Taking a change home. A change to a project in a folder ends as a patch; its run's page gives one command that puts it on a branch there (0060)
+- [ ] A full run on live services: GitHub, OpenAI and a real Claude plan. Needs the owner's own accounts.
+- [ ] A release with all of this. Only v0.1.0 is out.
+
+Acceptance tests:
+
+- [x] Someone alone approves the version they proposed, and the database, the journal and the page say it was their own approval. Once someone joins, or with single sign-on, they can't, also for a change proposed before. Being alone gives nobody a role they don't have, and an API token can do none of it. The setup link works once, and not without its signature. A slip in a new project is explained beside its field and leaves nothing behind. One person goes from an empty database to a delivered change (`tests/solo.rs`, with a stand-in for Claude Code; `crates/tollgate-core/tests/solo.rs`)
 
 ## Open questions
 

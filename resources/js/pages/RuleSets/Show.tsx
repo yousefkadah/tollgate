@@ -10,6 +10,8 @@ interface Props {
     versions: RuleVersion[];
     canPropose: boolean;
     policy: PolicyStanding | null;
+    /** Whether one person is the whole organization, and so approves their own rules. */
+    alone: boolean;
 }
 
 /** How the rule set stands against the policy repository's file at the last commit read. */
@@ -46,7 +48,7 @@ const statuses: Record<RuleStatus, { label: string; node: string; icon: IconName
 
 const day = (at: string) => new Date(at).toLocaleDateString([], { dateStyle: 'medium' });
 
-export default function Show({ ruleSet, versions, canPropose, policy }: Props) {
+export default function Show({ ruleSet, versions, canPropose, policy, alone }: Props) {
     return (
         <Layout title={ruleSet.name}>
             <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
@@ -73,7 +75,8 @@ export default function Show({ ruleSet, versions, canPropose, policy }: Props) {
 
             {versions.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-rule bg-white p-8 text-center text-muted">
-                    No versions yet. A proposed version takes effect once a second admin approves it.
+                    No versions yet. A proposed version takes effect once{' '}
+                    {alone ? 'you approve' : 'a second admin approves'} it.
                 </p>
             ) : (
                 <ol className="relative space-y-3" aria-label="Versions, newest first">
@@ -107,7 +110,9 @@ export default function Show({ ruleSet, versions, canPropose, policy }: Props) {
                                                 <span className="text-xs text-muted">runs in shadow once approved</span>
                                             )}
                                         </span>
-                                        <span className="text-sm font-medium">{status.label}</span>
+                                        <span className="text-sm font-medium">
+                                            {alone && version.status === 'pending' ? 'Waiting for you' : status.label}
+                                        </span>
                                     </span>
                                     <span className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
                                         <span>Proposed {day(version.created_at)}</span>
@@ -115,6 +120,11 @@ export default function Show({ ruleSet, versions, canPropose, policy }: Props) {
                                             <span>
                                                 {version.status === 'shadow' ? 'In shadow since' : 'Approved'}{' '}
                                                 {day(version.activated_at)}
+                                            </span>
+                                        )}
+                                        {version.self_approved && (
+                                            <span className="rounded-full bg-amber/20 px-2 font-medium text-ink">
+                                                Self-approved
                                             </span>
                                         )}
                                         <span>

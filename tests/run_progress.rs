@@ -6,7 +6,7 @@ mod common;
 
 use app::actions::journal;
 use app::integrations::{Outcome, OutcomeState};
-use app::models::{AgentRun, Organization, Project, Role, RunMode, RunStatus, User};
+use app::models::{AgentRun, CodeHost, Organization, Project, Role, RunMode, RunStatus, User};
 use laravel::db::Json;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
@@ -83,7 +83,14 @@ async fn each_run_shows_what_is_done_what_is_next_and_where_it_stopped(app: Appl
 
     let mut scratch = Scratch::new();
     let organization = Organization::factory().create().await?;
-    let project = project(&organization, &demo_repo(&mut scratch), &["true"]).await?;
+    let mut project = project(&organization, &demo_repo(&mut scratch), &["true"]).await?;
+    update!(project {
+        name: "api",
+        code_host: CodeHost::Github,
+        repo: "acme/api"
+    })
+    .await?;
+    let in_folder = common::project(&organization, &demo_repo(&mut scratch), &["true"]).await?;
     let engineer = member(&organization, Role::Engineer).await?;
     let delivered = [THROUGH_VERIFIED.as_slice(), &[("approved", true), ("delivered", true)]].concat();
     let approved = [THROUGH_VERIFIED.as_slice(), &[("approved", true)]].concat();
@@ -131,6 +138,7 @@ async fn each_run_shows_what_is_done_what_is_next_and_where_it_stopped(app: Appl
         Some(OutcomeState::Closed),
     )
     .await?;
+    let taken_home = run(&in_folder, &engineer, Build, Delivered, &delivered, None).await?;
     let analyzed = run(
         &project,
         &engineer,
@@ -185,6 +193,11 @@ async fn each_run_shows_what_is_done_what_is_next_and_where_it_stopped(app: Appl
     assert_eq!(steps(&merged), build([d, d, d, d, d, d, d]), "merged");
     assert_eq!(steps(&closed), build([d, d, d, d, d, d, f]), "closed unmerged");
     assert_eq!(
+        steps(&taken_home),
+        expect(&["sealed", "agent", "scope", "verified", "approved", "delivered"].map(|key| (key, d))),
+        "nothing says when a folder's owner merges a change"
+    );
+    assert_eq!(
         steps(&analyzed),
         expect(&[("sealed", d), ("agent", d), ("scope", d), ("finished", d)]),
         "an analysis ends after the scope check"
@@ -204,10 +217,10 @@ async fn each_run_shows_what_is_done_what_is_next_and_where_it_stopped(app: Appl
     assert_eq!(first["label"], "Sealed");
     assert!(first["at"].is_string(), "{first}");
 
-    page.has_count("runs", 14)
+    page.has_count("runs", 15)
         .equals("summary.in_progress", 4)
         .equals("summary.awaiting_approval", 1)
-        .equals("summary.done_this_week", 4)
+        .equals("summary.done_this_week", 5)
         .equals("summary.stopped_this_week", 3);
 
     let shown = app.get(format!("/runs/{}", rejected.id)).acting_as(&engineer).await;
