@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::actions::runs::{self as stages, NewRun};
-use crate::actions::{progress, rules};
+use crate::actions::{plans, progress, rules};
 use crate::integrations::{Connection, TicketSource, tickets};
 use crate::models::{
     AgentRun, AgentRunPolicy, Approval, GatewayRequest, Membership, Project, ProjectPolicy, Provider, RuleSet,
@@ -305,6 +305,14 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
         approval.approver_id == user.id && agent_run.candidate_hash.as_ref() == Some(&approval.candidate_hash)
     });
     let patch = agent_run.patch_text();
+    let plan_tokens = match agent_run.plan_token_limit {
+        Some(_) => plans::used_by_runs(&[agent_run.id])
+            .await?
+            .get(&agent_run.id)
+            .copied()
+            .or(Some(0)),
+        None => None,
+    };
     let gateway = GatewayRequest::query()
         .filter(GatewayRequest::agent_run_id.eq(agent_run.id))
         .order_by(GatewayRequest::id.asc())
@@ -332,6 +340,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             approvedByYou => approved_by_you,
             stillNeeded => still_needed,
             gateway,
+            planTokens => plan_tokens,
             steps,
         },
     ))

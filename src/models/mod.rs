@@ -1,6 +1,7 @@
 mod agent_run;
 mod api_token;
 mod budget;
+mod chatgpt_account;
 mod export;
 mod improvement;
 mod integration;
@@ -19,6 +20,7 @@ pub use agent_run::{
 };
 pub use api_token::{ApiToken, Scope, TokenScopes};
 pub use budget::{Budget, GatewayRequest};
+pub use chatgpt_account::ChatgptAccount;
 pub use export::{ExportDestination, ExportDestinationPolicy, ExportKind, ExportSettings, ObjectLock};
 pub use improvement::{Improvement, ImprovementKind, ImprovementOutcome, ImprovementPolicy, ImprovementState};
 pub use integration::{Integration, IntegrationPolicy, Provider};

@@ -206,7 +206,9 @@ export interface AgentRun {
     audited_at: string | null;
     improvement: ImprovementKind | null;
     route: string | null;
-    routing: { route: string; estimate_cents: number; passed: string | null }[] | null;
+    routing: { route: string; estimate_cents: number; passed: string | null; own_plan?: boolean }[] | null;
+    /** The most tokens it may use of its requester's own plan, when that pays for it. */
+    plan_token_limit: number | null;
     /** What the run drew when its rules named a challenger. */
     challenger: ChallengerDraw | null;
     budget_month: string | null;
@@ -246,6 +248,8 @@ export interface ModelRoute {
     output_price: number;
     max_data_class: string;
     credential: string;
+    /** The most tokens one run may use of a person's own plan, on a route their plans pay for. */
+    run_token_limit: number | null;
 }
 
 export interface Project {

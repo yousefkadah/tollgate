@@ -731,6 +731,13 @@
                         <dd>Spend is reserved before a run starts, so a runaway agent stops at its limit.</dd>
                     </div>
                     <div>
+                        <dt>Your own plan</dt>
+                        <dd>
+                            Codex runs you start can use your ChatGPT plan instead of an API key. You set a weekly token
+                            limit, and the agent never sees your sign-in.
+                        </dd>
+                    </div>
+                    <div>
                         <dt>Required checks</dt>
                         <dd>Tests, linters and security scans that must pass in a sandbox the agent never touched.</dd>
                     </div>
@@ -889,6 +896,7 @@
                         <ul>
                             <li>Anthropic, OpenAI and Google</li>
                             <li>Servers with the same APIs, such as vLLM for local models</li>
+                            <li>Your own ChatGPT plan for Codex, with a weekly limit you set</li>
                             <li>The cheapest route the rules allow, within a budget</li>
                         </ul>
                     </div>
@@ -999,6 +1007,16 @@
                                 >Rules from a policy repository, still approved in the console; the journal and evidence
                                 exported to a SIEM or object storage, with retention; challenger routes compared on the
                                 scorecards</span
+                            ></span
+                        >
+                    </li>
+                    <li>
+                        <span class="state next">Next</span
+                        ><span
+                            ><span class="name">Personal accounts</span
+                            ><span class="desc"
+                                >Codex on your own ChatGPT plan works now, within a weekly limit you set. Claude Code on
+                                your own computer and plan is next</span
                             ></span
                         >
                     </li>

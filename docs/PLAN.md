@@ -299,6 +299,17 @@ Acceptance tests:
 - [x] A run's journal reaches the SIEM endpoint in order, signed, with hashes that verify as a chain, and its evidence and the organization's rule approvals go with it. A failed delivery is retried, a repeat carries the same key, and a destination that is down never holds up a run. Nothing sent holds the patch, the task, hidden text or a token. Objects in a bucket are locked for the organization's retention period. Destination credentials are stored encrypted and an API token can't read or change them (`tests/exports.rs`, against a faked SIEM and bucket)
 - [x] A share of build runs goes to the challenger, the same change always draws the same way, and its sent-back attempts stay on its side. A challenger some level refuses is never used, and the journal says why. The run page marks a challenger's run, and the scorecards show the challenger beside the usual route; no route or rule changes because of them (`tests/challengers.rs`)
 
+### V7 Personal accounts
+
+Tollgate's main user is one developer looking after their own projects, on their own computer. They already pay for ChatGPT or Claude, and shouldn't need API keys on top. V7 lets their runs use those plans, within a weekly limit they set, without the agent or Tollgate's users ever getting hold of someone else's sign-in.
+
+- [x] A person's own ChatGPT plan. Someone signs in at OpenAI from the Accounts page, and the Codex runs they start can then use their plan, on a route the rules allow. The gateway adds the sign-in to each request it has checked, only for OpenAI's own address. Each run has a token limit and each person sets a weekly one. Runs on a plan are measured in tokens, never shown as free (0058)
+- [ ] Claude Code on the person's own computer. Anthropic doesn't let other products hold a Claude sign-in or route requests through it, but anyone may run the unmodified Claude Code with their own. So Tollgate prepares the task on the person's computer, they run Claude Code there, and the change comes back through the same gate as any other. They set a weekly percentage of their plan that it may use
+
+Acceptance tests:
+
+- [x] Only the person who connected a plan has runs on it, and those reserve no budget. Forged, replayed, expired and mismatched sign-ins connect nothing. The sign-in reaches only OpenAI, whatever address the route holds, and never a page, the journal or a sandbox. The run's limit and the weekly limit each stop a run, use that can't be read counts in full, and a refresh token is used once. A route edited during a run never changes who pays. Scorecards never show plan runs as free (`tests/chatgpt_plans.rs`, `crates/tollgate-core/tests/plan.rs`; the real Codex CLI in `tests/agent_images.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

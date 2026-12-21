@@ -32,6 +32,9 @@ pub enum Api {
     Openai,
     /// Google's Gemini API (`generativelanguage.googleapis.com`).
     Google,
+    /// OpenAI's Responses API on a person's own ChatGPT plan (`crate::plan`), which is
+    /// all that OpenAI serves there.
+    ChatgptPlan,
 }
 
 impl Api {
@@ -50,7 +53,7 @@ impl Api {
     pub fn accepts_model(self, model: &str) -> bool {
         match self {
             Api::Google => is_model_name(model),
-            Api::Anthropic | Api::Openai => !model.trim().is_empty(),
+            Api::Anthropic | Api::Openai | Api::ChatgptPlan => !model.trim().is_empty(),
         }
     }
 
@@ -58,7 +61,7 @@ impl Api {
     pub fn as_str(self) -> &'static str {
         match self {
             Api::Anthropic => "anthropic",
-            Api::Openai => "openai",
+            Api::Openai | Api::ChatgptPlan => "openai",
             Api::Google => "google",
         }
     }
@@ -94,6 +97,8 @@ pub enum Refusal {
         /// The run's model.
         model: String,
     },
+    /// The body lets OpenAI keep a call made on a person's own plan.
+    Stored,
     /// The body declares a tool or server that runs at the provider.
     ProviderTool {
         /// The tool's kind, or the field that declares it.
@@ -113,6 +118,7 @@ impl fmt::Display for Refusal {
                     "The route's model, {model:?}, is not a model name Google's API accepts."
                 )
             }
+            Refusal::Stored => write!(f, "A call on a person's own plan must set store to false."),
             Refusal::ProviderTool { kind } => write!(
                 f,
                 "Only tools the agent runs itself are forwarded, and {kind} runs at the provider."
@@ -148,6 +154,10 @@ pub fn check(
             "/v1/chat/completions" | "/v1/responses" => (path.to_string(), true),
             _ => return Err(Refusal::NotAnEndpoint),
         },
+        Api::ChatgptPlan => match path {
+            "/v1/responses" => (path.to_string(), true),
+            _ => return Err(Refusal::NotAnEndpoint),
+        },
         Api::Google => google_endpoint(path, query, model)?,
     };
 
@@ -164,6 +174,9 @@ pub fn check(
                 allowed: model.to_string(),
             });
         }
+    }
+    if api == Api::ChatgptPlan && body.get("store") != Some(&Value::Bool(false)) {
+        return Err(Refusal::Stored);
     }
     if let Some(kind) = provider_tool(api, path, &body) {
         return Err(Refusal::ProviderTool { kind });
@@ -235,7 +248,7 @@ fn provider_tool(api: Api, path: &str, body: &Value) -> Option<String> {
                 }
             })
         }
-        Api::Openai => {
+        Api::Openai | Api::ChatgptPlan => {
             if path == "/v1/chat/completions" && declared("web_search_options") {
                 return Some("web_search_options".into());
             }

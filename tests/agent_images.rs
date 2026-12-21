@@ -12,12 +12,16 @@ mod common;
 use std::fs;
 use std::process::Command;
 
-use app::actions::budgets;
 use app::actions::runs::{self, NewRun};
-use app::models::{AgentRun, CodeHost, ModelProvider, ModelRoute, Organization, Project, Role, RunMode, RunStatus};
+use app::actions::{budgets, plans};
+use app::models::{
+    AgentRun, ChatgptAccount, CodeHost, ModelProvider, ModelRoute, Organization, Project, Role, RunEvent, RunMode,
+    RunStatus,
+};
 use laravel::http::client::{self, FakeResponse, Request};
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
+use laravel::time::ToSpan;
 use serde_json::{Value, json};
 
 use common::gateway::{docker_app, serve_gateway};
@@ -63,6 +67,63 @@ async fn codex_fixes_a_bug_through_the_gateway(app: Application) -> laravel::Res
     .await
 }
 
+/// OpenAI serves people's own plans only when a request asks it to store nothing, so this
+/// is where a Codex release that stopped asking would show.
+#[laravel::test(app = docker_app)]
+async fn codex_fixes_a_bug_on_the_requesters_own_plan(app: Application) -> laravel::Result<()> {
+    let Some(image) = agent_image("codex") else {
+        return Ok(());
+    };
+    let upstream = client::fake()
+        .with("api.openai.com/v1/responses", openai_responses)
+        .prevent_stray_requests();
+    let gateway = serve_gateway(&app);
+    let mut scratch = Scratch::new();
+    let organization = Organization::factory().create().await?;
+    let engineer = member(&organization, Role::Engineer).await?;
+    active_rules(&organization, org_rules()).await?;
+    let mut plan = route(&organization, ModelProvider::Openai, "gpt-codex").await?;
+    update!(plan {
+        credential: ModelRoute::OWN_PLAN,
+        run_token_limit: Some(1_000_000_i64)
+    })
+    .await?;
+    create!(ChatgptAccount {
+        user_id: engineer.id,
+        client_id: "oaiapp_1",
+        subject: "user-1",
+        host_id: "urn:uuid:1",
+        access_token: Some("the-persons-sign-in".to_string()),
+        refresh_token: Some("refresh".to_string()),
+        expires_at: Some(laravel::now() + 1.hour()),
+        connected_at: Some(laravel::now()),
+    })
+    .await?;
+    let project = demo_project(&organization, &mut scratch, &image).await?;
+
+    let run = runs::submit(&project, &engineer, build("codex")).await?;
+
+    let run = AgentRun::find_or_fail(run.id).await?;
+    let calls = gateway.calls.lock().unwrap().clone();
+    assert_eq!(run.status, RunStatus::AwaitingApproval, "{:?}\n{calls:#?}", run.failure);
+    upstream.assert_sent_count(2);
+    upstream.assert_not_sent(|request| !carries(request, "the-persons-sign-in"));
+    let used = i64::try_from(2 * (INPUT + OUTPUT)).unwrap();
+    assert_eq!(plans::used_by_runs(&[run.id]).await?.get(&run.id), Some(&used));
+    assert_eq!((run.budget_reserved_cents, run.budget_spent_cents), (0, 0));
+    // The agent never held the sign-in, so nothing it left behind can carry it.
+    let events = RunEvent::query()
+        .filter(RunEvent::agent_run_id.eq(run.id))
+        .get()
+        .await?;
+    assert!(
+        events
+            .iter()
+            .all(|event| !event.payload.contains("the-persons-sign-in"))
+    );
+    Ok(())
+}
+
 #[laravel::test(app = docker_app)]
 async fn gemini_cli_fixes_a_bug_through_the_gateway(app: Application) -> laravel::Result<()> {
     fixes_a_bug(
@@ -104,18 +165,7 @@ async fn fixes_a_bug(app: &Application, agent: Agent) -> laravel::Result<()> {
     let engineer = member(&organization, Role::Engineer).await?;
     active_rules(&organization, org_rules()).await?;
     route(&organization, agent.provider, agent.model).await?;
-    let repo = demo_repo(&mut scratch);
-    let project = create!(Project {
-        organization_id: organization.id,
-        name: "demo",
-        code_host: CodeHost::Local,
-        repo: repo.display().to_string(),
-        default_branch: "main",
-        data_class: "internal",
-        image: image.as_str(),
-        agent_command: Vec::<String>::new(),
-    })
-    .await?;
+    let project = demo_project(&organization, &mut scratch, &image).await?;
 
     let run = runs::submit(&project, &engineer, build(agent.name)).await?;
 
@@ -143,6 +193,21 @@ async fn fixes_a_bug(app: &Application, agent: Agent) -> laravel::Result<()> {
     assert_eq!(budgets::usage(run.id).await?, (2 * INPUT, 2 * OUTPUT));
     assert_eq!(run.budget_spent_cents, 12);
     Ok(())
+}
+
+async fn demo_project(organization: &Organization, scratch: &mut Scratch, image: &str) -> laravel::Result<Project> {
+    let repo = demo_repo(scratch);
+    create!(Project {
+        organization_id: organization.id,
+        name: "demo",
+        code_host: CodeHost::Local,
+        repo: repo.display().to_string(),
+        default_branch: "main",
+        data_class: "internal",
+        image,
+        agent_command: Vec::<String>::new(),
+    })
+    .await
 }
 
 /// The pinned reference of the image built from `images/<folder>`, tagged with the

@@ -1,8 +1,9 @@
-import { Form } from '@inertiajs/react';
+import { Form, Link } from '@inertiajs/react';
 
 import Layout, { Section } from '../../components/Layout';
 import { Icon } from '../../components/icons';
 import { Logo } from '../../components/logos';
+import { OWN_PLAN, tokens } from '../../components/tokens';
 import type { ModelRoute, Organization } from '../../types';
 
 interface Budget {
@@ -102,6 +103,7 @@ const providerNames: Record<string, string> = { anthropic: 'Anthropic', openai: 
 /** A model route: its model, prices, the most sensitive code it may see, and whether its key is set. */
 function RouteCard({ route, credentialSet }: { route: ModelRoute; credentialSet: boolean }) {
     const reach = classes.indexOf(route.max_data_class);
+    const ownPlan = route.credential === OWN_PLAN;
     return (
         <li className="flex flex-col rounded-xl border border-rule bg-white p-4 shadow-sm">
             <div className="flex items-start gap-3">
@@ -114,17 +116,33 @@ function RouteCard({ route, credentialSet }: { route: ModelRoute; credentialSet:
                     </p>
                 </div>
             </div>
-            <p className="mt-3 text-xs text-muted">Per million tokens</p>
-            <p className="flex gap-4 text-xs text-muted">
-                <span>
-                    <span className="text-sm font-medium text-ink tabular-nums">{perMillion(route.input_price)}</span>{' '}
-                    in
-                </span>
-                <span>
-                    <span className="text-sm font-medium text-ink tabular-nums">{perMillion(route.output_price)}</span>{' '}
-                    out
-                </span>
-            </p>
+            {ownPlan ? (
+                <>
+                    <p className="mt-3 text-xs text-muted">Paid by whoever starts the run</p>
+                    <p className="text-xs text-muted">
+                        <span className="text-sm font-medium text-ink">Their own ChatGPT plan</span>, up to{' '}
+                        <span className="tabular-nums">{tokens(route.run_token_limit ?? 0)}</span> tokens a run
+                    </p>
+                </>
+            ) : (
+                <>
+                    <p className="mt-3 text-xs text-muted">Per million tokens</p>
+                    <p className="flex gap-4 text-xs text-muted">
+                        <span>
+                            <span className="text-sm font-medium text-ink tabular-nums">
+                                {perMillion(route.input_price)}
+                            </span>{' '}
+                            in
+                        </span>
+                        <span>
+                            <span className="text-sm font-medium text-ink tabular-nums">
+                                {perMillion(route.output_price)}
+                            </span>{' '}
+                            out
+                        </span>
+                    </p>
+                </>
+            )}
             <div className="mt-3">
                 <p className="mb-1 text-xs text-muted">
                     Sees code up to <span className="font-medium text-ink">{route.max_data_class}</span>
@@ -142,13 +160,20 @@ function RouteCard({ route, credentialSet }: { route: ModelRoute; credentialSet:
                 </div>
             </div>
             <div className="mt-auto flex items-end justify-between gap-2 pt-4">
-                <div className="min-w-0 text-xs">
-                    <p className={`flex items-center gap-1.5 ${credentialSet ? 'text-sign' : 'text-stop'}`}>
-                        <Icon name={credentialSet ? 'key' : 'warning'} className="size-3.5" />
-                        {credentialSet ? 'Key set' : 'Key not set on this server'}
-                    </p>
-                    <code className="block truncate font-mono text-muted">{route.credential}</code>
-                </div>
+                {ownPlan ? (
+                    <Link href="/accounts" className="flex items-center gap-1.5 text-xs text-sign hover:underline">
+                        <Icon name="people" className="size-3.5" />
+                        No key needed
+                    </Link>
+                ) : (
+                    <div className="min-w-0 text-xs">
+                        <p className={`flex items-center gap-1.5 ${credentialSet ? 'text-sign' : 'text-stop'}`}>
+                            <Icon name={credentialSet ? 'key' : 'warning'} className="size-3.5" />
+                            {credentialSet ? 'Key set' : 'Key not set on this server'}
+                        </p>
+                        <code className="block truncate font-mono text-muted">{route.credential}</code>
+                    </div>
+                )}
                 <Form action={`/routes/${route.id}`} method="delete">
                     <button type="submit" className="text-xs text-stop hover:underline">
                         Remove
@@ -248,7 +273,25 @@ export default function Index({ organizations, routes, budgets }: Props) {
                             )}
                         </Section>
 
-                        <Section title="Add or change a route">
+                        {!own.some(({ route }) => route.credential === OWN_PLAN) && (
+                            <div className="mb-8 flex flex-wrap items-center gap-4 rounded-xl border border-good bg-tint/60 p-4 text-sm">
+                                <Logo service="openai" name="OpenAI" />
+                                <p className="min-w-0 flex-1 basis-64">
+                                    <span className="font-medium">Have a ChatGPT plan?</span>{' '}
+                                    <span className="text-muted">
+                                        Runs you start with Codex can use it, with no API key and no price per call.
+                                    </span>
+                                </p>
+                                <Link
+                                    href="/accounts"
+                                    className="rounded-lg bg-sign px-4 py-2 font-medium text-white hover:bg-sign-deep"
+                                >
+                                    Use my plan
+                                </Link>
+                            </div>
+                        )}
+
+                        <Section title="Add or change a route with an API key">
                             <Form
                                 action="/routes"
                                 method="post"

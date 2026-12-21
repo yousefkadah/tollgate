@@ -7,6 +7,9 @@ pub fn create() -> Application {
 }
 
 pub fn configure() -> ApplicationBuilder {
+    // Tests remove their work directory, so it must never be the one this checkout's own
+    // runs are in.
+    let work_dir = std::env::temp_dir().join(format!("tollgate-testing-{}", std::process::id()));
     crate::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_envs([
@@ -25,5 +28,6 @@ pub fn configure() -> ApplicationBuilder {
             ("SMS_SENDER", "log"),
             ("WORKFLOW_STORE", "memory"),
         ])
+        .with_env("TOLLGATE_WORK_DIR", work_dir.display().to_string())
         .refresh_database()
 }

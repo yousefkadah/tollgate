@@ -8,6 +8,7 @@ import { StatTile } from '../../components/overview';
 import { groupOf, groups } from '../../components/progress';
 import { kindLabels, minutes, signalName } from '../../components/proposals';
 import { agentLabels } from '../../components/rules/summary';
+import { tokens } from '../../components/tokens';
 import type { ImprovementKind, Organization, Provider, RunStatus } from '../../types';
 
 interface Spread {
@@ -78,7 +79,13 @@ interface Outcomes {
     reworked: number;
     reverted: number;
     spent_cents: number;
+    /** Runs their requester's own plan paid for, and the tokens they used of it. */
+    own_plan: number;
+    plan_tokens: number;
+    /** Null when a plan paid for any of the runs, since their cost isn't known. */
     cost_per_kept_change_cents: number | null;
+    /** Null unless plans paid for every run. */
+    tokens_per_kept_change: number | null;
     time_to_delivery: Spread;
 }
 
@@ -124,6 +131,8 @@ interface Metrics {
     verification_failures: number;
     self_approvals: number;
     spent_cents: number;
+    /** Tokens used of people's own plans. */
+    plan_tokens: number;
     cost_per_delivered_change_cents: number | null;
     audits: Calibration;
     proposals: ProposalOutcomes;
@@ -145,6 +154,19 @@ function duration(seconds: number | null) {
 }
 
 const dollars = (cents: number | null) => (cents === null ? '–' : `$${(cents / 100).toFixed(2)}`);
+
+/** What a kept change cost: money, or tokens where people's own plans paid for every run. */
+const perKept = (side: Outcomes) =>
+    side.tokens_per_kept_change === null
+        ? dollars(side.cost_per_kept_change_cents)
+        : `${tokens(side.tokens_per_kept_change)} tokens`;
+
+/** What the runs used, in money, in tokens of people's own plans, or both. */
+const spent = (side: Outcomes) => {
+    if (side.own_plan === 0) return dollars(side.spent_cents);
+    const used = `${tokens(side.plan_tokens)} tokens`;
+    return side.own_plan === side.runs && side.spent_cents === 0 ? used : `${dollars(side.spent_cents)} + ${used}`;
+};
 
 interface Part {
     key: string;
@@ -616,9 +638,7 @@ function ScorecardCard({ card, afterDays }: { card: Scorecard; afterDays: number
             <dl className="mt-auto grid grid-cols-3 grid-rows-[auto_auto_auto] gap-x-3 border-t border-rule pt-3 text-xs">
                 <div className="row-span-3 grid grid-rows-subgrid">
                     <dt className="text-muted">Per kept change</dt>
-                    <dd className="mt-0.5 text-base font-semibold tabular-nums">
-                        {dollars(card.cost_per_kept_change_cents)}
-                    </dd>
+                    <dd className="mt-0.5 text-base font-semibold tabular-nums">{perKept(card)}</dd>
                 </div>
                 <div className="row-span-3 grid grid-rows-subgrid">
                     <dt className="text-muted">To delivery</dt>
@@ -631,7 +651,8 @@ function ScorecardCard({ card, afterDays }: { card: Scorecard; afterDays: number
                 </div>
                 <div className="row-span-3 grid grid-rows-subgrid">
                     <dt className="text-muted">Spent</dt>
-                    <dd className="mt-0.5 text-base font-semibold tabular-nums">{dollars(card.spent_cents)}</dd>
+                    <dd className="mt-0.5 text-base font-semibold tabular-nums">{spent(card)}</dd>
+                    {card.own_plan > 0 && <dd className="text-muted">On people&apos;s own plans</dd>}
                 </div>
             </dl>
         </li>
@@ -649,6 +670,8 @@ interface Measure {
     label: string;
     /** The side's value as text, and a number to size its bar by. */
     of: (side: Outcomes) => { text: string; value: number | null; note?: string };
+    /** What the value counts, where two sides may count different things and can't be compared. */
+    unit?: (side: Outcomes) => string;
     /** Whether a smaller value is better, so the bar shows the smaller one as the larger. */
     lower?: boolean;
 }
@@ -684,7 +707,8 @@ const measures: Measure[] = [
     },
     {
         label: 'Cost per kept change',
-        of: (side) => ({ text: dollars(side.cost_per_kept_change_cents), value: side.cost_per_kept_change_cents }),
+        of: (side) => ({ text: perKept(side), value: side.tokens_per_kept_change ?? side.cost_per_kept_change_cents }),
+        unit: (side) => (side.tokens_per_kept_change === null ? 'cents' : 'tokens'),
         lower: true,
     },
     {
@@ -706,8 +730,9 @@ function Versus({ measure, comparison }: { measure: Measure; comparison: Compari
     const known = sides.map((side) => side.value).filter((value): value is number => value !== null);
     const least = Math.min(...known);
     // Rates are percents already. Where smaller is better, the better side gets the full bar.
+    const alike = !measure.unit || measure.unit(comparison.challenger) === measure.unit(comparison.usual);
     const width = (value: number | null) => {
-        if (value === null) return 0;
+        if (value === null || !alike) return 0;
         if (!measure.lower) return value;
         return value === 0 ? 100 : (least * 100) / value;
     };
@@ -941,13 +966,11 @@ function AgentScorecards({ scorecards, days, afterDays }: { scorecards: Scorecar
                                                     {card[fate.key]}
                                                 </td>
                                             ))}
-                                            <td className="px-3 py-2 text-right">
-                                                {dollars(card.cost_per_kept_change_cents)}
-                                            </td>
+                                            <td className="px-3 py-2 text-right">{perKept(card)}</td>
                                             <td className="px-3 py-2 text-right">
                                                 {duration(card.time_to_delivery.median_seconds)}
                                             </td>
-                                            <td className="px-3 py-2 text-right">{dollars(card.spent_cents)}</td>
+                                            <td className="px-3 py-2 text-right whitespace-nowrap">{spent(card)}</td>
                                         </tr>
                                     ))}
                                 </tbody>
@@ -1279,7 +1302,11 @@ export default function Index({ organizations, days }: Props) {
                                 color="bg-good"
                                 label="Cost per delivered change"
                                 value={dollars(metrics.cost_per_delivered_change_cents)}
-                                note={`${dollars(metrics.spent_cents)} spent in all`}
+                                note={
+                                    metrics.plan_tokens > 0
+                                        ? `${dollars(metrics.spent_cents)} spent in all, and ${tokens(metrics.plan_tokens)} tokens of people's own plans, which aren't in this figure`
+                                        : `${dollars(metrics.spent_cents)} spent in all`
+                                }
                             />
                         </div>
                     </Section>

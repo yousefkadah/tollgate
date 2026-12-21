@@ -21,6 +21,7 @@ import type {
 import { Icon, type IconName } from '../../components/icons';
 import { Logo, agentLogos } from '../../components/logos';
 import { agentLabels } from '../../components/rules/summary';
+import { tokens, UsageBar } from '../../components/tokens';
 import { HiddenText } from './Create';
 
 interface RuleRef {
@@ -67,6 +68,8 @@ interface Props {
     approvedByYou: boolean;
     stillNeeded: Requirement[];
     gateway: GatewayRequest[];
+    /** What the agent used of its requester's own plan, when that pays. */
+    planTokens: number | null;
     steps: RunStep[];
 }
 
@@ -90,6 +93,7 @@ export default function Show({
     approvedByYou,
     stillNeeded,
     gateway,
+    planTokens,
     steps,
 }: Props) {
     const next = attempts.list.find((attempt) => attempt.number === run.attempt + 1);
@@ -305,10 +309,16 @@ export default function Show({
                 <Fact label="Patch">
                     <Hash value={run.patch_hash} />
                 </Fact>
-                <Fact label="Cost">
-                    ${(run.budget_spent_cents / 100).toFixed(2)} of ${(run.budget_reserved_cents / 100).toFixed(2)}{' '}
-                    reserved
-                </Fact>
+                {run.plan_token_limit === null ? (
+                    <Fact label="Cost">
+                        ${(run.budget_spent_cents / 100).toFixed(2)} of ${(run.budget_reserved_cents / 100).toFixed(2)}{' '}
+                        reserved
+                    </Fact>
+                ) : (
+                    <Fact label="ChatGPT plan">
+                        {tokens(planTokens ?? 0)} of {tokens(run.plan_token_limit)} tokens
+                    </Fact>
+                )}
             </dl>
 
             <Section title="Rules in force">
@@ -410,7 +420,9 @@ export default function Show({
                 </Section>
             )}
 
-            {run.routing && <ModelSection run={run} gateway={gateway} />}
+            {run.routing && (
+                <ModelSection run={run} gateway={gateway} requester={requester.name} planTokens={planTokens} />
+            )}
 
             {run.review?.risk && <RiskSection risk={run.review.risk} />}
 
@@ -1112,16 +1124,45 @@ function AuditNote({ audit }: { audit: Audit }) {
     );
 }
 
-function ModelSection({ run, gateway }: { run: AgentRun; gateway: GatewayRequest[] }) {
+function ModelSection({
+    run,
+    gateway,
+    requester,
+    planTokens,
+}: {
+    run: AgentRun;
+    gateway: GatewayRequest[];
+    requester: string;
+    planTokens: number | null;
+}) {
     const refused = gateway.filter((request) => request.refused);
     return (
         <Section title="Model">
             <div className="rounded-lg border border-rule bg-white p-4 text-sm">
+                {run.plan_token_limit !== null && (
+                    <div className="mb-3">
+                        <p className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-4">
+                            <span>
+                                Paid by <strong>{requester}</strong>&apos;s own ChatGPT plan
+                            </span>
+                            <span className="text-xs text-muted">
+                                {tokens(planTokens ?? 0)} of {tokens(run.plan_token_limit)} tokens
+                            </span>
+                        </p>
+                        <UsageBar
+                            used={planTokens ?? 0}
+                            limit={run.plan_token_limit}
+                            label={`${tokens(planTokens ?? 0)} of the run's ${tokens(run.plan_token_limit)} tokens used`}
+                        />
+                    </div>
+                )}
                 <p>
                     Routed to <strong>{run.route}</strong>.{' '}
-                    {run.settled_at
-                        ? `Charged $${(run.budget_spent_cents / 100).toFixed(2)} of the $${(run.budget_reserved_cents / 100).toFixed(2)} reserved.`
-                        : `$${(run.budget_reserved_cents / 100).toFixed(2)} reserved.`}{' '}
+                    {run.plan_token_limit !== null
+                        ? ''
+                        : run.settled_at
+                          ? `Charged $${(run.budget_spent_cents / 100).toFixed(2)} of the $${(run.budget_reserved_cents / 100).toFixed(2)} reserved.`
+                          : `$${(run.budget_reserved_cents / 100).toFixed(2)} reserved.`}{' '}
                     {gateway.length} request{gateway.length === 1 ? '' : 's'} through the gateway
                     {refused.length > 0 && <span className="text-stop">, {refused.length} refused</span>}.
                 </p>
@@ -1129,7 +1170,11 @@ function ModelSection({ run, gateway }: { run: AgentRun; gateway: GatewayRequest
                     {(run.routing ?? []).map((considered) => (
                         <li key={considered.route}>
                             <span className={considered.passed ? '' : 'font-medium text-sign'}>{considered.route}</span>{' '}
-                            · estimate ${(considered.estimate_cents / 100).toFixed(2)} · {considered.passed ?? 'chosen'}
+                            ·{' '}
+                            {considered.own_plan
+                                ? 'the requester’s own plan'
+                                : `estimate $${(considered.estimate_cents / 100).toFixed(2)}`}{' '}
+                            · {considered.passed ?? 'chosen'}
                         </li>
                     ))}
                 </ul>

@@ -11,6 +11,7 @@ use laravel::time::{Dates, Timestamp};
 use serde::Serialize;
 
 use crate::actions::metrics::Spread;
+use crate::actions::plans;
 use crate::models::{AgentRun, Project, RunEvent, RunMode, RunStatus};
 
 #[derive(Debug, Serialize)]
@@ -82,7 +83,14 @@ pub struct Outcomes {
     pub reverted: usize,
     /// What the agent spent on every run, failed and sent-back attempts included.
     pub spent_cents: i64,
+    /// Runs their requester's own plan paid for, and the tokens they used of it.
+    pub own_plan: usize,
+    pub plan_tokens: i64,
+    /// `None` when a plan paid for any of the runs: their cost isn't known, so an
+    /// average would make them look free.
     pub cost_per_kept_change_cents: Option<i64>,
+    /// `None` unless plans paid for every run.
+    pub tokens_per_kept_change: Option<i64>,
     /// From the start of a delivered change's first attempt to its delivery.
     pub time_to_delivery: Spread,
 }
@@ -102,15 +110,26 @@ struct Tally {
     reworked: usize,
     reverted: usize,
     spent_cents: i64,
+    own_plan: usize,
+    plan_tokens: i64,
     to_delivery: Vec<i64>,
+}
+
+/// What a run adds beside its own record.
+#[derive(Clone, Copy)]
+struct Added {
+    to_delivery: Option<i64>,
+    plan_tokens: i64,
 }
 
 type Key = (String, Option<String>);
 
 impl Tally {
-    fn add(&mut self, run: &AgentRun, to_delivery: Option<i64>) {
+    fn add(&mut self, run: &AgentRun, added: Added) {
         self.runs += 1;
         self.spent_cents += run.budget_spent_cents;
+        self.own_plan += usize::from(run.plan_token_limit.is_some());
+        self.plan_tokens += added.plan_tokens;
         match run.status {
             RunStatus::Delivered => self.delivered += 1,
             RunStatus::SentBack => self.sent_back += 1,
@@ -135,7 +154,7 @@ impl Tally {
             Some(_) => self.reworked += 1,
             None => {}
         }
-        self.to_delivery.extend(to_delivery);
+        self.to_delivery.extend(added.to_delivery);
     }
 
     fn scorecard(self, (agent, route): Key) -> Scorecard {
@@ -147,6 +166,7 @@ impl Tally {
     }
 
     fn outcomes(self) -> Outcomes {
+        let per_kept = |total: i64| (self.kept > 0).then(|| total / self.kept as i64);
         Outcomes {
             runs: self.runs,
             delivered: self.delivered,
@@ -160,7 +180,10 @@ impl Tally {
             reworked: self.reworked,
             reverted: self.reverted,
             spent_cents: self.spent_cents,
-            cost_per_kept_change_cents: (self.kept > 0).then(|| self.spent_cents / self.kept as i64),
+            own_plan: self.own_plan,
+            plan_tokens: self.plan_tokens,
+            cost_per_kept_change_cents: per_kept(self.spent_cents).filter(|_| self.own_plan == 0),
+            tokens_per_kept_change: per_kept(self.plan_tokens).filter(|_| self.own_plan == self.runs),
             time_to_delivery: Spread::of(self.to_delivery),
         }
     }
@@ -207,6 +230,13 @@ pub async fn for_projects(projects: &[Project], since: Timestamp) -> laravel::Re
         }
     }
 
+    let on_plans: Vec<u64> = runs
+        .iter()
+        .filter(|run| run.plan_token_limit.is_some())
+        .map(|run| run.id)
+        .collect();
+    let plan_tokens = plans::used_by_runs(&on_plans).await?;
+
     let known: BTreeMap<u64, &AgentRun> = runs.iter().map(|run| (run.id, run)).collect();
     let mut overall: BTreeMap<Key, Tally> = BTreeMap::new();
     let mut by_project: BTreeMap<u64, BTreeMap<Key, Tally>> = BTreeMap::new();
@@ -216,13 +246,17 @@ pub async fn for_projects(projects: &[Project], since: Timestamp) -> laravel::Re
             Some(at) => Some(first_started(run, &known).await?.diff_in_seconds(at)),
             None => None,
         };
+        let added = Added {
+            to_delivery,
+            plan_tokens: plan_tokens.get(&run.id).copied().unwrap_or(0),
+        };
         if let Some(draw) = &run.challenger {
             let draw = &draw.0;
             let challenged = challengers.entry((draw.agent.clone(), draw.route.clone())).or_default();
             if draw.ran() {
-                challenged.challenger.add(run, to_delivery);
+                challenged.challenger.add(run, added);
             } else {
-                challenged.usual.add(run, to_delivery);
+                challenged.usual.add(run, added);
             }
             challenged.refused += usize::from(draw.drawn && draw.refused.is_some());
             if challenged.latest.is_none_or(|(at, _)| at < run.created_at) {
@@ -231,13 +265,13 @@ pub async fn for_projects(projects: &[Project], since: Timestamp) -> laravel::Re
             challenged.projects.insert(run.project_id);
         }
         let key: Key = (run.agent.clone(), run.route.clone());
-        overall.entry(key.clone()).or_default().add(run, to_delivery);
+        overall.entry(key.clone()).or_default().add(run, added);
         by_project
             .entry(run.project_id)
             .or_default()
             .entry(key)
             .or_default()
-            .add(run, to_delivery);
+            .add(run, added);
     }
 
     let mut named: Vec<&Project> = projects

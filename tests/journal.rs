@@ -70,3 +70,11 @@ async fn deleting_a_run_event_breaks_the_chain(app: Application) -> laravel::Res
         .assert_failed();
     Ok(())
 }
+
+#[laravel::test]
+async fn tests_never_use_the_checkouts_own_work_directory(_app: laravel::Application) {
+    let work = laravel::config()
+        .section::<app::config::tollgate::Tollgate>()
+        .work_dir();
+    assert!(!work.starts_with(env!("CARGO_MANIFEST_DIR")), "{}", work.display());
+}

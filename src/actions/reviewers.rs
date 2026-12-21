@@ -123,12 +123,15 @@ pub async fn jobs(run: &mut AgentRun, rules: &Rules, sandbox: &str) -> laravel::
             .await?;
             continue;
         };
-        let gateway = match budgets::route_and_reserve(&project, rules, agent.provider()).await {
+        let gateway = match budgets::route_and_reserve(&project, run.requested_by_id, rules, agent.provider()).await {
             Ok(Some(reservation)) => {
                 let mut reviewer = reviewer.clone();
                 update!(reviewer {
                     route: Some(reservation.route.clone()),
-                    budget_month: Some(reservation.month.clone()),
+                    budget_month: reservation.month.clone(),
+                    plan_token_limit: reservation
+                        .plan_tokens
+                        .map(|limit| i64::try_from(limit).unwrap_or(i64::MAX)),
                     budget_reserved_cents: i64::try_from(reservation.cents).unwrap_or(i64::MAX),
                 })
                 .await?;

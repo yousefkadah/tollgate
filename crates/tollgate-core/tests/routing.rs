@@ -2,7 +2,10 @@
 //! picks, and whether a drawn challenger may run at all under every level's rules.
 
 use tollgate_core::hash::{Digest, sha256};
-use tollgate_core::routing::{Allowed, Challenge, Need, Passed, Refused, Route, Usage, challenge, draws_challenger};
+use tollgate_core::plan::Standing;
+use tollgate_core::routing::{
+    Allowed, Challenge, Need, Passed, Payer, Refused, Route, Usage, challenge, draws_challenger,
+};
 use tollgate_core::rules::DataClass;
 
 fn fingerprint(text: &str) -> Digest {
@@ -17,6 +20,7 @@ fn route(name: &str, provider: &str, model: &str, (input, output): (u64, u64), c
         input_price: input * 1_000_000,
         output_price: output * 1_000_000,
         max_data_class: class,
+        payer: Payer::Organization,
     }
 }
 
@@ -38,6 +42,7 @@ fn need() -> Need<'static> {
         },
         budget_cents: None,
         provider: None,
+        plan: Standing::NotConnected,
     }
 }
 

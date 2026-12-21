@@ -51,7 +51,14 @@ export default function Layout({ title, children }: { title: string; children: R
                                 method="post"
                                 className="ml-auto flex items-center gap-3 text-sm text-muted"
                             >
-                                <span>{auth.user.name}</span>
+                                <span className="hidden lg:inline">{auth.user.name}</span>
+                                <Link
+                                    href="/accounts"
+                                    className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 whitespace-nowrap ${page.url.startsWith('/accounts') ? 'bg-tint font-medium text-sign' : 'hover:bg-paper hover:text-ink'}`}
+                                >
+                                    <Icon name="key" />
+                                    Your accounts
+                                </Link>
                                 <button
                                     type="submit"
                                     className="flex items-center gap-1 underline-offset-2 hover:underline"

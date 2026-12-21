@@ -178,7 +178,7 @@ async fn record(
 
     let rule_version_ids: Vec<u64> = levels.iter().map(|(_, version)| version.id).collect();
     let base_ref = new.base_ref.unwrap_or_else(|| project.default_branch.clone());
-    let reservation = budgets::route_and_reserve(project, &rules, agent.provider()).await?;
+    let reservation = budgets::route_and_reserve(project, requester.id, &rules, agent.provider()).await?;
     let created = create!(AgentRun {
         project_id: project.id,
         requested_by_id: requester.id,
@@ -194,7 +194,11 @@ async fn record(
         budget_reserved_cents: reservation
             .as_ref()
             .map_or(0, |r| i64::try_from(r.cents).unwrap_or(i64::MAX)),
-        budget_month: reservation.as_ref().map(|r| r.month.clone()),
+        budget_month: reservation.as_ref().and_then(|r| r.month.clone()),
+        plan_token_limit: reservation
+            .as_ref()
+            .and_then(|r| r.plan_tokens)
+            .map(|limit| i64::try_from(limit).unwrap_or(i64::MAX)),
         routing: reservation.as_ref().map(|r| laravel::db::Json(r.considered.clone())),
         attempt: attempt.as_ref().map_or(1, |next| next.number),
         previous_run_id: attempt.as_ref().map(|next| next.previous),
@@ -205,8 +209,10 @@ async fn record(
     let mut run = match created {
         Ok(run) => run,
         Err(error) => {
-            if let Some(reservation) = &reservation {
-                budgets::release(project.organization_id, &reservation.month, reservation.cents).await?;
+            if let Some(reservation) = &reservation
+                && let Some(month) = &reservation.month
+            {
+                budgets::release(project.organization_id, month, reservation.cents).await?;
             }
             return Err(error);
         }
@@ -232,6 +238,9 @@ async fn record(
             "route": run.route,
             "reserved_cents": run.budget_reserved_cents,
     });
+    if let Some(limit) = run.plan_token_limit {
+        submitted["own_plan"] = json!({ "token_limit": limit });
+    }
     if let Some(kind) = run.improvement {
         submitted["improvement"] = json!(kind);
     }
@@ -314,16 +323,22 @@ async fn draw_challenger(
                     agent: &agent_name,
                     route: draw.route.as_deref(),
                 };
-                match budgets::challenger_route(project, rules, &challenge, agent.provider(), sandbox).await? {
-                    Ok((route, considered)) => {
-                        update!(run {
-                            agent: agent_name.clone(),
-                            route,
-                            routing: Some(laravel::db::Json(considered)),
-                        })
-                        .await?;
-                        None
-                    }
+                let requester = run.requested_by_id;
+                match budgets::challenger_route(project, requester, rules, &challenge, agent.provider(), sandbox)
+                    .await?
+                {
+                    Ok(chosen) => match budgets::change_payer(run, project.organization_id, rules, &chosen).await? {
+                        Ok(()) => {
+                            update!(run {
+                                agent: agent_name.clone(),
+                                route: chosen.route,
+                                routing: Some(laravel::db::Json(chosen.considered)),
+                            })
+                            .await?;
+                            None
+                        }
+                        Err(why) => Some(why),
+                    },
                     Err(why) => Some(why),
                 }
             }

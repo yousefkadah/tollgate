@@ -4,6 +4,7 @@
 //! Every call goes through [`Connection`], which holds the decrypted token only in memory
 //! and never puts it in a URL, a log line or an error message.
 
+pub mod chatgpt;
 pub mod code_host;
 pub mod datadog;
 pub mod exports;
