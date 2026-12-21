@@ -30,6 +30,7 @@
 //!   from the console.
 //! - [`plan`]: a person's own ChatGPT plan: what a sign-in must prove, and the token
 //!   limits that stop it.
+//! - [`helper`]: what the setup helper, an AI model, may be told and may suggest.
 //! - [`gateway`]: which model calls the gateway may forward: the run's model and
 //!   endpoints only, and no tool that runs at the provider.
 //! - [`ticket`]: the ticket text an agent reads, with hidden parts removed and reported.
@@ -56,6 +57,7 @@ pub mod gateway;
 mod git;
 pub mod glob;
 pub mod hash;
+pub mod helper;
 pub mod improvement;
 pub mod journal;
 mod json;

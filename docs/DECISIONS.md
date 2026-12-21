@@ -781,3 +781,25 @@ Tollgate's main user is one developer looking after their own projects. A rule c
 - No dependency was added.
 
 See THREAT-MODEL.md, T34.
+
+## 0061 A setup guide, and a helper that only fills in forms
+
+Setting Tollgate up still meant knowing which of nine pages to open, in which order, and what to write there. The owner asked for an AI agent that helps with the setup and the configuration. An AI that changes settings itself would undo what Tollgate is for: it reads text other people wrote, and one wrong setting can send a token to a stranger or loosen a rule. So the helper fills in the forms people already use, and a person sends them.
+
+- **The guide needs no AI.** It works out from the database which steps are done, on the way from the account to the first approved change, and shows them on the Runs page with one button for the next step. It disappears for good once someone has approved a change. A step counts only when it works: an AI is connected when a run could reach it, a code host when its token is there.
+  - Connecting an AI is optional where the rules allow Claude Code on the person's own computer, since that is enough for a first run.
+- **The helper has no tools.** It gets the conversation and a description of the setup, and answers with text and at most one form, as JSON. Tollgate reads that JSON itself, so every provider's answer is handled the same way, and nothing the model writes is run or followed. The console shows the form's values as a card. Its button opens the ordinary page with the fields filled in, and saving goes through the same checks and permissions as a form someone typed. There is no other way from the helper to the database than its own conversation.
+- **The trust core's `helper` module decides what it may fill in**: which fields each form has, that no value is a secret, and what must come from the person.
+  - The host of a service's address and the path of a folder must stand in what the person wrote in this conversation, as a word of its own. A token is pasted beside that address and sent to it, so an address the model made up could collect it.
+  - An image must be one of Docker's official ones, or one the person wrote. A stranger's image could make every check pass.
+  - Rules can only get stricter: it can add protected paths and checks, and lower limits. Raising a limit, removing a path or changing who may approve is done by hand. It can't ask for more approvers than the organization has, which would block every change. A draft of rules is made from the version in force and isn't shown over a newer one.
+  - It can't approve anything, put rules in force, start a run or save a token, because no form it may fill in does.
+- **Secrets stay out in both directions.** A message that holds something that looks like a token, a key or a password is refused before it is stored or sent, and the person is told to paste it into its form. Everything else the model is told goes through the same filter. The description of the setup leaves out email addresses, folder paths, tasks, code, prices and tokens; of a service it says only whether there is a token.
+- **A form Tollgate refuses goes back to the model once**, with the reason. If the second one is refused too, the person sees that a form was held back and can read why.
+- **It costs what a run would, from the same places.** It uses the cheapest model route the organization's rules allow for internal data: the person's own ChatGPT plan, within their weekly limit, or an API key, against the organization's monthly budget. Each call is held before it is sent and settled after, like a run's. A conversation ends at 200,000 tokens, one question is answered at a time, and a person can ask 30 a minute. A Claude plan can't be used, for the reasons in 0059.
+- **It is for whoever sets Tollgate up**, a chief engineer in a browser session. API tokens can't use it. Someone who manages several organizations gets help with the first; the others are set up by hand until somebody needs more.
+- Conversations are private to the person and stay until they start over. They aren't evidence and aren't exported: what counts is the form they send, which is recorded as always.
+- Tested against faked providers, and in the browser with a stand-in for OpenAI. How well a real model follows the instructions hasn't been measured yet.
+- No dependency was added.
+
+See THREAT-MODEL.md, T35.

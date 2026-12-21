@@ -3,6 +3,8 @@ import { type FormEvent, type ReactNode, useState } from 'react';
 
 import CommandBox from '../../components/CommandBox';
 import Layout from '../../components/Layout';
+import DraftNote from '../../components/helper/DraftNote';
+import { useDraft } from '../../components/helper/store';
 import { Icon, type IconName } from '../../components/icons';
 import { Logo } from '../../components/logos';
 import type { Organization } from '../../types';
@@ -119,8 +121,8 @@ function Field({
 }
 
 /** The image, with how to build one that has the project's packages: the sandbox can't download any. */
-function ImageField({ found, error }: { found: Found | null; error?: string }) {
-    const [image, setImage] = useState(found?.image ?? '');
+function ImageField({ found, asked, error }: { found: Found | null; asked?: string; error?: string }) {
+    const [image, setImage] = useState(asked ?? found?.image ?? '');
     const build = found?.build;
     return (
         <>
@@ -187,12 +189,21 @@ function Tile({ icon, label, value }: { icon: IconName; label: string; value: st
 
 export default function Create({ organization, folders, folder, found, problem, hosts }: Props) {
     const choices: Host[] = [...(folders ? (['local'] as const) : []), ...hosts];
-    const [host, setHost] = useState<Host | undefined>(choices[0]);
-    const [path, setPath] = useState(folder ?? '');
+    const draft = useDraft('project')?.fields;
+    const [host, setHost] = useState<Host | undefined>(choices.find((choice) => choice === draft?.host) ?? choices[0]);
+    const [path, setPath] = useState(folder ?? draft?.folder ?? '');
     const [looking, setLooking] = useState(false);
     const base = `/organizations/${organization.id}/projects`;
     const local = host === 'local';
     const ready = local ? found !== null : host !== undefined;
+    const drafted = draft?.host === host ? draft : undefined;
+    // What the helper asks for comes on top of the paths Tollgate found worth protecting.
+    const guarded = [
+        ...new Set([
+            ...(local ? (found?.protected ?? []) : ['tests/**', '.github/**']),
+            ...(drafted?.protected?.split('\n') ?? []),
+        ]),
+    ];
 
     const look = (event: FormEvent) => {
         event.preventDefault();
@@ -222,6 +233,15 @@ export default function Create({ organization, folders, folder, found, problem, 
                 touch.
             </p>
 
+            {draft && (
+                <DraftNote
+                    next={
+                        ready
+                            ? 'Check each part, then press Add the project.'
+                            : 'Give the folder and press Look inside, and the rest fills in.'
+                    }
+                />
+            )}
             <Step
                 number={1}
                 title="Where is it?"
@@ -315,7 +335,7 @@ export default function Create({ organization, folders, folder, found, problem, 
             {ready && host && (
                 // Another folder or host starts the form over with what was found there.
                 <Form
-                    key={`${host}:${found?.folder}`}
+                    key={`${host}:${found?.folder}:${drafted ? 'drafted' : ''}`}
                     action={base}
                     method="post"
                     options={{ preserveScroll: 'errors' }}
@@ -337,6 +357,7 @@ export default function Create({ organization, folders, folder, found, problem, 
                                                 name="repo"
                                                 required
                                                 placeholder={hostNames[host].example}
+                                                defaultValue={drafted?.repo}
                                                 className={`${input} font-mono text-sm`}
                                             />
                                         </Field>
@@ -348,7 +369,7 @@ export default function Create({ organization, folders, folder, found, problem, 
                                                 name="name"
                                                 required
                                                 maxLength={100}
-                                                defaultValue={local ? found?.name : ''}
+                                                defaultValue={drafted?.name ?? (local ? found?.name : '')}
                                                 className={input}
                                             />
                                         </Field>
@@ -357,7 +378,7 @@ export default function Create({ organization, folders, folder, found, problem, 
                                                 id="branch"
                                                 name="branch"
                                                 required
-                                                defaultValue={(local && found?.branch) || 'main'}
+                                                defaultValue={drafted?.branch ?? ((local && found?.branch) || 'main')}
                                                 className={`${input} font-mono text-sm`}
                                             />
                                         </Field>
@@ -368,11 +389,15 @@ export default function Create({ organization, folders, folder, found, problem, 
                                             name="check"
                                             required
                                             placeholder="npm test"
-                                            defaultValue={(local && found?.check) || ''}
+                                            defaultValue={drafted?.check ?? ((local && found?.check) || '')}
                                             className={`${input} font-mono text-sm`}
                                         />
                                     </Field>
-                                    <ImageField found={local ? found : null} error={errors.image} />
+                                    <ImageField
+                                        found={local ? found : null}
+                                        asked={drafted?.image}
+                                        error={errors.image}
+                                    />
                                 </div>
                             </Step>
                             <Step
@@ -385,8 +410,8 @@ export default function Create({ organization, folders, folder, found, problem, 
                                     <textarea
                                         id="protected"
                                         name="protected"
-                                        rows={Math.max(3, (found?.protected.length ?? 0) + 1)}
-                                        defaultValue={local ? found?.protected.join('\n') : 'tests/**\n.github/**'}
+                                        rows={Math.max(3, guarded.length + 1)}
+                                        defaultValue={guarded.join('\n')}
                                         spellCheck={false}
                                         className={`${input} font-mono text-sm`}
                                     />

@@ -1,7 +1,9 @@
 import { Form } from '@inertiajs/react';
-import { type InputHTMLAttributes, useRef, useState } from 'react';
+import { type InputHTMLAttributes, useEffect, useRef, useState } from 'react';
 
 import Layout from '../../components/Layout';
+import DraftNote from '../../components/helper/DraftNote';
+import { draftSent, useDraft } from '../../components/helper/store';
 import { Icon } from '../../components/icons';
 import { Logo } from '../../components/logos';
 import { Dot } from '../../components/overview';
@@ -233,16 +235,21 @@ export default function Index({
     organizations: Organization[];
     integrations: IntegrationRow[];
 }) {
-    const [provider, setProvider] = useState('github');
-    const [organization, setOrganization] = useState(organizations[0]?.id);
+    const draft = useDraft('integration');
+    const [provider, setProvider] = useState(draft?.fields.provider ?? 'github');
+    const [organization, setOrganization] = useState(draft?.organization_id ?? organizations[0]?.id);
     const chosen = providers[provider];
     const form = useRef<HTMLDivElement>(null);
     const connected = (key: string) => integrations.filter((integration) => integration.provider === key);
     // Saving replaces these, so the form starts from what is stored.
     const stored = integrations.find((row) => row.provider === provider && row.organization_id === organization);
-    const settings = stored?.settings ?? {};
-    const from = `${provider}-${organization}-${stored?.id ?? 'new'}`;
+    const drafted = draft?.fields.provider === provider ? draft.fields : null;
+    const settings = { ...stored?.settings, ...drafted };
+    const from = `${provider}-${organization}-${stored?.id ?? 'new'}-${drafted ? 'drafted' : ''}`;
     const organizationName = (id: number) => organizations.find((organization) => organization.id === id)?.name;
+    useEffect(() => {
+        if (draft) form.current?.querySelector<HTMLInputElement>('input[name="token"]')?.focus({ preventScroll: true });
+    }, [draft]);
     const choose = (key: string) => {
         setProvider(key);
         form.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -333,10 +340,12 @@ export default function Index({
             </div>
             {organizations.length > 0 && (
                 <div ref={form} className="scroll-mt-6">
+                    {drafted && <DraftNote next="Check it, paste the token, then press Save." />}
                     <Form
                         action="/integrations"
                         method="post"
                         resetOnSuccess
+                        onSuccess={draftSent}
                         className="max-w-lg rounded-xl border border-rule bg-white p-5 shadow-sm"
                     >
                         {({ errors, processing }) => (

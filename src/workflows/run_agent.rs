@@ -1,3 +1,5 @@
+use std::pin::Pin;
+
 use laravel::queue::Queueable;
 use laravel::workflow::{Run, workflow};
 
@@ -26,9 +28,7 @@ impl RunAgent {
     async fn handle(self, run: &Run) -> laravel::Result<()> {
         let id = self.agent_run_id;
 
-        // Each step is boxed so this future stays small: approval resumes it on the
-        // request's own stack.
-        run.step("seal", Box::pin(runs::seal(id))).await?;
+        run.step("seal", heap(|| runs::seal(id))).await?;
 
         // Who runs the agent when this deployment doesn't.
         let elsewhere = match (self.on_own_computer, self.on_workers) {
@@ -38,55 +38,54 @@ impl RunAgent {
         };
         // Agents are billed per call, so a failed attempt is never retried...
         let ran = if let Some(kind) = elsewhere {
-            let job = run.step("agent job", Box::pin(coordinator::queue(id, kind))).await?;
+            let job = run.step("agent job", heap(|| coordinator::queue(id, kind))).await?;
             run.wait_for(finished(id, kind))
                 .timeout(coordinator::patience(kind))
                 .await?;
-            run.step("agent", Box::pin(coordinator::finish_agent(id, job)))
+            run.step("agent", heap(|| coordinator::finish_agent(id, job)))
                 .tries(1)
                 .await?
         } else {
-            run.step("agent", Box::pin(runs::run_agent(id))).tries(1).await?
+            run.step("agent", heap(|| runs::run_agent(id))).tries(1).await?
         };
         if !ran {
             return Ok(());
         }
 
-        if !run.step("inspect", Box::pin(runs::inspect(id))).await? || self.mode == RunMode::Analyze {
+        if !run.step("inspect", heap(|| runs::inspect(id))).await? || self.mode == RunMode::Analyze {
             return Ok(());
         }
 
         let verified = if self.on_workers {
             let job = run
-                .step("checks job", Box::pin(coordinator::queue(id, JobKind::Checks)))
+                .step("checks job", heap(|| coordinator::queue(id, JobKind::Checks)))
                 .await?;
             run.wait_for(finished(id, JobKind::Checks))
                 .timeout(coordinator::patience(JobKind::Checks))
                 .await?;
-            run.step("verify", Box::pin(coordinator::finish_checks(id, job)))
-                .await?
+            run.step("verify", heap(|| coordinator::finish_checks(id, job))).await?
         } else {
-            run.step("verify", Box::pin(runs::verify(id))).await?
+            run.step("verify", heap(|| runs::verify(id))).await?
         };
         if !verified {
             return Ok(());
         }
 
         if self.mode == RunMode::Assist {
-            return run.step("complete", Box::pin(runs::complete(id))).await;
+            return run.step("complete", heap(|| runs::complete(id))).await;
         }
 
         // Reviewers only ever add to what the change needs, so they never stop the run.
         let reviewed = if !self.on_workers {
-            run.step("review", Box::pin(reviewers::review(id))).tries(1).await?
-        } else if run.step("reviewers", Box::pin(reviewers::needed(id))).await? {
+            run.step("review", heap(|| reviewers::review(id))).tries(1).await?
+        } else if run.step("reviewers", heap(|| reviewers::needed(id))).await? {
             let job = run
-                .step("review job", Box::pin(coordinator::queue(id, JobKind::Review)))
+                .step("review job", heap(|| coordinator::queue(id, JobKind::Review)))
                 .await?;
             run.wait_for(finished(id, JobKind::Review))
                 .timeout(coordinator::patience(JobKind::Review))
                 .await?;
-            run.step("review", Box::pin(coordinator::finish_review(id, job)))
+            run.step("review", heap(|| coordinator::finish_review(id, job)))
                 .tries(1)
                 .await?
         } else {
@@ -96,13 +95,13 @@ impl RunAgent {
             return Ok(());
         }
 
-        let candidate = run.step("candidate", Box::pin(runs::propose_candidate(id))).await?;
+        let candidate = run.step("candidate", heap(|| runs::propose_candidate(id))).await?;
         let decision = run.wait_for(runs::approval_token(id, &candidate)).await?;
         // Declining ended the run already; there is nothing left to do.
         let Some(approval_id) = decision.approval_id else {
             return Ok(());
         };
-        run.step("deliver", Box::pin(runs::deliver(id, approval_id))).await?;
+        run.step("deliver", heap(|| runs::deliver(id, approval_id))).await?;
 
         Ok(())
     }
@@ -110,4 +109,11 @@ impl RunAgent {
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
         runs::fail(self.agent_run_id, &error.to_string()).await
     }
+}
+
+/// Makes a step's future on the heap, in a stack frame that is gone once it is made.
+/// Approval resumes the workflow on the request's own stack, which `handle` would
+/// otherwise fill with room for every step.
+fn heap<F: Future>(step: impl FnOnce() -> F) -> Pin<Box<F>> {
+    Box::pin(step())
 }

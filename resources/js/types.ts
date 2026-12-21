@@ -8,7 +8,28 @@ export interface SharedProps {
     name: string;
     status: string | null;
     auth: { user: User | null };
+    /** The way to the first approved change, for whoever sets Tollgate up, until they are there. */
+    guide: Guide | null;
+    /** Whether this person may ask the setup helper. */
+    helper: boolean;
     [key: string]: unknown;
+}
+
+/** One step of setting Tollgate up, with the page it is done on. */
+export interface GuideStep {
+    key: 'account' | 'ai' | 'code_host' | 'project' | 'run' | 'approval';
+    title: string;
+    note: string;
+    state: 'done' | 'current' | 'waiting';
+    optional: boolean;
+    action: string;
+    href: string | null;
+}
+
+export interface Guide {
+    steps: GuideStep[];
+    done: number;
+    of: number;
 }
 
 export type RunMode = 'analyze' | 'assist' | 'build';

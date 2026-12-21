@@ -1,12 +1,13 @@
-import { Link, usePoll } from '@inertiajs/react';
+import { Link, usePage, usePoll } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
 import Layout from '../../components/Layout';
+import GuideCard from '../../components/guide';
 import { Icon } from '../../components/icons';
 import { Logo, agentLogos } from '../../components/logos';
 import { Dot, FilterTabs, StatTile } from '../../components/overview';
 import { type RunGroup, StepStrip, ago, groupOf, groups, whereItIs } from '../../components/progress';
-import type { AgentRun, Project, RunStep } from '../../types';
+import type { AgentRun, Project, RunStep, SharedProps } from '../../types';
 
 interface Summary {
     in_progress: number;
@@ -39,10 +40,11 @@ const tiles: { group: RunGroup; value: (summary: Summary) => number; note: strin
 const REFRESH_MS = 4000;
 
 export default function Index({ runs, projects, steps, summary, addProject }: Props) {
+    const { guide, helper } = usePage<SharedProps>().props;
     const [filter, setFilter] = useState<RunGroup | 'all'>('all');
     const projectName = (id: number) => projects.find((p) => p.id === id)?.name ?? `#${id}`;
     const live = runs.some((run) => groupOf[run.status] === 'in_progress');
-    const { start, stop } = usePoll(REFRESH_MS, { only: ['runs', 'steps', 'summary'] }, { autoStart: false });
+    const { start, stop } = usePoll(REFRESH_MS, { only: ['runs', 'steps', 'summary', 'guide'] }, { autoStart: false });
     useEffect(() => {
         if (live) start();
         else stop();
@@ -65,7 +67,7 @@ export default function Index({ runs, projects, steps, summary, addProject }: Pr
                     )}
                 </div>
                 <div className="flex flex-wrap gap-2">
-                    {addProject !== null && (
+                    {addProject !== null && !(guide && projects.length === 0) && (
                         <Link
                             href={`/organizations/${addProject}/projects/create`}
                             className={`flex items-center gap-1.5 rounded-md px-4 py-2 text-sm font-medium shadow-sm ${projects.length === 0 ? 'bg-sign text-white hover:bg-sign-deep' : 'border border-rule bg-white hover:border-sign hover:text-sign'}`}
@@ -86,7 +88,11 @@ export default function Index({ runs, projects, steps, summary, addProject }: Pr
                 </div>
             </div>
 
-            <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {guide && <GuideCard guide={guide} helper={helper} />}
+
+            <div
+                className={`mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 ${guide && runs.length === 0 ? 'hidden' : ''}`}
+            >
                 {tiles.map((tile) => {
                     const group = groups.find((g) => g.key === tile.group)!;
                     const active = filter === tile.group;
@@ -105,7 +111,7 @@ export default function Index({ runs, projects, steps, summary, addProject }: Pr
                 })}
             </div>
 
-            {runs.length === 0 && projects.length === 0 && addProject !== null ? (
+            {runs.length === 0 && guide ? null : runs.length === 0 && projects.length === 0 && addProject !== null ? (
                 <p className="rounded-xl border border-dashed border-rule bg-white p-10 text-center text-muted">
                     Add the first repository agents may work on, then give one a task.
                 </p>

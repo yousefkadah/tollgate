@@ -8,8 +8,8 @@ use crate::actions::{own_computer, plans, rules};
 use crate::http::handlers::chatgpt_sign_ins;
 use crate::integrations::chatgpt;
 use crate::models::{
-    ChatgptAccount, GatewayRequest, Membership, ModelRoute, ModelRoutePolicy, Organization, Project, RuleLevel,
-    RuleSet, RuleSetPolicy, User,
+    ChatgptAccount, Membership, ModelRoute, ModelRoutePolicy, Organization, Project, RuleLevel, RuleSet, RuleSetPolicy,
+    User,
 };
 
 /// The person's own accounts at model providers: what each has used and may use.
@@ -112,15 +112,9 @@ async fn days(user_id: u64) -> laravel::Result<Vec<Value>> {
     let mut days = Vec::new();
     for back in (0..i64::from(WEEK_DAYS)).rev() {
         let (since, until) = (now.clone() - (back + 1).days(), now.clone() - back.days());
-        let tokens: Option<i64> = GatewayRequest::query()
-            .filter(
-                GatewayRequest::plan_user_id.eq(user_id)
-                    & GatewayRequest::created_at.gt(since)
-                    & GatewayRequest::created_at.le(until.clone()),
-            )
-            .sum(GatewayRequest::plan_tokens)
-            .await?;
-        days.push(json!({ "day": until.format("%Y-%m-%d"), "tokens": tokens.unwrap_or(0) }));
+        let day = until.format("%Y-%m-%d");
+        let tokens = plans::used_between(user_id, since, until).await?;
+        days.push(json!({ "day": day, "tokens": tokens }));
     }
     Ok(days)
 }
