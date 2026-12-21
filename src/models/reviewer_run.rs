@@ -22,6 +22,8 @@ pub struct ReviewerRun {
     pub budget_reserved_cents: i64,
     #[default]
     pub budget_spent_cents: i64,
+    /// The most tokens it may use, when the requester's own plan pays for its calls.
+    pub plan_token_limit: Option<i64>,
     /// The SHA-256 of the token it uses at the model gateway, while it runs.
     #[serde(skip)]
     pub gateway_token_hash: Option<String>,

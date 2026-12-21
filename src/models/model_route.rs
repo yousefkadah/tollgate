@@ -4,7 +4,8 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use tollgate_core::gateway::Api;
-use tollgate_core::routing::Route;
+use tollgate_core::plan;
+use tollgate_core::routing::{Payer, Route};
 use tollgate_core::rules::DataClass;
 
 use crate::models::organization::access;
@@ -12,7 +13,8 @@ use crate::models::{Organization, Role, User};
 
 /// One way for an organization's agents to reach one model. The API key is never
 /// stored: `credential` names where the gateway reads it, such as
-/// `env:ANTHROPIC_API_KEY`.
+/// `env:ANTHROPIC_API_KEY`, or says that whoever starts the run pays with their own plan
+/// ([`ModelRoute::OWN_PLAN`]).
 #[model]
 pub struct ModelRoute {
     pub id: u64,
@@ -27,6 +29,8 @@ pub struct ModelRoute {
     pub output_price: i64,
     pub max_data_class: String,
     pub credential: String,
+    /// The most tokens one run may use, on a route people's own plans pay for.
+    pub run_token_limit: Option<i64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -35,6 +39,43 @@ pub struct ModelRoute {
 }
 
 impl ModelRoute {
+    /// The credential of a route paid by the ChatGPT plan of whoever starts the run.
+    pub const OWN_PLAN: &str = "plan:chatgpt";
+
+    /// Whether whoever starts the run pays, with their own plan.
+    pub fn on_own_plan(&self) -> bool {
+        self.credential == ModelRoute::OWN_PLAN
+    }
+
+    /// The API the trust core checks this route's calls against.
+    pub fn api(&self) -> Api {
+        if self.on_own_plan() {
+            Api::ChatgptPlan
+        } else {
+            self.provider.api()
+        }
+    }
+
+    /// Where the gateway sends this route's calls. People's sign-ins only ever go to
+    /// OpenAI, whatever address the route was saved with.
+    pub fn upstream(&self) -> &str {
+        if self.on_own_plan() {
+            plan::UPSTREAM
+        } else {
+            self.base_url.trim_end_matches('/')
+        }
+    }
+
+    /// The most tokens one run may use on people's own plans. A plan route without a
+    /// readable limit lets nothing through.
+    pub fn plan_token_limit(&self) -> Option<u64> {
+        self.on_own_plan().then(|| {
+            self.run_token_limit
+                .and_then(|limit| u64::try_from(limit).ok())
+                .unwrap_or(0)
+        })
+    }
+
     /// The route as the trust core sees it.
     pub fn core(&self) -> Route {
         Route {
@@ -45,6 +86,11 @@ impl ModelRoute {
             output_price: u64::try_from(self.output_price).unwrap_or(u64::MAX),
             // An unreadable class admits nothing above public.
             max_data_class: DataClass::parse(&self.max_data_class).unwrap_or(DataClass::Public),
+            payer: if self.on_own_plan() {
+                Payer::Requester
+            } else {
+                Payer::Organization
+            },
         }
     }
 
@@ -96,6 +142,9 @@ pub struct RouteConsidered {
     pub estimate_cents: u64,
     /// Why it was passed over; `None` for the chosen route.
     pub passed: Option<String>,
+    /// Whether the requester's own plan would pay.
+    #[serde(default)]
+    pub own_plan: bool,
 }
 
 pub struct ModelRoutePolicy;

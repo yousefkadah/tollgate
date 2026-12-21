@@ -6,6 +6,9 @@
 //! per million tokens, so a model at $3 per million input tokens has an input price of
 //! 3,000,000. Budgets are in cents, and costs round up to the next cent.
 //!
+//! A route can also be paid by the plan of whoever starts the run ([`Payer`]). It costs
+//! the organization nothing and serves only people whose own plan is ready.
+//!
 //! Rules can name a challenger, another agent or route or both, for a share of build
 //! runs, so the scorecards have something to compare the usual route with. Which changes
 //! go is a draw no one picks ([`draws_challenger`]), and a drawn challenger runs only
@@ -14,11 +17,22 @@
 use std::fmt;
 
 use crate::hash::{Digest, FieldHasher};
+use crate::plan::Standing;
 use crate::rules::DataClass;
 use crate::sandbox;
 
 /// The largest share of build runs a challenger can take, in percent.
 pub const MAX_SHARE: u8 = 100;
+
+/// Who pays for a route's calls.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Payer {
+    /// The organization, by the token, with its own key.
+    #[default]
+    Organization,
+    /// Whoever starts the run, with their own plan (`crate::plan`).
+    Requester,
+}
 
 /// One way to reach one model.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,6 +49,8 @@ pub struct Route {
     pub output_price: u64,
     /// The most sensitive code this route may see.
     pub max_data_class: DataClass,
+    /// Who pays for its calls.
+    pub payer: Payer,
 }
 
 /// Tokens used, or expected to be used.
@@ -57,8 +73,12 @@ impl Usage {
 }
 
 impl Route {
-    /// What `usage` costs on this route, in cents, rounded up.
+    /// What `usage` costs the organization on this route, in cents, rounded up. Nothing,
+    /// if the requester's own plan pays.
     pub fn cost_cents(&self, usage: Usage) -> u64 {
+        if self.payer == Payer::Requester {
+            return 0;
+        }
         let micro_dollars = u128::from(usage.input_tokens) * u128::from(self.input_price)
             + u128::from(usage.output_tokens) * u128::from(self.output_price);
         // micro-dollars per million tokens: divide by 1e6 for micro-dollars, then by
@@ -82,6 +102,8 @@ pub struct Need<'a> {
     /// The one provider the agent can call, for agents tied to their vendor's API;
     /// `None` when any provider will do.
     pub provider: Option<&'a str>,
+    /// Whether whoever starts the run has a plan of their own it can use.
+    pub plan: Standing,
 }
 
 /// Why a route was not chosen.
@@ -98,6 +120,11 @@ pub enum Passed {
     DataClassTooSensitive {
         /// The most sensitive class the route accepts.
         route_allows: DataClass,
+    },
+    /// The route runs on the requester's own plan, and they have none it can use.
+    PlanUnavailable {
+        /// What is wrong with it.
+        standing: Standing,
     },
     /// The estimated cost is above the per-run budget.
     OverBudget {
@@ -119,6 +146,7 @@ impl fmt::Display for Passed {
                     "the code is more sensitive than {route_allows}, the most this route may see"
                 )
             }
+            Passed::PlanUnavailable { standing } => standing.fmt(f),
             Passed::OverBudget { budget_cents } => write!(f, "the estimate is over the {budget_cents}¢ budget"),
             Passed::Costlier => f.write_str("a cheaper eligible route exists"),
         }
@@ -132,6 +160,8 @@ pub struct Considered {
     pub route: String,
     /// What the estimate costs on it, in cents.
     pub estimate_cents: u64,
+    /// Who would pay.
+    pub payer: Payer,
     /// Why it was passed over, or `None` for the chosen route.
     pub passed: Option<Passed>,
 }
@@ -165,6 +195,8 @@ pub fn choose(routes: &[Route], need: &Need<'_>) -> Decision {
                 Some(Passed::DataClassTooSensitive {
                     route_allows: route.max_data_class,
                 })
+            } else if route.payer == Payer::Requester && need.plan != Standing::Ready {
+                Some(Passed::PlanUnavailable { standing: need.plan })
             } else {
                 need.budget_cents
                     .filter(|budget| estimate_cents > *budget)
@@ -173,6 +205,7 @@ pub fn choose(routes: &[Route], need: &Need<'_>) -> Decision {
             Considered {
                 route: route.name.clone(),
                 estimate_cents,
+                payer: route.payer,
                 passed,
             }
         })
@@ -363,6 +396,7 @@ mod tests {
             input_price: input,
             output_price: output,
             max_data_class: class,
+            payer: Payer::Organization,
         }
     }
 
@@ -403,6 +437,7 @@ mod tests {
                 estimate: usage(1_000_000, 100_000),
                 budget_cents: Some(1_000),
                 provider: None,
+                plan: Standing::NotConnected,
             },
         );
         assert_eq!(decision.chosen.as_deref(), Some("mid"));
@@ -442,6 +477,7 @@ mod tests {
             estimate: usage(1_000_000, 0),
             budget_cents: None,
             provider,
+            plan: Standing::NotConnected,
         };
 
         let decision = choose(&routes, &need(Some("anthropic")));
@@ -467,6 +503,7 @@ mod tests {
                 estimate: Usage::default(),
                 budget_cents: None,
                 provider: None,
+                plan: Standing::NotConnected,
             },
         );
         assert_eq!(decision.chosen, None);
@@ -479,6 +516,7 @@ mod tests {
                     estimate: Usage::default(),
                     budget_cents: None,
                     provider: None,
+                    plan: Standing::NotConnected,
                 }
             )
             .chosen

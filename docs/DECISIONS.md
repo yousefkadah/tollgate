@@ -711,3 +711,29 @@ Every build run takes the cheapest route its rules allow, so the scorecards only
 - No dependency was added.
 
 See THREAT-MODEL.md, T31.
+
+## 0058 A person's own ChatGPT plan
+
+Many developers already pay for a ChatGPT plan that includes Codex, and a single developer has little reason to buy API credits as well. OpenAI lets open-source tools offer "Sign in with ChatGPT" and spend the person's plan on their own requests, so a Codex run can now use the plan of whoever starts it.
+
+- **A route says so.** A model route whose credential is `plan:chatgpt` is paid by the plan of the person who starts the run. Only OpenAI's API can have one. The rules treat it like any other route: every level must allow its model, and the repository's data class must fit.
+  - It costs the organization nothing, so it is the cheapest route for anyone who has connected a plan. Everyone else passes over it, with the reason in the run's routing. Where plan routes are the only ones, an agent tied to no provider still runs for people without a plan, and reaches no model, as it did before the route existed.
+  - A run's AI reviewers and the later attempts of a change use the plan of the person who asked for the change. A run started with someone's API token counts as theirs.
+- **The person connects it, in a browser.** On the Accounts page they sign in at OpenAI and allow Tollgate. There is one plan for each person, for every organization they are in. Nobody else can see, use or disconnect it, chief engineers included, and API tokens can't reach it.
+  - Tollgate registers itself for each person, as OpenAI asks of open-source tools, with PKCE, a state and a nonce. It checks the ID token's signature against OpenAI's keys. The trust core's `plan::accept` then checks who issued it, for which app, for which attempt and until when, and that it allows using the plan.
+  - OpenAI sends people back only to `127.0.0.1`. When Tollgate runs on the person's own computer they come straight back. Otherwise the page asks them to paste the address their browser couldn't open, as OpenAI describes for a tool on a remote machine.
+- **The agent never holds the sign-in.** It has its run's gateway token, as on any route. The gateway adds the person's access token to a request once it has passed every check, and sends it only to `https://api.openai.com/v1/responses`, whatever address the route holds. The only other calls it makes with a sign-in are to renew or end it, and to list the models the plan offers when someone adds the route.
+  - OpenAI serves plans only to requests that ask it to store nothing, so the gateway refuses one that doesn't say `"store": false`. Codex CLI says it (`tests/agent_images.rs` runs the real CLI).
+  - The access and refresh tokens are encrypted at rest. Access tokens are renewed five minutes before they end. A refresh token works once, so renewals of an account take turns under a lock.
+- **Tokens are the limit, since there is no price.** The trust core's `plan::Allowance` decides, before each request:
+  - each run has the route's limit, set by the chief engineer (5 million tokens on the form);
+  - each person has a weekly limit, which only they set, over the last seven days. It is off until they set it.
+  - A call whose use can't be read counts as everything the run had left. A call already under way can pass a limit, as it can pass a budget (0014).
+  - OpenAI's own limits also apply, and Tollgate can't read them. When OpenAI refuses a request because of one, the Accounts page says so.
+- **Who pays never changes during a run.** The run records its token limit when it starts. If someone edits the route so that somebody else would pay, the gateway stops the run. A challenger that changes who pays makes or releases the budget hold as it takes over.
+- **A plan run is never shown as free.** Its run page, scorecard and evidence count tokens. A scorecard has a cost per kept change only when money paid for all of its runs, and tokens per kept change only when plans did. The cost per delivered change leaves out changes made on a plan.
+- **Disconnecting** revokes the sign-in at OpenAI and deletes the tokens. The registration is kept, as OpenAI asks, so that signing in again doesn't register twice.
+- OpenAI calls this a preview, and Tollgate has been tested only against a faked OpenAI. OpenAI asks apps that are paid for, or hosted for other people, to get in touch first, so do that before a whole team shares one server.
+- No dependency was added.
+
+See THREAT-MODEL.md, T32.

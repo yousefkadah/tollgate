@@ -14,8 +14,8 @@ use tollgate_core::evidence::{Claims, PAYLOAD_TYPE, PREDICATE_TYPE, STATEMENT_TY
 use tollgate_core::hash::sha256;
 use tollgate_core::review::Assessment;
 
-use crate::actions::journal;
 use crate::actions::runs::{RunDirs, run_url};
+use crate::actions::{journal, plans};
 use crate::config::tollgate::Tollgate;
 use crate::models::{AgentRun, Approval, ModelRoute, Project, RunEvent, User};
 
@@ -184,6 +184,10 @@ async fn statement(
         }
         None => None,
     };
+    let plan_tokens = match run.plan_token_limit {
+        Some(_) => Some(plans::used_by_runs(&[run.id]).await?.get(&run.id).copied().unwrap_or(0)),
+        None => None,
+    };
     let report = run.report.as_ref().map(|report| &report.0);
 
     let mut subject = vec![json!({ "name": format!("run-{}.patch", run.id), "digest": { "sha256": run.patch_hash } })];
@@ -217,6 +221,7 @@ async fn statement(
                 "provider": route.provider,
                 "model": route.model,
                 "spentCents": run.budget_spent_cents,
+                "ownPlanTokens": plan_tokens,
             })),
             "rules": { "fingerprint": run.rules_fingerprint, "versions": run.rule_version_ids.0 },
             "seal": { "repository": project.repo, "commit": run.base_commit, "tree": run.seal_hash },

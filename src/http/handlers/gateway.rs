@@ -2,9 +2,10 @@
 //!
 //! An agent calls it with its run's token instead of a provider key, and a run's reviewer
 //! with its own. The gateway forwards the request to the caller's route, with the route's
-//! real key, only for that route's model and its model endpoints, never with a tool that
-//! runs at the provider (the trust core decides, in `tollgate_core::gateway`), and only
-//! while the caller has budget left. It
+//! real key, or with the sign-in of the run's requester when their own plan pays, only for
+//! that route's model and its model endpoints, never with a tool that runs at the provider
+//! (the trust core decides, in `tollgate_core::gateway`), and only while the caller has
+//! budget, or the plan tokens, left. It
 //! meters each response and logs every request, forwarded or refused. Responses are read in full,
 //! metered and recorded before they are returned, so a dropped connection can't skip
 //! the accounting.
@@ -18,7 +19,8 @@ use tollgate_core::hash::sha256;
 use tollgate_core::routing::{self, Usage};
 use tracing::Instrument;
 
-use crate::actions::budgets;
+use crate::actions::{budgets, plans};
+use crate::integrations::chatgpt;
 use crate::models::{AgentRun, GatewayRequest, ModelProvider, ModelRoute, Project, ReviewerRun, RunStatus};
 use crate::telemetry;
 
@@ -61,7 +63,7 @@ pub async fn forward(Params(path): Params<String>, request: Request) -> laravel:
         .map(|content| content.as_ref().to_vec())
         .unwrap_or_default();
     let call = gateway::check(
-        route.provider.api(),
+        route.api(),
         request.method().as_str(),
         &path,
         request.uri().query(),
@@ -86,32 +88,63 @@ pub async fn forward(Params(path): Params<String>, request: Request) -> laravel:
     };
     let model = Some(call.model.clone());
 
-    let reserved = caller.reserved_cents();
-    match budgets::spent_cents(caller.run.id, caller.reviewer_id()).await? {
-        None => {
-            let message = "The usage of an earlier request is unknown, so the run's budget can't be tracked.";
-            return refuse(&caller, &request, &path, model, StatusCode::PAYMENT_REQUIRED, message).await;
-        }
-        Some(spent) if !routing::may_forward(spent, reserved) => {
-            let message = format!("The run has spent its {reserved}¢ budget.");
-            return refuse(&caller, &request, &path, model, StatusCode::PAYMENT_REQUIRED, &message).await;
-        }
-        Some(_) => {}
-    }
-    let Some(key) = route.api_key() else {
-        let message = format!(
-            "The route's credential, {}, is not set on this server.",
-            route.credential
-        );
+    // A route edited while the run is under way must not change who pays for it.
+    if route.on_own_plan() != caller.plan_token_limit().is_some() {
+        let message = "The run's route changed who pays for it since the run started.";
         return refuse(
             &caller,
             &request,
             &path,
             model,
             StatusCode::SERVICE_UNAVAILABLE,
-            &message,
+            message,
         )
         .await;
+    }
+    let requester = caller.run.requested_by_id;
+    if let Some(limit) = caller.plan_token_limit() {
+        let allowance = plans::allowance(&caller.run, caller.reviewer_id(), limit).await?;
+        if let Some(exhausted) = allowance.exhausted() {
+            let message = exhausted.to_string();
+            return refuse(&caller, &request, &path, model, StatusCode::PAYMENT_REQUIRED, &message).await;
+        }
+    }
+
+    let reserved = caller.reserved_cents();
+    match budgets::spent_cents(caller.run.id, caller.reviewer_id()).await? {
+        None => {
+            let message = "The usage of an earlier request is unknown, so the run's budget can't be tracked.";
+            return refuse(&caller, &request, &path, model, StatusCode::PAYMENT_REQUIRED, message).await;
+        }
+        Some(spent) if caller.plan_token_limit().is_none() && !routing::may_forward(spent, reserved) => {
+            let message = format!("The run has spent its {reserved}¢ budget.");
+            return refuse(&caller, &request, &path, model, StatusCode::PAYMENT_REQUIRED, &message).await;
+        }
+        Some(_) => {}
+    }
+    let key = if route.on_own_plan() {
+        plans::access_token(requester).await?.map_err(String::from)
+    } else {
+        route.api_key().ok_or_else(|| {
+            format!(
+                "The route's credential, {}, is not set on this server.",
+                route.credential
+            )
+        })
+    };
+    let key = match key {
+        Ok(key) => key,
+        Err(message) => {
+            return refuse(
+                &caller,
+                &request,
+                &path,
+                model,
+                StatusCode::SERVICE_UNAVAILABLE,
+                &message,
+            )
+            .await;
+        }
     };
     // Without this, OpenAI leaves usage out of streamed chat completions.
     if route.provider == ModelProvider::Openai && path == "/v1/chat/completions" && body["stream"] == json!(true) {
@@ -125,10 +158,11 @@ pub async fn forward(Params(path): Params<String>, request: Request) -> laravel:
         path: &path,
         model: model.clone(),
         status: GatewayRequest::IN_FLIGHT,
+        plan_user_id: route.on_own_plan().then_some(requester),
     })
     .await?;
 
-    let mut upstream = client::base_url(route.base_url.trim_end_matches('/'))
+    let mut upstream = client::base_url(route.upstream())
         .timeout(600.seconds())
         .header("content-type", "application/json");
     upstream = match route.provider {
@@ -146,7 +180,7 @@ pub async fn forward(Params(path): Params<String>, request: Request) -> laravel:
         ModelProvider::Google => upstream.header("x-goog-api-key", key.as_str()),
     };
     let server = route
-        .base_url
+        .upstream()
         .trim_start_matches("https://")
         .split(['/', ':'])
         .next()
@@ -165,7 +199,12 @@ pub async fn forward(Params(path): Params<String>, request: Request) -> laravel:
             telemetry::failed(&span, "connection");
             // The provider may have billed a request whose answer was lost: its usage
             // is unknown, so the run can't spend more and settles at its whole hold.
-            update!(logged { status: 502 }).await?;
+            let plan_tokens = caller.charge(None).await?;
+            update!(logged {
+                status: 502,
+                plan_tokens
+            })
+            .await?;
             return Ok(error(
                 StatusCode::BAD_GATEWAY,
                 "api_error",
@@ -192,12 +231,18 @@ pub async fn forward(Params(path): Params<String>, request: Request) -> laravel:
     if !status.is_success() {
         telemetry::failed(&span, status.as_str());
     }
+    if route.on_own_plan() {
+        let refused = chatgpt::refusal(status, response.bytes());
+        plans::heard(requester, refused, status == StatusCode::UNAUTHORIZED).await?;
+    }
+    let plan_tokens = caller.charge(usage).await?;
     let as_i64 = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
     update!(logged {
         status: i32::from(status.as_u16()),
         input_tokens: usage.map(|u| as_i64(u.input_tokens)),
         output_tokens: usage.map(|u| as_i64(u.output_tokens)),
         cost_cents: cost.map(as_i64),
+        plan_tokens,
     })
     .await?;
 
@@ -266,6 +311,26 @@ impl Caller {
             None => self.run.budget_reserved_cents,
         };
         u64::try_from(reserved).unwrap_or_default()
+    }
+
+    /// The most tokens it may use of the requester's own plan, when that pays for it.
+    fn plan_token_limit(&self) -> Option<u64> {
+        let limit = match &self.reviewer {
+            Some(reviewer) => reviewer.plan_token_limit,
+            None => self.run.plan_token_limit,
+        };
+        limit.map(|limit| u64::try_from(limit).unwrap_or_default())
+    }
+
+    /// The tokens to count against the requester's plan for a call that reported
+    /// `usage`, or `None` when the organization pays.
+    async fn charge(&self, usage: Option<Usage>) -> laravel::Result<Option<i64>> {
+        match self.plan_token_limit() {
+            Some(limit) => Ok(Some(
+                plans::charge(self.run.id, self.reviewer_id(), limit, usage).await?,
+            )),
+            None => Ok(None),
+        }
     }
 
     fn reviewer_id(&self) -> Option<u64> {

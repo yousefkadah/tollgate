@@ -12,8 +12,8 @@ use crate::actions::scorecards::{self, Scorecards};
 use crate::actions::{audits, improvements};
 use crate::integrations::OutcomeState;
 use crate::models::{
-    AgentRun, Approval, Improvement, ImprovementKind, ImprovementOutcome, ImprovementState, Organization, Project,
-    Provider, ReviewerRun, RuleVersion, RunEvent, RunStatus, User,
+    AgentRun, Approval, GatewayRequest, Improvement, ImprovementKind, ImprovementOutcome, ImprovementState,
+    Organization, Project, Provider, ReviewerRun, RuleVersion, RunEvent, RunStatus, User,
 };
 
 #[derive(Debug, Serialize)]
@@ -47,7 +47,10 @@ pub struct Metrics {
     /// Approvals by the person who started the run, where the rules allowed it.
     pub self_approvals: usize,
     pub spent_cents: i64,
-    /// Everything spent in the window, failed runs included, per delivered change.
+    /// The tokens used of people's own plans, which have no price per call.
+    pub plan_tokens: i64,
+    /// Everything spent in the window, failed runs included, per delivered change whose
+    /// run the organization paid for.
     pub cost_per_delivered_change_cents: Option<i64>,
     /// What became of merged changes, by risk, from audits made in the window.
     pub audits: Calibration,
@@ -285,6 +288,16 @@ pub async fn for_organization(organization: &Organization, days: i64) -> laravel
             .iter()
             .map(|reviewer| reviewer.budget_spent_cents)
             .sum::<i64>();
+    let plan_tokens: Option<i64> = GatewayRequest::query()
+        .filter(GatewayRequest::agent_run_id.is_in(run_ids) & GatewayRequest::plan_user_id.is_not_null())
+        .sum(GatewayRequest::plan_tokens)
+        .await?;
+    // A change made on someone's plan cost the organization nothing, which would make the
+    // others look cheaper than they were.
+    let paid_for = runs
+        .iter()
+        .filter(|run| run.status == RunStatus::Delivered && run.plan_token_limit.is_none())
+        .count();
 
     Ok(Metrics {
         days,
@@ -304,7 +317,8 @@ pub async fn for_organization(organization: &Organization, days: i64) -> laravel
         verification_failures,
         self_approvals,
         spent_cents,
-        cost_per_delivered_change_cents: (delivered > 0).then(|| spent_cents / delivered as i64),
+        plan_tokens: plan_tokens.unwrap_or(0),
+        cost_per_delivered_change_cents: (paid_for > 0).then(|| spent_cents / paid_for as i64),
         audits: calibration(&projects, since).await?,
         proposals: proposal_outcomes(&projects, since).await?,
         scorecards: scorecards::for_projects(&owned, since).await?,

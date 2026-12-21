@@ -44,6 +44,8 @@ pub struct AgentRun {
     pub budget_reserved_cents: i64,
     #[default]
     pub budget_spent_cents: i64,
+    /// The most tokens it may use, when its requester's own plan pays for its calls.
+    pub plan_token_limit: Option<i64>,
     pub workflow_run_id: Option<RunId>,
     /// The ticket the run was started from, if it came from a tracker.
     pub ticket_source: Option<Json<TicketSource>>,

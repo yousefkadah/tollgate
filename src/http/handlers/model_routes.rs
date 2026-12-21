@@ -3,6 +3,7 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde_json::json;
+use tollgate_core::plan;
 use tollgate_core::rules::DataClass;
 
 use crate::actions::budgets::current_month;
@@ -19,17 +20,19 @@ pub struct SaveRoute {
     provider: ModelProvider,
     #[validate(required, max_length(128))]
     model: String,
-    #[validate(required, max_length(2048))]
-    base_url: String,
+    /// Not asked for on a route people's own plans pay for: those only reach OpenAI.
+    #[validate(max_length(2048))]
+    base_url: Option<String>,
     /// Dollars per million tokens, as providers publish them.
-    #[validate(required)]
-    input_dollars: f64,
-    #[validate(required)]
-    output_dollars: f64,
+    input_dollars: Option<f64>,
+    output_dollars: Option<f64>,
     #[validate(required, max_length(16))]
     max_data_class: String,
+    /// `env:` and a variable, or `plan:chatgpt` for people's own plans.
     #[validate(required, max_length(128))]
     credential: String,
+    /// The most a run may use of a person's own plan, in millions of tokens.
+    run_millions: Option<f64>,
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
@@ -50,7 +53,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
                 .await?
                 .into_iter()
                 .map(|route| {
-                    let configured = route.api_key().is_some();
+                    let configured = route.on_own_plan() || route.api_key().is_some();
                     json!({ "route": route, "credential_set": configured })
                 }),
         );
@@ -77,7 +80,16 @@ pub async fn store(
 ) -> laravel::Result<Redirect> {
     let organization = Organization::find_or_fail(form.organization_id).await?;
     user.authorize(ModelRoutePolicy::manage, &organization).await?;
-    if !form.base_url.starts_with("https://") {
+    let own_plan = form.credential == ModelRoute::OWN_PLAN;
+    if own_plan && form.provider != ModelProvider::Openai {
+        invalid!(credential => "Only OpenAI lets people use their own plan in a tool like Tollgate.");
+    }
+    let base_url = if own_plan {
+        plan::UPSTREAM.to_string()
+    } else {
+        form.base_url.clone().unwrap_or_default()
+    };
+    if !base_url.starts_with("https://") {
         invalid!(base_url => "Use an https:// address.");
     }
     if DataClass::parse(&form.max_data_class).is_none() {
@@ -86,11 +98,25 @@ pub async fn store(
     if !form.provider.api().accepts_model(&form.model) {
         invalid!(model => "Use the model's ID as the provider names it, like gemini-2.5-pro.");
     }
-    if !ModelRoute::valid_credential(&form.credential) {
+    if !own_plan && !ModelRoute::valid_credential(&form.credential) {
         invalid!(credential => "Name an environment variable, like env:ANTHROPIC_API_KEY. Keys are never stored.");
     }
-    let price = |dollars: f64| (dollars.is_finite() && dollars >= 0.0).then(|| (dollars * 1_000_000.0).round() as i64);
-    let (Some(input_price), Some(output_price)) = (price(form.input_dollars), price(form.output_dollars)) else {
+    let millionths = |amount: Option<f64>| {
+        amount
+            .filter(|amount| amount.is_finite() && *amount >= 0.0)
+            .map(|amount| (amount * 1_000_000.0).round() as i64)
+    };
+    // A plan has no price per call, so tokens limit it instead.
+    let run_token_limit = own_plan.then(|| millionths(form.run_millions)).flatten();
+    if own_plan && run_token_limit.is_none_or(|limit| limit == 0) {
+        invalid!(run_millions => "Set the most tokens one run may use, in millions.");
+    }
+    let (input_dollars, output_dollars) = if own_plan {
+        (Some(0.0), Some(0.0))
+    } else {
+        (form.input_dollars, form.output_dollars)
+    };
+    let (Some(input_price), Some(output_price)) = (millionths(input_dollars), millionths(output_dollars)) else {
         invalid!(input_dollars => "Prices are dollars per million tokens, zero or more.");
     };
 
@@ -102,11 +128,12 @@ pub async fn store(
             update!(route {
                 provider: form.provider,
                 model: &form.model,
-                base_url: &form.base_url,
+                base_url: &base_url,
                 input_price,
                 output_price,
                 max_data_class: &form.max_data_class,
                 credential: &form.credential,
+                run_token_limit,
             })
             .await?;
         }
@@ -116,11 +143,12 @@ pub async fn store(
                 name: &form.name,
                 provider: form.provider,
                 model: &form.model,
-                base_url: &form.base_url,
+                base_url: &base_url,
                 input_price,
                 output_price,
                 max_data_class: &form.max_data_class,
                 credential: &form.credential,
+                run_token_limit,
             })
             .await?;
         }

@@ -5,21 +5,33 @@ use laravel::db;
 use laravel::model::update;
 use laravel::time::Dates;
 use serde_json::json;
-use tollgate_core::routing::{self, Allowed, Challenge, Decision, Need, Usage};
+use tollgate_core::plan::Standing;
+use tollgate_core::routing::{self, Allowed, Challenge, Decision, Need, Payer, Usage};
 use tollgate_core::rules::DataClass;
 
-use crate::actions::journal;
 use crate::actions::rules::Rules;
+use crate::actions::{journal, plans};
 use crate::config::tollgate::Tollgate;
 use crate::models::{
     AgentRun, Budget, GatewayRequest, ModelRoute, Organization, Project, ReviewerRun, RouteConsidered,
 };
 
-/// A run's route and the budget it holds.
+/// A run's route and what pays for it: the budget it holds, or its requester's own plan.
 pub struct Reservation {
     pub route: String,
     pub cents: u64,
-    pub month: String,
+    /// The month the budget came from; `None` when nothing was reserved.
+    pub month: Option<String>,
+    /// The most tokens it may use of its requester's own plan, when that pays.
+    pub plan_tokens: Option<u64>,
+    pub considered: Vec<RouteConsidered>,
+}
+
+/// A challenger's route, if it needs one, with how every route fared.
+pub struct ChallengerRoute {
+    pub route: Option<String>,
+    /// The most tokens it may use of the requester's own plan, when that pays.
+    pub plan_tokens: Option<u64>,
     pub considered: Vec<RouteConsidered>,
 }
 
@@ -29,11 +41,13 @@ pub fn current_month() -> String {
 }
 
 /// Chooses the cheapest route the rules allow for a run on `project` and reserves its
-/// budget. `provider` is the one provider the agent can call, if it is tied to one.
+/// budget, unless the plan of `requester_id` pays for it. `provider` is the one provider
+/// the agent can call, if it is tied to one.
 /// `Ok(None)` when the organization has no routes and the agent needs none: it then runs
 /// with no network at all.
 pub async fn route_and_reserve(
     project: &Project,
+    requester_id: u64,
     rules: &Rules,
     provider: Option<&str>,
 ) -> laravel::Result<Option<Reservation>> {
@@ -64,7 +78,14 @@ pub async fn route_and_reserve(
 
     let config = laravel::config().section::<Tollgate>().clone();
     let core: Vec<_> = routes.iter().map(ModelRoute::core).collect();
-    let decision = routing::choose(&core, &need(data_class, rules, provider, &config));
+    let plan = plan_for(&routes, requester_id).await?;
+    // Routes that only other people's plans pay for are no routes to this person, so an
+    // agent that needs no particular provider runs as it did before anyone added one.
+    let none_for_them = plan == Standing::NotConnected && routes.iter().all(ModelRoute::on_own_plan);
+    if none_for_them && provider.is_none() {
+        return Ok(None);
+    }
+    let decision = routing::choose(&core, &need(data_class, rules, provider, plan, &config));
     let considered = considered(&decision);
     let Some(route) = decision.chosen else {
         let reasons: Vec<String> = considered
@@ -77,28 +98,105 @@ pub async fn route_and_reserve(
         ));
     };
 
-    let cents = rules.budget_cents.unwrap_or(config.run_reservation_cents);
+    if let Some(limit) = plan_tokens(&routes, &route) {
+        return Ok(Some(Reservation {
+            route,
+            cents: 0,
+            month: None,
+            plan_tokens: Some(limit),
+            considered,
+        }));
+    }
+    let cents = reservation(rules);
     let month = current_month();
     reserve(project.organization_id, &month, cents).await?;
     Ok(Some(Reservation {
         route,
         cents,
-        month,
+        month: Some(month),
+        plan_tokens: None,
         considered,
     }))
+}
+
+/// What a run under `rules` holds of the month's budget while it runs.
+fn reservation(rules: &Rules) -> u64 {
+    rules
+        .budget_cents
+        .unwrap_or_else(|| laravel::config().section::<Tollgate>().run_reservation_cents)
+}
+
+/// Whether the requester has a plan to use, asked only when some route would use it.
+async fn plan_for(routes: &[ModelRoute], requester_id: u64) -> laravel::Result<Standing> {
+    if routes.iter().any(ModelRoute::on_own_plan) {
+        plans::standing(requester_id).await
+    } else {
+        Ok(Standing::NotConnected)
+    }
+}
+
+/// The token limit of the route named `chosen`, if people's own plans pay for it.
+fn plan_tokens(routes: &[ModelRoute], chosen: &str) -> Option<u64> {
+    routes
+        .iter()
+        .find(|route| route.name == chosen)
+        .and_then(ModelRoute::plan_token_limit)
+}
+
+/// Moves what pays for `run` to `route`: gives its reservation back when its requester's
+/// own plan takes over, and makes one when the organization does. Returns why it can't,
+/// with nothing changed, if the month's budget is used up.
+pub async fn change_payer(
+    run: &mut AgentRun,
+    organization_id: u64,
+    rules: &Rules,
+    route: &ChallengerRoute,
+) -> laravel::Result<Result<(), String>> {
+    let was_on_plan = run.plan_token_limit.is_some();
+    let limit = route.plan_tokens.map(|limit| i64::try_from(limit).unwrap_or(i64::MAX));
+    if limit.is_none() && was_on_plan && route.route.is_some() {
+        let (cents, month) = (reservation(rules), current_month());
+        if !try_reserve(organization_id, &month, cents).await? {
+            return Ok(Err(NO_BUDGET.into()));
+        }
+        update!(run {
+            budget_reserved_cents: i64::try_from(cents).unwrap_or(i64::MAX),
+            budget_month: Some(month),
+        })
+        .await?;
+    }
+    if limit.is_some()
+        && let Some(month) = run.budget_month.clone()
+    {
+        let cents = u64::try_from(run.budget_reserved_cents).unwrap_or_default();
+        release(organization_id, &month, cents).await?;
+        update!(run {
+            budget_reserved_cents: 0,
+            budget_month: None::<String>,
+        })
+        .await?;
+    }
+    if run.plan_token_limit != limit {
+        update!(run {
+            plan_token_limit: limit
+        })
+        .await?;
+    }
+    Ok(Ok(()))
 }
 
 /// The route a challenger drawn for a run on `project` runs on, with how every route
 /// fared, or why it can't run. `provider` is the one provider the challenger's agent
 /// calls, if it is tied to one, and `sandbox` the run's, unless a worker's is checked as
-/// it takes the job. The run's budget was reserved already, and is the same either way.
+/// it takes the job. [`change_payer`] then settles who pays.
 pub async fn challenger_route(
     project: &Project,
+    requester_id: u64,
     rules: &Rules,
     challenge: &Challenge<'_>,
     provider: Option<&str>,
     sandbox: Option<&str>,
-) -> laravel::Result<Result<(Option<String>, Vec<RouteConsidered>), String>> {
+) -> laravel::Result<Result<ChallengerRoute, String>> {
     let data_class = DataClass::parse(&project.data_class).unwrap_or(DataClass::Restricted);
     let routes = ModelRoute::query()
         .filter(ModelRoute::organization_id.eq(project.organization_id))
@@ -107,21 +205,37 @@ pub async fn challenger_route(
         .await?;
     let core: Vec<_> = routes.iter().map(ModelRoute::core).collect();
     let config = laravel::config().section::<Tollgate>().clone();
+    let plan = plan_for(&routes, requester_id).await?;
     let allowed = Allowed {
         agents: rules.agents.as_deref(),
         sandbox,
         sandboxes: rules.sandboxes.as_deref(),
     };
     Ok(
-        match routing::challenge(challenge, &core, &need(data_class, rules, provider, &config), &allowed) {
-            Ok(decision) => Ok((decision.chosen.clone(), considered(&decision))),
+        match routing::challenge(
+            challenge,
+            &core,
+            &need(data_class, rules, provider, plan, &config),
+            &allowed,
+        ) {
+            Ok(decision) => Ok(ChallengerRoute {
+                plan_tokens: decision.chosen.as_deref().and_then(|name| plan_tokens(&routes, name)),
+                considered: considered(&decision),
+                route: decision.chosen,
+            }),
             Err(refused) => Err(refused.to_string()),
         },
     )
 }
 
 /// What a run under `rules` needs from a route.
-fn need<'a>(data_class: DataClass, rules: &'a Rules, provider: Option<&'a str>, config: &Tollgate) -> Need<'a> {
+fn need<'a>(
+    data_class: DataClass,
+    rules: &'a Rules,
+    provider: Option<&'a str>,
+    plan: Standing,
+    config: &Tollgate,
+) -> Need<'a> {
     Need {
         data_class,
         models: rules.models.as_deref(),
@@ -131,6 +245,7 @@ fn need<'a>(data_class: DataClass, rules: &'a Rules, provider: Option<&'a str>, 
         },
         budget_cents: rules.budget_cents,
         provider,
+        plan,
     }
 }
 
@@ -143,6 +258,7 @@ fn considered(decision: &Decision) -> Vec<RouteConsidered> {
             route: c.route.clone(),
             estimate_cents: c.estimate_cents,
             passed: c.passed.as_ref().map(ToString::to_string),
+            own_plan: c.payer == Payer::Requester,
         })
         .collect()
 }
@@ -151,6 +267,16 @@ fn considered(decision: &Decision) -> Vec<RouteConsidered> {
 /// `UPDATE`: the row changes only if spend plus reservations, this one included, stay
 /// within the limit, so two runs can't both take the last of it.
 pub async fn reserve(organization_id: u64, month: &str, cents: u64) -> laravel::Result<()> {
+    if try_reserve(organization_id, month, cents).await? {
+        Ok(())
+    } else {
+        Err(laravel::abort_with(422, NO_BUDGET))
+    }
+}
+
+const NO_BUDGET: &str = "The organization's model budget for this month can't cover another run.";
+
+async fn try_reserve(organization_id: u64, month: &str, cents: u64) -> laravel::Result<bool> {
     let budget = budget_for(organization_id, month).await?;
     let amount = i64::try_from(cents).unwrap_or(i64::MAX);
     let reserved = update!(Budget::query().filter(
@@ -160,13 +286,7 @@ pub async fn reserve(organization_id: u64, month: &str, cents: u64) -> laravel::
         reserved_cents += amount,
     })
     .await?;
-    if reserved == 0 {
-        return Err(laravel::abort_with(
-            422,
-            "The organization's model budget for this month can't cover another run.",
-        ));
-    }
-    Ok(())
+    Ok(reserved > 0)
 }
 
 /// Gives back a reservation that was never used.
@@ -257,10 +377,13 @@ pub async fn settle(run: &AgentRun) -> laravel::Result<()> {
         gateway_token_hash: None::<String>,
     })
     .await?;
-    let Some(month) = &run.budget_month else { return Ok(()) };
     if claimed == 0 {
         return Ok(());
     }
+    if let Some(limit) = run.plan_token_limit {
+        return plans::settle(run, None, u64::try_from(limit).unwrap_or_default()).await;
+    }
+    let Some(month) = &run.budget_month else { return Ok(()) };
     let reserved = u64::try_from(run.budget_reserved_cents).unwrap_or_default();
     let metered = metered_cents(run.id).await?;
     let charged = routing::settlement(reserved, metered);
@@ -296,12 +419,15 @@ pub async fn settle_reviewer(run: &AgentRun, reviewer: &ReviewerRun) -> laravel:
             gateway_token_hash: None::<String>,
         })
         .await?;
-    let Some(month) = &reviewer.budget_month else {
-        return Ok(());
-    };
     if claimed == 0 {
         return Ok(());
     }
+    if let Some(limit) = reviewer.plan_token_limit {
+        return plans::settle(run, Some(reviewer), u64::try_from(limit).unwrap_or_default()).await;
+    }
+    let Some(month) = &reviewer.budget_month else {
+        return Ok(());
+    };
     let reserved = u64::try_from(reviewer.budget_reserved_cents).unwrap_or_default();
     let metered = total(&forwarded(run.id, Some(reviewer.id)).await?);
     let charged = routing::settlement(reserved, metered);

@@ -42,6 +42,10 @@ pub struct GatewayRequest {
     pub cost_cents: Option<i64>,
     /// Why the gateway refused to forward it, if it did.
     pub refused: Option<String>,
+    /// Whose own plan paid for it, if not the organization.
+    pub plan_user_id: Option<u64>,
+    /// The tokens counted against that plan, once the request ends.
+    pub plan_tokens: Option<i64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
