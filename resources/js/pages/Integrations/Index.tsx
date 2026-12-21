@@ -116,6 +116,19 @@ const providers: Record<string, ProviderForm> = {
 
 const inputClass = 'w-full rounded border border-rule px-3 py-2';
 
+/**
+ * GitHub's own form for a fine-grained token, with what Tollgate needs filled in: reading a
+ * repository, writing the approved files, the draft pull request, its status and its issues.
+ */
+const GITHUB_TOKEN_FORM = `https://github.com/settings/personal-access-tokens/new?${new URLSearchParams({
+    name: 'Tollgate',
+    description: 'Lets Tollgate read a repository and open draft pull requests',
+    contents: 'write',
+    pull_requests: 'write',
+    statuses: 'write',
+    issues: 'write',
+})}`;
+
 const families: { label: string; note: string; providers: string[] }[] = [
     {
         label: 'Code hosts',
@@ -143,6 +156,76 @@ function TextField({
     );
 }
 
+function Addresses({ form, settings }: { form: ProviderForm; settings: IntegrationRow['settings'] }) {
+    return (
+        <>
+            {form.url && (
+                <TextField
+                    name="url"
+                    label={form.url}
+                    placeholder={form.placeholder}
+                    defaultValue={settings.url ?? ''}
+                    hint={
+                        form.name === 'Datadog'
+                            ? 'Such as https://app.datadoghq.eu or https://us3.datadoghq.com. Tollgate reads its API.'
+                            : undefined
+                    }
+                />
+            )}
+            {form.apiUrl && (
+                <TextField
+                    name="api_url"
+                    label="API address (only if not at the usual path)"
+                    defaultValue={settings.api_url ?? ''}
+                />
+            )}
+        </>
+    );
+}
+
+/** The two things it takes to connect GitHub, for someone who has never made a token. */
+function MakeGitHubToken() {
+    return (
+        <ol className="mb-4 space-y-3 rounded-lg bg-paper p-4 text-sm">
+            <li className="flex gap-3">
+                <Step number={1} />
+                <div>
+                    <p className="font-medium">Make a token on GitHub</p>
+                    <p className="mt-0.5 text-xs text-muted">
+                        The permissions are filled in. Under Repository access, pick the repositories Tollgate may use.
+                    </p>
+                    <a
+                        href={GITHUB_TOKEN_FORM}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-2 inline-flex items-center gap-2 rounded-lg border border-rule bg-white px-3 py-1.5 text-sm hover:border-sign"
+                    >
+                        <Logo service="github" name="GitHub" size="size-7" />
+                        Open GitHub’s form
+                    </a>
+                </div>
+            </li>
+            <li className="flex gap-3">
+                <Step number={2} />
+                <div>
+                    <p className="font-medium">Paste it below and save</p>
+                    <p className="mt-0.5 text-xs text-muted">
+                        GitHub shows it once. It starts with <code className="font-mono">github_pat_</code>.
+                    </p>
+                </div>
+            </li>
+        </ol>
+    );
+}
+
+function Step({ number }: { number: number }) {
+    return (
+        <span className="grid size-6 shrink-0 place-items-center rounded-full bg-sign text-xs font-semibold text-white">
+            {number}
+        </span>
+    );
+}
+
 export default function Index({
     organizations,
     integrations,
@@ -151,9 +234,14 @@ export default function Index({
     integrations: IntegrationRow[];
 }) {
     const [provider, setProvider] = useState('github');
+    const [organization, setOrganization] = useState(organizations[0]?.id);
     const chosen = providers[provider];
     const form = useRef<HTMLDivElement>(null);
     const connected = (key: string) => integrations.filter((integration) => integration.provider === key);
+    // Saving replaces these, so the form starts from what is stored.
+    const stored = integrations.find((row) => row.provider === provider && row.organization_id === organization);
+    const settings = stored?.settings ?? {};
+    const from = `${provider}-${organization}-${stored?.id ?? 'new'}`;
     const organizationName = (id: number) => organizations.find((organization) => organization.id === id)?.name;
     const choose = (key: string) => {
         setProvider(key);
@@ -257,7 +345,13 @@ export default function Index({
                                 <label className="mb-1 block text-sm" htmlFor="organization_id">
                                     Organization
                                 </label>
-                                <select id="organization_id" name="organization_id" className={`mb-3 ${inputClass}`}>
+                                <select
+                                    id="organization_id"
+                                    name="organization_id"
+                                    value={organization}
+                                    onChange={(event) => setOrganization(Number(event.target.value))}
+                                    className={`mb-3 ${inputClass}`}
+                                >
                                     {organizations.map((organization) => (
                                         <option key={organization.id} value={organization.id}>
                                             {organization.name}
@@ -280,33 +374,15 @@ export default function Index({
                                         </option>
                                     ))}
                                 </select>
-                                {chosen.url && (
-                                    <TextField
-                                        key={`${provider}-url`}
-                                        name="url"
-                                        label={chosen.url}
-                                        placeholder={chosen.placeholder}
-                                        hint={
-                                            provider === 'datadog'
-                                                ? 'Such as https://app.datadoghq.eu or https://us3.datadoghq.com. Tollgate reads its API.'
-                                                : undefined
-                                        }
-                                    />
-                                )}
-                                {chosen.apiUrl && (
-                                    <TextField name="api_url" label="API address (only if not at the usual path)" />
-                                )}
-                                {provider === 'github' && (
-                                    <div className="grid grid-cols-2 gap-3">
-                                        <TextField name="app_id" label="GitHub App ID" />
-                                        <TextField name="installation_id" label="Installation ID" />
-                                    </div>
-                                )}
+                                {provider === 'github' && <MakeGitHubToken />}
+                                {provider !== 'github' && <Addresses key={from} form={chosen} settings={settings} />}
                                 {provider === 'sentry' && (
                                     <TextField
                                         name="organization"
                                         label="Organization slug"
                                         placeholder="acme"
+                                        key={from}
+                                        defaultValue={settings.organization ?? ''}
                                         className={`${inputClass} font-mono`}
                                     />
                                 )}
@@ -314,6 +390,8 @@ export default function Index({
                                     <TextField
                                         name="email"
                                         label="Email (Jira Cloud only)"
+                                        key={from}
+                                        defaultValue={settings.email ?? ''}
                                         type="email"
                                         autoComplete="off"
                                     />
@@ -321,11 +399,40 @@ export default function Index({
                                 <TextField
                                     key={`${provider}-token`}
                                     name="token"
-                                    label={chosen.token}
+                                    label={provider === 'github' ? 'Token' : chosen.token}
                                     type="password"
                                     autoComplete="off"
-                                    hint="Leave empty to keep the stored one."
+                                    hint={stored?.has_token ? 'Leave empty to keep the stored one.' : undefined}
                                 />
+                                {provider === 'github' && (
+                                    <details
+                                        key={from}
+                                        open={Boolean(settings.url || settings.app_id)}
+                                        className="mb-3 rounded-lg border border-rule p-3"
+                                    >
+                                        <summary className="cursor-pointer text-sm">
+                                            GitHub Enterprise, or a GitHub App
+                                        </summary>
+                                        <div className="mt-3">
+                                            <Addresses form={chosen} settings={settings} />
+                                            <div className="grid grid-cols-2 gap-3">
+                                                <TextField
+                                                    name="app_id"
+                                                    label="GitHub App ID"
+                                                    defaultValue={settings.app_id ?? ''}
+                                                />
+                                                <TextField
+                                                    name="installation_id"
+                                                    label="Installation ID"
+                                                    defaultValue={settings.installation_id ?? ''}
+                                                />
+                                            </div>
+                                            <p className="text-xs text-muted">
+                                                For an app, paste its private key as the token.
+                                            </p>
+                                        </div>
+                                    </details>
+                                )}
                                 {provider === 'datadog' && (
                                     <TextField
                                         name="application_key"

@@ -2,7 +2,16 @@ pub mod artifacts;
 pub mod diff;
 pub mod e2b;
 
+use std::path::{Path, PathBuf};
+
 use laravel::prelude::*;
+
+/// This program as someone types it in the folder it runs from, such as `./tollgate`, or
+/// `None` if it is somewhere else.
+pub fn program_here() -> Option<PathBuf> {
+    let (here, program) = (std::env::current_dir().ok()?, std::env::current_exe().ok()?);
+    Some(Path::new(".").join(program.strip_prefix(here).ok()?))
+}
 
 /// `name` in plain lowercase words joined by hyphens, for a command line or an image, or
 /// `other` if nothing of it is left.

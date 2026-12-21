@@ -32,10 +32,15 @@ use crate::actions::runs::{self, AgentRan, RunDirs};
 use crate::actions::{journal, rules};
 use crate::models::{AgentRun, ClaudeAccount, JobKind, JobStatus, ModelRoute, Project, RunStatus, WorkerJob};
 use crate::support::artifacts::exit_code;
+use crate::support::program_here;
 use crate::workers::coordinator;
 
 /// What Claude Code and the system leave in a folder that is never part of a change.
 const LEFTOVERS: [&str; 2] = [".claude/settings.local.json", ".DS_Store"];
+
+/// Said when a session is opened again with nothing done in it. Claude Code may stop before
+/// it has begun, for example when it restarts itself, and would then only wait.
+const GO_ON: &str = "Nothing has changed in this folder yet. Go on with the task.";
 
 /// Tollgate's own settings that hold secrets, withheld wherever they were set.
 const SECRETS: [&str; 4] = ["APP_KEY", "APP_PREVIOUS_KEYS", "DATABASE_URL", "SSO_CLIENT_SECRET"];
@@ -94,7 +99,8 @@ pub fn version() -> Option<String> {
 }
 
 /// Lays the run's source out for its person, or finds it as they left it. Refuses a run
-/// that isn't waiting for them, and any run once their week has reached its limit.
+/// that isn't waiting for them. Once their week has reached its limit, it opens only a run
+/// with a change to hand over.
 pub async fn open(run_id: u64, claude_version: &str) -> laravel::Result<Session> {
     let run = AgentRun::find(run_id)
         .await?
@@ -105,11 +111,6 @@ pub async fn open(run_id: u64, claude_version: &str) -> laravel::Result<Session>
             format!("Run {run_id} is not waiting for Claude Code on a person's computer."),
         ));
     };
-    let account = account(run.requested_by_id).await?;
-    if let Some(account) = account.filter(ClaudeAccount::stopped) {
-        return Err(laravel::abort_with(409, stop_reason(&account)));
-    }
-
     let project = Project::find_or_fail(run.project_id).await?;
     let root = own_dir()?.join(folder_name(&run)?);
     let session = Session {
@@ -120,6 +121,12 @@ pub async fn open(run_id: u64, claude_version: &str) -> laravel::Result<Session>
         project,
         job: job.clone(),
     };
+    let account = account(session.run.requested_by_id).await?;
+    if let Some(account) = account.filter(ClaudeAccount::stopped)
+        && session.left().await?.is_none()
+    {
+        return Err(laravel::abort_with(409, stop_reason(&account)));
+    }
     session.lay_out().await?;
 
     if job.status == JobStatus::Queued {
@@ -220,17 +227,33 @@ impl Session {
         }))
     }
 
+    /// Whether Claude Code has worked here before.
+    fn begun(&self) -> bool {
+        self.control.join("status.json").exists()
+    }
+
+    /// The change an earlier session left behind, if there is one.
+    pub async fn left(&self) -> laravel::Result<Option<Made>> {
+        if !self.begun() {
+            return Ok(None);
+        }
+        Ok(Some(self.made().await?).filter(|made| !made.inspection.changes.is_empty()))
+    }
+
     /// The person's own Claude Code, in the run's folder: with the task the first time, and
-    /// going on with the conversation after that. It gets their environment without what
-    /// Tollgate added to it.
-    pub fn command(&self, withheld: &BTreeSet<String>) -> laravel::Result<Command> {
+    /// going on with the conversation after that. Once something has changed, what to do
+    /// next is theirs to say. It gets their environment without what Tollgate added to it.
+    pub async fn command(&self, withheld: &BTreeSet<String>) -> laravel::Result<Command> {
         let mut command = Command::new(runs::settings().claude);
         command
             .current_dir(&self.folder)
             .arg("--settings")
             .arg(self.control.join("settings.json"));
-        if self.control.join("status.json").exists() {
+        if self.begun() {
             command.arg("--continue");
+            if self.made().await?.inspection.changes.is_empty() {
+                command.arg(GO_ON);
+            }
         } else {
             command.arg(fs::read_to_string(self.control.join("task.md"))?);
         }
@@ -355,11 +378,8 @@ pub async fn standing(run: &AgentRun) -> laravel::Result<Option<Value>> {
     let Some(job) = coordinator::persons_job(run).await? else {
         return Ok(None);
     };
-    let (here, program) = (std::env::current_dir()?, std::env::current_exe()?);
-    let program = match program.strip_prefix(&here) {
-        Ok(inside) => word(&Path::new(".").join(inside)),
-        Err(_) => word(&program),
-    };
+    let here = std::env::current_dir()?;
+    let program = word(&program_here().map_or_else(std::env::current_exe, Ok)?);
     Ok(Some(json!({
         "command": format!("cd {} && {program} tollgate:claude {}", word(&here), run.id),
         "can_stop": true,

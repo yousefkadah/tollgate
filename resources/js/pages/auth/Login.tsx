@@ -9,7 +9,7 @@ const promises: { icon: IconName; text: string }[] = [
     { icon: 'check', text: 'Only the exact change a person approved is delivered' },
 ];
 
-export default function Login({ sso, fresh }: { sso: boolean; fresh: boolean }) {
+export default function Login({ sso, fresh, program }: { sso: boolean; fresh: boolean; program: string }) {
     const { status } = usePage<SharedProps>().props;
 
     return (
@@ -63,9 +63,9 @@ export default function Login({ sso, fresh }: { sso: boolean; fresh: boolean }) 
                                     <Icon name="terminal" />
                                 </span>
                                 <p>
-                                    <span className="font-medium">Nobody has an account here yet.</span> In the terminal
-                                    Tollgate runs in, type{' '}
-                                    <code className="font-mono text-sign">./tollgate tollgate:setup</code> and open the
+                                    <span className="font-medium">Nobody has an account here yet.</span> In a terminal,
+                                    in the folder Tollgate runs from, type{' '}
+                                    <code className="font-mono text-sign">{program} tollgate:setup</code> and open the
                                     link it prints.
                                 </p>
                             </div>

@@ -7,6 +7,7 @@ use laravel::rate_limit::Limit;
 use crate::actions::setup;
 use crate::http::handlers::runs;
 use crate::models::User;
+use crate::support::program_here;
 
 #[laravel::input]
 #[validate(anyone)]
@@ -22,7 +23,9 @@ pub struct Login {
 pub async fn create() -> laravel::Result<Page> {
     let sso = laravel::config().section::<crate::config::sso::Sso>().enabled();
     let fresh = setup::fresh().await?;
-    Ok(inertia::render("auth/Login", props! { sso, fresh }))
+    // Anyone can see this page, so it never says where Tollgate is installed.
+    let program = program_here().map_or("tollgate".into(), |program| program.display().to_string());
+    Ok(inertia::render("auth/Login", props! { sso, fresh, program }))
 }
 
 pub async fn store(auth: Auth<User>, form: Valid<Login>) -> laravel::Result<Redirect> {

@@ -319,7 +319,7 @@ One developer looking after their own projects holds every role. A rule that nee
 - [x] Setting up from a link. `tollgate:setup` prints a signed link that makes the first account, its organization and starting rules, for an hour and only until someone has an account (0060)
 - [x] Adding a project in the console, for someone alone: a folder on their computer, read to suggest the check, the protected paths and an image, or a repository on a connected code host. The image is pinned by digest, and its rules go in force with it (0060)
 - [x] Taking a change home. A change to a project in a folder ends as a patch; its run's page gives one command that puts it on a branch there (0060)
-- [ ] A full run on live services: GitHub, OpenAI and a real Claude plan. Needs the owner's own accounts.
+- [ ] A full run on live services: GitHub, OpenAI and a real Claude plan. Needs the owner's own accounts. A run on a real Claude plan passed its checks on 2026-12-21 (0059); GitHub and OpenAI are still to do.
 - [ ] A release with all of this. Only v0.1.0 is out.
 
 Acceptance tests:

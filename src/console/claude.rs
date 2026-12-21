@@ -52,12 +52,17 @@ pub async fn claude(
     // Ctrl+C is for Claude Code, which shares this terminal.
     let _shutdown = console.trap_shutdown()?;
     let mut worked = Duration::ZERO;
+    let mut left = session.left().await?;
     loop {
-        let started = Instant::now();
-        let exit = work(&session).await?;
-        worked += started.elapsed();
-
-        let made = session.made().await?;
+        // A change from an earlier session may be all there is to hand over.
+        let (exit, made) = if let Some(made) = left.take() {
+            (Exit::Code(0), made)
+        } else {
+            let started = Instant::now();
+            let exit = work(&session).await?;
+            worked += started.elapsed();
+            (exit, session.made().await?)
+        };
         show(console, &made);
         match next(console, &made).await? {
             Next::GoOn => continue,
@@ -109,7 +114,7 @@ async fn choose(console: &mut Console) -> laravel::Result<Option<u64>> {
 /// Starts Claude Code and stays beside it until the person leaves it.
 async fn work(session: &Session) -> laravel::Result<Exit> {
     session.watch().await?;
-    let mut claude = session.command(&own_computer::withheld().await?)?.spawn()?;
+    let mut claude = session.command(&own_computer::withheld().await?).await?.spawn()?;
     let mut warned = false;
     let status = loop {
         if let Some(status) = claude.try_wait()? {
