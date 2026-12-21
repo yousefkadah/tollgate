@@ -1,0 +1,745 @@
+//! Acceptance: whoever starts a run may run its agent themselves: their own, unmodified
+//! Claude Code, on their computer, signed in as them. The rules must allow it. Tollgate
+//! gives it the sealed source and none of its own secrets, and takes back only a change,
+//! which goes through the same scope check, verification and approval as any other. It
+//! stops at the share of their week the person set.
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use app::actions::own_computer::Next;
+use app::actions::runs::{self, NewRun};
+use app::actions::{own_computer, scorecards};
+use app::config::tollgate::Tollgate;
+use app::models::{
+    AgentRun, ClaudeAccount, JobKind, JobStatus, ModelProvider, ModelRoute, Organization, Project, Role, RuleDocument,
+    RuleLevel, RuleSet, RuleStatus, RuleVersion, RunEvent, RunMode, RunStatus, User, Worker, WorkerJob, WorkerLocation,
+};
+use app::workers::coordinator;
+use laravel::model::{create, update};
+use laravel::testing::prelude::*;
+use laravel::time::ToSpan;
+use serde_json::Value;
+use tollgate_core::rules::DataClass;
+
+use common::{Scratch, active_rules, demo_repo, docker_ready, member, org_rules, project, unique_dir};
+
+const FIX: &str = "printf 'pub fn add(a: i32, b: i32) -> i32 { a + b }\\n' > src/lib.rs";
+
+/// Checks run on the host, so a run gets as far as its checks without Docker. A change
+/// checked with no isolation can never be approved.
+fn local_app() -> Application {
+    app_with("local")
+}
+
+fn docker_app() -> Application {
+    app_with("docker")
+}
+
+fn app_with(sandbox: &str) -> Application {
+    let own = unique_dir("own");
+    app::testing::configure()
+        .with_env("TOLLGATE_WORK_DIR", unique_dir("work").display().to_string())
+        .with_env("TOLLGATE_SANDBOX", sandbox)
+        .with_env("TOLLGATE_CLAUDE", own.join("bin/claude").display().to_string())
+        .with_env("TOLLGATE_OWN_COMPUTER_DIR", own.join("runs").display().to_string())
+        .create()
+}
+
+fn settings() -> Tollgate {
+    laravel::config().section::<Tollgate>().clone()
+}
+
+/// The folder runs are laid out in, and beside it what the stand-in Claude Code saw.
+fn own() -> PathBuf {
+    PathBuf::from(settings().own_computer_dir.unwrap())
+}
+
+/// Puts a stand-in for Claude Code on this computer. It notes how it was started, reports
+/// `week` percent of the week as used the way the status line is told, and does `work`.
+fn claude(scratch: &mut Scratch, week: Option<f64>, work: &str) -> PathBuf {
+    let seen = scratch.keep(own().parent().unwrap().to_path_buf());
+    fs::create_dir_all(seen.join("bin")).unwrap();
+    let resets_at = laravel::now().timestamp().as_second() + 86_400;
+    let limits = match week {
+        Some(week) => format!(r#""seven_day":{{"used_percentage":{week},"resets_at":{resets_at}}}"#),
+        None => String::new(),
+    };
+    let script = format!(
+        r#"#!/bin/sh
+[ "$1" = --version ] && {{ echo '2.1.353 (Claude Code)'; exit 0; }}
+seen='{seen}'
+control=$(dirname "$2")
+printf '%s\n' "$@" > "$seen/arguments"
+cp "$2" "$seen/settings.json"
+env > "$seen/environment"
+pwd > "$seen/folder"
+echo '{{"model":{{}},"rate_limits":{{{limits}}}}}' | sh "$control/status.sh" > "$seen/line-before"
+# Tollgate reads the report a few times a second.
+sleep 1
+echo '{{"rate_limits":{{{limits}}}}}' | sh "$control/status.sh" > "$seen/line"
+sh "$control/on-tool.sh" > "$seen/on-tool"
+sh "$control/on-prompt.sh" > "$seen/on-prompt"
+{work}
+"#,
+        seen = seen.display()
+    );
+    let program = seen.join("bin/claude");
+    fs::write(&program, script).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    seen
+}
+
+fn rules() -> RuleDocument {
+    RuleDocument {
+        own_computer: Some(true),
+        ..org_rules()
+    }
+}
+
+struct Place {
+    organization: Organization,
+    project: Project,
+    person: User,
+}
+
+async fn place(scratch: &mut Scratch, document: RuleDocument) -> laravel::Result<Place> {
+    let organization = Organization::factory().create().await?;
+    active_rules(&organization, document).await?;
+    let repo = demo_repo(scratch);
+    Ok(Place {
+        project: project(&organization, &repo, &["true"]).await?,
+        person: member(&organization, Role::Engineer).await?,
+        organization,
+    })
+}
+
+fn asked() -> NewRun {
+    NewRun {
+        ticket: "--print Fix add".into(),
+        mode: RunMode::Build,
+        agent: "claude-code-local".into(),
+        base_ref: None,
+        ticket_source: None,
+        improvement: None,
+    }
+}
+
+async fn start(place: &Place) -> laravel::Result<AgentRun> {
+    let run = runs::submit(&place.project, &place.person, asked()).await?;
+    AgentRun::find_or_fail(run.id).await
+}
+
+async fn reloaded(run: &AgentRun) -> laravel::Result<AgentRun> {
+    AgentRun::find_or_fail(run.id).await
+}
+
+async fn journal(run: &AgentRun, kind: &str) -> laravel::Result<Option<Value>> {
+    let event = RunEvent::first_where(RunEvent::agent_run_id.eq(run.id) & RunEvent::kind.eq(kind)).await?;
+    Ok(event.map(|event| serde_json::from_str(&event.payload).unwrap()))
+}
+
+fn read(path: impl AsRef<Path>) -> String {
+    fs::read_to_string(path).unwrap()
+}
+
+fn runs_here() -> usize {
+    fs::read_dir(own()).map_or(0, Iterator::count)
+}
+
+fn changed(run: &AgentRun) -> Vec<String> {
+    let changes = run.changes.as_ref().unwrap();
+    changes.iter().map(|change| change.path.clone()).collect()
+}
+
+#[laravel::test(app = local_app)]
+async fn a_person_runs_claude_code_themselves_and_only_the_change_comes_back(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let place = place(&mut scratch, rules()).await?;
+    let seen = claude(
+        &mut scratch,
+        Some(41.2),
+        &format!(
+            "{FIX}\n\
+             printf 'node_modules/\\n' > .gitignore; mkdir -p node_modules/x .claude other; echo x > node_modules/x/i.js\n\
+             echo '{{}}' > .claude/settings.local.json; echo x > .DS_Store; git init -q other; echo x > other/f"
+        ),
+    );
+    // The organization's own key, which the gateway uses. It is no business of an agent.
+    create!(ModelRoute {
+        organization_id: place.organization.id,
+        name: "anthropic",
+        provider: ModelProvider::Anthropic,
+        model: "claude",
+        base_url: "https://api.anthropic.com",
+        credential: "env:CARGO_PKG_NAME",
+        input_price: 300,
+        output_price: 1500,
+        max_data_class: "internal",
+    })
+    .await?;
+
+    let run = start(&place).await?;
+    assert_eq!(run.status, RunStatus::Running);
+    // Nothing to route, reserve or let through the gateway: Tollgate isn't in the middle.
+    assert!(run.route.is_none() && run.gateway_token_hash.is_none() && run.budget_reserved_cents == 0);
+    let job = WorkerJob::first_where(WorkerJob::agent_run_id.eq(run.id))
+        .await?
+        .unwrap();
+    assert_eq!((job.kind, job.status), (JobKind::Person, JobStatus::Queued));
+
+    app.command(&format!("tollgate:claude {}", run.id))
+        .await
+        .assert_successful()
+        .assert_output_contains("src/lib.rs")
+        .assert_error_output_contains("other is a Git repository of its own");
+
+    // It is the person's own Claude Code, unmodified, with a task that can't pass for an
+    // option, in a folder outside Tollgate's.
+    let arguments = read(seen.join("arguments"));
+    assert!(arguments.starts_with("--settings\n"), "{arguments}");
+    assert!(
+        arguments.contains(&format!("This is Tollgate run {} on demo", run.id)),
+        "{arguments}"
+    );
+    assert!(
+        arguments.contains("--print Fix add") && arguments.contains("tests"),
+        "{arguments}"
+    );
+    for flag in ["dangerously", "--bare", "--permission-mode"] {
+        assert!(!arguments.contains(flag), "{arguments}");
+    }
+    let folder = read(seen.join("folder"));
+    assert!(folder.trim().ends_with("/demo") && !folder.contains(env!("CARGO_MANIFEST_DIR")));
+
+    // It asks Claude Code to stay off protected paths and to use its own sandbox.
+    let settings: Value = serde_json::from_str(&read(seen.join("settings.json")))?;
+    let denied = settings["permissions"]["deny"].to_string();
+    assert!(denied.contains("Edit(//") && denied.contains("/demo/tests"), "{denied}");
+    assert_eq!(settings["sandbox"]["enabled"], true);
+    // And out of Tollgate itself, which runs on the same computer.
+    for own in [env!("CARGO_MANIFEST_DIR"), "/.tollgate"] {
+        assert!(denied.contains(&format!("{own}/**")), "{own}: {denied}");
+    }
+    assert!(denied.contains(&format!("Read(/{}/.env)", env!("CARGO_MANIFEST_DIR"))));
+    assert!(settings["permissions"].get("allow").is_none());
+
+    // None of Tollgate's secrets went along, nor the key its gateway uses.
+    let environment = read(seen.join("environment"));
+    for secret in ["APP_KEY=", "DATABASE_URL=", "TOLLGATE_", "CARGO_PKG_NAME="] {
+        let leaked = environment.lines().any(|line| line.starts_with(secret));
+        assert!(!leaked, "{secret} reached Claude Code");
+    }
+    assert!(environment.contains("PATH="));
+
+    // Only the change came back: not what `.gitignore` hides, nor what Claude Code and the
+    // system left behind. It then went through the gate like any other.
+    let run = reloaded(&run).await?;
+    assert_eq!(changed(&run), [".gitignore", "src/lib.rs"]);
+    assert!(run.report.as_ref().is_some_and(|report| report.sandbox == "local"));
+    let agent = journal(&run, "agent.finished").await?.unwrap();
+    assert_eq!(
+        (&agent["sandbox"], &agent["isolated"]),
+        (&json!("own-computer"), &json!(false))
+    );
+    assert_eq!(agent["exit"], "exited with status 0");
+    let opened = journal(&run, "own_computer.opened").await?.unwrap();
+    assert_eq!(opened["claude_code"], "2.1.353 (Claude Code)");
+    // The journal is the organization's. How much of their plan someone used is not.
+    for event in RunEvent::query()
+        .filter(RunEvent::agent_run_id.eq(run.id))
+        .get()
+        .await?
+    {
+        assert!(!event.payload.contains("week"), "{}", event.payload);
+    }
+
+    // The person's week was kept for them, and their computer is clean again.
+    let account = own_computer::account(place.person.id).await?.unwrap();
+    assert_eq!(account.week().map(|week| week.percent()), Some(42));
+    assert!(read(seen.join("line")).contains("42% of your week used"));
+    assert_eq!(read(seen.join("on-tool")), "");
+    assert_eq!(runs_here(), 0);
+    app.command(&format!("tollgate:claude {}", run.id))
+        .await
+        .assert_failed()
+        .assert_error_output_contains("not waiting");
+    Ok(())
+}
+
+#[laravel::test(app = docker_app)]
+async fn the_change_is_checked_in_the_sandbox_and_approved_like_any_other(app: Application) -> laravel::Result<()> {
+    if !docker_ready() {
+        return Ok(());
+    }
+    let mut scratch = Scratch::new();
+    let place = place(&mut scratch, rules()).await?;
+    claude(&mut scratch, None, FIX);
+    let run = start(&place).await?;
+    app.command("tollgate:claude")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Read the change and approve it");
+    let run = reloaded(&run).await?;
+    assert_eq!(run.status, RunStatus::AwaitingApproval, "{:?}", run.failure);
+    assert!(run.report.as_ref().unwrap().isolated);
+
+    // Whoever approves it, and whoever audits it later, is told where it was written.
+    let page = app.get(format!("/runs/{}", run.id)).acting_as(&place.person).await;
+    assert_eq!(
+        page.assert_inertia().prop("run.agent"),
+        Some(&json!("claude-code-local"))
+    );
+    let code = runs::confirmation_code(&run).await?;
+    app.post(format!("/runs/{}/approval", run.id))
+        .acting_as(&place.person)
+        .form([("code", code.as_str())])
+        .await
+        .assert_redirect();
+    let run = reloaded(&run).await?;
+    assert_eq!(run.status, RunStatus::Delivered, "{:?}", run.failure);
+    let statement = run.evidence.as_ref().unwrap().statement().unwrap();
+    let agent = &statement["predicate"]["agent"];
+    assert_eq!(
+        agent,
+        &json!({
+            "name": "claude-code-local",
+            "image": null,
+            "command": ["claude"],
+            "sandbox": "own-computer",
+            "isolated": false,
+        })
+    );
+    assert_eq!(statement["predicate"]["verification"]["isolated"], true);
+    Ok(())
+}
+
+#[laravel::test(app = docker_app)]
+async fn a_change_written_on_ones_own_computer_must_pass_its_checks(app: Application) -> laravel::Result<()> {
+    if !docker_ready() {
+        return Ok(());
+    }
+    let mut scratch = Scratch::new();
+    let place = place(&mut scratch, rules()).await?;
+    claude(
+        &mut scratch,
+        None,
+        "echo 'pub fn add(_: i32, _: i32) -> i32 { 9 }' > src/lib.rs",
+    );
+    let run = start(&place).await?;
+    app.command("tollgate:claude")
+        .await
+        .assert_failed()
+        .assert_error_output_contains("Required checks failed: tests");
+    assert_eq!(reloaded(&run).await?.status, RunStatus::Failed);
+    Ok(())
+}
+
+#[laravel::test(app = local_app)]
+async fn a_run_needs_rules_that_let_people_leave_the_sandbox(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let refused = async |place: &Place, new: NewRun| {
+        let refused = runs::submit(&place.project, &place.person, new).await;
+        refused.err().map(|error| error.to_string()).unwrap_or_default()
+    };
+
+    let silent = place(&mut scratch, org_rules()).await?;
+    assert!(
+        refused(&silent, asked())
+            .await
+            .contains("don't let people run Claude Code")
+    );
+    // The form doesn't offer it there, and says why if it is asked for anyway.
+    let page = app.get("/runs/create").acting_as(&silent.person).await;
+    assert_eq!(page.assert_inertia().prop("ownComputer"), Some(&json!([])));
+    app.post("/runs")
+        .from("/runs/create")
+        .acting_as(&silent.person)
+        .form([
+            ("project_id", silent.project.id.to_string().as_str()),
+            ("ticket", "Fix add"),
+            ("mode", "build"),
+            ("agent", "claude-code-local"),
+        ])
+        .await
+        .assert_redirect_back_with_errors(&["agent"]);
+
+    // A repository's rules can't loosen an organization that names its sandboxes.
+    let strict = place(
+        &mut scratch,
+        RuleDocument {
+            sandboxes: vec!["local".into(), "gvisor".into()],
+            ..org_rules()
+        },
+    )
+    .await;
+    assert!(strict.is_ok());
+    let strict = strict?;
+    let set = create!(RuleSet {
+        organization_id: strict.organization.id,
+        level: RuleLevel::Repo,
+        project_id: Some(strict.project.id),
+        name: "demo",
+    })
+    .await?;
+    let chief = member(&strict.organization, Role::ChiefEngineer).await?;
+    let document = RuleDocument {
+        own_computer: Some(true),
+        ..RuleDocument::default()
+    };
+    create!(RuleVersion {
+        rule_set_id: set.id,
+        number: 1,
+        fingerprint: document.fingerprint(),
+        document,
+        status: RuleStatus::Active,
+        proposed_by_id: chief.id,
+    })
+    .await?;
+    assert!(!refused(&strict, asked()).await.is_empty());
+
+    let open = place(&mut scratch, rules()).await?;
+    let page = app.get("/runs/create").acting_as(&open.person).await;
+    assert_eq!(
+        page.assert_inertia().prop("ownComputer"),
+        Some(&json!([open.project.id]))
+    );
+    let analyze = NewRun {
+        mode: RunMode::Analyze,
+        ..asked()
+    };
+    assert!(refused(&open, analyze).await.contains("hands back a change"));
+
+    // How sensitive the code may be holds here too.
+    let capped = place(
+        &mut scratch,
+        RuleDocument {
+            data_class: Some("public".into()),
+            ..rules()
+        },
+    )
+    .await?;
+    assert!(refused(&capped, asked()).await.contains("public code at most"));
+    Ok(())
+}
+
+#[laravel::test(app = local_app)]
+async fn nobody_can_make_it_a_reviewer_or_a_challenger(_app: Application) -> laravel::Result<()> {
+    let organization = Organization::factory().create().await?;
+    let set = create!(RuleSet {
+        organization_id: organization.id,
+        level: RuleLevel::Org,
+        name: "Rules",
+    })
+    .await?;
+    for document in [
+        json!({ "challenger": { "agent": "claude-code-local", "share": 10 } }),
+        json!({ "review": { "reviewers": [{ "name": "second", "agent": "claude-code-local" }] } }),
+    ] {
+        let document: RuleDocument = serde_json::from_value(document)?;
+        let refused = app::actions::rules::validate(&set, &document).unwrap_err().to_string();
+        assert!(refused.contains("not an agent Tollgate can run by itself"), "{refused}");
+    }
+    Ok(())
+}
+
+#[laravel::test(app = local_app)]
+async fn a_worker_is_never_given_the_persons_part(_app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let place = place(&mut scratch, rules()).await?;
+    let run = start(&place).await?;
+    let (worker, _): (Worker, String) =
+        coordinator::register(&place.organization, "w1", WorkerLocation::Local, DataClass::Restricted).await?;
+    assert!(coordinator::claim(&worker, "docker").await?.is_none());
+    let job = coordinator::persons_job(&run).await?.unwrap();
+    assert!(coordinator::seal(&worker, &job).await.is_err());
+    Ok(())
+}
+
+#[laravel::test(app = local_app)]
+async fn the_control_plane_refuses_what_the_rules_do(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let place = place(&mut scratch, rules()).await?;
+    claude(&mut scratch, None, &format!("{FIX}\necho '// gone' > tests/add.rs"));
+    let run = start(&place).await?;
+
+    // The person is told first, and by default nothing is sent.
+    app.command(&format!("tollgate:claude {}", run.id))
+        .await
+        .assert_successful()
+        .assert_error_output_contains("The rules refuse this")
+        .assert_error_output_contains("Kept in");
+    assert_eq!(reloaded(&run).await?.status, RunStatus::Running);
+
+    // Sent anyway, the control plane's own check stops the run.
+    let session = own_computer::open(run.id, "test").await?;
+    let made = session.made().await?;
+    let exit = tollgate_core::sandbox::Exit::Code(0);
+    let run = session.hand_over(made, exit, std::time::Duration::ZERO).await?;
+    assert_eq!(run.status, RunStatus::Rejected);
+    assert!(run.failure.unwrap().contains("tests/add.rs"));
+    Ok(())
+}
+
+#[laravel::test(app = local_app)]
+async fn a_folder_behind_a_symlink_never_comes_along(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let place = place(&mut scratch, rules()).await?;
+    let private = scratch.keep(unique_dir("private"));
+    fs::create_dir_all(&private).unwrap();
+    fs::write(private.join("lib.rs"), "a + b, and a private key\n").unwrap();
+    claude(
+        &mut scratch,
+        None,
+        &format!("rm -r src; ln -s '{}' src", private.display()),
+    );
+    let run = start(&place).await?;
+    app.command(&format!("tollgate:claude {}", run.id)).await;
+
+    let session = own_computer::open(run.id, "test").await?;
+    let made = session.made().await?;
+    let paths: Vec<_> = made
+        .inspection
+        .changes
+        .iter()
+        .map(|change| change.path.as_str())
+        .collect();
+    assert_eq!(paths, ["src", "src/lib.rs"]);
+    let exit = tollgate_core::sandbox::Exit::Code(0);
+    let run = session.hand_over(made, exit, std::time::Duration::ZERO).await?;
+    assert!(
+        matches!(run.status, RunStatus::Rejected | RunStatus::Failed),
+        "{:?}",
+        run.status
+    );
+    assert!(!run.patch_text().unwrap_or_default().contains("private key"));
+    Ok(())
+}
+
+#[laravel::test(app = local_app)]
+async fn claude_code_stops_at_the_share_of_the_week_the_person_set(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let place = place(&mut scratch, rules()).await?;
+    let seen = claude(&mut scratch, Some(79.5), FIX);
+    app.put("/accounts/claude")
+        .from("/accounts")
+        .acting_as(&place.person)
+        .json(json!({ "week_limit_percent": 80 }))
+        .await
+        .assert_redirect_back();
+    let run = start(&place).await?;
+    app.command(&format!("tollgate:claude {}", run.id))
+        .await
+        .assert_successful();
+
+    // 79.5 counts as 80. Its hooks end the turn and take no new prompt, and say why.
+    let on_tool: Value = serde_json::from_str(&read(seen.join("on-tool")))?;
+    assert_eq!(on_tool["continue"], false);
+    assert_eq!(on_tool["hookSpecificOutput"]["permissionDecision"], "deny");
+    let on_prompt: Value = serde_json::from_str(&read(seen.join("on-prompt")))?;
+    assert_eq!(on_prompt["decision"], "block");
+    let reason = on_prompt["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("80% of your Claude week") && reason.contains("stop at 80%"),
+        "{reason}"
+    );
+
+    // What was done by then can still be handed over, but no other run starts.
+    assert!(coordinator::persons_job(&run).await?.is_none());
+    assert_eq!(changed(&reloaded(&run).await?), ["src/lib.rs"]);
+    let next = start(&place).await?;
+    app.command(&format!("tollgate:claude {}", next.id))
+        .await
+        .assert_failed()
+        .assert_error_output_contains("stop at 80%");
+    assert_eq!(
+        coordinator::persons_job(&next).await?.unwrap().status,
+        JobStatus::Queued
+    );
+
+    // Until the person raises the limit, or the week resets.
+    let mut account = own_computer::account(place.person.id).await?.unwrap();
+    assert!(account.stopped());
+    update!(account {
+        week_limit_percent: Some(90)
+    })
+    .await?;
+    assert!(!own_computer::account(place.person.id).await?.unwrap().stopped());
+    update!(account {
+        week_limit_percent: Some(80)
+    })
+    .await?;
+    app.travel(2.days());
+    let account = own_computer::account(place.person.id).await?.unwrap();
+    assert!(!account.stopped() && account.week().is_none());
+    Ok(())
+}
+
+#[laravel::test(app = local_app)]
+async fn a_session_left_for_later_goes_on_where_it_was(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let place = place(&mut scratch, rules()).await?;
+    let seen = claude(&mut scratch, None, "echo half > notes.txt");
+    let run = start(&place).await?;
+    // Nothing named, so it takes the one that waits.
+    app.command("tollgate:claude")
+        .expects_choice("What next?", Next::Later)
+        .await
+        .assert_successful();
+    assert_eq!(runs_here(), 1);
+    assert_eq!(
+        coordinator::persons_job(&run).await?.unwrap().status,
+        JobStatus::Claimed
+    );
+
+    let again = claude(&mut scratch, None, FIX);
+    assert_eq!(seen, again);
+    app.command("tollgate:claude").await;
+    let arguments = read(seen.join("arguments"));
+    assert!(
+        arguments.ends_with("--continue\n") && !arguments.contains("Fix add"),
+        "{arguments}"
+    );
+    assert_eq!(changed(&reloaded(&run).await?), ["notes.txt", "src/lib.rs"]);
+    assert_eq!(runs_here(), 0);
+    Ok(())
+}
+
+#[laravel::test(app = local_app)]
+async fn a_run_can_be_given_up_here_or_in_the_browser(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let place = place(&mut scratch, rules()).await?;
+    claude(&mut scratch, None, "true");
+    let run = start(&place).await?;
+    app.command("tollgate:claude")
+        .expects_choice("What next?", Next::GiveUp)
+        .await
+        .assert_successful();
+    let run = reloaded(&run).await?;
+    assert_eq!(run.status, RunStatus::Failed);
+    assert!(
+        run.failure
+            .unwrap()
+            .contains(&format!("{} gave this run up", place.person.name))
+    );
+    assert_eq!(runs_here(), 0);
+
+    let run = start(&place).await?;
+    app.command("tollgate:claude").await;
+    assert_eq!(runs_here(), 1);
+    let address = format!("/runs/{}/own-computer", run.id);
+    let viewer = member(&place.organization, Role::Viewer).await?;
+    app.delete(&address)
+        .from("/runs")
+        .acting_as(&viewer)
+        .await
+        .assert_forbidden();
+    let page = app.get(format!("/runs/{}", run.id)).acting_as(&viewer).await;
+    assert_eq!(page.assert_inertia().prop("ownComputer.command"), Some(&Value::Null));
+    let page = app.get(format!("/runs/{}", run.id)).acting_as(&place.person).await;
+    let command = page.assert_inertia().prop("ownComputer.command").unwrap().to_string();
+    assert!(command.contains(&format!("tollgate:claude {}", run.id)), "{command}");
+    app.delete(&address)
+        .from("/runs")
+        .acting_as(&place.person)
+        .await
+        .assert_redirect_back();
+    assert_eq!(reloaded(&run).await?.status, RunStatus::Failed);
+    assert_eq!(runs_here(), 0);
+    app.delete(&address)
+        .from("/runs")
+        .acting_as(&place.person)
+        .await
+        .assert_status(409);
+    Ok(())
+}
+
+#[laravel::test(app = local_app)]
+async fn a_run_nobody_takes_up_ends(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let place = place(&mut scratch, rules()).await?;
+    let run = start(&place).await?;
+    let job = coordinator::persons_job(&run).await?.unwrap();
+    assert!(!coordinator::finish_agent(run.id, job.id).await?);
+    let run = reloaded(&run).await?;
+    assert_eq!(run.status, RunStatus::Failed);
+    assert_eq!(
+        run.failure.as_deref(),
+        Some("Claude Code handed nothing back within 7 days.")
+    );
+    app.command("tollgate:claude")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("No run is waiting for you");
+    Ok(())
+}
+
+#[laravel::test(app = local_app)]
+async fn a_computer_without_claude_code_leaves_the_run_waiting(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let place = place(&mut scratch, rules()).await?;
+    let run = start(&place).await?;
+    app.command("tollgate:claude")
+        .await
+        .assert_failed()
+        .assert_error_output_contains("Install Claude Code");
+    assert_eq!(coordinator::persons_job(&run).await?.unwrap().status, JobStatus::Queued);
+    Ok(())
+}
+
+#[laravel::test(app = local_app)]
+async fn a_run_on_ones_own_computer_never_looks_free(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let place = place(&mut scratch, rules()).await?;
+    claude(&mut scratch, Some(10.0), FIX);
+    let run = start(&place).await?;
+    app.command("tollgate:claude").await;
+    assert!(reloaded(&run).await?.on_own_plan());
+    let cards = scorecards::for_projects(
+        std::slice::from_ref(&place.project),
+        laravel::now().timestamp() - 24.hours(),
+    )
+    .await?;
+    let card = serde_json::to_value(&cards)?;
+    let card = card["overall"][0].clone();
+    assert_eq!(
+        (&card["agent"], &card["own_plan"], &card["unmeasured"]),
+        (&json!("claude-code-local"), &json!(1), &json!(1)),
+        "{card}"
+    );
+    assert!(card["cost_per_kept_change_cents"].is_null() && card["tokens_per_kept_change"].is_null());
+    Ok(())
+}
+
+#[laravel::test(app = local_app)]
+async fn a_person_sets_their_own_limit_and_sees_only_their_own_week(app: Application) -> laravel::Result<()> {
+    let organization = Organization::factory().create().await?;
+    let person = member(&organization, Role::Engineer).await?;
+    let other = member(&organization, Role::Engineer).await?;
+    for bad in [0, 101, -5] {
+        app.put("/accounts/claude")
+            .from("/accounts")
+            .acting_as(&person)
+            .json(json!({ "week_limit_percent": bad }))
+            .await
+            .assert_invalid(&["week_limit_percent"]);
+    }
+    app.put("/accounts/claude")
+        .from("/accounts")
+        .acting_as(&person)
+        .json(json!({ "week_limit_percent": 60 }))
+        .await
+        .assert_redirect_back();
+    let page = app.get("/accounts").acting_as(&person).await;
+    assert_eq!(
+        page.assert_inertia().prop("claude.week_limit_percent"),
+        Some(&json!(60))
+    );
+    let page = app.get("/accounts").acting_as(&other).await;
+    assert_eq!(page.assert_inertia().prop("claude"), Some(&Value::Null));
+    assert_eq!(ClaudeAccount::query().count().await?, 1);
+    Ok(())
+}

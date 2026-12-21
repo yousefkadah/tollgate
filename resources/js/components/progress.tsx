@@ -1,5 +1,6 @@
 import type { AgentRun, RunStatus, RunStep, StepState } from '../types';
 import { Icon, type IconName } from './icons';
+import { OWN_COMPUTER } from './rules/summary';
 
 /** One step of a stepper: what it is, a line under it, and how far it got. */
 export interface StepperItem {
@@ -115,7 +116,7 @@ export function StepStrip({ steps }: { steps: (RunStep & { warn?: boolean })[] }
 }
 
 /** Where a run is now, in a few words: the step it is on or stopped at, or that it ended. */
-export function whereItIs(run: Pick<AgentRun, 'status'>, steps: RunStep[]): string {
+export function whereItIs(run: Pick<AgentRun, 'status' | 'agent'>, steps: RunStep[]): string {
     const current = steps.find((step) => step.state === 'current');
     const failed = steps.find((step) => step.state === 'failed');
     if (failed) {
@@ -131,7 +132,9 @@ export function whereItIs(run: Pick<AgentRun, 'status'>, steps: RunStep[]): stri
         if (run.status === 'queued') return 'Queued';
         if (current.key === 'approved') return 'Waiting for approval';
         if (current.key === 'merged') return 'Open for review';
-        if (current.key === 'agent') return 'Agent at work';
+        if (current.key === 'agent') {
+            return run.agent === OWN_COMPUTER ? 'Waiting for Claude Code on a person’s computer' : 'Agent at work';
+        }
         return `${current.label}…`;
     }
     const last = steps[steps.length - 1];
@@ -139,7 +142,7 @@ export function whereItIs(run: Pick<AgentRun, 'status'>, steps: RunStep[]): stri
 }
 
 /** A step's line under its name on the run page. */
-export function stepDetail(run: Pick<AgentRun, 'status'>, step: RunStep): string {
+export function stepDetail(run: Pick<AgentRun, 'status' | 'agent'>, step: RunStep): string {
     if (step.state === 'done' || step.state === 'failed') {
         const at = step.at ? new Date(step.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '';
         if (step.state === 'failed') {
@@ -153,6 +156,7 @@ export function stepDetail(run: Pick<AgentRun, 'status'>, step: RunStep): string
         if (run.status === 'queued') return 'Queued';
         if (step.key === 'approved') return 'Waiting for approval';
         if (step.key === 'merged') return 'Open for review';
+        if (step.key === 'agent' && run.agent === OWN_COMPUTER) return 'On their computer';
         return 'In progress';
     }
     return '';

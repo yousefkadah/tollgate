@@ -24,6 +24,8 @@
 //! - [`improvement`]: the task Tollgate proposes from a production signal, and the narrower
 //!   writable paths such a run gets.
 //! - [`routing`]: the cheapest model route the rules allow, and what a run may spend.
+//! - [`own_computer`]: Claude Code run by a person on their own computer: when the rules
+//!   allow it, and when it reaches the share of their week they set.
 //! - [`plan`]: a person's own ChatGPT plan: what a sign-in must prove, and the token
 //!   limits that stop it.
 //! - [`gateway`]: which model calls the gateway may forward: the run's model and
@@ -55,6 +57,7 @@ pub mod hash;
 pub mod improvement;
 pub mod journal;
 mod json;
+pub mod own_computer;
 pub mod patch;
 pub mod plan;
 pub mod policy;

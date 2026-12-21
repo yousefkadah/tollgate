@@ -43,6 +43,16 @@ pub struct Tollgate {
     #[env("TOLLGATE_E2B_GATEWAY_URL")]
     pub e2b_gateway_url: Option<String>,
 
+    /// The Claude Code that `tollgate:claude` starts on a person's own computer.
+    #[env("TOLLGATE_CLAUDE", default = "claude")]
+    pub claude: String,
+
+    /// Where `tollgate:claude` puts a run's source while a person works on it. Defaults
+    /// to `.tollgate/runs` in their home directory, away from any project whose own
+    /// instructions Claude Code would read.
+    #[env("TOLLGATE_OWN_COMPUTER_DIR")]
+    pub own_computer_dir: Option<String>,
+
     #[env("TOLLGATE_AGENT_TIMEOUT_SECONDS", default = 1800)]
     pub agent_timeout_seconds: u64,
 

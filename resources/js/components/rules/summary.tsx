@@ -1,8 +1,12 @@
 import type { RuleDocument } from '../../types';
 
+/** Claude Code run by whoever started the run, on their own computer. */
+export const OWN_COMPUTER = 'claude-code-local';
+
 export const agentLabels: Record<string, string> = {
     command: 'The project’s own command',
     'claude-code': 'Claude Code',
+    [OWN_COMPUTER]: 'Claude Code, own computer',
     codex: 'Codex CLI',
     gemini: 'Gemini CLI',
     acp: 'ACP agent',
@@ -123,6 +127,12 @@ export function settings(document: Partial<RuleDocument>): Setting[] {
                       ? 'Allowed'
                       : 'Never',
             unset: document.agent_services == null,
+        },
+        {
+            key: 'own_computer',
+            label: 'Claude Code on people’s own computers',
+            value: document.own_computer == null ? 'Left to other levels' : document.own_computer ? 'Allowed' : 'Never',
+            unset: document.own_computer == null,
         },
         {
             key: 'agents',

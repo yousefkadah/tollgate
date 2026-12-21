@@ -4,10 +4,13 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 use tollgate_core::plan::{Standing, WEEK_DAYS};
 
-use crate::actions::plans;
+use crate::actions::{own_computer, plans, rules};
 use crate::http::handlers::chatgpt_sign_ins;
 use crate::integrations::chatgpt;
-use crate::models::{ChatgptAccount, GatewayRequest, Membership, ModelRoute, ModelRoutePolicy, Organization, User};
+use crate::models::{
+    ChatgptAccount, GatewayRequest, Membership, ModelRoute, ModelRoutePolicy, Organization, Project, RuleLevel,
+    RuleSet, RuleSetPolicy, User,
+};
 
 /// The person's own accounts at model providers: what each has used and may use.
 pub async fn index(Authenticated(user): Authenticated<User>, session: Session) -> laravel::Result<Page> {
@@ -32,6 +35,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, session: Session) -
             "name": organization.name,
             "routes": routes,
             "can_add": user.can(ModelRoutePolicy::manage, &organization).await?,
+            "own_computer": own_computer_rule(&organization, &user).await?,
         }));
     }
     let offers_a_route = places
@@ -45,10 +49,43 @@ pub async fn index(Authenticated(user): Authenticated<User>, session: Session) -
 
     let days = days(user.id).await?;
     let chatgpt = account.as_ref().map(|account| shown(account, standing, week_used));
+    let claude = own_computer::account(user.id).await?.map(|account| {
+        let week = account.week();
+        json!({
+            "week_limit_percent": account.week_limit_percent,
+            "week_used_percent": week.map(|week| week.percent()),
+            "week_resets_at": week.and(account.week_resets_at),
+            "reported_at": account.reported_at,
+            "stopped": account.stopped(),
+        })
+    });
     Ok(inertia::render(
         "Accounts/Index",
-        props! { chatgpt, sign_in, days, models, organizations => places },
+        props! { chatgpt, claude, sign_in, days, models, organizations => places },
     ))
+}
+
+/// Whether some project's rules let people run Claude Code on their own computer, and the
+/// organization's own rules, where a person who may propose them can allow it.
+async fn own_computer_rule(organization: &Organization, user: &User) -> laravel::Result<Value> {
+    let projects = Project::query()
+        .filter(Project::organization_id.eq(organization.id))
+        .get()
+        .await?;
+    let mut allowed = false;
+    for project in &projects {
+        let levels = rules::in_force(project).await?;
+        allowed = allowed || rules::combine(&levels).is_ok_and(|rules| rules.own_computer);
+    }
+    let set =
+        RuleSet::first_where(RuleSet::organization_id.eq(organization.id) & RuleSet::level.eq(RuleLevel::Org)).await?;
+    let mut rule_set = None;
+    if let Some(set) = set
+        && user.can(RuleSetPolicy::propose, &set).await?
+    {
+        rule_set = Some(set.id);
+    }
+    Ok(json!({ "allowed": allowed, "rule_set": rule_set }))
 }
 
 /// What a person sees of their own account. Never a token.

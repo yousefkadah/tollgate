@@ -371,6 +371,8 @@ export interface RuleDocument {
     services?: ServiceSpec[];
     /** Whether the agent gets its own copies of the services. Any level saying no wins. */
     agent_services?: boolean | null;
+    /** Whether people may run Claude Code on their own computer, outside the sandbox. Any level saying no wins. */
+    own_computer?: boolean | null;
     challenger?: ChallengerDocument | null;
     [field: string]: unknown;
 }

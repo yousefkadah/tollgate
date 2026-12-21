@@ -85,6 +85,8 @@ pub struct Outcomes {
     pub spent_cents: i64,
     /// Runs their requester's own plan paid for, and the tokens they used of it.
     pub own_plan: usize,
+    /// Those of them on the requester's own computer, whose tokens nobody counted.
+    pub unmeasured: usize,
     pub plan_tokens: i64,
     /// `None` when a plan paid for any of the runs: their cost isn't known, so an
     /// average would make them look free.
@@ -111,6 +113,7 @@ struct Tally {
     reverted: usize,
     spent_cents: i64,
     own_plan: usize,
+    unmeasured: usize,
     plan_tokens: i64,
     to_delivery: Vec<i64>,
 }
@@ -128,7 +131,8 @@ impl Tally {
     fn add(&mut self, run: &AgentRun, added: Added) {
         self.runs += 1;
         self.spent_cents += run.budget_spent_cents;
-        self.own_plan += usize::from(run.plan_token_limit.is_some());
+        self.own_plan += usize::from(run.on_own_plan());
+        self.unmeasured += usize::from(run.on_own_computer());
         self.plan_tokens += added.plan_tokens;
         match run.status {
             RunStatus::Delivered => self.delivered += 1,
@@ -181,9 +185,11 @@ impl Tally {
             reverted: self.reverted,
             spent_cents: self.spent_cents,
             own_plan: self.own_plan,
+            unmeasured: self.unmeasured,
             plan_tokens: self.plan_tokens,
             cost_per_kept_change_cents: per_kept(self.spent_cents).filter(|_| self.own_plan == 0),
-            tokens_per_kept_change: per_kept(self.plan_tokens).filter(|_| self.own_plan == self.runs),
+            tokens_per_kept_change: per_kept(self.plan_tokens)
+                .filter(|_| self.own_plan == self.runs && self.unmeasured == 0),
             time_to_delivery: Spread::of(self.to_delivery),
         }
     }

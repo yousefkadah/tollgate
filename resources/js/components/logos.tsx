@@ -229,7 +229,12 @@ function Teams() {
 }
 
 /** The logo for each agent that is a vendor's CLI: Claude Code, Codex CLI and Gemini CLI. */
-export const agentLogos: Record<string, string> = { 'claude-code': 'claude', codex: 'openai', gemini: 'google' };
+export const agentLogos: Record<string, string> = {
+    'claude-code': 'claude',
+    'claude-code-local': 'claude',
+    codex: 'openai',
+    gemini: 'google',
+};
 
 const logos: Record<string, () => ReactNode> = {
     github: () => (

@@ -1,3 +1,4 @@
+mod claude;
 mod quickstart;
 mod tollgate;
 

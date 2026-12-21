@@ -340,6 +340,7 @@ async fn start_waiting(app: &Application, fixture: &AwaitingApproval) -> TestRun
             agent_run_id: fixture.run.id,
             mode: RunMode::Build,
             on_workers: false,
+            on_own_computer: false,
         })
         .with_step("seal", ())
         .with_step("agent", true)

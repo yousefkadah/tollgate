@@ -230,6 +230,11 @@ pub struct RuleDocument {
     /// and saying nothing anywhere means no. Left out of the fingerprint when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_services: Option<bool>,
+    /// Whether people may run Claude Code on their own computer, signed in as themselves
+    /// and outside Tollgate's sandbox and gateway. Any level saying no wins, and saying
+    /// nothing anywhere means no. Left out of the fingerprint when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_computer: Option<bool>,
     /// Another agent, model route or both that a share of build runs goes to, so the
     /// scorecards can set it beside the usual route. The most specific level that names
     /// one decides. Left out of the fingerprint when absent, like `sandboxes`.

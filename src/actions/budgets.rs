@@ -40,6 +40,20 @@ pub fn current_month() -> String {
     laravel::now().format("%Y-%m")
 }
 
+/// The project's data class, refused if the rules don't allow runs on it.
+pub fn allowed_class(project: &Project, rules: &Rules) -> laravel::Result<DataClass> {
+    // A project whose class can't be read is treated as the most sensitive.
+    let data_class = DataClass::parse(&project.data_class).unwrap_or(DataClass::Restricted);
+    if data_class.within(rules.max_data_class) {
+        return Ok(data_class);
+    }
+    let most = rules.max_data_class.map(|class| class.to_string()).unwrap_or_default();
+    Err(laravel::abort_with(
+        422,
+        format!("The rules allow runs on {most} code at most, and this project is {data_class}."),
+    ))
+}
+
 /// Chooses the cheapest route the rules allow for a run on `project` and reserves its
 /// budget, unless the plan of `requester_id` pays for it. `provider` is the one provider
 /// the agent can call, if it is tied to one.
@@ -51,16 +65,7 @@ pub async fn route_and_reserve(
     rules: &Rules,
     provider: Option<&str>,
 ) -> laravel::Result<Option<Reservation>> {
-    // A project whose class can't be read is treated as the most sensitive.
-    let data_class = DataClass::parse(&project.data_class).unwrap_or(DataClass::Restricted);
-    if !data_class.within(rules.max_data_class) {
-        let most = rules.max_data_class.map(|class| class.to_string()).unwrap_or_default();
-        return Err(laravel::abort_with(
-            422,
-            format!("The rules allow runs on {most} code at most, and this project is {data_class}."),
-        ));
-    }
-
+    let data_class = allowed_class(project, rules)?;
     let routes = ModelRoute::query()
         .filter(ModelRoute::organization_id.eq(project.organization_id))
         .order_by(ModelRoute::name.asc())

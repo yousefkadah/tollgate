@@ -4,6 +4,7 @@ import { type ReactNode, useState } from 'react';
 import Layout, { Section } from '../../components/Layout';
 import { Icon, type IconName } from '../../components/icons';
 import { Logo } from '../../components/logos';
+import { OWN_COMPUTER } from '../../components/rules/summary';
 import type { Project, Provider, TicketSource } from '../../types';
 
 interface Props {
@@ -12,6 +13,8 @@ interface Props {
     ticket: TicketSource | null;
     agentText: string | null;
     previewError: string | null;
+    /** The projects whose rules let people run Claude Code on their own computer. */
+    ownComputer: number[];
 }
 
 const providers: { value: Provider; label: string; name: string; example: string }[] = [
@@ -33,6 +36,12 @@ const agents: { value: string; label: string; note: string; logo?: string; icon?
     { value: 'claude-code', label: 'Claude Code', note: 'Anthropic route', logo: 'claude' },
     { value: 'codex', label: 'Codex CLI', note: 'OpenAI route', logo: 'openai' },
     { value: 'gemini', label: 'Gemini CLI', note: 'Google route', logo: 'google' },
+    {
+        value: OWN_COMPUTER,
+        label: 'Claude Code on your computer',
+        note: 'Your own Claude plan, run by you in your terminal',
+        logo: 'claude',
+    },
     {
         value: 'acp',
         label: 'ACP agent',
@@ -72,10 +81,11 @@ function Choice({
 }
 
 /**
- * The agents as cards for a form's `agent` field: all of them, or only `allowed` in that order.
+ * The agents as cards for a form's `agent` field: only `allowed` in that order, or else all of them,
+ * with the person's own computer only if the rules let them use it.
  * The first is chosen to start with.
  */
-export function AgentPicker({ allowed }: { allowed?: string[] }) {
+export function AgentPicker({ allowed, ownComputer = false }: { allowed?: string[]; ownComputer?: boolean }) {
     const shown = allowed
         ? allowed.map(
               (value) =>
@@ -86,7 +96,7 @@ export function AgentPicker({ allowed }: { allowed?: string[] }) {
                       icon: 'terminal' as IconName,
                   },
           )
-        : agents;
+        : agents.filter((agent) => agent.value !== OWN_COMPUTER || ownComputer);
     return (
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {shown.map((agent, index) => (
@@ -119,7 +129,7 @@ function IconTile({ name }: { name: IconName }) {
     );
 }
 
-export default function Create({ projects, preview, ticket, agentText, previewError }: Props) {
+export default function Create({ projects, preview, ticket, agentText, previewError, ownComputer }: Props) {
     const [projectId, setProjectId] = useState<number | undefined>(preview.project_id ?? projects[0]?.id);
     const [provider, setProvider] = useState<Provider>(preview.provider ?? 'github');
     const [reference, setReference] = useState(preview.reference ?? '');
@@ -290,7 +300,7 @@ export default function Create({ projects, preview, ticket, agentText, previewEr
 
                         <fieldset className="mt-5">
                             <legend className="mb-2 text-sm font-medium">Agent</legend>
-                            <AgentPicker />
+                            <AgentPicker ownComputer={projectId !== undefined && ownComputer.includes(projectId)} />
                         </fieldset>
 
                         <div className="mt-5 max-w-sm">

@@ -113,7 +113,7 @@ pub async fn jobs(run: &mut AgentRun, rules: &Rules, sandbox: &str) -> laravel::
             finish(run, reviewer.id, Err(refusal), None).await?;
             continue;
         }
-        let Some(agent) = Agent::named(&spec.agent) else {
+        let Some(agent) = Agent::sandboxed(&spec.agent) else {
             finish(
                 run,
                 reviewer.id,

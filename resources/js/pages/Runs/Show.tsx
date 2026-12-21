@@ -20,7 +20,7 @@ import type {
 } from '../../types';
 import { Icon, type IconName } from '../../components/icons';
 import { Logo, agentLogos } from '../../components/logos';
-import { agentLabels } from '../../components/rules/summary';
+import { OWN_COMPUTER, agentLabels } from '../../components/rules/summary';
 import { tokens, UsageBar } from '../../components/tokens';
 import { HiddenText } from './Create';
 
@@ -70,7 +70,17 @@ interface Props {
     gateway: GatewayRequest[];
     /** What the agent used of its requester's own plan, when that pays. */
     planTokens: number | null;
+    /** Set while the run waits for its requester to run Claude Code themselves. */
+    ownComputer: OwnComputer | null;
     steps: RunStep[];
+}
+
+interface OwnComputer {
+    /** What the requester types in a terminal; null for anyone else. */
+    command: string | null;
+    can_stop: boolean;
+    opened_at: string | null;
+    waits_until: string;
 }
 
 /** How often the page refreshes while the run is in progress. */
@@ -94,6 +104,7 @@ export default function Show({
     stillNeeded,
     gateway,
     planTokens,
+    ownComputer,
     steps,
 }: Props) {
     const next = attempts.list.find((attempt) => attempt.number === run.attempt + 1);
@@ -193,6 +204,8 @@ export default function Show({
                 />
             </section>
 
+            {ownComputer && <OnTheirComputer standing={ownComputer} runId={run.id} requester={requester.name} />}
+
             {attempts.list.length > 1 && <Attempts attempts={attempts} current={run.id} />}
 
             {next && (
@@ -276,6 +289,21 @@ export default function Show({
                 <HiddenText items={run.ticket_source.hidden} />
             )}
 
+            {run.agent === OWN_COMPUTER && run.status === 'awaiting_approval' && (
+                <div className="mb-6 flex items-start gap-3 rounded-xl border border-amber/60 bg-amber/10 px-4 py-3 text-sm">
+                    <Logo service="claude" name="Claude Code" size="size-8" />
+                    <p className="min-w-0">
+                        <span className="font-medium">
+                            {requester.name} ran Claude Code on their own computer, outside Tollgate&apos;s sandbox.
+                        </span>{' '}
+                        <span className="text-muted">
+                            Tollgate rebuilt the change on its own sealed copy, checked its scope and ran the checks in
+                            the sandbox.
+                        </span>
+                    </p>
+                </div>
+            )}
+
             {run.status === 'awaiting_approval' && code && (
                 <ApprovalPanel
                     runId={run.id}
@@ -297,7 +325,7 @@ export default function Show({
                     {agentLogos[run.agent] && (
                         <Logo service={agentLogos[run.agent]} name={run.agent} bare size="mr-1.5 size-4 align-[-3px]" />
                     )}
-                    {run.agent}
+                    {agentLabels[run.agent] ?? run.agent}
                 </Fact>
                 <Fact label="Requested by">{requester.name}</Fact>
                 <Fact label="Base">
@@ -309,7 +337,9 @@ export default function Show({
                 <Fact label="Patch">
                     <Hash value={run.patch_hash} />
                 </Fact>
-                {run.plan_token_limit === null ? (
+                {run.agent === OWN_COMPUTER ? (
+                    <Fact label="Cost">{requester.name}&apos;s own Claude plan</Fact>
+                ) : run.plan_token_limit === null ? (
                     <Fact label="Cost">
                         ${(run.budget_spent_cents / 100).toFixed(2)} of ${(run.budget_reserved_cents / 100).toFixed(2)}{' '}
                         reserved
@@ -799,6 +829,121 @@ function attemptState(status: AgentRun['status']): { icon: IconName; label: stri
         default:
             return { icon: 'progress', label: 'In progress', tone: 'bg-live/30 text-ink' };
     }
+}
+
+/** The run waits for whoever started it: the command that opens Claude Code, and how to stop. */
+function OnTheirComputer({ standing, runId, requester }: { standing: OwnComputer; runId: number; requester: string }) {
+    const [copied, setCopied] = useState(false);
+    const [asking, setAsking] = useState(false);
+    const yours = standing.command !== null;
+    const opened = standing.opened_at !== null;
+    const until = new Date(standing.waits_until).toLocaleDateString(undefined, { dateStyle: 'medium' });
+    const copy = async () => {
+        await navigator.clipboard?.writeText(standing.command ?? '');
+        setCopied(true);
+    };
+    return (
+        <section
+            aria-labelledby="own-computer"
+            className="mb-6 rounded-xl border border-sign/40 bg-white shadow-sm ring-4 ring-sign/5"
+        >
+            <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-rule p-5">
+                <Logo service="claude" name="Claude Code" size="size-11" />
+                <div className="min-w-44 flex-1">
+                    <h2 id="own-computer" className="text-lg font-semibold">
+                        {yours
+                            ? opened
+                                ? 'Claude Code is open on your computer'
+                                : 'Your turn: open Claude Code'
+                            : `Waiting for ${requester}`}
+                    </h2>
+                    <p className="text-sm text-muted">
+                        {yours
+                            ? 'It runs signed in as you, on your own Claude plan.'
+                            : 'They run Claude Code on their own computer and hand the change over.'}
+                    </p>
+                </div>
+                <span className="flex items-center gap-1.5 rounded-full bg-tint px-3 py-1 text-xs font-medium text-sign">
+                    <Icon name="clock" className="size-3.5" />
+                    Waits until {until}
+                </span>
+            </header>
+            <div className="p-5">
+                <Stepper
+                    items={[
+                        {
+                            label: 'Open it',
+                            detail: opened ? 'Opened' : 'In a terminal on this computer',
+                            state: opened ? 'done' : 'current',
+                        },
+                        {
+                            label: 'Work in Claude Code',
+                            detail: 'Leave with /exit when it is done',
+                            state: opened ? 'current' : 'waiting',
+                        },
+                        { label: 'Hand it over', detail: 'Tollgate checks the change', state: 'waiting' },
+                    ]}
+                />
+                {yours && (
+                    <div className="mt-5">
+                        <div className="flex items-stretch overflow-hidden rounded-lg border border-rule bg-ink">
+                            <code className="min-w-0 flex-1 px-4 py-3 font-mono text-sm break-words text-white">
+                                {standing.command}
+                            </code>
+                            <button
+                                type="button"
+                                onClick={copy}
+                                className="flex shrink-0 items-center gap-1.5 bg-sign px-4 text-sm font-medium text-white hover:bg-sign-deep"
+                            >
+                                <Icon name={copied ? 'check' : 'copy'} className="size-4" />
+                                {copied ? 'Copied' : 'Copy'}
+                            </button>
+                        </div>
+                        <p className="mt-2 text-xs text-muted">
+                            {opened
+                                ? 'Closed the terminal? The same command goes on where you were.'
+                                : 'Claude Code runs outside Tollgate’s sandbox, so read what it asks to do before you allow it.'}
+                        </p>
+                    </div>
+                )}
+                {standing.can_stop && (
+                    <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
+                        {asking ? (
+                            <Form action={`/runs/${runId}/own-computer`} method="delete">
+                                {({ processing }) => (
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <span>The run ends and what was done in it is deleted.</span>
+                                        <button
+                                            type="submit"
+                                            disabled={processing}
+                                            className="rounded-lg bg-stop px-3 py-1.5 font-medium text-white disabled:opacity-60"
+                                        >
+                                            Give it up
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setAsking(false)}
+                                            className="rounded-lg border border-rule bg-white px-3 py-1.5 hover:bg-paper"
+                                        >
+                                            Keep it
+                                        </button>
+                                    </div>
+                                )}
+                            </Form>
+                        ) : (
+                            <button
+                                type="button"
+                                onClick={() => setAsking(true)}
+                                className="rounded-lg border border-rule bg-white px-3 py-1.5 text-stop hover:bg-paper"
+                            >
+                                Give the run up
+                            </button>
+                        )}
+                    </div>
+                )}
+            </div>
+        </section>
+    );
 }
 
 /** Every attempt at the change as a row of cards, with the attempts the rules still allow. */

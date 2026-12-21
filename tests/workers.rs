@@ -517,6 +517,7 @@ async fn a_job_no_worker_finishes_stops_its_run(app: Application) -> laravel::Re
             agent_run_id: run.id,
             mode: RunMode::Build,
             on_workers: true,
+            on_own_computer: false,
         })
         .claim(finished(run.id, JobKind::Agent))
         .claim(finished(run.id, JobKind::Checks))

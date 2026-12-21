@@ -25,9 +25,12 @@ import {
     inputClass,
     selectClass,
 } from './fields';
-import { agentLabels, commandText, dataClassLabels, roleLabels, sandboxLabels } from './summary';
+import { OWN_COMPUTER, agentLabels, commandText, dataClassLabels, roleLabels, sandboxLabels } from './summary';
 
 /** Each kind of proposal, as the rules name it and the form offers it. */
+/** The agents Tollgate runs by itself: only these can review a change or be a challenger. */
+const sandboxed = (agents: string[]) => agents.filter((agent) => agent !== OWN_COMPUTER);
+
 const proposalKinds: {
     key: keyof ImprovementsDocument;
     noun: string;
@@ -232,6 +235,9 @@ export function readDocument(value: unknown): RuleDocument | string {
     }
     if (document.agent_services != null && typeof document.agent_services !== 'boolean') {
         return '“agent_services” must be null, true or false.';
+    }
+    if (document.own_computer != null && typeof document.own_computer !== 'boolean') {
+        return '“own_computer” must be null, true or false.';
     }
     if (document.challenger != null) {
         const challenger = document.challenger;
@@ -449,7 +455,7 @@ function ChallengerSection({
                             className={`${selectClass} w-full`}
                         >
                             <option value="">The agent the run asked for</option>
-                            {options.agents.map((agent) => (
+                            {sandboxed(options.agents).map((agent) => (
                                 <option key={agent} value={agent}>
                                     {agentLabels[agent] ?? agent}
                                 </option>
@@ -844,6 +850,26 @@ export default function RulesEditor({ document, onChange, options }: Props) {
                             label: sandboxLabels[sandbox] ?? sandbox,
                         }))}
                         onChange={(sandboxes) => set({ sandboxes })}
+                    />
+                </Field>
+                <Field
+                    label="Claude Code on people’s own computers"
+                    hint="On their own Claude plan, outside Tollgate’s sandbox. The change is checked and approved as usual. Nobody may unless a level allows it. Never wins, and a level that limits sandboxes or models must allow it too."
+                >
+                    <Segmented
+                        label="Claude Code on people’s own computers"
+                        value={document.own_computer == null ? 'unset' : document.own_computer ? 'yes' : 'no'}
+                        options={[
+                            { value: 'unset', label: 'Leave to other levels' },
+                            { value: 'yes', label: 'Allow' },
+                            { value: 'no', label: 'Never' },
+                        ]}
+                        onChange={(choice) => {
+                            const next = { ...document };
+                            if (choice === 'unset') delete next.own_computer;
+                            else next.own_computer = choice === 'yes';
+                            onChange(next);
+                        }}
                     />
                 </Field>
                 <Field
@@ -1366,7 +1392,7 @@ function Reviewers({
                                     onChange={(event) => update(index, { agent: event.target.value })}
                                     className={`${selectClass} mt-1 w-full`}
                                 >
-                                    {options.agents.map((agent) => (
+                                    {sandboxed(options.agents).map((agent) => (
                                         <option key={agent} value={agent}>
                                             {agentLabels[agent] ?? agent}
                                         </option>
@@ -1452,7 +1478,7 @@ function Reviewers({
                         ...reviewers,
                         {
                             name: reviewers.length === 0 ? 'security' : '',
-                            agent: options.agents.includes('codex') ? 'codex' : options.agents[0],
+                            agent: options.agents.includes('codex') ? 'codex' : sandboxed(options.agents)[0],
                             approvals: 1,
                         },
                     ])
