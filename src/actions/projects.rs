@@ -17,6 +17,7 @@ use tollgate_core::sandbox::Image;
 
 use crate::actions::own_computer::word;
 use crate::actions::{journal, rules};
+use crate::integrations::{Connection, github_app};
 use crate::models::{CheckSpec, CodeHost, Organization, Project, RuleDocument, RuleLevel, RuleSet, User};
 use crate::support::slug_or;
 
@@ -102,20 +103,62 @@ pub async fn add_with_rules(
     .await
 }
 
-/// What a folder holds, as a start for the form.
+/// What a repository holds, as a start for the form.
 #[derive(Debug, Serialize)]
 pub struct Found {
-    /// The repository's own folder, which the given one may be inside.
-    pub folder: String,
+    /// Its path on GitHub, or its own folder here, which the given one may be inside.
+    pub repo: String,
     pub name: String,
     pub branch: String,
     /// What it is written with, such as `node`, if a file says so.
     pub stack: Option<&'static str>,
     pub image: Option<&'static str>,
     pub check: Option<&'static str>,
+    /// Only for a folder, which Docker can read the packages' list from.
     pub build: Option<Build>,
     pub protected: Vec<String>,
     pub files: usize,
+}
+
+impl Found {
+    fn of(repo: String, name: String, branch: String, files: &[&str]) -> Found {
+        let stack = Stack::of(files);
+        Found {
+            repo,
+            name,
+            branch,
+            stack: stack.map(|stack| stack.name),
+            image: stack.map(|stack| stack.image),
+            check: stack.map(|stack| stack.check),
+            build: None,
+            protected: worth_protecting(files),
+            files: files.len(),
+        }
+    }
+}
+
+/// Reads the repository `repo` names on GitHub, from what GitHub lists of it. `Err` says
+/// what is wrong, for whoever named it.
+pub async fn look_on_github(connection: &Connection, repo: &str) -> laravel::Result<Result<Found, String>> {
+    let repo = repo.trim();
+    if !hosted_repository(repo, CodeHost::Github) {
+        return Ok(Err("That isn't a repository's path. Use owner/name.".to_string()));
+    }
+    let contents = match github_app::contents(connection, repo).await? {
+        Ok(contents) => contents,
+        Err(problem) => return Ok(Err(problem)),
+    };
+    let name = contents.repo.rsplit('/').next().unwrap_or("project").to_string();
+    let files: Vec<&str> = contents.files.iter().map(String::as_str).collect();
+    let mut found = Found::of(contents.repo.clone(), name, contents.branch, &files);
+    if !contents.complete {
+        for usual in USUAL_PLACES {
+            if !found.protected.iter().any(|pattern| pattern == usual) {
+                found.protected.push(usual.to_string());
+            }
+        }
+    }
+    Ok(Ok(found))
 }
 
 /// Reads the repository at `folder`: which branch, and the names of its committed files.
@@ -141,20 +184,13 @@ fn look_at(folder: &Path) -> Result<Found, String> {
     let listed = git(&top, &["ls-tree", "-r", "--name-only", "-z", "HEAD"])
         .map_err(|_| "The repository has no commits yet. Tollgate works from what is committed.".to_string())?;
     let files: Vec<&str> = listed.split('\0').filter(|file| !file.is_empty()).collect();
-    let stack = STACKS.iter().find(|stack| files.contains(&stack.sign));
     let name = top
         .file_name()
         .map_or_else(|| "project".to_string(), |name| name.to_string_lossy().into_owned());
+    let build = Stack::of(&files).and_then(|stack| build(&top, &name, stack));
     Ok(Found {
-        build: stack.and_then(|stack| build(&top, &name, stack)),
-        name,
-        branch: default_branch(&top),
-        stack: stack.map(|stack| stack.name),
-        image: stack.map(|stack| stack.image),
-        check: stack.map(|stack| stack.check),
-        protected: worth_protecting(&files),
-        files: files.len(),
-        folder: path.to_string(),
+        build,
+        ..Found::of(path.to_string(), name, default_branch(&top), &files)
     })
 }
 
@@ -167,6 +203,12 @@ struct Stack {
     image: &'static str,
     check: &'static str,
     packages: Option<&'static str>,
+}
+
+impl Stack {
+    fn of(files: &[&str]) -> Option<&'static Stack> {
+        STACKS.iter().find(|stack| files.contains(&stack.sign))
+    }
 }
 
 const fn stack(
@@ -193,7 +235,7 @@ const COMPOSER: &str = "WORKDIR /deps\nCOPY composer.* ./\nRUN composer install 
 
 /// The first whose file is there wins, so a lock file comes before the manifest it is for.
 /// Node finds packages in a folder above the project's, and PHP needs them in it.
-const STACKS: [Stack; 12] = [
+static STACKS: [Stack; 12] = [
     stack(
         "Cargo.toml",
         "rust",
@@ -292,6 +334,9 @@ fn build(folder: &Path, name: &str, stack: &Stack) -> Option<Build> {
     );
     Some(Build { image, command })
 }
+
+/// Where tests and pipelines usually are, for what a listing left out.
+const USUAL_PLACES: [&str; 4] = [".github/**", "tests/**", "test/**", "**/*.test.*"];
 
 /// Patterns for the tests and the pipelines the repository has, which an agent would
 /// otherwise be able to change to make its own work pass.

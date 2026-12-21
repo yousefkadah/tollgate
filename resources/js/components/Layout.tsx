@@ -19,7 +19,7 @@ const nav: { href: string; label: string; icon: IconName }[] = [
 
 export default function Layout({ title, children }: { title: string; children: ReactNode }) {
     const page = usePage<SharedProps>();
-    const { auth, status, helper } = page.props;
+    const { auth, status, problem, helper } = page.props;
     const { open } = useHelper();
 
     return (
@@ -81,6 +81,15 @@ export default function Layout({ title, children }: { title: string; children: R
                         >
                             <Icon name="connected" className="size-4 text-sign" />
                             {status}
+                        </p>
+                    )}
+                    {problem && (
+                        <p
+                            role="alert"
+                            className="mb-6 flex items-center gap-2 rounded-lg border border-stop/40 bg-stop/10 px-4 py-2 text-sm text-stop"
+                        >
+                            <Icon name="warning" className="size-4 shrink-0" />
+                            {problem}
                         </p>
                     )}
                     {children}

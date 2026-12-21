@@ -7,6 +7,8 @@ export interface User {
 export interface SharedProps {
     name: string;
     status: string | null;
+    /** What didn't work, in words for the person. */
+    problem: string | null;
     auth: { user: User | null };
     /** The way to the first approved change, for whoever sets Tollgate up, until they are there. */
     guide: Guide | null;

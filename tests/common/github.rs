@@ -25,6 +25,8 @@ pub struct Github {
     pub corrupt_blobs: bool,
     /// The host's comparison lists a file no one approved.
     pub extra_file: bool,
+    /// What the host says when it won't tell its branch rules.
+    pub rules_refusal: Option<&'static str>,
 }
 
 /// The host's copy of the repository, set up as `acme/demo` under `host`.
@@ -71,6 +73,9 @@ fn respond(github: &Github, tree: &Mutex<Vec<Value>>, request: &Request) -> Fake
 
     match (post, path) {
         (false, "/commits/main") => ok(json!({ "sha": github.head })),
+        (false, "/rules/branches/main") if github.rules_refusal.is_some() => client::response()
+            .status(403)
+            .json(json!({ "message": github.rules_refusal })),
         (false, "/rules/branches/main") => ok(json!([
             { "type": "pull_request", "parameters": { "required_approving_review_count": 2, "require_code_owner_review": true } },
             { "type": "required_status_checks", "parameters": { "required_status_checks": [{ "context": "ci" }] } },

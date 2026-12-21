@@ -2,7 +2,7 @@ use laravel::inertia;
 use laravel::prelude::*;
 use laravel::validation::ValidRequest;
 
-use crate::actions::plans::{self, Attempt};
+use crate::actions::plans::{self, Attempt, Completed};
 use crate::http::handlers::accounts;
 use crate::integrations::chatgpt;
 use crate::models::User;
@@ -87,18 +87,37 @@ pub async fn show(session: Session, request: Request) -> laravel::Result<Respons
 async fn finish(user: &User, session: &Session, address: &str) -> laravel::Result<Redirect> {
     let back = Redirect::route(accounts::index, ());
     let Some(attempt) = under_way(session, user) else {
-        return Ok(back.with("status", "No ChatGPT sign-in is under way. Start again."));
+        return Ok(back.with("problem", "No ChatGPT sign-in is under way. Start again."));
     };
     // A pasted address that is simply the wrong one leaves the sign-in open for the right one.
     if chatgpt::query(address).get("state").map(String::as_str) != Some(attempt.state.as_str()) {
         return Ok(back.with(
-            "status",
+            "problem",
             "That address is not from this sign-in. Copy the whole address of the page ChatGPT sent you to.",
         ));
     }
     session.forget(SESSION_KEY);
     Ok(match plans::complete(user, &attempt, address).await? {
-        Ok(()) => back.with("status", "Your ChatGPT plan is connected."),
-        Err(why) => back.with("status", why),
+        Ok(Completed::Connected) => back.with("status", "Your ChatGPT plan is connected."),
+        Ok(Completed::Again(next)) => {
+            tracing::info!(
+                user = user.id,
+                "OpenAI registered Tollgate and asks for the sign-in once more"
+            );
+            session.put(SESSION_KEY, &*next);
+            if next.returns_here() {
+                Redirect::to(next.url())
+            } else {
+                back.with(
+                    "problem",
+                    "OpenAI registered Tollgate, and asks you to sign in once more. Follow the steps below again.",
+                )
+            }
+        }
+        Err(why) => {
+            // In Tollgate's words, which name no token and no address.
+            tracing::warn!(user = user.id, %why, "a ChatGPT sign-in was not accepted");
+            back.with("problem", why)
+        }
     })
 }

@@ -305,6 +305,7 @@ Tollgate's main user is one developer looking after their own projects, on their
 
 - [x] A person's own ChatGPT plan. Someone signs in at OpenAI from the Accounts page, and the Codex runs they start can then use their plan, on a route the rules allow. The gateway adds the sign-in to each request it has checked, only for OpenAI's own address. Each run has a token limit and each person sets a weekly one. Runs on a plan are measured in tokens, never shown as free (0058)
 - [x] Claude Code on the person's own computer. Anthropic doesn't let other products hold a Claude sign-in or route requests through it, but anyone may run the unmodified Claude Code with their own. So Tollgate prepares the task on the person's computer, they run Claude Code there, and the change comes back through the same gate as any other. They set a weekly percentage of their plan that it may use (0059)
+- [ ] A Codex run on a real ChatGPT plan. On 2026-12-21 OpenAI registered Tollgate, then said that the owner's free account can't be used in other apps, so no plan was connected. It needs an account whose plan OpenAI allows (0058)
 
 Acceptance tests:
 
@@ -319,7 +320,7 @@ One developer looking after their own projects holds every role. A rule that nee
 - [x] Setting up from a link. `tollgate:setup` prints a signed link that makes the first account, its organization and starting rules, for an hour and only until someone has an account (0060)
 - [x] Adding a project in the console, for someone alone: a folder on their computer, read to suggest the check, the protected paths and an image, or a repository on a connected code host. The image is pinned by digest, and its rules go in force with it (0060)
 - [x] Taking a change home. A change to a project in a folder ends as a patch; its run's page gives one command that puts it on a branch there (0060)
-- [ ] A full run on live services: GitHub, OpenAI and a real Claude plan. Needs the owner's own accounts. A run on a real Claude plan passed its checks on 2026-12-21 (0059); GitHub and OpenAI are still to do.
+- [x] A full run on live services, on 2026-12-21: from an issue on the real GitHub, through Claude Code on a real Claude plan and the sandboxed checks, to a draft pull request that holds exactly the approved bytes on the commit the run started from. Another run ended as a patch for a project in a folder. OpenAI is a separate item, under V7.
 - [ ] A release with all of this. Only v0.1.0 is out.
 
 Acceptance tests:
@@ -332,7 +333,7 @@ Even alone, setting Tollgate up means finding nine pages in the right order. V9 
 
 - [x] A guide from the account to the first approved change: what is done, what comes next and one button that opens it. It needs no AI (0061)
 - [x] A helper on every page that answers questions and fills in forms: services, projects, models, stricter rules, shared channels and a run's task. The person reads the form and sends it. It explains why a form was refused. It never sees a token or code, and can't save, approve or loosen anything (0061)
-- [ ] The helper tried with a real model, on the owner's ChatGPT plan. So far a stand-in has answered.
+- [ ] The helper tried with a real model. So far a stand-in has answered. It needs an API key, or a ChatGPT plan OpenAI allows.
 
 Acceptance tests:
 
@@ -345,12 +346,13 @@ Pasting tokens is the slowest and riskiest part of the setup. V10 connects a ser
 - [x] One click for GitHub: it makes a private app with only the permissions Tollgate uses, the person chooses the repositories, and the key goes straight to Tollgate (0062)
 - [x] A new Integrations page: what is connected, what isn't, and a panel for each other service that opens the right page there. Any service can be disconnected (0062)
 - [x] A project on GitHub is picked from the repositories the connection reaches, with its branch filled in (0062)
-- [ ] The one click tried with the real GitHub, from a Tollgate on `localhost`. So far a stand-in has answered.
+- [x] Tollgate looks inside a repository on GitHub before adding it, as in a folder, so the check and the protected paths fit what is there. The live run showed why: the form suggested `tests/**` for a repository whose tests are in `test/` (0062)
+- [x] The one click tried with the real GitHub, from a Tollgate on `localhost`: it made the app, handed over the key and came back connected (2026-12-21)
 - [ ] One click for Linear, GitLab and Sentry. The owner has to register Tollgate with each of them first.
 
 Acceptance tests:
 
-- [x] Allowing Tollgate on GitHub connects it without a token, and no page shows the key. An answer that is forged, late, used before, another person's or for another organization is refused, and an installation named in the address isn't believed. The earlier connection works until the new one does. Only a chief engineer in a browser session connects or disconnects (`tests/connect_github.rs`, `crates/tollgate-core/tests/connect.rs`)
+- [x] Allowing Tollgate on GitHub connects it without a token, and no page shows the key. An answer that is forged, late, used before, another person's or for another organization is refused, and an installation named in the address isn't believed. The earlier connection works until the new one does. Only a chief engineer in a browser session connects or disconnects. A repository's own test folders are the ones suggested, and one that can't be read is explained (`tests/connect_github.rs`, `crates/tollgate-core/tests/connect.rs`)
 
 ## Open questions
 

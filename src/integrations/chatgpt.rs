@@ -28,6 +28,9 @@ const RESOURCE: &str = "https://api.openai.com/v1";
 /// The path OpenAI sends people back to. Only the port may differ between sign-ins.
 pub const CALLBACK_PATH: &str = "/auth/callback";
 
+/// OpenAI's word for a code or a refresh token it doesn't take.
+pub const INVALID_GRANT: &str = "invalid_grant";
+
 /// What a completed sign-in or a renewal returns.
 pub struct Tokens {
     pub access: String,
@@ -82,13 +85,14 @@ pub fn authorize_url(
     format!("{ISSUER}/api/accounts/authorize?{}", query.join("&"))
 }
 
-/// Exchanges a sign-in's one-time code for tokens. `None` if OpenAI refuses the code.
+/// Exchanges a sign-in's one-time code for tokens, or says in a word why OpenAI didn't
+/// give any.
 pub async fn exchange(
     client_id: &str,
     code: &str,
     verifier: &str,
     redirect_uri: &str,
-) -> laravel::Result<Option<Tokens>> {
+) -> laravel::Result<Result<Tokens, String>> {
     let response = openai()
         .post("/api/accounts/oauth/token")
         .form([
@@ -100,10 +104,28 @@ pub async fn exchange(
             ("resource", RESOURCE),
         ])
         .await?;
+    let body: Value = response.json().unwrap_or_default();
     if !response.successful() {
-        return Ok(None);
+        // The rest of the answer is OpenAI's text, and is never shown or logged.
+        let code = error_code(&body).filter(|code| is_code(code)).map(String::from);
+        return Ok(Err(
+            code.unwrap_or_else(|| format!("error {}", response.status().as_u16()))
+        ));
     }
-    Ok(tokens(&response.json()?))
+    Ok(tokens(&body).ok_or_else(|| {
+        let missing = ["access_token", "refresh_token"]
+            .into_iter()
+            .find(|name| body[*name].as_str().unwrap_or_default().is_empty());
+        format!("no {}", missing.unwrap_or("tokens"))
+    }))
+}
+
+/// Whether `text` is shaped like an error code, rather than a sentence or worse.
+pub fn is_code(text: &str) -> bool {
+    (1..=64).contains(&text.len())
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
 /// Trades a refresh token for new tokens. The old refresh token stops working.
@@ -126,7 +148,7 @@ pub async fn renew(client_id: &str, refresh_token: &str) -> Renewal {
     }
     let code = error_code(&body).unwrap_or_default();
     let ended = [
-        "invalid_grant",
+        INVALID_GRANT,
         "invalid_refresh_token",
         "token_expired",
         "refresh_token_expired",

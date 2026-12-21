@@ -303,7 +303,7 @@ async fn connecting_a_plan_returns_here_and_no_token_reaches_the_browser(app: Ap
         .with_cookies_from(&done)
         .acting_as(&developer)
         .await
-        .assert_session_has("status", "No ChatGPT sign-in is under way. Start again.");
+        .assert_session_has("problem", "No ChatGPT sign-in is under way. Start again.");
     Ok(())
 }
 
@@ -345,6 +345,147 @@ async fn a_tollgate_elsewhere_takes_the_answer_as_a_pasted_address(app: Applicat
     .await
     .assert_session_has("status", "Your ChatGPT plan is connected.");
     assert!(plans::account(developer.id).await?.is_some());
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn a_first_code_openai_refuses_is_asked_for_once_more_with_the_issued_id(
+    app: Application,
+) -> laravel::Result<()> {
+    let organization = Organization::factory().create().await?;
+    let developer = member(&organization, Role::Engineer).await?;
+    let openai = OpenAi::new();
+    let refuses = || {
+        client::fake()
+            .with(
+                "auth.openai.com/api/accounts/oauth/token",
+                client::response().status(400).json(json!({ "error": "invalid_grant" })),
+            )
+            .prevent_stray_requests()
+    };
+    let refused = "OpenAI did not accept the sign-in (invalid_grant). Start again.";
+    let back = |from: &laravel::testing::TestResponse, query: String| {
+        app.get(format!("/auth/callback?code=c&{query}"))
+            .header("host", LOCAL)
+            .with_cookies_from(from)
+            .acting_as(&developer)
+    };
+
+    let (started, address) = start(&app, &developer, LOCAL).await;
+    let first = asked(&address);
+    let _fake = refuses();
+    let again = back(&started, format!("state={}&client_id=oaiapp_1", first["state"])).await;
+    let address = again.headers()["location"].to_str().unwrap().to_string();
+    let second = asked(&address);
+    assert!(address.starts_with("https://auth.openai.com/api/accounts/authorize?"));
+    assert_eq!(second["client_id"], "oaiapp_1", "the ID OpenAI just issued");
+    assert!(!second.contains_key("agent_name_hint"), "it is registered already");
+    assert_eq!(second["ext_agent_host_id"], first["ext_agent_host_id"]);
+    assert_eq!(second["redirect_uri"], first["redirect_uri"]);
+    for fresh in ["state", "nonce", "code_challenge"] {
+        assert_ne!(second[fresh], first[fresh], "{fresh}");
+    }
+    // The first answer is used up, and another ID isn't taken now.
+    back(&again, format!("state={}&client_id=oaiapp_1", first["state"]))
+        .await
+        .assert_redirect_to("/accounts");
+    assert_eq!(ChatgptAccount::query().count().await?, 0);
+
+    // Refused twice, it says so instead of going around in circles.
+    back(&again, format!("state={}", second["state"]))
+        .await
+        .assert_redirect_to("/accounts")
+        .assert_session_has("problem", refused);
+
+    // Accepted the second time, the plan is connected.
+    let (started, address) = start(&app, &developer, LOCAL).await;
+    let _fake = refuses();
+    let again = back(
+        &started,
+        format!("state={}&client_id=oaiapp_1", asked(&address)["state"]),
+    )
+    .await;
+    let second = asked(again.headers()["location"].to_str().unwrap());
+    let _fake = client::fake()
+        .with(
+            "auth.openai.com/api/accounts/oauth/token",
+            client::response()
+                .status(200)
+                .json(granted(openai.id_token(&second["nonce"]))),
+        )
+        .with(
+            "auth.openai.com/.well-known/jwks.json",
+            client::response().status(200).json(openai.keys()),
+        )
+        .prevent_stray_requests();
+    back(&again, format!("state={}", second["state"]))
+        .await
+        .assert_session_has("status", "Your ChatGPT plan is connected.");
+    let account = plans::account(developer.id).await?.expect("the plan is connected");
+    assert_eq!(account.client_id, "oaiapp_1");
+    assert_eq!(account.host_id, second["ext_agent_host_id"]);
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn a_sign_in_openai_refuses_says_why_and_never_looks_connected(app: Application) -> laravel::Result<()> {
+    let organization = Organization::factory().create().await?;
+    let developer = member(&organization, Role::Engineer).await?;
+    let openai = OpenAi::new();
+    let mut without_refresh = granted(openai.id_token("nonce"));
+    without_refresh.as_object_mut().unwrap().remove("refresh_token");
+    for (status, body, why) in [
+        (
+            400,
+            json!({ "error": "invalid_client", "error_description": "secret-in-a-body" }),
+            "OpenAI did not accept the sign-in (invalid_client). Start again.",
+        ),
+        (
+            403,
+            json!({ "error": { "code": "unsupported_region", "message": "secret-in-a-body" } }),
+            "OpenAI did not accept the sign-in (unsupported_region). Start again.",
+        ),
+        // Only something shaped like a code is repeated.
+        (
+            400,
+            json!({ "error": "secret in a body <b>" }),
+            "OpenAI did not accept the sign-in (error 400). Start again.",
+        ),
+        (
+            200,
+            without_refresh,
+            "OpenAI did not accept the sign-in (no refresh_token). Start again.",
+        ),
+    ] {
+        let (started, address) = start(&app, &developer, LOCAL).await;
+        let _fake = client::fake()
+            .with(
+                "auth.openai.com/api/accounts/oauth/token",
+                client::response().status(status).json(body),
+            )
+            .prevent_stray_requests();
+        let refused = app
+            .get(format!(
+                "/auth/callback?code=c&state={}&client_id=oaiapp_1",
+                asked(&address)["state"]
+            ))
+            .header("host", LOCAL)
+            .with_cookies_from(&started)
+            .acting_as(&developer)
+            .await;
+        refused.assert_redirect_to("/accounts").assert_session_missing("status");
+        let page = app
+            .get("/accounts")
+            .with_cookies_from(&refused)
+            .acting_as(&developer)
+            .await;
+        page.assert_ok().assert_dont_see("secret-in-a-body");
+        page.assert_inertia()
+            .equals("problem", why)
+            .equals("status", Value::Null)
+            .equals("chatgpt", Value::Null);
+    }
+    assert_eq!(ChatgptAccount::query().count().await?, 0);
     Ok(())
 }
 
@@ -411,7 +552,17 @@ async fn an_answer_that_does_not_check_out_connects_nothing(app: Application) ->
         (
             "&error=access_denied",
             Box::new(|nonce| granted(openai.id_token(nonce))),
-            "ChatGPT did not allow the sign-in, so nothing was connected.",
+            "Nothing was connected, because the sign-in was not allowed at ChatGPT. If ChatGPT said that a permission is unavailable, OpenAI does not let this account's plan or workspace be used in other apps. Another workspace, a different plan or an API key can work.",
+        ),
+        (
+            "&error=invalid_scope&error_description=secret-in-an-address",
+            Box::new(|nonce| granted(openai.id_token(nonce))),
+            "ChatGPT refused the sign-in (invalid_scope), so nothing was connected.",
+        ),
+        (
+            "&error=Read%20this%20%3Cb%3E",
+            Box::new(|nonce| granted(openai.id_token(nonce))),
+            "ChatGPT refused the sign-in, so nothing was connected.",
         ),
     ];
     for (extra, answer, why) in cases {
@@ -432,7 +583,8 @@ async fn an_answer_that_does_not_check_out_connects_nothing(app: Application) ->
             .with_cookies_from(&started)
             .acting_as(&developer)
             .await
-            .assert_session_has("status", why);
+            .assert_session_has("problem", why)
+            .assert_session_missing("status");
     }
 
     // Someone else's sign-in, brought to this person's session or answered by another person.
@@ -452,7 +604,7 @@ async fn an_answer_that_does_not_check_out_connects_nothing(app: Application) ->
     .with_cookies_from(&started)
     .acting_as(&other)
     .await
-    .assert_session_has("status", "No ChatGPT sign-in is under way. Start again.");
+    .assert_session_has("problem", "No ChatGPT sign-in is under way. Start again.");
     fake.assert_nothing_sent();
     assert_eq!(ChatgptAccount::query().count().await?, 0);
     Ok(())

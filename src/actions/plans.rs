@@ -67,6 +67,19 @@ impl Attempt {
         })
     }
 
+    /// The next try, once OpenAI issued `client_id` but refused the code that came with
+    /// it. OpenAI asks apps to keep that ID and sign in with it.
+    fn again(&self, client_id: String) -> Attempt {
+        Attempt {
+            state: str::random(43),
+            nonce: str::random(43),
+            verifier: str::random(64),
+            client_id: Some(client_id),
+            started_at: now(),
+            ..self.clone()
+        }
+    }
+
     /// Where the person signs in.
     pub fn url(&self) -> String {
         chatgpt::authorize_url(
@@ -103,9 +116,16 @@ fn loopback(origin: &str) -> Option<String> {
         .then(|| format!("http://127.0.0.1:{port}"))
 }
 
+/// How a sign-in ended.
+pub enum Completed {
+    Connected,
+    /// Tollgate is registered now, and the person must pass by OpenAI once more.
+    Again(Box<Attempt>),
+}
+
 /// Finishes `attempt` with the address OpenAI sent the person back to. Returns why the
 /// plan wasn't connected, in words for the person, if it wasn't.
-pub async fn complete(user: &User, attempt: &Attempt, address: &str) -> laravel::Result<Result<(), String>> {
+pub async fn complete(user: &User, attempt: &Attempt, address: &str) -> laravel::Result<Result<Completed, String>> {
     let answer = chatgpt::query(address);
     let value = |name: &str| answer.get(name).map(String::as_str).filter(|value| !value.is_empty());
     if attempt.user_id != user.id || value("state") != Some(&attempt.state) {
@@ -117,10 +137,8 @@ pub async fn complete(user: &User, attempt: &Attempt, address: &str) -> laravel:
     if value("iss").is_some_and(|issuer| issuer != plan::ISSUER) {
         return Ok(Err(plan::SignInRefused::OtherIssuer.to_string()));
     }
-    if value("error").is_some() {
-        return Ok(Err(
-            "ChatGPT did not allow the sign-in, so nothing was connected.".into()
-        ));
+    if let Some(error) = value("error") {
+        return Ok(Err(not_allowed(error)));
     }
     let Some(code) = value("code") else {
         return Ok(Err("That address has no sign-in code in it.".into()));
@@ -133,8 +151,13 @@ pub async fn complete(user: &User, attempt: &Attempt, address: &str) -> laravel:
         _ => return Ok(Err("ChatGPT did not finish registering Tollgate. Start again.".into())),
     };
 
-    let Some(tokens) = chatgpt::exchange(&client_id, code, &attempt.verifier, &attempt.redirect_uri).await? else {
-        return Ok(Err("OpenAI did not accept the sign-in. Start again.".into()));
+    let tokens = match chatgpt::exchange(&client_id, code, &attempt.verifier, &attempt.redirect_uri).await? {
+        Ok(tokens) => tokens,
+        // Only after registering, so it happens once.
+        Err(why) if why == chatgpt::INVALID_GRANT && attempt.client_id.is_none() => {
+            return Ok(Ok(Completed::Again(Box::new(attempt.again(client_id)))));
+        }
+        Err(why) => return Ok(Err(format!("OpenAI did not accept the sign-in ({why}). Start again."))),
     };
     let Some((identity, email)) = (match &tokens.id {
         Some(id_token) => chatgpt::identity(id_token).await?,
@@ -191,7 +214,26 @@ pub async fn complete(user: &User, attempt: &Attempt, address: &str) -> laravel:
             .await?;
         }
     }
-    Ok(Ok(()))
+    Ok(Ok(Completed::Connected))
+}
+
+/// What to tell a person whom ChatGPT sent back with `error` instead of a code.
+///
+/// ChatGPT shows someone whose plan can't be used in other apps a page they can only
+/// cancel, and that comes back like any other no.
+fn not_allowed(error: &str) -> String {
+    if error == "access_denied" {
+        return "Nothing was connected, because the sign-in was not allowed at ChatGPT. If ChatGPT said that a \
+                permission is unavailable, OpenAI does not let this account's plan or workspace be used in other apps. \
+                Another workspace, a different plan or an API key can work."
+            .into();
+    }
+    let code = if chatgpt::is_code(error) {
+        format!(" ({error})")
+    } else {
+        String::new()
+    };
+    format!("ChatGPT refused the sign-in{code}, so nothing was connected.")
 }
 
 /// The person's account, connected or not, if they ever connected one.

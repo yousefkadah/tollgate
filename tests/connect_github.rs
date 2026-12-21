@@ -84,6 +84,35 @@ impl Github {
                     { "full_name": "dev/old", "default_branch": "main", "archived": true },
                 ] }),
             )
+            .with("api.github.com/repos/dev/*", |request: &Request| {
+                let path = request.url().split_once("/repos/dev/").unwrap().1;
+                let file = |path: &str| json!({ "path": path, "type": "blob" });
+                let folder = |path: &str| json!({ "path": path, "type": "tree" });
+                let ok = |body: Value| client::response().status(200).json(body);
+                match path {
+                    "parking-fees" => ok(json!({ "full_name": "dev/Parking-Fees", "default_branch": "trunk" })),
+                    "parking-fees/git/trees/HEAD?recursive=1" => ok(json!({ "truncated": false, "tree": [
+                        file("package.json"),
+                        folder("src"),
+                        file("src/fees.js"),
+                        folder("test"),
+                        file("test/fees.test.js"),
+                    ] })),
+                    "huge" => ok(json!({ "full_name": "dev/huge", "default_branch": "main" })),
+                    "huge/git/trees/HEAD?recursive=1" => ok(json!({ "truncated": true, "tree": [
+                        file("Cargo.toml"),
+                        file("spec/a.rs"),
+                    ] })),
+                    "empty" => ok(json!({ "full_name": "dev/empty", "default_branch": "main" })),
+                    "empty/git/trees/HEAD?recursive=1" => client::response()
+                        .status(409)
+                        .json(json!({ "message": "secret-in-a-body" })),
+                    "down" => client::response().status(502).body("secret-in-a-body"),
+                    _ => client::response()
+                        .status(404)
+                        .json(json!({ "message": "secret-in-a-body" })),
+                }
+            })
             .prevent_stray_requests();
         Github {
             key,
@@ -110,6 +139,18 @@ impl Github {
             "suspended_at": null,
         }]);
     }
+}
+
+/// GitHub connected through the app, as one click leaves it.
+async fn connected(organization: &Organization, github: &Github) -> laravel::Result<()> {
+    create!(Integration {
+        organization_id: organization.id,
+        provider: Provider::Github,
+        settings: json!({ "app_id": "12345", "installation_id": "99" }),
+        token: github.key.clone(),
+    })
+    .await?;
+    Ok(())
 }
 
 async fn alone() -> laravel::Result<(Organization, User)> {
@@ -309,16 +350,16 @@ async fn an_answer_from_github_counts_once_and_only_for_who_asked(app: Applicati
         come_back(&app, &started, &organization, &person, query)
             .await
             .assert_redirect_to("/integrations")
-            .assert_session_has("status", refused);
+            .assert_session_has("problem", refused);
     }
     // For another organization, or answered by another person.
     let answer = format!("code=the-code&state={state}");
     come_back(&app, &started, &other, &person, &answer)
         .await
-        .assert_session_has("status", refused);
+        .assert_session_has("problem", refused);
     come_back(&app, &started, &organization, &colleague, &answer)
         .await
-        .assert_session_has("status", refused);
+        .assert_session_has("problem", refused);
     github.http.assert_nothing_sent();
     assert_eq!(setups().await?, 0);
 
@@ -326,7 +367,7 @@ async fn an_answer_from_github_counts_once_and_only_for_who_asked(app: Applicati
     app.travel(61.minutes());
     come_back(&app, &started, &organization, &person, &answer)
         .await
-        .assert_session_has("status", refused);
+        .assert_session_has("problem", refused);
     app.travel_back();
     github.http.assert_nothing_sent();
 
@@ -337,7 +378,7 @@ async fn an_answer_from_github_counts_once_and_only_for_who_asked(app: Applicati
     made.assert_redirect_to("https://github.com/apps/tollgate-ab12cd/installations/new");
     come_back(&app, &made, &organization, &person, &answer)
         .await
-        .assert_session_has("status", refused);
+        .assert_session_has("problem", refused);
     assert_eq!(setups().await?, 1);
     Ok(())
 }
@@ -368,7 +409,7 @@ async fn what_worked_before_keeps_working_until_the_new_connection_does(app: App
     )
     .await;
     lost.assert_redirect_to("/integrations")
-        .assert_session_has("status", "GitHub did not hand over the app. Start again.");
+        .assert_session_has("problem", "GitHub did not hand over the app. Start again.");
     assert_eq!((token().await?, setups().await?), ("the-old-token".to_string(), 0));
 
     // The app exists, but no repository was chosen, or an owner still has to allow it.
@@ -518,13 +559,7 @@ async fn only_who_manages_integrations_connects_or_disconnects(app: Application)
 async fn a_new_project_picks_from_the_repositories_tollgate_may_use(app: Application) -> laravel::Result<()> {
     let (organization, person) = alone().await?;
     let github = Github::new();
-    create!(Integration {
-        organization_id: organization.id,
-        provider: Provider::Github,
-        settings: json!({ "app_id": "12345", "installation_id": "99" }),
-        token: github.key.clone(),
-    })
-    .await?;
+    connected(&organization, &github).await?;
 
     let page = app
         .get(format!("/organizations/{}/projects/create", organization.id))
@@ -536,5 +571,76 @@ async fn a_new_project_picks_from_the_repositories_tollgate_may_use(app: Applica
         "repositories",
         json!([{ "name": "dev/parking-fees", "branch": "trunk" }]),
     );
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn a_repository_on_github_says_what_to_check_and_protect(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let github = Github::new();
+    let look = |repository: &str| {
+        app.get(format!(
+            "/organizations/{}/projects/create?host=github&repository={repository}",
+            organization.id
+        ))
+        .acting_as(&person)
+    };
+
+    // Before GitHub is connected there is nobody to ask.
+    look("dev/parking-fees")
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("found", Value::Null);
+    github.http.assert_nothing_sent();
+
+    connected(&organization, &github).await?;
+    look("dev/parking-fees")
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("found.repo", "dev/Parking-Fees")
+        .equals("found.name", "Parking-Fees")
+        .equals("found.branch", "trunk")
+        .equals("found.stack", "node")
+        .equals("found.check", "npm test")
+        .equals("found.build", Value::Null)
+        // The folder it really has, and folders don't count as files.
+        .equals("found.protected", json!(["test/**", "**/*.test.*"]))
+        .equals("found.files", 3)
+        .equals("unread", Value::Null);
+
+    // GitHub lists only part of a large one, so the usual places are added to what it named.
+    look("dev/huge")
+        .await
+        .assert_inertia()
+        .equals("found.stack", "rust")
+        .equals(
+            "found.protected",
+            json!(["spec/**", ".github/**", "tests/**", "test/**", "**/*.test.*"]),
+        );
+
+    for (repository, problem) in [
+        (
+            "dev/unknown",
+            "GitHub shows Tollgate no repository named dev/unknown. Check its name, or allow Tollgate to use it on GitHub.",
+        ),
+        (
+            "dev/empty",
+            "The repository has no commits yet. Tollgate works from what is committed.",
+        ),
+        ("dev/down", "GitHub didn't answer. Try again in a moment."),
+        ("dev/../../user", "That isn't a repository's path. Use owner/name."),
+    ] {
+        look(repository)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .equals("found", Value::Null)
+            .equals("unread", problem);
+    }
+    github
+        .http
+        .assert_not_sent(|request| request.url().contains("..") || request.url().ends_with("/user"));
     Ok(())
 }

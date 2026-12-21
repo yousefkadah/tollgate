@@ -69,6 +69,14 @@ pub fn repository_url(connection: &Connection, repo: &str) -> String {
     }
 }
 
+/// Whether GitHub refused because the owner's plan doesn't have the feature, which only its
+/// message tells apart from a missing permission.
+fn not_on_this_plan(body: &Value) -> bool {
+    body["message"]
+        .as_str()
+        .is_some_and(|message| message.starts_with("Upgrade to GitHub "))
+}
+
 /// What the target branch requires before merging. Unreadable rules are reported, not
 /// fatal: the host enforces them on the pull request either way.
 pub async fn branch_rules(connection: &Connection, project: &Project) -> laravel::Result<BranchRules> {
@@ -86,7 +94,14 @@ pub async fn branch_rules(connection: &Connection, project: &Project) -> laravel
                 .url_parameters([("owner", owner), ("repo", name), ("branch", branch.as_str())])
                 .await?;
             if !response.successful() {
-                rules.note = Some(format!("GitHub returned HTTP {}", response.status().as_u16()));
+                let status = response.status().as_u16();
+                // Nothing is hidden here: such a repository can't have any rules.
+                rules.readable = status == 403 && not_on_this_plan(&response.json().unwrap_or_default());
+                rules.note = Some(if rules.readable {
+                    "GitHub has branch rules for private repositories only on a paid plan".to_string()
+                } else {
+                    format!("GitHub returned HTTP {status}")
+                });
                 return Ok(rules);
             }
             rules.readable = true;
