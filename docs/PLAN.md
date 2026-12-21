@@ -321,7 +321,7 @@ One developer looking after their own projects holds every role. A rule that nee
 - [x] Adding a project in the console, for someone alone: a folder on their computer, read to suggest the check, the protected paths and an image, or a repository on a connected code host. The image is pinned by digest, and its rules go in force with it (0060)
 - [x] Taking a change home. A change to a project in a folder ends as a patch; its run's page gives one command that puts it on a branch there (0060)
 - [x] A full run on live services, on 2026-12-21: from an issue on the real GitHub, through Claude Code on a real Claude plan and the sandboxed checks, to a draft pull request that holds exactly the approved bytes on the commit the run started from. Another run ended as a patch for a project in a folder. OpenAI is a separate item, under V7.
-- [ ] A release with all of this. Only v0.1.0 is out.
+- [x] A release with all of this: [v1.0.0-beta.1](https://github.com/yousefkadah/tollgate/releases/tag/v1.0.0-beta.1) (0064)
 
 Acceptance tests:
 
