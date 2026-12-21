@@ -554,6 +554,25 @@
                 text-align: center;
             }
 
+            /* The live map, as the console draws it */
+            .live-map {
+                max-width: 920px;
+                margin: 40px 0 32px;
+            }
+            .live-map img {
+                display: block;
+                width: 100%;
+                height: auto;
+                border: 2px solid var(--rule);
+                border-radius: 14px;
+                background: #fff;
+            }
+            .live-map figcaption {
+                max-width: var(--measure);
+                margin-top: 14px;
+                color: var(--muted);
+            }
+
             /* The dashboard, drawn */
             .board {
                 display: grid;
@@ -1005,6 +1024,24 @@
                         </p>
                     </li>
                 </ol>
+                <figure class="live-map">
+                    <picture>
+                        <source media="(max-width: 640px)" srcset="live-map-narrow.svg" width="540" height="430" />
+                        <img
+                            src="live-map.svg"
+                            width="1126"
+                            height="640"
+                            loading="lazy"
+                            alt="The live map. Work comes in from GitHub, Jira and Sentry to Tollgate in the middle. Tollgate sends sealed copies to the agents, their changes to your checks, and the results to you. Marks show which parts run by themselves and which need a person, and how many runs are at each."
+                        />
+                    </picture>
+                    <figcaption>
+                        The console draws this live, with your own runs and the systems you connected. With a tracker
+                        and a code host connected, seven of the ten steps run by themselves. A person starts the work,
+                        approves the exact change and merges it. Each run has a map of its own: where the agent is in
+                        its loop, what happened at every step, and the rules you set for it.
+                    </figcaption>
+                </figure>
                 <p class="lede">
                     The console opens on a dashboard: what waits for you, how far each run has got, and what the last
                     two weeks brought. When a change waits for someone who can approve it, or a run fails, Tollgate
@@ -1528,6 +1565,16 @@
                             ><span class="desc"
                                 >A dashboard that shows what waits for you, a full run on live GitHub and Claude
                                 accounts, and a signed release with all of the above</span
+                            ></span
+                        >
+                    </li>
+                    <li>
+                        <span class="state done">Done</span
+                        ><span
+                            ><span class="name">Live map</span
+                            ><span class="desc"
+                                >See where every agent is now: all your systems on one map, and each run in the loop
+                                your rules set</span
                             ></span
                         >
                     </li>

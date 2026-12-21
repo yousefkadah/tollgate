@@ -240,6 +240,18 @@ export interface AgentRun {
     created_at: string;
 }
 
+/** What a run's rules make of its loop, for its page to show. */
+export interface LoopRules {
+    /** The rules' own paths, then the ones Tollgate always protects. */
+    protected: string[];
+    max_changed_files: number | null;
+    checks: string[];
+    reviewers: string[];
+    requester_may_approve: boolean;
+    /** How many attempts a change gets, the first included. */
+    attempts: number;
+}
+
 /** A DSSE envelope holding the run's in-toto statement. */
 export interface Evidence {
     payloadType: string;
@@ -279,6 +291,7 @@ export interface Project {
     id: number;
     organization_id: number;
     name: string;
+    code_host: 'local' | PolicyCodeHost;
     repo: string;
     default_branch: string;
     image: string;

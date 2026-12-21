@@ -1,8 +1,9 @@
-import { Form, Link, usePoll } from '@inertiajs/react';
+import { Form, Link, usePage, usePoll } from '@inertiajs/react';
 import { type ReactNode, useEffect, useState } from 'react';
 
 import CommandBox from '../../components/CommandBox';
 import Layout, { Badge, Hash, Section } from '../../components/Layout';
+import { RunMap } from '../../components/map/RunMap';
 import { Stepper, groupOf, stepDetail, whereItIs } from '../../components/progress';
 import { kindPaths } from '../../components/proposals';
 import type {
@@ -10,6 +11,7 @@ import type {
     Audit,
     ChallengerDraw,
     GatewayRequest,
+    LoopRules,
     Project,
     Requirement,
     Review,
@@ -17,6 +19,7 @@ import type {
     RunEvent,
     RunStep,
     Severity,
+    SharedProps,
     Verdict,
 } from '../../types';
 import { Icon, type IconName } from '../../components/icons';
@@ -76,6 +79,10 @@ interface Props {
     /** The command that puts a delivered change on a branch in the requester's own folder. */
     takeHome: string | null;
     steps: RunStep[];
+    /** The loop the run's rules set, unless they can't be read any more. */
+    loopRules: LoopRules | null;
+    /** How much of their Claude week the person reading this used, when it pays for the run. */
+    week: { used_percent: number | null; limit_percent: number | null } | null;
 }
 
 interface OwnComputer {
@@ -88,6 +95,9 @@ interface OwnComputer {
 
 /** How often the page refreshes while the run is in progress. */
 const REFRESH_MS = 3000;
+
+/** The most model calls the server sends. */
+const MOST_CALLS = 200;
 
 export default function Show({
     run,
@@ -110,7 +120,10 @@ export default function Show({
     ownComputer,
     takeHome,
     steps,
+    loopRules,
+    week,
 }: Props) {
+    const { auth } = usePage<SharedProps>().props;
     const next = attempts.list.find((attempt) => attempt.number === run.attempt + 1);
     const live = groupOf[run.status] === 'in_progress';
     const { start, stop } = usePoll(REFRESH_MS, {}, { autoStart: false });
@@ -166,47 +179,58 @@ export default function Show({
 
             {run.challenger && <ChallengerNote draw={run.challenger} />}
 
-            <section
-                aria-label="Progress"
-                className={`mb-6 rounded-xl border bg-white p-5 shadow-sm ${
-                    steps.some((step) => step.state === 'failed') && run.status !== 'sent_back'
-                        ? 'border-stop/40'
-                        : 'border-rule'
-                }`}
-            >
-                <div className="mb-4 flex items-center justify-between gap-4">
-                    <p className="text-sm font-medium">{whereItIs(run, steps)}</p>
-                    {live && (
-                        <span className="flex items-center gap-1.5 text-xs text-muted">
-                            <span className="relative flex size-2">
-                                <span className="absolute inline-flex size-full animate-ping rounded-full bg-sign opacity-60" />
-                                <span className="relative inline-flex size-2 rounded-full bg-sign" />
-                            </span>
-                            Updating live
-                        </span>
-                    )}
-                </div>
-                <Stepper
-                    items={steps.map((step) => {
-                        // Sending back ends this attempt without failing it: the change goes on.
-                        const sentBack = step.state === 'failed' && run.status === 'sent_back';
-                        return {
-                            label:
-                                step.state === 'failed' && step.key === 'merged'
-                                    ? 'Closed'
-                                    : step.state === 'failed' && run.status === 'declined'
-                                      ? 'Declined'
-                                      : sentBack
-                                        ? 'Sent back'
-                                        : step.label,
-                            detail: stepDetail(run, step),
-                            state: sentBack ? 'done' : step.state,
-                            icon: sentBack ? 'reverted' : undefined,
-                            warn: sentBack,
-                        };
-                    })}
-                />
-            </section>
+            <RunMap
+                key={run.id}
+                told={{
+                    run,
+                    project,
+                    steps,
+                    events,
+                    gateway,
+                    loopRules,
+                    week,
+                    ownComputer: ownComputer && {
+                        yours: ownComputer.command !== null,
+                        opened: ownComputer.opened_at !== null,
+                    },
+                    requester: { name: requester.name, you: requester.id === auth.user?.id },
+                    approvers: approvals
+                        .filter((approval) => approval.candidate_hash === run.candidate_hash)
+                        .flatMap((approval) =>
+                            approval.approver
+                                ? [approval.approver.id === auth.user?.id ? 'you' : approval.approver.name]
+                                : [],
+                        ),
+                    canApprove,
+                    approvedByYou,
+                    approvals: approvalsOf(run, stillNeeded, approvals.length),
+                    declinedFor: declined?.reason ?? null,
+                    next: next ? { id: next.id, number: next.number } : null,
+                    mostCalls: MOST_CALLS,
+                }}
+                patch={patch}
+                attempts={attempts}
+                live={live}
+                heading={whereItIs(run, steps)}
+                items={steps.map((step) => {
+                    // Sending back ends this attempt without failing it: the change goes on.
+                    const sentBack = step.state === 'failed' && run.status === 'sent_back';
+                    return {
+                        label:
+                            step.state === 'failed' && step.key === 'merged'
+                                ? 'Closed'
+                                : step.state === 'failed' && run.status === 'declined'
+                                  ? 'Declined'
+                                  : sentBack
+                                    ? 'Sent back'
+                                    : step.label,
+                        detail: stepDetail(run, step),
+                        state: sentBack ? 'done' : step.state,
+                        icon: sentBack ? 'reverted' : undefined,
+                        warn: sentBack,
+                    };
+                })}
+            />
 
             {ownComputer && <OnTheirComputer standing={ownComputer} runId={run.id} requester={requester.name} />}
 
@@ -557,6 +581,15 @@ export default function Show({
             </Section>
         </Layout>
     );
+}
+
+/** How many approvals the change has of the ones it needs, once it is scored. */
+function approvalsOf(run: AgentRun, stillNeeded: Requirement[], given: number) {
+    const needed = run.review?.risk?.requirements;
+    if (!needed) return null;
+    if (run.status !== 'awaiting_approval') return { have: given, need: given };
+    const missing = Math.max(0, ...stillNeeded.map((one) => one.approvals - (one.have ?? 0)));
+    return { have: given, need: given + missing };
 }
 
 /** Whether the run is the challenger's: drawn for it and allowed it. */

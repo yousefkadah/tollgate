@@ -5,6 +5,8 @@ import Layout from '../components/Layout';
 import GuideCard from '../components/guide';
 import { Icon, type IconName } from '../components/icons';
 import { Logo, agentLogos } from '../components/logos';
+import { SystemMap } from '../components/map/SystemMap';
+import type { SystemMapData } from '../components/map/system';
 import { Dot, StatTile } from '../components/overview';
 import { type RunGroup, StepStrip, ago, groups, whereItIs } from '../components/progress';
 import { agentLabels } from '../components/rules/summary';
@@ -60,6 +62,7 @@ interface Usage {
 
 interface Props {
     waiting: { for_you: Waiting[]; for_others: number };
+    map: SystemMapData;
     counts: Record<'in_progress' | 'awaiting_approval' | 'done_this_week' | 'stopped_this_week', number>;
     running: Running[];
     delivered: Delivered[];
@@ -88,12 +91,12 @@ function greeting() {
 }
 
 export default function Dashboard(props: Props) {
-    const { waiting, counts, running, delivered, history, usage, addProject, canStart } = props;
+    const { waiting, counts, map, running, delivered, history, usage, addProject, canStart } = props;
     const { auth, guide, helper } = usePage<SharedProps>().props;
     const live = counts.in_progress > 0;
     const { start, stop } = usePoll(
         REFRESH_MS,
-        { only: ['waiting', 'counts', 'running', 'delivered', 'history', 'usage', 'guide'] },
+        { only: ['waiting', 'counts', 'map', 'running', 'delivered', 'history', 'usage', 'guide'] },
         { autoStart: false },
     );
     useEffect(() => {
@@ -168,6 +171,7 @@ export default function Dashboard(props: Props) {
                                 );
                             })}
                         </div>
+                        <SystemMap map={map} waiting={waiting.for_you} />
                         <div className="grid items-start gap-6 @3xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
                             <div className="grid gap-6">
                                 <ForYou waiting={waiting} />

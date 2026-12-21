@@ -22,17 +22,26 @@ const circle: Record<StepState, string> = {
 
 const line = (state: StepState) => (state === 'waiting' ? 'bg-rule' : state === 'failed' ? 'bg-stop/60' : 'bg-sign');
 
-/** Steps joined by a line, green as far as the work has got: a row, or a column on a narrow screen. */
-export function Stepper({ items }: { items: StepperItem[] }) {
+/**
+ * Steps joined by a line, coloured as far as the work has got: a row, or a column on a narrow screen.
+ * With `onPick` each step is a button, and the one `picked` is marked.
+ */
+export function Stepper({
+    items,
+    picked,
+    onPick,
+}: {
+    items: StepperItem[];
+    picked?: number;
+    onPick?: (index: number) => void;
+}) {
     return (
         <ol className="flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-0">
             {items.map((step, index) => {
                 const next = items[index + 1];
+                const Step = onPick ? 'button' : 'div';
                 return (
-                    <li
-                        key={step.label}
-                        className="relative flex min-w-0 items-start gap-3 sm:flex-1 sm:flex-col sm:items-center sm:gap-0 sm:text-center"
-                    >
+                    <li key={step.label} className="relative min-w-0 sm:flex-1">
                         {index > 0 && (
                             <span
                                 className={`absolute top-3.5 right-1/2 hidden h-0.5 w-full -translate-y-1/2 sm:block ${line(step.state)}`}
@@ -45,34 +54,47 @@ export function Stepper({ items }: { items: StepperItem[] }) {
                                 aria-hidden="true"
                             />
                         )}
-                        <span
-                            className={`relative z-10 flex size-7 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${
-                                step.warn && step.state === 'done' ? 'bg-amber text-ink' : circle[step.state]
-                            }`}
-                            aria-hidden="true"
+                        <Step
+                            {...(onPick && {
+                                type: 'button' as const,
+                                onClick: () => onPick(index),
+                                'aria-pressed': picked === index,
+                            })}
+                            className="group flex w-full items-start gap-3 text-left sm:flex-col sm:items-center sm:gap-0 sm:text-center"
                         >
-                            {step.state === 'done' ? (
-                                step.icon ? (
-                                    <Icon name={step.icon} className="size-4" />
+                            <span
+                                className={`relative z-10 flex size-7 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${
+                                    step.warn && step.state === 'done' ? 'bg-amber text-ink' : circle[step.state]
+                                } ${picked === index ? 'ring-4 ring-live/30' : ''}`}
+                                aria-hidden="true"
+                            >
+                                {step.state === 'done' ? (
+                                    step.icon ? (
+                                        <Icon name={step.icon} className="size-4" />
+                                    ) : (
+                                        <Icon name="check" className="size-4" />
+                                    )
+                                ) : step.state === 'failed' ? (
+                                    <Icon name="stop" className="size-4" />
                                 ) : (
-                                    <Icon name="check" className="size-4" />
-                                )
-                            ) : step.state === 'failed' ? (
-                                <Icon name="stop" className="size-4" />
-                            ) : (
-                                index + 1
-                            )}
-                            {step.state === 'current' && (
-                                <span className="absolute inset-0 animate-ping rounded-full border-2 border-live opacity-40" />
-                            )}
-                        </span>
-                        <span className="flex min-w-0 flex-col pt-0.5 sm:items-center sm:pt-0">
-                            <span className="text-sm font-medium sm:mt-2 sm:px-1">
-                                {step.label}
-                                <span className="sr-only">: {stateNames[step.state]}</span>
+                                    index + 1
+                                )}
+                                {step.state === 'current' && (
+                                    <span className="absolute inset-0 animate-ping rounded-full border-2 border-live opacity-40" />
+                                )}
                             </span>
-                            <span className="text-xs text-muted sm:px-1">{step.detail}</span>
-                        </span>
+                            <span className="flex min-w-0 flex-col pt-0.5 sm:items-center sm:pt-0">
+                                <span
+                                    className={`text-sm font-medium sm:mt-2 sm:px-1 ${onPick ? 'group-hover:text-sign' : ''} ${
+                                        picked === index ? 'text-sign' : ''
+                                    }`}
+                                >
+                                    {step.label}
+                                    <span className="sr-only">: {stateNames[step.state]}</span>
+                                </span>
+                                <span className="text-xs text-muted sm:px-1">{step.detail}</span>
+                            </span>
+                        </Step>
                     </li>
                 );
             })}
@@ -138,7 +160,7 @@ export function whereItIs(run: Pick<AgentRun, 'status' | 'agent'>, steps: RunSte
     }
     if (current) {
         if (run.status === 'queued') return 'Queued';
-        if (current.key === 'approved') return 'Waiting for approval';
+        if (current.key === 'approved') return run.status === 'running' ? 'Reviewers at work' : 'Waiting for approval';
         if (current.key === 'merged') return 'Open for review';
         if (current.key === 'agent') {
             return run.agent === OWN_COMPUTER ? 'Waiting for Claude Code on a person’s computer' : 'Agent at work';
@@ -162,7 +184,7 @@ export function stepDetail(run: Pick<AgentRun, 'status' | 'agent'>, step: RunSte
     }
     if (step.state === 'current') {
         if (run.status === 'queued') return 'Queued';
-        if (step.key === 'approved') return 'Waiting for approval';
+        if (step.key === 'approved') return run.status === 'running' ? 'Reviewers at work' : 'Waiting for approval';
         if (step.key === 'merged') return 'Open for review';
         if (step.key === 'agent' && run.agent === OWN_COMPUTER) return 'On their computer';
         return 'In progress';
