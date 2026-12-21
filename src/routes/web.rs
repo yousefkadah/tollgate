@@ -3,7 +3,7 @@ use laravel::http::middleware::{Throttle, ValidateSignature};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    accounts, chatgpt_accounts, chatgpt_sign_ins, claude_accounts, export_attempts, exports, github_apps,
+    accounts, chatgpt_accounts, chatgpt_sign_ins, claude_accounts, dashboard, export_attempts, exports, github_apps,
     github_installations, helper_messages, improvement_dismissals, improvement_runs, improvements, integrations,
     metrics, model_routes, notification_channels, notification_settings, notifications, organization_budgets,
     organization_exports, organization_policy_repositories, organization_retention, organization_rule_packs,
@@ -44,7 +44,8 @@ pub fn routes(route: &mut Router) {
         .group(|route| {
             route.post("/logout", sessions::destroy);
 
-            route.redirect("/", "/runs");
+            route.redirect("/", "/dashboard");
+            route.get("/dashboard", dashboard::index);
             route.get("/runs", runs::index);
             route.get("/runs/create", runs::create);
             route.post("/runs", runs::store);

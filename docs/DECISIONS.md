@@ -826,3 +826,16 @@ Connecting GitHub meant making a token there, picking its permissions, choosing 
 - No dependency was added.
 
 See THREAT-MODEL.md, T36.
+
+## 0063 A dashboard first, and the menu down the side
+
+People landed on the list of runs. It said how many changes waited for approval, not whether any of them waited for the reader, and rules, proposals and runs that need a person's own Claude Code each waited on a page of their own. The menu across the top had grown to nine links and wrapped on a narrower window. The owner asked why Tollgate doesn't start with a dashboard, as Laravel's starter kits do.
+
+- **The first page answers "what do I do now?"** Its main list is what waits for the person who opens it: changes to approve, runs that wait for their Claude Code, rule versions to approve, proposals to start or dismiss. Each has one button, which opens the page where it is done. Nothing is approved from the dashboard.
+- **It asks, and never decides.** An entry is there because the check behind its own page lets this person act: the role, and for a change also the trust core's separation of duties. If someone else has to approve it, the dashboard says only that a change waits for someone else. A run whose rules no longer read counts as that too, so one broken run can't keep the first page from opening; its own page says what is wrong.
+- **The rest is what happened**: runs under way with their steps, runs done and stopped in the last two weeks, the changes delivered last, and what is used of the person's Claude or ChatGPT week. The month's budget shows only to people who manage it, as on the Models page.
+- **The browser draws the days.** The server can't tell when a person's day starts, so it sends counts for each quarter of an hour, and the browser adds them up by its own calendar. A delivery counts on the day it was made, from the journal, not on the day it was merged.
+- **The Runs page is now only the list.** Its count tiles and the setup guide moved to the dashboard (0045, 0061), and each tile opens the list with that filter.
+- **The menu looks like the starter kit's, but is Tollgate's own.** The kit's sidebar needs shadcn/ui, Radix and Lucide's React package. Tollgate adds no packages for looks, so the menu is one small component with the icons already here. It has three groups, shrinks to icons on narrower windows, beside the open helper or when the person says so, and slides in from the left on a phone. Whether it is shrunk is remembered in the browser.
+- The setup guide's progress shows at the foot of the menu on every other page until the first approval.
+- No dependency was added.

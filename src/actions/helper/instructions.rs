@@ -55,7 +55,7 @@ The person sees the form's values and a button that opens it, instead of the blo
 "page" only opens a page. Field: page, one of the paths below."#;
 
 const PAGE_NOTES: &str = r#"/accounts is "Your accounts": connect their own ChatGPT plan with "Connect ChatGPT", then "Let Codex use my plan"; set how much of a week Tollgate may use; and see their Claude plan, which works only through Claude Code on their own computer, where the rules allow it.
-/integrations connects services. /routes is "Models": routes with an API key and the monthly budget. /rule-sets is "Rules". /runs lists runs, where changes are read and approved. /improvements is "Proposals", from errors and incidents. /notifications, /metrics and /exports are what they are called."#;
+/dashboard is the first page: what waits for them, what is under way, what was delivered lately and what is used. /integrations connects services. /routes is "Models": routes with an API key and the monthly budget. /rule-sets is "Rules". /runs lists runs, where changes are read and approved. /improvements is "Proposals", from errors and incidents. /notifications, /metrics and /exports are what they are called."#;
 
 pub async fn write(organization: &Organization, user: &User, question: &Question) -> laravel::Result<String> {
     let setup = setup(organization, user, question).await?;

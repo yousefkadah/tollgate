@@ -1,3 +1,4 @@
+import { Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 import { Icon, type IconName } from './icons';
@@ -14,7 +15,7 @@ export function Dot({ color, pulse = false, size = 'size-2.5' }: { color: string
     );
 }
 
-/** A count in a card, with an icon and a line on what it counts. Clicking it filters, when given `onClick`. */
+/** A count in a card, with an icon and a line on what it counts. It is a link when given `href`, and filters when given `onClick`. */
 export function StatTile({
     icon,
     color,
@@ -22,6 +23,7 @@ export function StatTile({
     value,
     note,
     active = false,
+    href,
     onClick,
 }: {
     icon: IconName;
@@ -31,13 +33,14 @@ export function StatTile({
     value: ReactNode;
     note: string;
     active?: boolean;
+    href?: string;
     onClick?: () => void;
 }) {
     const body = (
         <>
             <span className="flex items-center gap-2 text-xs text-muted">
                 <span
-                    className={`flex size-6 items-center justify-center rounded-full ${color} ${
+                    className={`flex size-6 shrink-0 items-center justify-center rounded-full ${color} ${
                         color === 'bg-amber' || color === 'bg-good' ? 'text-ink' : 'text-white'
                     }`}
                     aria-hidden="true"
@@ -53,6 +56,13 @@ export function StatTile({
     const frame = `flex flex-col items-start rounded-xl border bg-white p-4 text-left shadow-sm ${
         active ? 'border-sign ring-2 ring-sign/20' : 'border-rule'
     }`;
+    if (href) {
+        return (
+            <Link href={href} className={`${frame} transition hover:border-sign hover:shadow`}>
+                {body}
+            </Link>
+        );
+    }
     return onClick ? (
         <button type="button" onClick={onClick} aria-pressed={active} className={`${frame} transition hover:shadow`}>
             {body}

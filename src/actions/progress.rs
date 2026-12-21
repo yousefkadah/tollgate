@@ -1,8 +1,11 @@
-//! How far each run has got, step by step, read from its journal and status, for the runs
-//! pages to draw. It decides nothing: the workflow and the trust core do, and this only
-//! reports what they recorded.
+//! How far each run has got, step by step, read from its journal and status, and how many
+//! runs are where, for the dashboard and the runs pages to draw. It decides nothing: the
+//! workflow and the trust core do, and this only reports what they recorded.
 
-use laravel::time::Timestamp;
+use std::collections::BTreeMap;
+
+use laravel::db::Builder;
+use laravel::time::{Timestamp, ToSpan};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -149,4 +152,100 @@ pub fn of(run: &AgentRun, host: CodeHost, events: &[RunEvent]) -> Vec<Step> {
             Step { key, label, state, at }
         })
         .collect()
+}
+
+/// The steps of each of `runs`, by the run's ID. `hosts` holds the code host of each of
+/// their projects.
+pub async fn of_each(runs: &[AgentRun], hosts: &BTreeMap<u64, CodeHost>) -> laravel::Result<BTreeMap<u64, Vec<Step>>> {
+    let ids: Vec<u64> = runs.iter().map(|run| run.id).collect();
+    let events = RunEvent::query()
+        .filter(RunEvent::agent_run_id.is_in(ids) & RunEvent::kind.is_in(KINDS))
+        .get()
+        .await?;
+    Ok(runs
+        .iter()
+        .map(|run| (run.id, of(run, hosts[&run.project_id], &events)))
+        .collect())
+}
+
+/// The runs that need nobody now: queued, at work, or approved and being delivered.
+pub const IN_PROGRESS: [RunStatus; 3] = [RunStatus::Queued, RunStatus::Running, RunStatus::Approved];
+const DONE: [RunStatus; 2] = [RunStatus::Delivered, RunStatus::Completed];
+const STOPPED: [RunStatus; 4] = [
+    RunStatus::Rejected,
+    RunStatus::Failed,
+    RunStatus::Blocked,
+    RunStatus::Declined,
+];
+
+/// What is in progress and waiting now, and what was done or stopped in the last week.
+#[derive(Debug, Serialize)]
+pub struct Counts {
+    pub in_progress: u64,
+    pub awaiting_approval: u64,
+    pub done_this_week: u64,
+    pub stopped_this_week: u64,
+}
+
+pub async fn counts(projects: &[u64]) -> laravel::Result<Counts> {
+    let week = (laravel::now() - 7.days()).timestamp();
+    let lately = AgentRun::updated_at.ge(week);
+    Ok(Counts {
+        in_progress: among(projects, &IN_PROGRESS).count().await?,
+        awaiting_approval: among(projects, &[RunStatus::AwaitingApproval]).count().await?,
+        done_this_week: among(projects, &DONE).filter(lately.clone()).count().await?,
+        stopped_this_week: among(projects, &STOPPED).filter(lately).count().await?,
+    })
+}
+
+fn among(projects: &[u64], statuses: &[RunStatus]) -> Builder<AgentRun> {
+    AgentRun::query().filter(AgentRun::project_id.is_in(projects.to_vec()) & AgentRun::status.is_in(statuses.to_vec()))
+}
+
+/// How many runs were done and stopped in the quarter hour that starts at `at`. The
+/// browser adds them up into days, since only it knows when the person's day starts.
+#[derive(Debug, Serialize)]
+pub struct Quarter {
+    pub at: Timestamp,
+    pub done: u32,
+    pub stopped: u32,
+}
+
+const QUARTER_SECONDS: i64 = 15 * 60;
+
+/// The quarter hours since `since` in which runs of `projects` were done or stopped,
+/// oldest first. A delivery counts when it was made, whatever happened to it later.
+pub async fn history(projects: &[u64], since: Timestamp) -> laravel::Result<Vec<Quarter>> {
+    let delivered = among(projects, &[RunStatus::Delivered]).select_column(AgentRun::id);
+    let deliveries = RunEvent::query()
+        .filter(
+            RunEvent::agent_run_id.is_in(delivered) & RunEvent::kind.eq("delivered") & RunEvent::created_at.ge(since),
+        )
+        .pluck(RunEvent::created_at)
+        .await?;
+    let completed = ended(projects, &[RunStatus::Completed], since).await?;
+    let stopped = ended(projects, &STOPPED, since).await?;
+
+    let mut quarters: BTreeMap<i64, (u32, u32)> = BTreeMap::new();
+    let start = |at: &Timestamp| at.as_second().div_euclid(QUARTER_SECONDS) * QUARTER_SECONDS;
+    for at in deliveries.iter().flatten().chain(&completed) {
+        quarters.entry(start(at)).or_default().0 += 1;
+    }
+    for at in &stopped {
+        quarters.entry(start(at)).or_default().1 += 1;
+    }
+    Ok(quarters
+        .into_iter()
+        .filter_map(|(second, (done, stopped))| {
+            let at = Timestamp::from_second(second).ok()?;
+            Some(Quarter { at, done, stopped })
+        })
+        .collect())
+}
+
+async fn ended(projects: &[u64], statuses: &[RunStatus], since: Timestamp) -> laravel::Result<Vec<Timestamp>> {
+    among(projects, statuses)
+        .filter(AgentRun::updated_at.ge(since))
+        .pluck(AgentRun::updated_at)
+        .await
 }

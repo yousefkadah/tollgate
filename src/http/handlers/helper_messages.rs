@@ -50,7 +50,7 @@ pub async fn store(
             .chars()
             .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
             .collect(),
-        page: shortened(form.page.as_deref().unwrap_or("/runs"), 255),
+        page: shortened(form.page.as_deref().unwrap_or("/dashboard"), 255),
         errors: form
             .errors
             .unwrap_or_default()

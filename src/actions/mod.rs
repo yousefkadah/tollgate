@@ -23,3 +23,4 @@ pub mod runs;
 pub mod scorecards;
 pub mod setup;
 pub mod tokens;
+pub mod waiting;

@@ -354,6 +354,17 @@ Acceptance tests:
 
 - [x] Allowing Tollgate on GitHub connects it without a token, and no page shows the key. An answer that is forged, late, used before, another person's or for another organization is refused, and an installation named in the address isn't believed. The earlier connection works until the new one does. Only a chief engineer in a browser session connects or disconnects. A repository's own test folders are the ones suggested, and one that can't be read is explained (`tests/connect_github.rs`, `crates/tollgate-core/tests/connect.rs`)
 
+### V11 Dashboard
+
+The first page should say what to do now, not only what there is.
+
+- [x] A dashboard as the first page: what waits for the person, runs under way, the last two weeks, deliveries, and what is used of plans and budgets (0063)
+- [x] The menu down the left side, as in Laravel's starter kits, with Tollgate's own components: it shrinks to icons and slides in on a phone (0063)
+
+Acceptance tests:
+
+- [x] A change is listed as waiting only for someone who may approve it now, a rule version never for whoever proposed it, a run only for the person whose computer it needs. Another organization's work shows nowhere, and the budget only to people who manage it. A delivery counts on the day it was made, also after its merge
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

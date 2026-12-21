@@ -157,7 +157,7 @@ export default function HelperPanel() {
     const suggestions = refused ? ['Why was that refused?'] : [...(starters[next] ?? []), ...always].slice(0, 4);
     const quiet = messages.length === 0 && !asking;
     // The home page shows the whole guide itself.
-    const small = !quiet || page.component === 'Runs/Index';
+    const small = !quiet || page.component === 'Dashboard';
     const send = (question: string) => void ask(question, page.url, errors ?? {});
     const typed = (event: KeyboardEvent<HTMLTextAreaElement>) => {
         if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {

@@ -53,7 +53,7 @@ async fn groups_decide_the_role_at_every_sign_in(app: Application) -> laravel::R
     let _idp = social::fake().with("sso", person("idp-1", "ada@acme.test", &["eng"]));
     app.get("/auth/sso/callback")
         .await
-        .assert_redirect_to("/runs")
+        .assert_redirect_to("/dashboard")
         .assert_authenticated();
     assert_eq!(role_of(&organization, "ada@acme.test").await?, Some(Role::Engineer));
     let user = User::first_where(User::email.eq("ada@acme.test")).await?.unwrap();
@@ -63,7 +63,7 @@ async fn groups_decide_the_role_at_every_sign_in(app: Application) -> laravel::R
     let _idp = social::fake().with("sso", person("idp-1", "ada@acme.test", &["eng", "leads"]));
     app.get("/auth/sso/callback")
         .await
-        .assert_redirect_to("/runs")
+        .assert_redirect_to("/dashboard")
         .assert_authenticated_as(&user);
     assert_eq!(
         role_of(&organization, "ada@acme.test").await?,
@@ -125,14 +125,14 @@ async fn the_login_page_offers_single_sign_on_when_it_is_configured(app: Applica
 }
 
 #[laravel::test(app = common::app)]
-async fn a_password_login_lands_on_the_runs_list(app: Application) -> laravel::Result<()> {
+async fn a_password_login_lands_on_the_dashboard(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     app.post("/login")
         .form([("email", user.email.as_str()), ("password", "password")])
         .await
-        .assert_redirect_to("/runs")
+        .assert_redirect_to("/dashboard")
         .assert_authenticated_as(&user);
-    app.get("/").acting_as(&user).await.assert_redirect_to("/runs");
+    app.get("/").acting_as(&user).await.assert_redirect_to("/dashboard");
     Ok(())
 }
 

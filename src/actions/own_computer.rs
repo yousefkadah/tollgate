@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use laravel::db::Builder;
 use laravel::model::{create, update};
 use laravel::task;
 use laravel::time::Timestamp;
@@ -30,7 +31,7 @@ use tollgate_core::tree::{Manifest, remove_tree};
 
 use crate::actions::runs::{self, AgentRan, RunDirs};
 use crate::actions::{journal, rules};
-use crate::models::{AgentRun, ClaudeAccount, JobKind, JobStatus, ModelRoute, Project, RunStatus, WorkerJob};
+use crate::models::{AgentRun, ClaudeAccount, JobKind, JobStatus, ModelRoute, Project, RunStatus, User, WorkerJob};
 use crate::support::artifacts::exit_code;
 use crate::support::program_here;
 use crate::workers::coordinator;
@@ -78,14 +79,22 @@ pub enum Next {
 
 /// The runs waiting for their person, oldest first.
 pub async fn waiting() -> laravel::Result<Vec<AgentRun>> {
+    waiting_in(AgentRun::query()).await
+}
+
+/// The ones that wait for `user`.
+pub async fn waiting_for(user: &User) -> laravel::Result<Vec<AgentRun>> {
+    waiting_in(AgentRun::query().filter(AgentRun::requested_by_id.eq(user.id))).await
+}
+
+async fn waiting_in(runs: Builder<AgentRun>) -> laravel::Result<Vec<AgentRun>> {
     let jobs = WorkerJob::query()
         .filter(WorkerJob::kind.eq(JobKind::Person) & WorkerJob::status.is_in([JobStatus::Queued, JobStatus::Claimed]))
         .order_by(WorkerJob::id.asc())
         .get()
         .await?;
     let ids: Vec<u64> = jobs.iter().map(|job| job.agent_run_id).collect();
-    AgentRun::query()
-        .filter(AgentRun::id.is_in(ids) & AgentRun::status.eq(RunStatus::Running))
+    runs.filter(AgentRun::id.is_in(ids) & AgentRun::status.eq(RunStatus::Running))
         .order_by(AgentRun::id.asc())
         .get()
         .await

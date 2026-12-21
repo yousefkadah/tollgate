@@ -20,8 +20,9 @@ use std::ops::Range;
 pub const TALK_TOKENS: u64 = 200_000;
 
 /// The console's pages the helper may point someone to.
-pub const PAGES: [&str; 9] = [
+pub const PAGES: [&str; 10] = [
     "/accounts",
+    "/dashboard",
     "/exports",
     "/improvements",
     "/integrations",

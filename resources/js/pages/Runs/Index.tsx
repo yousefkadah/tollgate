@@ -2,49 +2,32 @@ import { Link, usePage, usePoll } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
 import Layout from '../../components/Layout';
-import GuideCard from '../../components/guide';
 import { Icon } from '../../components/icons';
 import { Logo, agentLogos } from '../../components/logos';
-import { Dot, FilterTabs, StatTile } from '../../components/overview';
+import { Dot, FilterTabs } from '../../components/overview';
 import { type RunGroup, StepStrip, ago, groupOf, groups, whereItIs } from '../../components/progress';
-import type { AgentRun, Project, RunStep, SharedProps } from '../../types';
-
-interface Summary {
-    in_progress: number;
-    awaiting_approval: number;
-    done_this_week: number;
-    stopped_this_week: number;
-}
+import type { AgentRun, Project, RunStep } from '../../types';
 
 interface Props {
     runs: AgentRun[];
     projects: Project[];
     steps: Record<number, RunStep[]>;
-    summary: Summary;
     /** The organization this person may add a project to here, if there is one. */
     addProject: number | null;
 }
 
-const tiles: { group: RunGroup; value: (summary: Summary) => number; note: string }[] = [
-    { group: 'in_progress', value: (summary) => summary.in_progress, note: 'Queued, running or delivering now' },
-    { group: 'awaiting_approval', value: (summary) => summary.awaiting_approval, note: 'Each waits for a person' },
-    { group: 'done', value: (summary) => summary.done_this_week, note: 'Delivered or finished this week' },
-    {
-        group: 'stopped',
-        value: (summary) => summary.stopped_this_week,
-        note: 'Stopped by a rule, a failure or a person this week',
-    },
-];
-
 /** How often the list refreshes while a run is in progress. */
 const REFRESH_MS = 4000;
 
-export default function Index({ runs, projects, steps, summary, addProject }: Props) {
-    const { guide, helper } = usePage<SharedProps>().props;
-    const [filter, setFilter] = useState<RunGroup | 'all'>('all');
+/** The group the address asks for, as the dashboard's tiles do. */
+const asked = (url: string) => groups.find((g) => url.endsWith(`?show=${g.key}`))?.key ?? 'all';
+
+export default function Index({ runs, projects, steps, addProject }: Props) {
+    const { url } = usePage();
+    const [filter, setFilter] = useState<RunGroup | 'all'>(asked(url));
     const projectName = (id: number) => projects.find((p) => p.id === id)?.name ?? `#${id}`;
     const live = runs.some((run) => groupOf[run.status] === 'in_progress');
-    const { start, stop } = usePoll(REFRESH_MS, { only: ['runs', 'steps', 'summary', 'guide'] }, { autoStart: false });
+    const { start, stop } = usePoll(REFRESH_MS, { only: ['runs', 'steps', 'guide'] }, { autoStart: false });
     useEffect(() => {
         if (live) start();
         else stop();
@@ -67,7 +50,7 @@ export default function Index({ runs, projects, steps, summary, addProject }: Pr
                     )}
                 </div>
                 <div className="flex flex-wrap gap-2">
-                    {addProject !== null && !(guide && projects.length === 0) && (
+                    {addProject !== null && (
                         <Link
                             href={`/organizations/${addProject}/projects/create`}
                             className={`flex items-center gap-1.5 rounded-md px-4 py-2 text-sm font-medium shadow-sm ${projects.length === 0 ? 'bg-sign text-white hover:bg-sign-deep' : 'border border-rule bg-white hover:border-sign hover:text-sign'}`}
@@ -88,30 +71,7 @@ export default function Index({ runs, projects, steps, summary, addProject }: Pr
                 </div>
             </div>
 
-            {guide && <GuideCard guide={guide} helper={helper} />}
-
-            <div
-                className={`mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 ${guide && runs.length === 0 ? 'hidden' : ''}`}
-            >
-                {tiles.map((tile) => {
-                    const group = groups.find((g) => g.key === tile.group)!;
-                    const active = filter === tile.group;
-                    return (
-                        <StatTile
-                            key={tile.group}
-                            icon={group.icon}
-                            color={group.dot}
-                            label={group.label}
-                            value={tile.value(summary)}
-                            note={tile.note}
-                            active={active}
-                            onClick={() => setFilter(active ? 'all' : tile.group)}
-                        />
-                    );
-                })}
-            </div>
-
-            {runs.length === 0 && guide ? null : runs.length === 0 && projects.length === 0 && addProject !== null ? (
+            {runs.length === 0 && projects.length === 0 && addProject !== null ? (
                 <p className="rounded-xl border border-dashed border-rule bg-white p-10 text-center text-muted">
                     Add the first repository agents may work on, then give one a task.
                 </p>
