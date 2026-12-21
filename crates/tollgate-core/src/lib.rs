@@ -31,6 +31,7 @@
 //! - [`plan`]: a person's own ChatGPT plan: what a sign-in must prove, and the token
 //!   limits that stop it.
 //! - [`helper`]: what the setup helper, an AI model, may be told and may suggest.
+//! - [`connect`]: which answers connect a code host, and where its app counts.
 //! - [`gateway`]: which model calls the gateway may forward: the run's model and
 //!   endpoints only, and no tool that runs at the provider.
 //! - [`ticket`]: the ticket text an agent reads, with hidden parts removed and reported.
@@ -51,6 +52,7 @@ pub mod audit;
 pub mod bundle;
 pub mod candidate;
 pub mod codeowners;
+pub mod connect;
 pub mod error;
 pub mod evidence;
 pub mod gateway;

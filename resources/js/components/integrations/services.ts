@@ -1,0 +1,203 @@
+export interface Organization {
+    id: number;
+    name: string;
+}
+
+export interface IntegrationRow {
+    id: number;
+    organization_id: number;
+    provider: string;
+    settings: {
+        url?: string | null;
+        api_url?: string | null;
+        email?: string | null;
+        app_id?: string | null;
+        installation_id?: string | null;
+        organization?: string | null;
+        /** Set when GitHub was connected with one click. */
+        account?: string | null;
+        repositories?: string | null;
+        manage_url?: string | null;
+    };
+    has_token: boolean;
+}
+
+/** A GitHub App that was made, but is on no repository yet. */
+export interface GithubSetup {
+    id: number;
+    organization_id: number;
+    slug: string;
+    owner: string;
+}
+
+export interface Service {
+    name: string;
+    /** What Tollgate uses it for. */
+    purpose: string;
+    /** Whether Tollgate only ever reads it. */
+    readOnly?: boolean;
+    /** The address field: asked first where every customer has their own, else only for a server of one's own. */
+    address?: { label: string; placeholder: string; everyone?: boolean };
+    /** The service's own page for making the token, given the address as typed so far. */
+    make: { label: string; at: (address: string) => string | null }[];
+    /** What to press and pick there. */
+    how: string;
+    token: string;
+}
+
+const https = (address: string) => {
+    const typed = address.trim().replace(/\/+$/, '');
+    return typed.startsWith('https://') && typed.length > 'https://'.length ? typed : null;
+};
+
+export const services: Record<string, Service> = {
+    github: {
+        name: 'GitHub',
+        purpose: 'Repositories, tickets and draft pull requests',
+        address: { label: 'Server address', placeholder: 'https://github.example.com' },
+        make: [
+            {
+                label: 'Open GitHub’s token form',
+                // A fine-grained token with what Tollgate needs filled in.
+                at: () =>
+                    `https://github.com/settings/personal-access-tokens/new?${new URLSearchParams({
+                        name: 'Tollgate',
+                        description: 'Lets Tollgate read a repository and open draft pull requests',
+                        contents: 'write',
+                        pull_requests: 'write',
+                        statuses: 'write',
+                        issues: 'write',
+                    })}`,
+            },
+        ],
+        how: 'The permissions are filled in. Under Repository access, pick the repositories Tollgate may use.',
+        token: 'Token',
+    },
+    gitlab: {
+        name: 'GitLab',
+        purpose: 'Repositories, tickets and draft merge requests',
+        address: { label: 'Server address', placeholder: 'https://gitlab.example.com' },
+        make: [
+            {
+                label: 'Open GitLab’s token form',
+                at: (address) =>
+                    `${https(address) ?? 'https://gitlab.com'}/-/user_settings/personal_access_tokens?name=Tollgate&scopes=api`,
+            },
+        ],
+        how: 'The name and the one permission it needs, api, are filled in. Press the button to create it.',
+        token: 'Access token',
+    },
+    azure_devops: {
+        name: 'Azure DevOps',
+        purpose: 'Repositories and draft pull requests',
+        address: { label: 'Your organization’s address', placeholder: 'https://dev.azure.com/contoso', everyone: true },
+        make: [
+            {
+                label: 'Open Azure DevOps’ tokens',
+                at: (address) => {
+                    const own = https(address);
+                    return own && `${own}/_usersSettings/tokens`;
+                },
+            },
+        ],
+        how: 'Press New Token. Under Code, tick Read & write and Status.',
+        token: 'Personal access token',
+    },
+    bitbucket: {
+        name: 'Bitbucket Cloud',
+        purpose: 'Repositories and draft pull requests',
+        make: [
+            {
+                label: 'Open Atlassian’s API tokens',
+                at: () => 'https://id.atlassian.com/manage-profile/security/api-tokens',
+            },
+        ],
+        how: 'Press Create API token with scopes, choose Bitbucket, and allow reading and writing repositories and pull requests.',
+        token: 'API token or access token',
+    },
+    jira: {
+        name: 'Jira',
+        purpose: 'Issues a run can start from',
+        address: { label: 'Your site’s address', placeholder: 'https://acme.atlassian.net', everyone: true },
+        make: [
+            {
+                label: 'Open Atlassian’s API tokens',
+                at: () => 'https://id.atlassian.com/manage-profile/security/api-tokens',
+            },
+        ],
+        how: 'Press Create API token. On a Jira server of your own, make a personal access token in your profile there instead.',
+        token: 'API token',
+    },
+    linear: {
+        name: 'Linear',
+        purpose: 'Issues a run can start from',
+        make: [{ label: 'Open Linear’s API keys', at: () => 'https://linear.app/settings/account/security' }],
+        how: 'Under Personal API keys, make a new key that can read and write: Tollgate comments on the issue.',
+        token: 'API key',
+    },
+    sentry: {
+        name: 'Sentry',
+        purpose: 'Resolved errors propose regression tests',
+        readOnly: true,
+        address: { label: 'Server address', placeholder: 'https://sentry.example.com' },
+        make: [
+            {
+                label: 'Open Sentry’s tokens',
+                at: (address) => `${https(address) ?? 'https://sentry.io'}/settings/account/api/auth-tokens/`,
+            },
+        ],
+        how: 'Press Create New Token. Reading is enough: give it no permission to write.',
+        token: 'Auth token',
+    },
+    pagerduty: {
+        name: 'PagerDuty',
+        purpose: 'Incidents propose alerts and runbooks',
+        readOnly: true,
+        address: { label: 'API address', placeholder: 'https://api.eu.pagerduty.com' },
+        make: [
+            {
+                label: 'See where PagerDuty keeps them',
+                at: () => 'https://docs.pagerduty.com/account-admin/api-access-keys',
+            },
+        ],
+        how: 'In PagerDuty, open Integrations, then API Access Keys. Create a key and tick Read-only.',
+        token: 'REST API key',
+    },
+    datadog: {
+        name: 'Datadog',
+        purpose: 'Monitors that fired propose runbooks',
+        readOnly: true,
+        address: {
+            label: 'The Datadog site you sign in to',
+            placeholder: 'https://app.datadoghq.com',
+            everyone: true,
+        },
+        make: [
+            {
+                label: 'Open API keys',
+                at: (address) => `${https(address) ?? 'https://app.datadoghq.com'}/organization-settings/api-keys`,
+            },
+            {
+                label: 'Open application keys',
+                at: (address) =>
+                    `${https(address) ?? 'https://app.datadoghq.com'}/organization-settings/application-keys`,
+            },
+        ],
+        how: 'Make one of each. The application key needs only monitors_read.',
+        token: 'API key',
+    },
+};
+
+export const families: { label: string; note: string; services: string[] }[] = [
+    {
+        label: 'Other code hosts',
+        note: 'Where runs start from and approved changes are delivered',
+        services: ['gitlab', 'azure_devops', 'bitbucket'],
+    },
+    { label: 'Trackers', note: 'Tickets a run can start from', services: ['jira', 'linear'] },
+    {
+        label: 'Production signals',
+        note: 'Tollgate only reads these, to propose improvements',
+        services: ['sentry', 'pagerduty', 'datadog'],
+    },
+];

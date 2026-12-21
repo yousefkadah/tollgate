@@ -7,6 +7,8 @@ pub mod evidence_key;
 pub mod export_attempts;
 pub mod exports;
 pub mod gateway;
+pub mod github_apps;
+pub mod github_installations;
 pub mod helper_messages;
 pub mod improvement_dismissals;
 pub mod improvement_runs;

@@ -1,0 +1,540 @@
+//! Acceptance: whoever sets Tollgate up connects GitHub by allowing it there, without
+//! ever seeing a token. GitHub makes a private app for them that has only the
+//! permissions Tollgate uses, and hands its key straight to Tollgate. What comes back in
+//! the browser's address decides nothing: it must belong to the sign-in this person
+//! started, and which repositories the app is on is asked of GitHub itself.
+
+mod common;
+
+use std::sync::{Arc, Mutex};
+
+use app::integrations::Connection;
+use app::models::{GithubAppSetup, Integration, Organization, Provider, Role, User};
+use aws_lc_rs::encoding::{AsDer, Pkcs8V1Der};
+use aws_lc_rs::rsa::KeySize;
+use aws_lc_rs::signature::RsaKeyPair;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use laravel::http::client::{self, HttpFake, Request};
+use laravel::model::create;
+use laravel::testing::TestResponse;
+use laravel::testing::prelude::*;
+use laravel::time::ToSpan;
+use serde_json::Value;
+
+use common::member;
+
+const HOST: &str = "localhost:8000";
+
+/// A key as GitHub hands it out, made here so no scanner takes a test for a leak.
+fn private_key() -> String {
+    let key = RsaKeyPair::generate(KeySize::Rsa2048).unwrap();
+    let der: Pkcs8V1Der = key.as_der().unwrap();
+    let kind = "PRIVATE KEY";
+    format!(
+        "-----BEGIN {kind}-----\n{}\n-----END {kind}-----\n",
+        STANDARD.encode(der.as_ref())
+    )
+}
+
+/// GitHub, with an app that is installed once `installed` says so.
+struct Github {
+    key: String,
+    installations: Arc<Mutex<Value>>,
+    http: HttpFake,
+}
+
+impl Github {
+    fn new() -> Github {
+        let key = private_key();
+        let installations = Arc::new(Mutex::new(json!([])));
+        let (pem, listed) = (key.clone(), installations.clone());
+        let http = client::fake()
+            .with(
+                "api.github.com/app-manifests/the-code/conversions",
+                move |_: &Request| {
+                    client::response().status(201).json(json!({
+                        "id": 12345,
+                        "slug": "tollgate-ab12cd",
+                        "pem": pem,
+                        "client_id": "Iv23.client",
+                        "client_secret": "client-secret-never-kept",
+                        "webhook_secret": "webhook-secret-never-kept",
+                        "html_url": "https://github.com/settings/apps/tollgate-ab12cd",
+                        "owner": { "login": "dev" },
+                    }))
+                },
+            )
+            .with("api.github.com/app-manifests/*", |_: &Request| {
+                client::response()
+                    .status(404)
+                    .json(json!({ "message": "secret-in-a-body" }))
+            })
+            .with("api.github.com/app/installations", move |_: &Request| {
+                client::response().status(200).json(listed.lock().unwrap().clone())
+            })
+            .with(
+                "api.github.com/app/installations/99/access_tokens",
+                json!({ "token": "ghs_installation" }),
+            )
+            .with(
+                "api.github.com/installation/repositories*",
+                json!({ "total_count": 2, "repositories": [
+                    { "full_name": "dev/parking-fees", "default_branch": "trunk", "archived": false },
+                    { "full_name": "dev/old", "default_branch": "main", "archived": true },
+                ] }),
+            )
+            .prevent_stray_requests();
+        Github {
+            key,
+            installations,
+            http,
+        }
+    }
+
+    /// On the person's own account, and after they opened the app up, on a stranger's.
+    fn install(&self) {
+        *self.installations.lock().unwrap() = json!([{
+            "id": 666,
+            "app_id": 12345,
+            "account": { "login": "stranger" },
+            "repository_selection": "all",
+            "html_url": "https://github.com/settings/installations/666",
+            "suspended_at": null,
+        }, {
+            "id": 99,
+            "app_id": 12345,
+            "account": { "login": "dev" },
+            "repository_selection": "selected",
+            "html_url": "https://github.com/settings/installations/99",
+            "suspended_at": null,
+        }]);
+    }
+}
+
+async fn alone() -> laravel::Result<(Organization, User)> {
+    let organization = Organization::factory().create().await?;
+    let person = member(&organization, Role::ChiefEngineer).await?;
+    Ok((organization, person))
+}
+
+fn app_path(organization: &Organization) -> String {
+    format!("/organizations/{}/github-app", organization.id)
+}
+
+fn installation_path(organization: &Organization) -> String {
+    format!("/organizations/{}/github-installation", organization.id)
+}
+
+/// Presses Connect, and returns what the browser takes to GitHub and the state it holds.
+async fn start(app: &Application, organization: &Organization, user: &User) -> (TestResponse, Value, String) {
+    let started = app
+        .post(app_path(organization))
+        .header("host", HOST)
+        .acting_as(user)
+        .json(json!({}))
+        .await;
+    started.assert_ok();
+    let answer = started.json();
+    let state = answer["url"]
+        .as_str()
+        .unwrap()
+        .split_once("?state=")
+        .unwrap()
+        .1
+        .to_string();
+    (started, answer, state)
+}
+
+async fn come_back(
+    app: &Application,
+    from: &TestResponse,
+    organization: &Organization,
+    user: &User,
+    query: &str,
+) -> TestResponse {
+    app.get(format!("{}?{query}", app_path(organization)))
+        .header("host", HOST)
+        .with_cookies_from(from)
+        .acting_as(user)
+        .await
+}
+
+async fn integration(organization: &Organization) -> laravel::Result<Option<Integration>> {
+    Integration::query()
+        .filter(Integration::organization_id.eq(organization.id))
+        .filter(Integration::provider.eq(Provider::Github))
+        .first()
+        .await
+}
+
+async fn setups() -> laravel::Result<u64> {
+    GithubAppSetup::query().count().await
+}
+
+#[laravel::test(app = common::app)]
+async fn allowing_tollgate_on_github_connects_it_without_a_token(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let github = Github::new();
+
+    let (started, answer, state) = start(&app, &organization, &person).await;
+    assert!(
+        answer["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("https://github.com/settings/apps/new?state="),
+        "{answer}"
+    );
+    assert!(state.len() >= 32);
+    let manifest: Value = serde_json::from_str(answer["manifest"].as_str().unwrap()).unwrap();
+    assert_eq!(manifest["public"], json!(false), "nobody else can install it");
+    assert_eq!(
+        manifest["default_permissions"],
+        json!({ "contents": "write", "pull_requests": "write", "statuses": "write", "issues": "write" }),
+        "only what Tollgate uses: no workflows, no administration"
+    );
+    assert_eq!(
+        manifest["hook_attributes"]["active"],
+        json!(false),
+        "GitHub sends nothing here"
+    );
+    assert_eq!(manifest["default_events"], json!([]));
+    assert!(manifest["name"].as_str().unwrap().len() <= 34);
+    let here = format!("http://{HOST}");
+    assert_eq!(
+        manifest["redirect_url"],
+        json!(format!("{here}{}", app_path(&organization)))
+    );
+    assert_eq!(
+        manifest["setup_url"],
+        json!(format!("{here}{}", installation_path(&organization)))
+    );
+    github.http.assert_nothing_sent();
+
+    // GitHub made the app and hands over its key, once, for the code.
+    let made = come_back(
+        &app,
+        &started,
+        &organization,
+        &person,
+        &format!("code=the-code&state={state}"),
+    )
+    .await;
+    made.assert_redirect_to("https://github.com/apps/tollgate-ab12cd/installations/new");
+    github
+        .http
+        .assert_sent(|request| request.url().ends_with("/app-manifests/the-code/conversions"));
+    assert!(
+        integration(&organization).await?.is_none(),
+        "the app is on no repository yet"
+    );
+    let stored: Option<String> = laravel::db::table("github_app_setups").value("private_key").await?;
+    assert!(!stored.unwrap().contains("PRIVATE KEY"), "encrypted at rest");
+    let waiting = app.get("/integrations").acting_as(&person).await;
+    waiting
+        .assert_ok()
+        .assert_dont_see("PRIVATE KEY")
+        .assert_dont_see("never-kept");
+    waiting
+        .assert_inertia()
+        .equals("github_setups.0.slug", "tollgate-ab12cd")
+        .equals("github_setups.0.organization_id", organization.id);
+
+    // The address names an installation of someone else's. Only GitHub's own answer counts.
+    github.install();
+    let done = app
+        .get(format!(
+            "{}?installation_id=666&setup_action=install",
+            installation_path(&organization)
+        ))
+        .acting_as(&person)
+        .await;
+    done.assert_redirect_to("/integrations")
+        .assert_session_has("status", "GitHub is connected.");
+    let connected = integration(&organization).await?.expect("GitHub is connected");
+    assert_eq!(connected.settings["app_id"], json!("12345"));
+    assert_eq!(connected.settings["installation_id"], json!("99"));
+    assert_eq!(connected.settings["account"], json!("dev"));
+    assert_eq!(connected.token.as_ref().unwrap().to_string(), github.key);
+    assert_eq!(setups().await?, 0, "the key is kept in one place");
+
+    let connection = Connection::for_organization(organization.id, Provider::Github).await?;
+    assert!(connection.git_authorization().is_some());
+    github
+        .http
+        .assert_sent(|request| request.url().ends_with("/app/installations/99/access_tokens"));
+    github.http.assert_not_sent(|request| {
+        request.url().contains("666") || String::from_utf8_lossy(request.body()).contains("PRIVATE KEY")
+    });
+
+    let page = app.get("/integrations").acting_as(&person).await;
+    page.assert_ok()
+        .assert_dont_see("PRIVATE KEY")
+        .assert_dont_see("never-kept");
+    page.assert_inertia()
+        .equals("integrations.0.settings.account", "dev")
+        .equals("integrations.0.has_token", true)
+        .has_count("github_setups", 0);
+    // Coming back after choosing other repositories changes nothing.
+    app.get(format!("{}?setup_action=update", installation_path(&organization)))
+        .acting_as(&person)
+        .await
+        .assert_redirect_to("/integrations")
+        .assert_session_has("status", "GitHub is connected.");
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn an_answer_from_github_counts_once_and_only_for_who_asked(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let other = Organization::factory().create().await?;
+    create!(app::models::Membership {
+        organization_id: other.id,
+        user_id: person.id,
+        role: Role::ChiefEngineer,
+    })
+    .await?;
+    let colleague = member(&organization, Role::ChiefEngineer).await?;
+    let github = Github::new();
+    let refused = "That answer from GitHub is not from a connection you started. Start again.";
+
+    // Someone else's app, slipped into this person's browser.
+    let (started, _, state) = start(&app, &organization, &person).await;
+    for query in [
+        "code=the-code",
+        "code=the-code&state=",
+        "code=the-code&state=made-up",
+        "state=made-up",
+    ] {
+        come_back(&app, &started, &organization, &person, query)
+            .await
+            .assert_redirect_to("/integrations")
+            .assert_session_has("status", refused);
+    }
+    // For another organization, or answered by another person.
+    let answer = format!("code=the-code&state={state}");
+    come_back(&app, &started, &other, &person, &answer)
+        .await
+        .assert_session_has("status", refused);
+    come_back(&app, &started, &organization, &colleague, &answer)
+        .await
+        .assert_session_has("status", refused);
+    github.http.assert_nothing_sent();
+    assert_eq!(setups().await?, 0);
+
+    // Too late: GitHub's code lasts an hour.
+    app.travel(61.minutes());
+    come_back(&app, &started, &organization, &person, &answer)
+        .await
+        .assert_session_has("status", refused);
+    app.travel_back();
+    github.http.assert_nothing_sent();
+
+    // Once it is used, it is used up.
+    let (started, _, state) = start(&app, &organization, &person).await;
+    let answer = format!("code=the-code&state={state}");
+    let made = come_back(&app, &started, &organization, &person, &answer).await;
+    made.assert_redirect_to("https://github.com/apps/tollgate-ab12cd/installations/new");
+    come_back(&app, &made, &organization, &person, &answer)
+        .await
+        .assert_session_has("status", refused);
+    assert_eq!(setups().await?, 1);
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn what_worked_before_keeps_working_until_the_new_connection_does(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    create!(Integration {
+        organization_id: organization.id,
+        provider: Provider::Github,
+        settings: json!({}),
+        token: "the-old-token".to_string(),
+    })
+    .await?;
+    let github = Github::new();
+    let token = async || -> laravel::Result<String> {
+        Ok(integration(&organization).await?.unwrap().token.unwrap().to_string())
+    };
+
+    // GitHub no longer knows the code.
+    let (started, _, state) = start(&app, &organization, &person).await;
+    let lost = come_back(
+        &app,
+        &started,
+        &organization,
+        &person,
+        &format!("code=stale&state={state}"),
+    )
+    .await;
+    lost.assert_redirect_to("/integrations")
+        .assert_session_has("status", "GitHub did not hand over the app. Start again.");
+    assert_eq!((token().await?, setups().await?), ("the-old-token".to_string(), 0));
+
+    // The app exists, but no repository was chosen, or an owner still has to allow it.
+    let (started, _, state) = start(&app, &organization, &person).await;
+    come_back(
+        &app,
+        &started,
+        &organization,
+        &person,
+        &format!("code=the-code&state={state}"),
+    )
+    .await;
+    app.get(installation_path(&organization))
+        .acting_as(&person)
+        .await
+        .assert_redirect_to("/integrations")
+        .assert_session_has(
+            "status",
+            "Almost there: choose on GitHub which repositories Tollgate may use.",
+        );
+    assert_eq!((token().await?, setups().await?), ("the-old-token".to_string(), 1));
+
+    github.install();
+    app.get(installation_path(&organization)).acting_as(&person).await;
+    assert_eq!((token().await?, setups().await?), (github.key.clone(), 0));
+
+    // A token pasted later takes the app's place. Saving without one keeps the app.
+    let organization_id = organization.id.to_string();
+    let save = |token: &'static str| {
+        app.post("/integrations").acting_as(&person).form([
+            ("organization_id", organization_id.as_str()),
+            ("provider", "github"),
+            ("token", token),
+        ])
+    };
+    save("").await.assert_redirect();
+    let kept = integration(&organization).await?.unwrap();
+    assert_eq!(kept.settings["installation_id"], json!("99"));
+    assert_eq!(kept.token.unwrap().to_string(), github.key);
+    save("a-new-token").await.assert_redirect();
+    let replaced = integration(&organization).await?.unwrap();
+    assert_eq!(replaced.settings["app_id"], Value::Null);
+    assert_eq!(replaced.settings["account"], Value::Null);
+    assert_eq!(replaced.token.unwrap().to_string(), "a-new-token");
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn an_app_that_is_given_up_leaves_no_key_behind(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let _github = Github::new();
+    let organization_id = organization.id.to_string();
+    let save = |token: &'static str| {
+        app.post("/integrations").acting_as(&person).form([
+            ("organization_id", organization_id.as_str()),
+            ("provider", "github"),
+            ("token", token),
+        ])
+    };
+    let make = async || {
+        let (started, _, state) = start(&app, &organization, &person).await;
+        let answer = format!("code=the-code&state={state}");
+        come_back(&app, &started, &organization, &person, &answer).await;
+    };
+
+    // They pasted a token instead of choosing repositories.
+    make().await;
+    assert_eq!(setups().await?, 1);
+    save("a-token").await.assert_redirect();
+    assert_eq!(setups().await?, 0);
+
+    // They disconnected GitHub.
+    make().await;
+    let connected = integration(&organization).await?.unwrap();
+    app.delete(format!("/integrations/{}", connected.id))
+        .acting_as(&person)
+        .await;
+    assert_eq!(setups().await?, 0);
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn an_app_for_a_github_organization_is_made_there(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let begin = |owner: &'static str| {
+        app.post(app_path(&organization))
+            .header("host", HOST)
+            .acting_as(&person)
+            .json(json!({ "owner": owner }))
+    };
+    let url = begin("acme-corp").await.json()["url"].as_str().unwrap().to_string();
+    assert!(
+        url.starts_with("https://github.com/organizations/acme-corp/settings/apps/new?state="),
+        "{url}"
+    );
+    for owner in ["acme/../../evil", "acme corp", "-acme", "acme?x=1", "a.b"] {
+        begin(owner).await.assert_status(422);
+    }
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn only_who_manages_integrations_connects_or_disconnects(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let engineer = member(&organization, Role::Engineer).await?;
+    let stranger = member(&Organization::factory().create().await?, Role::ChiefEngineer).await?;
+    let connected = create!(Integration {
+        organization_id: organization.id,
+        provider: Provider::Github,
+        settings: json!({}),
+        token: "the-token".to_string(),
+    })
+    .await?;
+    let github = Github::new();
+
+    let path = format!("/integrations/{}", connected.id);
+    // A stranger isn't told that the organization exists.
+    for (user, status) in [(&engineer, 403), (&stranger, 404)] {
+        app.post(app_path(&organization))
+            .acting_as(user)
+            .json(json!({}))
+            .await
+            .assert_status(status);
+        for page in [app_path(&organization), installation_path(&organization)] {
+            app.get(page).acting_as(user).await.assert_status(status);
+        }
+        app.delete(&path).acting_as(user).await.assert_status(status);
+    }
+    app.post(app_path(&organization))
+        .token("tg_anything")
+        .json(json!({}))
+        .await
+        .assert_forbidden();
+    app.delete(&path).token("tg_anything").await.assert_forbidden();
+    github.http.assert_nothing_sent();
+    assert!(integration(&organization).await?.is_some());
+
+    app.delete(&path)
+        .acting_as(&person)
+        .await
+        .assert_session_has("status", "GitHub is disconnected and its token is deleted.");
+    assert!(integration(&organization).await?.is_none());
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn a_new_project_picks_from_the_repositories_tollgate_may_use(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let github = Github::new();
+    create!(Integration {
+        organization_id: organization.id,
+        provider: Provider::Github,
+        settings: json!({ "app_id": "12345", "installation_id": "99" }),
+        token: github.key.clone(),
+    })
+    .await?;
+
+    let page = app
+        .get(format!("/organizations/{}/projects/create", organization.id))
+        .acting_as(&person)
+        .await;
+    page.assert_ok().assert_inertia().missing("repositories");
+    github.http.assert_nothing_sent();
+    page.assert_inertia().reload_only(&["repositories"]).await.equals(
+        "repositories",
+        json!([{ "name": "dev/parking-fees", "branch": "trunk" }]),
+    );
+    Ok(())
+}

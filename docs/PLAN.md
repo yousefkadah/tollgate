@@ -338,6 +338,20 @@ Acceptance tests:
 
 - [x] The guide follows what is there and ends with the first approval. Only a chief engineer in a browser session can ask the helper. A form it fills in opens on its own page with only allowed fields; a made-up address, a secret, a looser rule or an existing name is sent back once and then held back. Rules it drafts add to the version in force. A message with a secret is neither stored nor sent, and the setup it is told holds no token or email address. Calls count against the weekly limit or the monthly budget, and stop there (`tests/helper.rs`, `crates/tollgate-core/tests/helper.rs`)
 
+### V10 Connect by allowing it
+
+Pasting tokens is the slowest and riskiest part of the setup. V10 connects a service by allowing Tollgate there, and makes the Integrations page show what is connected at a glance.
+
+- [x] One click for GitHub: it makes a private app with only the permissions Tollgate uses, the person chooses the repositories, and the key goes straight to Tollgate (0062)
+- [x] A new Integrations page: what is connected, what isn't, and a panel for each other service that opens the right page there. Any service can be disconnected (0062)
+- [x] A project on GitHub is picked from the repositories the connection reaches, with its branch filled in (0062)
+- [ ] The one click tried with the real GitHub, from a Tollgate on `localhost`. So far a stand-in has answered.
+- [ ] One click for Linear, GitLab and Sentry. The owner has to register Tollgate with each of them first.
+
+Acceptance tests:
+
+- [x] Allowing Tollgate on GitHub connects it without a token, and no page shows the key. An answer that is forged, late, used before, another person's or for another organization is refused, and an installation named in the address isn't believed. The earlier connection works until the new one does. Only a chief engineer in a browser session connects or disconnects (`tests/connect_github.rs`, `crates/tollgate-core/tests/connect.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).
