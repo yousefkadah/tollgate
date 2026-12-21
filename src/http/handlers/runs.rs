@@ -11,8 +11,8 @@ use crate::actions::runs::{self as stages, NewRun};
 use crate::actions::{own_computer, plans, progress, rules};
 use crate::integrations::{Connection, TicketSource, tickets};
 use crate::models::{
-    AgentRun, AgentRunPolicy, Approval, GatewayRequest, Membership, Project, ProjectPolicy, Provider, RuleSet,
-    RuleVersion, RunEvent, RunMode, RunStatus, User,
+    AgentRun, AgentRunPolicy, Approval, CodeHost, GatewayRequest, Membership, Organization, OrganizationPolicy,
+    Project, ProjectPolicy, Provider, RuleSet, RuleVersion, RunEvent, RunMode, RunStatus, User,
 };
 use crate::support::artifacts::StoredRequirement;
 use tollgate_core::review::DEFAULT_ATTEMPTS;
@@ -73,8 +73,11 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         )
         .get()
         .await?;
-    let steps: BTreeMap<u64, Vec<progress::Step>> =
-        runs.iter().map(|run| (run.id, progress::of(run, &events))).collect();
+    let hosts: BTreeMap<u64, CodeHost> = projects.iter().map(|p| (p.id, p.code_host)).collect();
+    let steps: BTreeMap<u64, Vec<progress::Step>> = runs
+        .iter()
+        .map(|run| (run.id, progress::of(run, hosts[&run.project_id], &events)))
+        .collect();
 
     use RunStatus::*;
     let week = (laravel::now() - 7.days()).timestamp();
@@ -85,7 +88,11 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         "stopped_this_week": count(&project_ids, &[Rejected, Failed, Blocked, Declined], Some(week)).await?,
     });
 
-    Ok(inertia::render("Runs/Index", props! { runs, projects, steps, summary }))
+    let add_project = where_to_add(&user).await?;
+    Ok(inertia::render(
+        "Runs/Index",
+        props! { runs, projects, steps, summary, addProject => add_project },
+    ))
 }
 
 /// Every attempt at `run`'s change, first to latest: its run, outcome, and the notes it
@@ -209,8 +216,20 @@ pub async fn create(
             agentText => agent_text,
             previewError => preview_error,
             ownComputer => own_computer,
+            addProject => where_to_add(&user).await?,
         },
     ))
+}
+
+/// The organization `user` may add a project to in the console, if there is one.
+async fn where_to_add(user: &User) -> laravel::Result<Option<u64>> {
+    for membership in Membership::of(user).await? {
+        let organization = Organization::find_or_fail(membership.organization_id).await?;
+        if user.can(OrganizationPolicy::add_projects, &organization).await? {
+            return Ok(Some(organization.id));
+        }
+    }
+    Ok(None)
 }
 
 pub async fn store(
@@ -339,7 +358,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
         .limit(200)
         .get()
         .await?;
-    let steps = progress::of(&agent_run, &events);
+    let steps = progress::of(&agent_run, project.code_host, &events);
     // The command names folders on this machine, so only whoever runs it sees it.
     let mut own_computer = own_computer::standing(&agent_run).await?;
     if let Some(standing) = &mut own_computer
@@ -348,6 +367,10 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
         standing["command"] = json!(null);
         standing["can_stop"] = json!(user.can(AgentRunPolicy::approve, &agent_run).await?);
     }
+    let take_home = match agent_run.requested_by_id == user.id {
+        true => stages::take_home(&agent_run, &project),
+        false => None,
+    };
 
     Ok(inertia::render(
         "Runs/Show",
@@ -370,6 +393,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             gateway,
             planTokens => plan_tokens,
             ownComputer => own_computer,
+            takeHome => take_home,
             steps,
         },
     ))

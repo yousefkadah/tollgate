@@ -20,6 +20,8 @@ interface Props {
     projects: Project[];
     steps: Record<number, RunStep[]>;
     summary: Summary;
+    /** The organization this person may add a project to here, if there is one. */
+    addProject: number | null;
 }
 
 const tiles: { group: RunGroup; value: (summary: Summary) => number; note: string }[] = [
@@ -36,7 +38,7 @@ const tiles: { group: RunGroup; value: (summary: Summary) => number; note: strin
 /** How often the list refreshes while a run is in progress. */
 const REFRESH_MS = 4000;
 
-export default function Index({ runs, projects, steps, summary }: Props) {
+export default function Index({ runs, projects, steps, summary, addProject }: Props) {
     const [filter, setFilter] = useState<RunGroup | 'all'>('all');
     const projectName = (id: number) => projects.find((p) => p.id === id)?.name ?? `#${id}`;
     const live = runs.some((run) => groupOf[run.status] === 'in_progress');
@@ -62,13 +64,26 @@ export default function Index({ runs, projects, steps, summary }: Props) {
                         </span>
                     )}
                 </div>
-                <Link
-                    href="/runs/create"
-                    className="flex items-center gap-1.5 rounded-md bg-sign px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-sign-deep"
-                >
-                    <Icon name="plus" />
-                    Start a run
-                </Link>
+                <div className="flex flex-wrap gap-2">
+                    {addProject !== null && (
+                        <Link
+                            href={`/organizations/${addProject}/projects/create`}
+                            className={`flex items-center gap-1.5 rounded-md px-4 py-2 text-sm font-medium shadow-sm ${projects.length === 0 ? 'bg-sign text-white hover:bg-sign-deep' : 'border border-rule bg-white hover:border-sign hover:text-sign'}`}
+                        >
+                            <Icon name="folder" />
+                            Add a project
+                        </Link>
+                    )}
+                    {(projects.length > 0 || addProject === null) && (
+                        <Link
+                            href="/runs/create"
+                            className="flex items-center gap-1.5 rounded-md bg-sign px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-sign-deep"
+                        >
+                            <Icon name="plus" />
+                            Start a run
+                        </Link>
+                    )}
+                </div>
             </div>
 
             <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -90,7 +105,11 @@ export default function Index({ runs, projects, steps, summary }: Props) {
                 })}
             </div>
 
-            {runs.length === 0 ? (
+            {runs.length === 0 && projects.length === 0 && addProject !== null ? (
+                <p className="rounded-xl border border-dashed border-rule bg-white p-10 text-center text-muted">
+                    Add the first repository agents may work on, then give one a task.
+                </p>
+            ) : runs.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-rule bg-white p-10 text-center text-muted">
                     No runs yet. Start one here, with <code className="font-mono">laravel tollgate:run</code>, or with{' '}
                     <code className="font-mono">POST /api/runs</code>.

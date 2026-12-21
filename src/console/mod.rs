@@ -1,5 +1,6 @@
 mod claude;
 mod quickstart;
+mod setup;
 mod tollgate;
 
 use laravel::schedule::{self, Schedule};

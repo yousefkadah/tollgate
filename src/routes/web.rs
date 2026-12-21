@@ -1,17 +1,30 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
+use laravel::http::middleware::ValidateSignature;
 use laravel::prelude::*;
 
 use crate::http::handlers::{
     accounts, chatgpt_accounts, chatgpt_sign_ins, claude_accounts, export_attempts, exports, improvement_dismissals,
     improvement_runs, improvements, integrations, metrics, model_routes, notification_channels, notification_settings,
     notifications, organization_budgets, organization_exports, organization_policy_repositories,
-    organization_retention, organization_rule_packs, policy_repository_checks, rule_draft_proposals, rule_drafts,
-    rule_sets, rule_version_approvals, rule_version_files, rule_version_replays, rule_versions, run_approvals,
-    run_declines, run_evidence, run_own_computers, run_send_backs, runs, sessions, single_sign_on,
+    organization_retention, organization_rule_packs, policy_repository_checks, projects, rule_draft_proposals,
+    rule_drafts, rule_sets, rule_version_approvals, rule_version_files, rule_version_replays, rule_versions,
+    run_approvals, run_declines, run_evidence, run_own_computers, run_send_backs, runs, sessions, setups,
+    single_sign_on,
 };
 use crate::http::middleware::require_browser_session;
 
 pub fn routes(route: &mut Router) {
+    // Only the link `tollgate:setup` prints carries the signature, for the form and for
+    // sending it.
+    route
+        .middleware(require_browser_session)
+        .middleware(RedirectIfAuthenticated)
+        .middleware(ValidateSignature)
+        .group(|route| {
+            route.get("/setup", setups::create);
+            route.post("/setup", setups::store);
+        });
+
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/login", sessions::create);
         route.post("/login", sessions::store);
@@ -80,6 +93,8 @@ pub fn routes(route: &mut Router) {
             route.post("/routes", model_routes::store);
             route.delete("/routes/{model_route}", model_routes::destroy);
             route.put("/organizations/{organization}/budget", organization_budgets::update);
+            route.get("/organizations/{organization}/projects/create", projects::create);
+            route.post("/organizations/{organization}/projects", projects::store);
             route.post(
                 "/organizations/{organization}/rule-packs",
                 organization_rule_packs::store,

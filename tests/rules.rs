@@ -143,6 +143,7 @@ async fn invalid_or_edited_rules_are_refused(app: Application) -> laravel::Resul
 async fn rule_pages_show_the_diff_and_replay_recent_runs(app: Application) -> laravel::Result<()> {
     let organization = Organization::factory().create().await?;
     let chief = member(&organization, Role::ChiefEngineer).await?;
+    member(&organization, Role::RuleApprover).await?;
     let set = org_rule_set(&organization).await?;
     let version = app::actions::rules::propose(&set, &chief, serde_json::from_str(&document())?, false).await?;
 

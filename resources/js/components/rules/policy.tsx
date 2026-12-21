@@ -20,10 +20,19 @@ const steps: { icon: IconName; label: string; note: string }[] = [
 ];
 
 /**
- * How a commit becomes rules in force: the repository drafts, and two people decide in the console.
+ * How a commit becomes rules in force: the repository drafts, and people decide in the console.
  * `at` is the step a draft has reached; without it, the steps explain the path.
  */
-export function PolicyFlow({ at, stopped = false }: { at?: number; stopped?: boolean }) {
+export function PolicyFlow({
+    at,
+    stopped = false,
+    alone = false,
+}: {
+    at?: number;
+    stopped?: boolean;
+    /** Whether one person is the whole organization, and so approves their own rules. */
+    alone?: boolean;
+}) {
     return (
         <ol className="grid gap-2 sm:grid-cols-4" aria-label="From a commit to rules in force">
             {steps.map((step, index) => {
@@ -55,7 +64,7 @@ export function PolicyFlow({ at, stopped = false }: { at?: number; stopped?: boo
                         </span>
                         <span className="min-w-0 sm:pr-3">
                             <span className={`block text-sm font-medium ${done || current ? '' : 'text-muted'}`}>
-                                {step.label}
+                                {alone && index === steps.length - 1 ? 'Approved by you' : step.label}
                                 {done && <span className="sr-only"> (done)</span>}
                                 {current && <span className="sr-only"> (waiting)</span>}
                             </span>
@@ -81,6 +90,8 @@ export interface PolicyEntry {
     repository: PolicyRepository | null;
     drafts: Waiting[];
     canManage: boolean;
+    /** Whether one person is the whole organization, and so approves their own rules. */
+    alone: boolean;
     codeHosts: PolicyCodeHost[];
 }
 
@@ -100,8 +111,9 @@ export function PolicyRepositoryPanel({ entry, named }: { entry: PolicyEntry; na
                 </p>
                 <p className="mt-1 max-w-2xl text-sm text-muted">
                     Rules are written here in the console. Teams that keep policy in Git can link a repository with one
-                    file per rule set: Tollgate drafts a version from each merged change, and two admins still decide
-                    here. Download any version as its file to start the repository from.
+                    file per rule set: Tollgate drafts a version from each merged change, and{' '}
+                    {entry.alone ? 'you' : 'two admins'} still decide here. Download any version as its file to start
+                    the repository from.
                 </p>
                 {canManage && <LinkForm entry={entry} />}
             </div>

@@ -1,8 +1,9 @@
 use laravel::console::{Console, command};
-use laravel::model::{create, update};
+use laravel::model::update;
 use laravel::prelude::*;
 
 use crate::actions::evidence::{self, SigningKey};
+use crate::actions::projects::{self, NewProject};
 use crate::actions::runs::{self, NewRun};
 use crate::actions::{audits, exports, improvements, journal, merges, policy_repository, tokens};
 use crate::integrations::{datadog, pagerduty, sentry};
@@ -140,19 +141,18 @@ pub async fn project(
     };
     let repo = match code_host {
         CodeHost::Local => std::fs::canonicalize(&repo)?.display().to_string(),
-        _ if hosted_repository(&repo, code_host) => repo,
+        _ if projects::hosted_repository(&repo, code_host) => repo,
         _ => {
             console.error(format!(
-                "`{repo}` is not a repository path: use owner/name on GitHub, group/project on GitLab, \
-                 project/repository on Azure DevOps, workspace/repository on Bitbucket."
+                "`{repo}` is not a repository path: {}",
+                projects::REPOSITORY_FORMS
             ));
             return Ok(2);
         }
     };
 
-    let project = create!(Project {
-        organization_id: organization.id,
-        name: &name,
+    let new = NewProject {
+        name,
         code_host,
         repo,
         default_branch: branch,
@@ -160,35 +160,12 @@ pub async fn project(
         image,
         agent_command,
         sentry_project,
-    })
-    .await?;
+    };
+    let project = projects::add(&organization, new, None).await?;
 
     console.success(format!("Project {} added to {}.", project.name, organization.name));
     console.line(project.id.to_string());
     Ok(0)
-}
-
-/// A repository path on a code host. It becomes part of the fetch URL, so each segment
-/// is plain: letters, digits, `.`, `_` and `-`, never `.` or `..` alone.
-fn hosted_repository(repo: &str, host: CodeHost) -> bool {
-    let segments: Vec<&str> = repo.split('/').collect();
-    // Azure DevOps project and repository names may have spaces.
-    let spaces = host == CodeHost::AzureDevops;
-    let plain = |segment: &&str| {
-        !segment.is_empty()
-            && *segment != "."
-            && *segment != ".."
-            && !segment.starts_with('-')
-            && segment.trim() == *segment
-            && segment
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') || (spaces && c == ' '))
-    };
-    let count_ok = match host {
-        CodeHost::Gitlab => segments.len() >= 2,
-        _ => segments.len() == 2,
-    };
-    count_ok && segments.iter().all(plain)
 }
 
 /// Issue an API token for a user. The token is printed once and never stored.
@@ -567,34 +544,5 @@ fn parse_mode(mode: &str) -> Option<RunMode> {
         "assist" => Some(RunMode::Assist),
         "build" => Some(RunMode::Build),
         _ => None,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::hosted_repository;
-    use crate::models::CodeHost;
-
-    #[test]
-    fn hosted_repositories_are_plain_paths() {
-        assert!(hosted_repository("acme/api", CodeHost::Github));
-        assert!(hosted_repository("acme/platform/api", CodeHost::Gitlab));
-        assert!(hosted_repository("Fabrikam Fiber/web app", CodeHost::AzureDevops));
-        for bad in ["Fabrikam/a/b", "Fabrikam/ web", "Fabrikam/../web", "Fabrikam"] {
-            assert!(!hosted_repository(bad, CodeHost::AzureDevops), "{bad}");
-        }
-        for bad in [
-            "acme",
-            "acme/platform/api",
-            "../acme/api",
-            "acme/..",
-            "acme/-x",
-            "acme/a b",
-            "acme//api",
-            "/acme/api",
-        ] {
-            assert!(!hosted_repository(bad, CodeHost::Github), "{bad}");
-        }
-        assert!(!hosted_repository("group/../x", CodeHost::Gitlab));
     }
 }

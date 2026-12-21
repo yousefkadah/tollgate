@@ -757,3 +757,26 @@ Someone with a Claude plan wants to use it for Tollgate's runs, as 0058 does for
 - No dependency was added.
 
 See THREAT-MODEL.md, T33.
+
+## 0060 One person who holds every role
+
+Tollgate's main user is one developer looking after their own projects. A rule change needs two people, so with one there was no way to change a rule at all, short of making a second account and approving as somebody who doesn't exist. That is worse than an honest exception: the record would say two people agreed. The owner approved letting a one-person organization approve its own rule changes, provided each is recorded as such.
+
+- **Alone means exactly one member, and nobody arriving through single sign-on.** The trust core's `solo::approve_rules` decides. With single sign-on the identity provider says who belongs, and memberships come and go as groups change, so one member left there isn't one person.
+  - It is decided when the version is approved, not when it is proposed. As soon as someone joins, a second admin is needed again, also for a change proposed before.
+  - The role still counts: someone alone in an organization who may not approve rules can't. API tokens can't either, as before.
+- **It says so for good.** The version is marked `self_approved`. A database constraint ties the mark to the facts: it must be there when proposer and approver are the same person, and can't be when they differ. The organization's journal, and so every export, carries it, and the console shows it on the version and in the rule set's history.
+  - It isn't part of the rule fingerprint, which covers what the rules say, not who approved them.
+- **Proposing and approving stay two steps.** Approval happens on the version's page, beside what it changes and the replay against recent runs. The pause to read is what one person can still give themselves.
+- **Setup starts in the terminal.** `tollgate:setup` prints a signed link that works for an hour, and only until someone has an account. A setup page open to whoever comes first would give a new server on the internet to a stranger. The form makes the account, the organization and one organization rule set, all or nothing: agents may write anywhere a project doesn't protect, whoever asks for a change may approve it (with one person, nobody else could), and Claude Code on the person's own computer is allowed if they leave that switch on. The built-in protected paths hold as always.
+- **Someone alone adds projects in the console.** A project names the image its checks run in, and an image whose test command always succeeds would get past checks two people agreed on. So in a team it stays with whoever runs Tollgate, through `tollgate:project`. The trust core's `solo::may_add_project` decides.
+  - A folder on Tollgate's computer can be added only while nobody else has an account on that Tollgate, in any organization, since it is read as Tollgate itself.
+  - Tollgate reads only the names of the committed files and the branches, with Git commands that run nothing the repository could set up. From those it suggests a check, an image and the paths to protect: the tests and the pipelines the repository has. The person sees and can change all of it.
+  - The project gets a rule set of its own, put in force as the person's own approval, so its checks and protected paths are rules like any other.
+- **The image is pinned when the project is added.** Docker is asked for the digest the name has now, first on this computer and then at the registry, and the project stores both. An image built on the computer has a digest only with Docker's containerd image store; without it the form says so.
+- **Checks have no network, so packages go in the image.** The page gives a command that builds one, for npm, pnpm, Yarn, Cargo, Go modules, Composer, Bundler and `requirements.txt`. Each was tried on a small project under the sandbox's own limits. That is why Go's check sets `GOTMPDIR` (nothing in `/tmp` may be run) and PHP's copies `vendor` into the project. `pyproject.toml` gets none: installing it would put a copy of the project in the image, and its tests could pass on that copy.
+- **A change to a folder is taken home by its owner.** Tollgate still writes only the approved patch and never touches the repository. The run's page gives whoever asked for the run one command that puts the patch on a branch, from the commit it was made on. Such a run ends at "Delivered", since nothing would ever tell Tollgate about a merge.
+- Tested with stand-ins for Claude Code and the registry, and by hand from an empty database with a Node project, an image built on the computer and the real sandbox.
+- No dependency was added.
+
+See THREAT-MODEL.md, T34.

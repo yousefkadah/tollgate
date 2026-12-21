@@ -635,7 +635,7 @@ fn put(path: &Path, content: Option<&str>) -> laravel::Result<()> {
 }
 
 /// `path` as one word for a person to read in a command, quoted only if it needs it.
-fn word(path: &Path) -> String {
+pub fn word(path: &Path) -> String {
     let plain = path.display().to_string();
     if plain.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+".contains(c)) {
         plain

@@ -8,6 +8,7 @@ use tollgate_core::routing;
 use tollgate_core::rules::{DataClass, EffectiveScope, ScopeRules};
 use tollgate_core::sandbox::{Image, Service, Services};
 use tollgate_core::scope;
+use tollgate_core::solo::ApprovedBy;
 use tollgate_core::tree::Change;
 use tollgate_core::verify::{self, Checks, RequiredCheck};
 
@@ -284,7 +285,7 @@ pub fn validate(set: &RuleSet, document: &RuleDocument) -> laravel::Result<()> {
     combine_documents(&[(set.label(), document)], None).map(|_| ())
 }
 
-/// Proposes a new version of a rule set. It changes nothing until a second admin approves it.
+/// Proposes a new version of a rule set. It changes nothing until it is approved.
 pub async fn propose(set: &RuleSet, user: &User, document: RuleDocument, shadow: bool) -> laravel::Result<RuleVersion> {
     propose_from(set, user, document, shadow, None).await
 }
@@ -338,6 +339,15 @@ pub async fn propose_from(
     Ok(version)
 }
 
+/// What to tell someone who just proposed a version.
+pub async fn what_next(organization_id: u64) -> laravel::Result<&'static str> {
+    Ok(if Organization::people_of(organization_id).await?.alone() {
+        "Proposed. Read what changes, then put it in force."
+    } else {
+        "Proposed. A second admin must approve it."
+    })
+}
+
 /// A rule set as the organization's journal names it.
 fn rule_set_record(set: &RuleSet) -> serde_json::Value {
     serde_json::json!({
@@ -350,14 +360,16 @@ fn rule_set_record(set: &RuleSet) -> serde_json::Value {
 }
 
 /// Activates a pending version, live or in shadow mode, retiring the one it replaces.
-/// Callers authorize first; this refuses an approval by the proposer regardless.
+/// Callers authorize first; this refuses an approval by the proposer regardless, unless
+/// they are alone in the organization, and then records it as their own.
 pub async fn activate(mut version: RuleVersion, approver: &User) -> laravel::Result<RuleVersion> {
     if version.status != RuleStatus::Pending {
         return Err(laravel::abort_with(409, "Only a pending rule version can be approved."));
     }
-    if version.proposed_by_id == approver.id {
-        return Err(laravel::abort_with(403, "A second admin must approve a rule version."));
-    }
+    let self_approved = match version.approval_by(approver).await? {
+        Ok(approved_by) => approved_by == ApprovedBy::Proposer,
+        Err(refusal) => return Err(laravel::abort_with(403, refusal.to_string())),
+    };
 
     let status = if version.shadow {
         RuleStatus::Shadow
@@ -376,6 +388,7 @@ pub async fn activate(mut version: RuleVersion, approver: &User) -> laravel::Res
     update!(version {
         status,
         approved_by_id: approver.id,
+        self_approved,
         activated_at: laravel::now(),
     })
     .await?;
@@ -393,6 +406,7 @@ pub async fn activate(mut version: RuleVersion, approver: &User) -> laravel::Res
                 "status": status,
                 "proposed_by": version.proposed_by_id,
             },
+            "self_approved": self_approved,
             "retired": retired,
             "by": { "id": approver.id, "name": approver.name },
         }),

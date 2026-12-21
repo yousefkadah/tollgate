@@ -3,7 +3,9 @@ use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
+use tollgate_core::solo::{self, People, Source};
 
+use crate::config::sso::Sso;
 use crate::models::User;
 
 #[model]
@@ -23,6 +25,31 @@ impl Organization {
     pub async fn role_of(&self, user: &User) -> laravel::Result<Option<Role>> {
         Membership::role_of(self.id, user.id).await
     }
+
+    /// Who belongs to the organization, as the trust core asks before it lets someone act
+    /// alone.
+    pub async fn people(&self) -> laravel::Result<People> {
+        let members = Membership::query()
+            .filter(Membership::organization_id.eq(self.id))
+            .count()
+            .await?;
+        let sso = laravel::config().section::<Sso>().clone();
+        Ok(People {
+            members,
+            single_sign_on: sso.enabled() && sso.organization.as_deref().map(str::trim) == Some(self.slug.as_str()),
+        })
+    }
+
+    /// Whether someone may add a project from the console, as the trust core decides, or
+    /// why not. Callers check their role.
+    pub async fn may_add_project(&self, source: Source) -> laravel::Result<Result<(), solo::Refusal>> {
+        let accounts = User::query().count().await?;
+        Ok(solo::may_add_project(self.people().await?, source, accounts))
+    }
+
+    pub async fn people_of(organization_id: u64) -> laravel::Result<People> {
+        Organization::find_or_fail(organization_id).await?.people().await
+    }
 }
 
 /// What a person may do in an organization.
@@ -31,7 +58,7 @@ impl Organization {
 pub enum Role {
     /// Sets the rules and may do everything a human may do.
     ChiefEngineer,
-    /// Approves rule versions proposed by someone else.
+    /// Approves rule versions, normally ones someone else proposed.
     RuleApprover,
     /// Starts runs and approves their changes.
     Engineer,
@@ -105,6 +132,19 @@ impl OrganizationPolicy {
 
     pub async fn propose_rules(user: &User, organization: &Organization) -> laravel::Result<Access> {
         access(user, organization.id, Role::proposes_rules).await
+    }
+
+    /// Adding a project from the console: for someone alone in the organization, since a
+    /// project names the image its checks run in.
+    pub async fn add_projects(user: &User, organization: &Organization) -> laravel::Result<Access> {
+        let role = access(user, organization.id, Role::proposes_rules).await?;
+        if !role.allowed() {
+            return Ok(role);
+        }
+        Ok(match organization.may_add_project(Source::CodeHost).await? {
+            Ok(()) => Access::allow(),
+            Err(refusal) => Access::deny(refusal.to_string()),
+        })
     }
 
     /// The retention period decides how long exported objects stay locked.

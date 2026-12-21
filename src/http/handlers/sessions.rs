@@ -4,6 +4,7 @@ use laravel::inertia::{self, Inertia, Page, props};
 use laravel::prelude::*;
 use laravel::rate_limit::Limit;
 
+use crate::actions::setup;
 use crate::http::handlers::runs;
 use crate::models::User;
 
@@ -18,9 +19,10 @@ pub struct Login {
 }
 
 #[laravel::auth::page(login)]
-pub async fn create() -> Page {
+pub async fn create() -> laravel::Result<Page> {
     let sso = laravel::config().section::<crate::config::sso::Sso>().enabled();
-    inertia::render("auth/Login", props! { sso })
+    let fresh = setup::fresh().await?;
+    Ok(inertia::render("auth/Login", props! { sso, fresh }))
 }
 
 pub async fn store(auth: Auth<User>, form: Valid<Login>) -> laravel::Result<Redirect> {

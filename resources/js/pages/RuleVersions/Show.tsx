@@ -21,6 +21,9 @@ interface Props {
     changes: { op: ' ' | '-' | '+'; text: string }[];
     intact: boolean;
     canApprove: boolean;
+    /** Whether one person is the whole organization, and so approves their own rules. */
+    alone: boolean;
+    approval: { by: string | null; self_approved: boolean; at: string | null } | null;
     shadow: ShadowReport | null;
 }
 
@@ -39,6 +42,8 @@ export default function Show({
     changes,
     intact,
     canApprove,
+    alone,
+    approval,
     shadow,
 }: Props) {
     const changed = settingChanges(before, after);
@@ -76,13 +81,34 @@ export default function Show({
                         )}
                     </p>
                 </div>
-                <span className="rounded-full border border-rule bg-white px-3 py-1 text-sm">{look.label}</span>
+                <span className="rounded-full border border-rule bg-white px-3 py-1 text-sm">
+                    {alone && version.status === 'pending' ? 'Waiting for you' : look.label}
+                </span>
             </div>
 
             {!intact && (
                 <p className="mb-6 flex items-center gap-2 rounded-xl border border-stop/40 bg-stop/10 px-4 py-3 text-sm text-stop">
                     <Icon name="warning" />
                     This version no longer matches its fingerprint: it was edited after it was proposed. Runs refuse it.
+                </p>
+            )}
+
+            {approval && (
+                <p
+                    className={`mb-6 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border px-4 py-3 text-sm ${approval.self_approved ? 'border-amber/60 bg-amber/10' : 'border-sign/40 bg-tint/40'}`}
+                >
+                    <Icon
+                        name={approval.self_approved ? 'warning' : 'people'}
+                        className={`size-4 ${approval.self_approved ? '' : 'text-sign'}`}
+                    />
+                    <span className="font-medium">
+                        {approval.self_approved ? 'Self-approved' : 'Approved by a second admin'}
+                    </span>
+                    <span className="text-muted">
+                        {approval.by ?? 'Someone who has left'}
+                        {approval.self_approved && ' proposed and approved it, alone in the organization then'}
+                        {approval.at && <> · {new Date(approval.at).toLocaleString()}</>}
+                    </span>
                 </p>
             )}
 
@@ -141,8 +167,13 @@ export default function Show({
                                 <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-amber text-ink">
                                     <Icon name="waiting" />
                                 </span>
-                                You are the second admin. Approving makes this version{' '}
-                                {version.shadow ? 'run in shadow mode' : 'the one in force'}.
+                                <span>
+                                    {alone
+                                        ? 'You are the only person here, so you approve your own change. It is marked as self-approved. '
+                                        : 'You are the second admin. '}
+                                    Approving makes this version{' '}
+                                    {version.shadow ? 'run in shadow mode' : 'the one in force'}.
+                                </span>
                             </p>
                             <button
                                 type="submit"

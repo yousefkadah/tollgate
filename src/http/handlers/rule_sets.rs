@@ -34,7 +34,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         .order_by(RuleDraft::id.desc())
         .get()
         .await?;
-    // For each set: the version in force, how many wait for a second admin or run in
+    // For each set: the version in force, how many wait for approval or run in
     // shadow, and how many drafts from the policy repository wait to be proposed.
     let standing: BTreeMap<u64, _> = rule_sets
         .iter()
@@ -137,6 +137,7 @@ async fn policy_repository_of(
         "repository": repository,
         "drafts": waiting,
         "canManage": can_manage,
+        "alone": organization.people().await?.alone(),
         "codeHosts": code_hosts,
     }))
 }
@@ -151,10 +152,11 @@ pub async fn show(user: Authenticated<User>, rule_set: RuleSet) -> laravel::Resu
         .await?;
     let can_propose = user.can(RuleSetPolicy::propose, &rule_set).await?;
     let policy = policy_of(&rule_set, &versions).await?;
+    let alone = Organization::people_of(rule_set.organization_id).await?.alone();
 
     Ok(inertia::render(
         "RuleSets/Show",
-        props! { ruleSet => &rule_set, versions, canPropose => can_propose, policy },
+        props! { ruleSet => &rule_set, versions, canPropose => can_propose, policy, alone },
     ))
 }
 

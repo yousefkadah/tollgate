@@ -1,6 +1,7 @@
-import { Form, Head } from '@inertiajs/react';
+import { Form, Head, usePage } from '@inertiajs/react';
 
 import { Icon, type IconName } from '../../components/icons';
+import type { SharedProps } from '../../types';
 
 const promises: { icon: IconName; text: string }[] = [
     { icon: 'rules', text: 'One set of rules for every agent and repository' },
@@ -8,7 +9,9 @@ const promises: { icon: IconName; text: string }[] = [
     { icon: 'check', text: 'Only the exact change a person approved is delivered' },
 ];
 
-export default function Login({ sso }: { sso: boolean }) {
+export default function Login({ sso, fresh }: { sso: boolean; fresh: boolean }) {
+    const { status } = usePage<SharedProps>().props;
+
     return (
         <>
             <Head title="Log in" />
@@ -49,6 +52,24 @@ export default function Login({ sso }: { sso: boolean }) {
                             </svg>
                             Tollgate
                         </p>
+                        {status && (
+                            <p role="status" className="mb-4 rounded-lg border border-rule bg-white px-4 py-3 text-sm">
+                                {status}
+                            </p>
+                        )}
+                        {fresh && !sso && (
+                            <div className="mb-4 flex items-start gap-3 rounded-xl border-2 border-amber bg-white p-4 text-sm shadow-sm">
+                                <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-amber text-ink">
+                                    <Icon name="terminal" />
+                                </span>
+                                <p>
+                                    <span className="font-medium">Nobody has an account here yet.</span> In the terminal
+                                    Tollgate runs in, type{' '}
+                                    <code className="font-mono text-sign">./tollgate tollgate:setup</code> and open the
+                                    link it prints.
+                                </p>
+                            </div>
+                        )}
                         <Form
                             action="/login"
                             method="post"

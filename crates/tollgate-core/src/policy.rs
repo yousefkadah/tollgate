@@ -5,7 +5,7 @@
 //! ending in `.json` directly in one directory. A link, a submodule or a file over
 //! [`MAX_FILE_BYTES`] is refused by name, never followed or cut short, and the work tree
 //! never counts. What the files say is for the control plane to read, and nothing read
-//! here puts a rule in force: a person proposes it, and a second person approves it.
+//! here puts a rule in force: a person proposes it, and it needs approval like any other.
 
 use std::path::Path;
 

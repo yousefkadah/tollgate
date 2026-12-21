@@ -26,6 +26,8 @@
 //! - [`routing`]: the cheapest model route the rules allow, and what a run may spend.
 //! - [`own_computer`]: Claude Code run by a person on their own computer: when the rules
 //!   allow it, and when it reaches the share of their week they set.
+//! - [`solo`]: when one person alone may approve their own rule change, and add projects
+//!   from the console.
 //! - [`plan`]: a person's own ChatGPT plan: what a sign-in must prove, and the token
 //!   limits that stop it.
 //! - [`gateway`]: which model calls the gateway may forward: the run's model and
@@ -67,6 +69,7 @@ pub mod rules;
 pub mod sandbox;
 pub mod scope;
 pub mod seal;
+pub mod solo;
 pub mod ticket;
 pub mod tree;
 pub mod verify;

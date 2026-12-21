@@ -138,7 +138,7 @@ export function whereItIs(run: Pick<AgentRun, 'status' | 'agent'>, steps: RunSte
         return `${current.label}…`;
     }
     const last = steps[steps.length - 1];
-    return last?.key === 'merged' ? 'Merged' : 'Finished';
+    return last?.key === 'merged' ? 'Merged' : last?.key === 'delivered' ? 'Delivered' : 'Finished';
 }
 
 /** A step's line under its name on the run page. */
