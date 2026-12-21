@@ -264,6 +264,26 @@ pub async fn in_force(project: &Project) -> laravel::Result<Vec<(RuleSet, RuleVe
     versions_for(project, RuleStatus::Active).await
 }
 
+/// What the organization's own rules say, without any team's or project's.
+pub async fn of_organization(organization_id: u64) -> laravel::Result<Rules> {
+    let sets = RuleSet::query()
+        .filter(RuleSet::organization_id.eq(organization_id) & RuleSet::level.eq(RuleLevel::Org))
+        .get()
+        .await?;
+    let mut levels = Vec::new();
+    for set in sets {
+        if let Some(version) = active(&set).await? {
+            levels.push((set, version));
+        }
+    }
+    combine(&levels)
+}
+
+/// The version of `set` in force, if one is.
+pub async fn active(set: &RuleSet) -> laravel::Result<Option<RuleVersion>> {
+    RuleVersion::first_where(RuleVersion::rule_set_id.eq(set.id) & RuleVersion::status.eq(RuleStatus::Active)).await
+}
+
 /// Versions running in shadow mode for a project.
 pub async fn in_shadow(project: &Project) -> laravel::Result<Vec<(RuleSet, RuleVersion)>> {
     versions_for(project, RuleStatus::Shadow).await

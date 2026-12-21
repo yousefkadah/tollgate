@@ -326,6 +326,18 @@ Acceptance tests:
 
 - [x] Someone alone approves the version they proposed, and the database, the journal and the page say it was their own approval. Once someone joins, or with single sign-on, they can't, also for a change proposed before. Being alone gives nobody a role they don't have, and an API token can do none of it. The setup link works once, and not without its signature. A slip in a new project is explained beside its field and leaves nothing behind. One person goes from an empty database to a delivered change (`tests/solo.rs`, with a stand-in for Claude Code; `crates/tollgate-core/tests/solo.rs`)
 
+### V9 Setup helper
+
+Even alone, setting Tollgate up means finding nine pages in the right order. V9 shows the way, and lets people say what they want in their own words, without giving an AI any power over the settings.
+
+- [x] A guide from the account to the first approved change: what is done, what comes next and one button that opens it. It needs no AI (0061)
+- [x] A helper on every page that answers questions and fills in forms: services, projects, models, stricter rules, shared channels and a run's task. The person reads the form and sends it. It explains why a form was refused. It never sees a token or code, and can't save, approve or loosen anything (0061)
+- [ ] The helper tried with a real model, on the owner's ChatGPT plan. So far a stand-in has answered.
+
+Acceptance tests:
+
+- [x] The guide follows what is there and ends with the first approval. Only a chief engineer in a browser session can ask the helper. A form it fills in opens on its own page with only allowed fields; a made-up address, a secret, a looser rule or an existing name is sent back once and then held back. Rules it drafts add to the version in force. A message with a secret is neither stored nor sent, and the setup it is told holds no token or email address. Calls count against the weekly limit or the monthly budget, and stop there (`tests/helper.rs`, `crates/tollgate-core/tests/helper.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

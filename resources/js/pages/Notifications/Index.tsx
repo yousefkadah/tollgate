@@ -2,17 +2,14 @@ import { router, useForm, usePage } from '@inertiajs/react';
 import { type ReactNode, useState } from 'react';
 
 import Layout from '../../components/Layout';
+import { type EventKey, eventShort } from '../../components/events';
+import DraftNote from '../../components/helper/DraftNote';
+import { draftSent, useDraft } from '../../components/helper/store';
 import { Icon, type IconName } from '../../components/icons';
 import { Logo } from '../../components/logos';
 import { Dot } from '../../components/overview';
 import type { SharedProps } from '../../types';
 
-type EventKey =
-    | 'run.awaiting_approval'
-    | 'rule_version.awaiting_approval'
-    | 'proposal.waiting'
-    | 'run.failed'
-    | 'run.blocked';
 type Medium = 'email' | 'slack' | 'teams';
 type Kind = 'slack' | 'teams' | 'webhook';
 
@@ -54,14 +51,6 @@ const eventIcon: Record<EventKey, IconName> = {
     'proposal.waiting': 'proposals',
     'run.failed': 'warning',
     'run.blocked': 'blocked',
-};
-
-const eventShort: Record<EventKey, string> = {
-    'run.awaiting_approval': 'Change waits',
-    'rule_version.awaiting_approval': 'Rules wait',
-    'proposal.waiting': 'Proposal',
-    'run.failed': 'Run failed',
-    'run.blocked': 'Run blocked',
 };
 
 const kinds: Record<Kind, { name: string; placeholder: string; help: string }> = {
@@ -424,14 +413,16 @@ function newSecret(): string {
 
 function AddChannel({ events, organizations }: { events: EventInfo[]; organizations: OrganizationInfo[] }) {
     const managed = organizations.filter((organization) => organization.canManage);
+    const draft = useDraft('channel');
+    const asked = draft?.fields.events;
     const form = useForm({
-        organization_id: managed[0]?.id ?? 0,
-        kind: 'slack' as Kind,
-        name: '',
-        team: '',
+        organization_id: draft?.organization_id ?? managed[0]?.id ?? 0,
+        kind: (draft?.fields.kind ?? 'slack') as Kind,
+        name: draft?.fields.name ?? '',
+        team: draft?.fields.team ?? '',
         url: '',
         secret: newSecret(),
-        events: events.map((event) => event.key),
+        events: events.map((event) => event.key).filter((key) => asked?.includes(key) ?? true),
     });
     const [copied, setCopied] = useState(false);
     const organization = managed.find((candidate) => candidate.id === Number(form.data.organization_id));
@@ -439,6 +430,7 @@ function AddChannel({ events, organizations }: { events: EventInfo[]; organizati
         form.post('/notification-channels', {
             preserveScroll: true,
             onSuccess: () => {
+                draftSent();
                 form.reset();
                 form.setData('secret', newSecret());
                 setCopied(false);
@@ -451,6 +443,7 @@ function AddChannel({ events, organizations }: { events: EventInfo[]; organizati
 
     return (
         <Card>
+            {draft && <DraftNote next="Paste the channel's address, then press Add channel." />}
             <h3 className="mb-1 font-semibold">Add a shared channel</h3>
             <p className="mb-4 text-sm text-muted">The address is encrypted and never shown again.</p>
             <div className="mb-4 grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Kind">

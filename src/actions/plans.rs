@@ -4,12 +4,14 @@
 //! (`tollgate_core::plan`); this module keeps the books.
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use laravel::cache;
 use laravel::db::col;
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::str;
+use laravel::time::ZonedDateTime;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tollgate_core::plan::{self, Allowance, SignIn, Standing};
@@ -17,7 +19,7 @@ use tollgate_core::routing::Usage;
 
 use crate::actions::journal;
 use crate::integrations::chatgpt::{self, Renewal, Tokens};
-use crate::models::{AgentRun, ChatgptAccount, GatewayRequest, ReviewerRun, User};
+use crate::models::{AgentRun, ChatgptAccount, GatewayRequest, HelperCall, ReviewerRun, User};
 
 /// How long a person has to finish signing in.
 const ATTEMPT_SECONDS: i64 = 15 * 60;
@@ -207,12 +209,27 @@ pub async fn standing(user_id: u64) -> laravel::Result<Standing> {
 
 /// The tokens Tollgate used of the person's plan in the last seven days.
 pub async fn week_used(user_id: u64) -> laravel::Result<u64> {
-    let since = laravel::now() - i64::from(plan::WEEK_DAYS).days();
-    let used: Option<i64> = GatewayRequest::query()
-        .filter(GatewayRequest::plan_user_id.eq(user_id) & GatewayRequest::created_at.gt(since))
+    let now = laravel::now();
+    used_between(user_id, now.clone() - i64::from(plan::WEEK_DAYS).days(), now).await
+}
+
+/// The tokens Tollgate used of the person's plan after `since`, up to `until`: their
+/// runs' and what they asked the setup helper.
+pub async fn used_between(user_id: u64, since: ZonedDateTime, until: ZonedDateTime) -> laravel::Result<u64> {
+    let runs: Option<i64> = GatewayRequest::query()
+        .filter(
+            GatewayRequest::plan_user_id.eq(user_id)
+                & GatewayRequest::created_at.gt(since.clone())
+                & GatewayRequest::created_at.le(until.clone()),
+        )
         .sum(GatewayRequest::plan_tokens)
         .await?;
-    Ok(used.and_then(|used| u64::try_from(used).ok()).unwrap_or(0))
+    let helper: Option<i64> = HelperCall::query()
+        .filter(HelperCall::user_id.eq(user_id) & HelperCall::created_at.gt(since) & HelperCall::created_at.le(until))
+        .sum(HelperCall::plan_tokens)
+        .await?;
+    let count = |used: Option<i64>| used.and_then(|used| u64::try_from(used).ok()).unwrap_or(0);
+    Ok(count(runs).saturating_add(count(helper)))
 }
 
 /// The tokens a run's agent, or the reviewer `reviewer`, has used of the plan.
@@ -305,9 +322,9 @@ pub async fn settle(run: &AgentRun, reviewer: Option<&ReviewerRun>, run_limit: u
 ///
 /// A refresh token works once, so renewals of one account take turns: whoever waited
 /// finds the token the first one stored.
-pub async fn access_token(user_id: u64) -> laravel::Result<Result<String, &'static str>> {
+pub async fn access_token(user_id: u64) -> laravel::Result<Result<String, NoToken>> {
     let Some(account) = account(user_id).await? else {
-        return Ok(Err(NOT_CONNECTED));
+        return Ok(Err(NoToken::NotConnected));
     };
     if let Some(token) = fresh(&account) {
         return Ok(Ok(token));
@@ -316,13 +333,13 @@ pub async fn access_token(user_id: u64) -> laravel::Result<Result<String, &'stat
         .block(60.seconds())
         .get(async || {
             let Some(mut account) = ChatgptAccount::find(account.id).await? else {
-                return Ok(Err(NOT_CONNECTED));
+                return Ok(Err(NoToken::NotConnected));
             };
             if let Some(token) = fresh(&account) {
                 return Ok(Ok(token));
             }
             let Some(refresh) = account.refresh_token.as_ref().map(|token| token.to_string()) else {
-                return Ok(Err(SIGN_IN_AGAIN));
+                return Ok(Err(NoToken::SignInAgain));
             };
             match chatgpt::renew(&account.client_id, &refresh).await {
                 Renewal::Renewed(tokens) => {
@@ -337,16 +354,32 @@ pub async fn access_token(user_id: u64) -> laravel::Result<Result<String, &'stat
                         expires_at: None::<laravel::time::Timestamp>,
                     })
                     .await?;
-                    Ok(Err(SIGN_IN_AGAIN))
+                    Ok(Err(NoToken::SignInAgain))
                 }
-                Renewal::Unavailable => Ok(Err("OpenAI could not renew the ChatGPT sign-in just now.")),
+                Renewal::Unavailable => Ok(Err(NoToken::NotNow)),
             }
         })
         .await
 }
 
-const NOT_CONNECTED: &str = "Whoever started this run has disconnected their ChatGPT plan.";
-const SIGN_IN_AGAIN: &str = "Whoever started this run must sign in to ChatGPT again.";
+/// Why there is no access token to a person's plan. It reads as a run's agent sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoToken {
+    NotConnected,
+    SignInAgain,
+    /// OpenAI couldn't be asked, so it may work in a while.
+    NotNow,
+}
+
+impl fmt::Display for NoToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            NoToken::NotConnected => "Whoever started this run has disconnected their ChatGPT plan.",
+            NoToken::SignInAgain => "Whoever started this run must sign in to ChatGPT again.",
+            NoToken::NotNow => "OpenAI could not renew the ChatGPT sign-in just now.",
+        })
+    }
+}
 
 fn fresh(account: &ChatgptAccount) -> Option<String> {
     let soon = (laravel::now() + RENEW_BEFORE_SECONDS.seconds()).timestamp();

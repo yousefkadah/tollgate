@@ -3,6 +3,8 @@ pub mod audits;
 pub mod budgets;
 pub mod evidence;
 pub mod exports;
+pub mod guide;
+pub mod helper;
 pub mod improvements;
 pub mod journal;
 pub mod merges;

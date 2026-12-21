@@ -2,6 +2,8 @@ import { Form, Head, Link, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 import type { SharedProps } from '../types';
+import HelperPanel from './helper/Panel';
+import { useHelper } from './helper/store';
 import { Icon, type IconName } from './icons';
 
 const nav: { href: string; label: string; icon: IconName }[] = [
@@ -17,12 +19,13 @@ const nav: { href: string; label: string; icon: IconName }[] = [
 
 export default function Layout({ title, children }: { title: string; children: ReactNode }) {
     const page = usePage<SharedProps>();
-    const { auth, status } = page.props;
+    const { auth, status, helper } = page.props;
+    const { open } = useHelper();
 
     return (
         <>
             <Head title={title} />
-            <div className="min-h-screen bg-paper font-sans text-ink">
+            <div className={`min-h-screen bg-paper font-sans text-ink ${helper && open ? 'lg:pr-96' : ''}`}>
                 <header className="border-b border-rule bg-white">
                     <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-8 gap-y-2 px-6 py-3">
                         <Link href="/runs" className="flex items-center gap-2 font-semibold tracking-tight text-sign">
@@ -70,7 +73,7 @@ export default function Layout({ title, children }: { title: string; children: R
                         )}
                     </div>
                 </header>
-                <main className="mx-auto max-w-6xl px-6 py-8">
+                <main className={`mx-auto max-w-6xl px-6 pt-8 ${helper ? 'pb-24' : 'pb-8'}`}>
                     {status && (
                         <p
                             role="status"
@@ -82,6 +85,7 @@ export default function Layout({ title, children }: { title: string; children: R
                     )}
                     {children}
                 </main>
+                {helper && <HelperPanel />}
             </div>
         </>
     );

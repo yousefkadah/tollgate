@@ -1,6 +1,8 @@
 import { Form, Link } from '@inertiajs/react';
 
 import Layout, { Section } from '../../components/Layout';
+import DraftNote from '../../components/helper/DraftNote';
+import { draftSent, useDraft } from '../../components/helper/store';
 import { Icon } from '../../components/icons';
 import { Logo } from '../../components/logos';
 import { OWN_PLAN, tokens } from '../../components/tokens';
@@ -185,6 +187,7 @@ function RouteCard({ route, credentialSet }: { route: ModelRoute; credentialSet:
 }
 
 export default function Index({ organizations, routes, budgets }: Props) {
+    const draft = useDraft('route');
     if (organizations.length === 0) {
         return (
             <Layout title="Models">
@@ -208,6 +211,7 @@ export default function Index({ organizations, routes, budgets }: Props) {
             {organizations.map((organization) => {
                 const budget = budgets.find((b) => b.organization_id === organization.id);
                 const own = routes.filter(({ route }) => route.organization_id === organization.id);
+                const drafted = draft?.organization_id === organization.id ? draft.fields : null;
                 return (
                     <div key={organization.id} className="mb-10">
                         <Section title={`${organization.name} · ${budget?.month ?? ''}`}>
@@ -292,9 +296,14 @@ export default function Index({ organizations, routes, budgets }: Props) {
                         )}
 
                         <Section title="Add or change a route with an API key">
+                            {drafted && (
+                                <DraftNote next="Add the prices from the provider's page, then press Save route. The key is read from the server, never typed here." />
+                            )}
                             <Form
+                                key={drafted ? 'drafted' : 'empty'}
                                 action="/routes"
                                 method="post"
+                                onSuccess={draftSent}
                                 className="grid gap-3 rounded-lg border border-rule bg-white p-4 text-sm md:grid-cols-3"
                             >
                                 {({ errors, processing }) => (
@@ -305,6 +314,7 @@ export default function Index({ organizations, routes, budgets }: Props) {
                                             name="name"
                                             label="Name"
                                             placeholder="claude-eu"
+                                            value={drafted?.name}
                                             error={errors.name}
                                         />
                                         <div>
@@ -317,6 +327,7 @@ export default function Index({ organizations, routes, budgets }: Props) {
                                             <select
                                                 id={`provider-${organization.id}`}
                                                 name="provider"
+                                                defaultValue={drafted?.provider}
                                                 className="w-full rounded border border-rule px-3 py-1.5"
                                             >
                                                 <option value="anthropic">Anthropic</option>
@@ -324,12 +335,19 @@ export default function Index({ organizations, routes, budgets }: Props) {
                                                 <option value="google">Google (Gemini API)</option>
                                             </select>
                                         </div>
-                                        <Field id={organization.id} name="model" label="Model" error={errors.model} />
+                                        <Field
+                                            id={organization.id}
+                                            name="model"
+                                            label="Model"
+                                            value={drafted?.model}
+                                            error={errors.model}
+                                        />
                                         <Field
                                             id={organization.id}
                                             name="base_url"
                                             label="Base URL"
                                             placeholder="https://api.anthropic.com"
+                                            value={drafted?.base_url}
                                             error={errors.base_url}
                                         />
                                         <Field
@@ -354,7 +372,7 @@ export default function Index({ organizations, routes, budgets }: Props) {
                                             <select
                                                 id={`class-${organization.id}`}
                                                 name="max_data_class"
-                                                defaultValue="internal"
+                                                defaultValue={drafted?.max_data_class ?? 'internal'}
                                                 className="w-full rounded border border-rule px-3 py-1.5"
                                             >
                                                 <option value="public">public</option>
@@ -368,6 +386,7 @@ export default function Index({ organizations, routes, budgets }: Props) {
                                             name="credential"
                                             label="Read the key from"
                                             placeholder="env:ANTHROPIC_API_KEY"
+                                            value={drafted?.credential}
                                             error={errors.credential}
                                         />
                                         <div className="flex items-end">
@@ -395,12 +414,15 @@ function Field({
     name,
     label,
     placeholder,
+    value,
     error,
 }: {
     id: number;
     name: string;
     label: string;
     placeholder?: string;
+    /** What it starts with. */
+    value?: string;
     error?: string;
 }) {
     const inputId = `${name}-${id}`;
@@ -413,6 +435,7 @@ function Field({
                 id={inputId}
                 name={name}
                 placeholder={placeholder}
+                defaultValue={value}
                 className="w-full rounded border border-rule px-3 py-1.5"
             />
             {error && <p className="text-xs text-stop">{error}</p>}

@@ -441,6 +441,119 @@
                 margin: 24px 0 0;
             }
 
+            /* Setup helper */
+            .helper {
+                display: grid;
+                grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+                gap: 32px 56px;
+                align-items: center;
+                margin-top: 48px;
+            }
+            .helper h3 {
+                margin: 0 0 10px;
+                font-size: 1.6rem;
+                font-weight: 800;
+                line-height: 1.2;
+            }
+            .helper p {
+                margin: 0;
+                color: var(--muted);
+            }
+            .helper ul {
+                margin: 18px 0 0;
+                padding: 0;
+                list-style: none;
+            }
+            .helper li {
+                padding: 10px 0;
+                border-top: 2px solid var(--rule);
+            }
+            .chat {
+                display: flex;
+                flex-direction: column;
+                gap: 12px;
+                padding: 20px;
+                border: 2px solid var(--rule);
+                border-radius: 14px;
+                background: #edf4fd;
+                font-size: 0.95rem;
+                line-height: 1.45;
+            }
+            .chat > * {
+                margin: 0;
+            }
+            .chat .progress {
+                display: flex;
+                gap: 5px;
+            }
+            .chat .progress i {
+                flex: 1;
+                height: 8px;
+                border-radius: 4px;
+                background: #d3e0f1;
+            }
+            .chat .progress .on {
+                background: var(--sign);
+            }
+            .chat .progress .now {
+                background: #7692ff;
+            }
+            .chat p.asked {
+                align-self: flex-end;
+                max-width: 85%;
+                padding: 10px 14px;
+                border-radius: 16px 16px 4px 16px;
+                background: var(--sign);
+                color: #fff;
+            }
+            .chat p.answer {
+                align-self: flex-start;
+                max-width: 88%;
+                padding: 10px 14px;
+                border-radius: 16px 16px 16px 4px;
+                background: #fff;
+                color: var(--ink);
+            }
+            .chat .form {
+                max-width: 88%;
+                border: 2px solid #7692ff;
+                border-radius: 12px;
+                background: #fff;
+                overflow: hidden;
+            }
+            .chat .form b,
+            .chat .form dl,
+            .chat .form span {
+                display: block;
+                margin: 0;
+                padding: 10px 14px;
+            }
+            .chat .form b {
+                border-bottom: 2px solid var(--rule);
+            }
+            .chat .form dt {
+                color: var(--muted);
+                font-size: 0.85rem;
+            }
+            .chat .form dd {
+                margin: 0 0 8px;
+            }
+            .chat .form code {
+                padding: 2px 7px;
+                border-radius: 5px;
+                background: #e4e9fb;
+                color: var(--sign);
+                font-size: 0.86rem;
+            }
+            .chat .form span {
+                margin: 0 14px 14px;
+                border-radius: 8px;
+                background: var(--sign);
+                color: #fff;
+                font-weight: 700;
+                text-align: center;
+            }
+
             /* Controls */
             .controls {
                 display: grid;
@@ -586,6 +699,7 @@
                     left: -18px;
                 }
                 .solo,
+                .helper,
                 .controls {
                     grid-template-columns: 1fr;
                 }
@@ -802,6 +916,42 @@
                         </p>
                     </li>
                 </ol>
+                <div class="helper">
+                    <div>
+                        <h3>Say what you want. The helper fills in the form.</h3>
+                        <p>
+                            A guide shows how far you are and what comes next. Once an AI is connected, such as your
+                            ChatGPT plan, a helper on every page answers your questions and opens the right form, ready
+                            to check.
+                        </p>
+                        <ul>
+                            <li>You read every form and send it yourself. The helper saves and approves nothing.</li>
+                            <li>It can make rules stricter, never looser.</li>
+                            <li>It never sees your tokens or your code.</li>
+                        </ul>
+                    </div>
+                    <div
+                        class="chat"
+                        role="img"
+                        aria-label="Someone asks the helper to always run the tests and keep agents out of billing. It answers with a rule change that adds both, ready to open and check."
+                    >
+                        <div class="progress">
+                            <i class="on"></i><i class="on"></i><i class="on"></i><i class="now"></i><i></i>
+                        </div>
+                        <p class="asked">Always run my tests, and agents must never touch billing</p>
+                        <p class="answer">I added both to your rules. Read what changes, then propose it.</p>
+                        <div class="form">
+                            <b>Rules for every project</b>
+                            <dl>
+                                <dt>Never changed</dt>
+                                <dd><code>+ billing/**</code></dd>
+                                <dt>Checks that must pass</dt>
+                                <dd><code>+ tests: npm test</code></dd>
+                            </dl>
+                            <span>Open the form, filled in</span>
+                        </div>
+                    </div>
+                </div>
                 <p class="lede solo-note">
                     In a team, a rule change takes two people. Alone, you approve your own, and each is marked as
                     self-approved. As soon as someone joins you, a second person is needed again.
@@ -1134,6 +1284,16 @@
                             ><span class="desc"
                                 >Setup from a link, projects from a folder, and rule changes one person approves alone,
                                 each marked as self-approved</span
+                            ></span
+                        >
+                    </li>
+                    <li>
+                        <span class="state done">Done</span
+                        ><span
+                            ><span class="name">Setup helper</span
+                            ><span class="desc"
+                                >A guide to your first approved change, and an AI on every page that fills in the forms
+                                for you to check and send</span
                             ></span
                         >
                     </li>

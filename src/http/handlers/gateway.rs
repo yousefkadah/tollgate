@@ -123,7 +123,7 @@ pub async fn forward(Params(path): Params<String>, request: Request) -> laravel:
         Some(_) => {}
     }
     let key = if route.on_own_plan() {
-        plans::access_token(requester).await?.map_err(String::from)
+        plans::access_token(requester).await?.map_err(|none| none.to_string())
     } else {
         route.api_key().ok_or_else(|| {
             format!(

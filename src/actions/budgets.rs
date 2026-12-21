@@ -281,7 +281,8 @@ pub async fn reserve(organization_id: u64, month: &str, cents: u64) -> laravel::
 
 const NO_BUDGET: &str = "The organization's model budget for this month can't cover another run.";
 
-async fn try_reserve(organization_id: u64, month: &str, cents: u64) -> laravel::Result<bool> {
+/// [`reserve`], returning whether the month's budget could cover it.
+pub async fn try_reserve(organization_id: u64, month: &str, cents: u64) -> laravel::Result<bool> {
     let budget = budget_for(organization_id, month).await?;
     let amount = i64::try_from(cents).unwrap_or(i64::MAX);
     let reserved = update!(Budget::query().filter(
@@ -299,6 +300,20 @@ pub async fn release(organization_id: u64, month: &str, cents: u64) -> laravel::
     let amount = i64::try_from(cents).unwrap_or(i64::MAX);
     update!(Budget::query().filter(Budget::organization_id.eq(organization_id) & Budget::month.eq(month)) {
         reserved_cents -= amount,
+    })
+    .await?;
+    Ok(())
+}
+
+/// Turns a reservation of `reserved` cents into `charged` cents spent.
+pub async fn charge(organization_id: u64, month: &str, reserved: u64, charged: u64) -> laravel::Result<()> {
+    let (reserved, charged) = (
+        i64::try_from(reserved).unwrap_or(i64::MAX),
+        i64::try_from(charged).unwrap_or(i64::MAX),
+    );
+    update!(Budget::query().filter(Budget::organization_id.eq(organization_id) & Budget::month.eq(month)) {
+        reserved_cents -= reserved,
+        spent_cents += charged,
     })
     .await?;
     Ok(())
@@ -393,17 +408,9 @@ pub async fn settle(run: &AgentRun) -> laravel::Result<()> {
     let metered = metered_cents(run.id).await?;
     let charged = routing::settlement(reserved, metered);
     let project = Project::find_or_fail(run.project_id).await?;
-    let (reserved_i, charged_i) = (
-        i64::try_from(reserved).unwrap_or(i64::MAX),
-        i64::try_from(charged).unwrap_or(i64::MAX),
-    );
-    update!(Budget::query().filter(Budget::organization_id.eq(project.organization_id) & Budget::month.eq(month)) {
-        reserved_cents -= reserved_i,
-        spent_cents += charged_i,
-    })
-    .await?;
+    charge(project.organization_id, month, reserved, charged).await?;
     update!(AgentRun::query().filter(AgentRun::id.eq(run.id)) {
-        budget_spent_cents: charged_i,
+        budget_spent_cents: i64::try_from(charged).unwrap_or(i64::MAX),
     })
     .await?;
     journal::record(
@@ -437,17 +444,9 @@ pub async fn settle_reviewer(run: &AgentRun, reviewer: &ReviewerRun) -> laravel:
     let metered = total(&forwarded(run.id, Some(reviewer.id)).await?);
     let charged = routing::settlement(reserved, metered);
     let project = Project::find_or_fail(run.project_id).await?;
-    let (reserved_i, charged_i) = (
-        i64::try_from(reserved).unwrap_or(i64::MAX),
-        i64::try_from(charged).unwrap_or(i64::MAX),
-    );
-    update!(Budget::query().filter(Budget::organization_id.eq(project.organization_id) & Budget::month.eq(month)) {
-        reserved_cents -= reserved_i,
-        spent_cents += charged_i,
-    })
-    .await?;
+    charge(project.organization_id, month, reserved, charged).await?;
     update!(ReviewerRun::query().filter(ReviewerRun::id.eq(reviewer.id)) {
-        budget_spent_cents: charged_i,
+        budget_spent_cents: i64::try_from(charged).unwrap_or(i64::MAX),
     })
     .await?;
     journal::record(

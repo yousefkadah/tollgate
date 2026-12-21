@@ -165,6 +165,14 @@ impl Provider {
         }
     }
 
+    /// Whether repositories live there.
+    pub fn is_code_host(self) -> bool {
+        matches!(
+            self,
+            Provider::Github | Provider::Gitlab | Provider::AzureDevops | Provider::Bitbucket
+        )
+    }
+
     fn default_url(self) -> &'static str {
         match self {
             Provider::Github => "https://github.com",

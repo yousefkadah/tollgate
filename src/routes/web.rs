@@ -1,11 +1,11 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
-use laravel::http::middleware::ValidateSignature;
+use laravel::http::middleware::{Throttle, ValidateSignature};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    accounts, chatgpt_accounts, chatgpt_sign_ins, claude_accounts, export_attempts, exports, improvement_dismissals,
-    improvement_runs, improvements, integrations, metrics, model_routes, notification_channels, notification_settings,
-    notifications, organization_budgets, organization_exports, organization_policy_repositories,
+    accounts, chatgpt_accounts, chatgpt_sign_ins, claude_accounts, export_attempts, exports, helper_messages,
+    improvement_dismissals, improvement_runs, improvements, integrations, metrics, model_routes, notification_channels,
+    notification_settings, notifications, organization_budgets, organization_exports, organization_policy_repositories,
     organization_retention, organization_rule_packs, policy_repository_checks, projects, rule_draft_proposals,
     rule_drafts, rule_sets, rule_version_approvals, rule_version_files, rule_version_replays, rule_versions,
     run_approvals, run_declines, run_evidence, run_own_computers, run_send_backs, runs, sessions, setups,
@@ -70,6 +70,12 @@ pub fn routes(route: &mut Router) {
             route.get("/rule-versions/{rule_version}/file", rule_version_files::show);
             route.get("/rule-drafts/{rule_draft}", rule_drafts::show);
             route.post("/rule-drafts/{rule_draft}/proposal", rule_draft_proposals::store);
+
+            route.get("/helper/messages", helper_messages::index);
+            route
+                .post("/helper/messages", helper_messages::store)
+                .middleware(Throttle::per_minute(30).bucket("helper"));
+            route.delete("/helper/messages", helper_messages::destroy);
 
             route.get("/accounts", accounts::index);
             route.post("/accounts/chatgpt/sign-in", chatgpt_sign_ins::store);

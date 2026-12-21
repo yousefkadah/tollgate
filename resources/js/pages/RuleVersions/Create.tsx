@@ -2,6 +2,8 @@ import { Form, Link } from '@inertiajs/react';
 import { useMemo, useState } from 'react';
 
 import Layout from '../../components/Layout';
+import DraftNote from '../../components/helper/DraftNote';
+import { useDraft } from '../../components/helper/store';
 import { Icon } from '../../components/icons';
 import RulesEditor, { editorSections, problems, readDocument } from '../../components/rules/Editor';
 import { Segmented, Switch } from '../../components/rules/fields';
@@ -26,9 +28,13 @@ const levelNotes: Record<RuleSet['level'], string> = {
 const pretty = (document: RuleDocument) => JSON.stringify(document, null, 2);
 
 export default function Create({ ruleSet, document: original, basedOn, options, alone }: Props) {
-    const [document, setDocument] = useState<RuleDocument>(original);
+    const opened = useDraft('rules');
+    const draft = opened?.fields.rule_set === ruleSet.id ? opened.fields : null;
+    // A draft adds to the rules it was made from, so it isn't laid over newer ones.
+    const outdated = draft !== null && (draft.based_on ?? null) !== basedOn;
+    const [document, setDocument] = useState<RuleDocument>(draft && !outdated ? draft.document : original);
     const [view, setView] = useState<'form' | 'json'>('form');
-    const [json, setJson] = useState(() => pretty(original));
+    const [json, setJson] = useState(() => pretty(document));
     const [jsonError, setJsonError] = useState<string | null>(null);
     const [shadow, setShadow] = useState(false);
 
@@ -88,6 +94,17 @@ export default function Create({ ruleSet, document: original, basedOn, options, 
                     onChange={(next) => (next === 'json' ? showJson() : setView('form'))}
                 />
             </div>
+
+            {draft && !outdated && (
+                <DraftNote
+                    next={`Read what changes, then propose it. ${alone ? 'You approve it on the next page.' : 'A second admin approves it.'}`}
+                />
+            )}
+            {outdated && (
+                <p className="mb-5 rounded-xl bg-amber/10 px-4 py-3 text-sm ring-1 ring-amber/50">
+                    These rules changed since the helper wrote its version, so it isn&apos;t shown here. Ask it again.
+                </p>
+            )}
 
             <div className="grid items-start gap-6 pb-20 lg:grid-cols-[minmax(0,1fr)_20rem] lg:pb-0">
                 <div className="min-w-0">

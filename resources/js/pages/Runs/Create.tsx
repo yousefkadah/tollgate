@@ -2,6 +2,8 @@ import { Form, Link, router } from '@inertiajs/react';
 import { type ReactNode, useState } from 'react';
 
 import Layout, { Section } from '../../components/Layout';
+import DraftNote from '../../components/helper/DraftNote';
+import { useDraft } from '../../components/helper/store';
 import { Icon, type IconName } from '../../components/icons';
 import { Logo } from '../../components/logos';
 import { OWN_COMPUTER } from '../../components/rules/summary';
@@ -151,6 +153,8 @@ export default function Create({ projects, preview, ticket, agentText, previewEr
     const [provider, setProvider] = useState<Provider>(preview.provider ?? 'github');
     const [reference, setReference] = useState(preview.reference ?? '');
     const fromTicket = ticket !== null;
+    const opened = useDraft('run');
+    const draft = opened && !fromTicket && opened.fields.project_id === projectId ? opened.fields : null;
 
     const loadTicket = () =>
         router.get(
@@ -286,7 +290,13 @@ export default function Create({ projects, preview, ticket, agentText, previewEr
                 </Section>
             )}
 
-            <Form action="/runs" method="post" className="rounded-xl border border-rule bg-white p-5 shadow-sm">
+            {draft && <DraftNote next="Read the task, pick the agent, then press Start run." />}
+            <Form
+                key={draft ? 'drafted' : 'empty'}
+                action="/runs"
+                method="post"
+                className="rounded-xl border border-rule bg-white p-5 shadow-sm"
+            >
                 {({ errors, processing }) => (
                     <>
                         <input type="hidden" name="project_id" value={projectId ?? ''} />
@@ -306,6 +316,7 @@ export default function Create({ projects, preview, ticket, agentText, previewEr
                                     name="ticket"
                                     rows={6}
                                     placeholder="What should the agent do?"
+                                    defaultValue={draft?.task}
                                     className="mb-1 w-full rounded-lg border border-rule p-3 text-sm"
                                 />
                             </>
@@ -321,7 +332,7 @@ export default function Create({ projects, preview, ticket, agentText, previewEr
                                         key={mode.value}
                                         name="mode"
                                         value={mode.value}
-                                        defaultChecked={mode.value === 'build'}
+                                        defaultChecked={mode.value === (draft?.mode ?? 'build')}
                                         mark={<IconTile name={mode.icon} />}
                                         label={mode.label}
                                         note={mode.note}
