@@ -68,6 +68,9 @@ pub struct Suggestion {
 pub struct SuggestedPlace {
     pub path: String,
     pub line: Option<u32>,
+    /// Whether it is a folder rather than a file.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub folder: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]

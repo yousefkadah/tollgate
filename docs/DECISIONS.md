@@ -1062,3 +1062,15 @@ Studies (0076) worked only where rules let code onto a person's computer. Organi
 - **One at a time for each person,** in each organization.
 
 **Trade-off:** a study of many projects can be refused because of one strict project. The page says so, and a person can leave that one out.
+
+## 0078 A suggestion that needs protected files is for a person
+
+**Decided:** December 2026.
+
+The first study with the real Claude Code suggested a sound change to files the project's rules keep from agents. A run started from it could only have been rejected.
+
+- **The agent is told each project's limits:** the protected patterns, and the only writable ones where a level names some. It is asked for changes that leave protected files alone, and may still suggest one that needs them if it matters.
+- **A suggestion's places are the files it would edit,** no longer just where the problem shows.
+- **The trust core judges each place** with the same `EffectiveScope::denial` a run's change is checked by, against the rules in force when the page is shown, so a changed rule counts at once. If any place is refused, the page says a person has to make the change, and no run starts from the suggestion.
+
+This guards nothing: a run's own scope check still decides, whatever a suggestion says. It only saves people a run that can't end well.

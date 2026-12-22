@@ -293,7 +293,7 @@ pub async fn store(
             let suggestion = Suggestion::find_or_fail(id).await?;
             user.authorize(SuggestionPolicy::decide, &suggestion).await?;
             if suggestion.project_id != project.id || !studies::startable(&suggestion).await? {
-                invalid!(ticket => "Someone already decided about this suggestion. Go back to the Structure page.");
+                invalid!(ticket => "This suggestion can’t be started: someone decided about it, or your rules keep its files from agents. Go back to the Structure page.");
             }
             Some(suggestion)
         }

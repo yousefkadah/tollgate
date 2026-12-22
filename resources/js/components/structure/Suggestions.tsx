@@ -37,7 +37,7 @@ export function SuggestionCard({
     mayDecide: boolean;
 }) {
     const [refusing, setRefusing] = useState(false);
-    const { id, places } = suggestion;
+    const { id, places, kept_from_agents: kept } = suggestion;
     return (
         <li className="rounded-xl border border-rule bg-white p-5 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
@@ -62,27 +62,46 @@ export function SuggestionCard({
                 </div>
             </dl>
             {places.length > 0 && (
-                <ul className="mt-3 flex flex-wrap gap-1.5" aria-label="Where it shows">
+                <ul className="mt-3 flex flex-wrap gap-1.5" aria-label="Files it would change">
                     {places.map((place, index) => (
                         <li
                             key={index}
-                            className="max-w-full rounded-md bg-paper px-2 py-1 font-mono text-xs break-all text-muted"
+                            className={`flex max-w-full items-center gap-1 rounded-md px-2 py-1 font-mono text-xs break-all text-muted ${
+                                kept.includes(place.path) ? 'bg-tint ring-1 ring-sign/30' : 'bg-paper'
+                            }`}
                         >
+                            {kept.includes(place.path) && (
+                                <span className="shrink-0 text-sign" title="Your rules keep agents out of this file">
+                                    <Icon name="lock" />
+                                    <span className="sr-only">Protected: </span>
+                                </span>
+                            )}
                             <Text text={place.path} />
                             {place.line && `:${place.line}`}
                         </li>
                     ))}
                 </ul>
             )}
+            {kept.length > 0 && (
+                <p className="mt-4 rounded-lg bg-paper p-3 text-sm">
+                    <span className="font-medium">A person has to make this change.</span>{' '}
+                    <span className="text-muted">
+                        Your rules keep agents out of the files with a lock. Make it yourself, and the next study sees
+                        that it’s done.
+                    </span>
+                </p>
+            )}
             {mayDecide && !refusing && (
                 <div className="mt-4 flex flex-wrap items-center gap-3">
-                    <Link
-                        href={`/runs/create?project_id=${suggestion.project_id}&suggestion=${id}`}
-                        className="flex min-h-10 items-center gap-1.5 rounded-lg bg-sign px-4 text-sm font-medium text-white hover:bg-sign-deep"
-                    >
-                        <Icon name="build" />
-                        Start this change
-                    </Link>
+                    {suggestion.startable && (
+                        <Link
+                            href={`/runs/create?project_id=${suggestion.project_id}&suggestion=${id}`}
+                            className="flex min-h-10 items-center gap-1.5 rounded-lg bg-sign px-4 text-sm font-medium text-white hover:bg-sign-deep"
+                        >
+                            <Icon name="build" />
+                            Start this change
+                        </Link>
+                    )}
                     <button
                         type="button"
                         onClick={() => setRefusing(true)}
