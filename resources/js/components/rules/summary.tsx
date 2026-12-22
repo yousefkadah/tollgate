@@ -173,6 +173,23 @@ export function settings(document: Partial<RuleDocument>): Setting[] {
             unset: document.challenger == null,
         },
         {
+            key: 'request.open_as',
+            label: 'Pull requests open',
+            value:
+                document.request?.open_as === 'ready'
+                    ? 'Ready for review'
+                    : document.request?.open_as === 'draft'
+                      ? 'As drafts'
+                      : 'Other levels decide',
+            unset: document.request?.open_as == null,
+        },
+        {
+            key: 'request.checks',
+            label: 'Checks there that must pass',
+            value: document.request?.checks?.join(', ') || 'None named',
+            unset: !document.request?.checks?.length,
+        },
+        {
             key: 'automatic.retry_checks',
             label: 'Retry failed checks by itself',
             value: saying(document.automatic?.retry_checks),

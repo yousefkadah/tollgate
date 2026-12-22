@@ -6,7 +6,7 @@ use tollgate_core::review::Severity;
 use tollgate_core::rules::DataClass;
 
 use crate::actions::agents::Agent;
-use crate::actions::{metrics, rules};
+use crate::actions::{metrics, outside_checks, rules};
 use crate::http::handlers::rule_versions;
 use crate::models::{
     ModelRoute, Organization, Role, RuleDocument, RuleSet, RuleSetPolicy, RuleStatus, RuleVersion, RuleVersionPolicy,
@@ -73,6 +73,7 @@ async fn options(rule_set: &RuleSet) -> laravel::Result<Value> {
         "approving_roles": roles.into_iter().filter(|r| r.approves_changes()).map(Role::label).collect::<Vec<_>>(),
         "severities": severities.map(Severity::as_str),
         "models": models,
+        "outside_checks": outside_checks::names_seen(rule_set.organization_id).await?,
         "routes": route_names,
     }))
 }

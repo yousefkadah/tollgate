@@ -179,6 +179,7 @@ async fn a_file_mode_azure_devops_cannot_push_is_refused_before_anything_is_sent
     let connection = Connection::for_organization(organization.id, Provider::AzureDevops).await?;
     let proposal = Proposal {
         run_id: 1,
+        ready: false,
         base_commit: &head,
         title: "Add a script",
         body: "",
@@ -327,6 +328,7 @@ async fn delivered(project: &Project) -> laravel::Result<AgentRun> {
         agent: "command",
         base_ref: "main",
         delivery: Some(Json(DeliveryRecord {
+            ready: false,
             provider: Provider::AzureDevops,
             branch: "tollgate/run-1".into(),
             commit: DELIVERED.into(),

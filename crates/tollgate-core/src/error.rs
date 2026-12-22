@@ -93,6 +93,11 @@ pub enum Error {
         /// Why it was refused.
         reason: String,
     },
+    /// A rule about the pull requests changes open can't be read as written.
+    InvalidRequest {
+        /// Why it was refused.
+        reason: String,
+    },
     /// A rule about what starts by itself can't be read as written.
     InvalidAutomatic {
         /// Why it was refused.
@@ -145,6 +150,7 @@ impl fmt::Display for Error {
             Error::NotVerified { reason } => write!(f, "not verified: {reason}"),
             Error::InvalidBundle { reason } => write!(f, "not a valid bundle: {reason}"),
             Error::InvalidReview { reason } => write!(f, "invalid review: {reason}"),
+            Error::InvalidRequest { reason } => write!(f, "invalid rule for pull requests: {reason}"),
             Error::InvalidAutomatic { reason } => write!(f, "invalid rule for starting by itself: {reason}"),
             Error::InvalidAttempt { reason } => write!(f, "not a valid attempt: {reason}"),
             Error::InvalidArchive { reason } => write!(f, "not a valid tar archive: {reason}"),

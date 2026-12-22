@@ -1,1 +1,6 @@
 include = [{ path = "config.local.toml", optional = true }]
+
+# A debug build's futures are large, and a delivery nests many of them. Release builds don't
+# need this.
+[env]
+RUST_MIN_STACK = "4194304"

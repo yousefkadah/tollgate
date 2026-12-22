@@ -6,8 +6,8 @@ use crate::actions::evidence::{self, SigningKey};
 use crate::actions::projects::{self, NewProject};
 use crate::actions::runs::{self, NewRun};
 use crate::actions::{
-    audits, connections, exports, improvements, journal, marked_tickets, merges, policy_repository, request_follow_ups,
-    tokens,
+    audits, connections, exports, improvements, journal, marked_tickets, merges, outside_checks, policy_repository,
+    request_follow_ups, tokens,
 };
 use crate::integrations::{datadog, pagerduty, sentry};
 use crate::models::{
@@ -347,6 +347,23 @@ pub async fn check_merges(console: &mut Console) -> laravel::Result<u8> {
         checked.merged,
         checked.closed,
         checked.failed.len()
+    ));
+    Ok(0)
+}
+
+/// Read the checks other services ran on open pull and merge requests, and set Tollgate's
+/// own status there once the ones the rules name passed or failed. The scheduler runs this
+/// every minute.
+#[command("tollgate:check-requests")]
+pub async fn check_requests(console: &mut Console) -> laravel::Result<u8> {
+    let looked = outside_checks::check().await?;
+    for (run, error) in &looked.failed {
+        console.error(format!("run {run}: {error}"));
+    }
+    console.line(format!(
+        "Read the checks of {} open requests, {} could not be read.",
+        looked.asked - looked.failed.len(),
+        looked.failed.len()
     ));
     Ok(0)
 }

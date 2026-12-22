@@ -3,7 +3,7 @@
 //! Delivery never pushes the agent's Git history. It writes the approved file contents
 //! through the host's API as one new commit on a new branch, then checks with the host
 //! that the commit differs from the base by exactly the approved paths, each with exactly
-//! the approved bytes (by Git blob ID), before opening a draft pull or merge request.
+//! the approved bytes (by Git blob ID), before opening a pull or merge request.
 
 pub mod answers;
 mod azure_devops;
@@ -18,6 +18,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use tollgate_core::hash::git_blob_id;
+use tollgate_core::request::Standing;
 
 use super::{BranchRules, Connection, DeliveryRecord, Outcome, OutcomeState, expect_success};
 use crate::models::{Project, Provider};
@@ -239,6 +240,8 @@ pub struct Proposal<'a> {
     pub base_commit: &'a str,
     pub title: &'a str,
     pub body: &'a str,
+    /// Whether the request opens ready for review, not as a draft.
+    pub ready: bool,
     /// The open request the change goes to, instead of opening one.
     pub onto: Option<&'a DeliveryRecord>,
 }
@@ -287,7 +290,7 @@ pub async fn update(
 }
 
 /// Commits the approved change to a new branch, checks the host stored exactly it, and
-/// opens a draft pull request (GitHub, Azure DevOps, Bitbucket) or merge request (GitLab).
+/// opens a pull request (GitHub, Azure DevOps, Bitbucket) or merge request (GitLab).
 pub async fn deliver(
     connection: &Connection,
     project: &Project,
@@ -427,10 +430,10 @@ async fn deliver_to_github(
             "head": branch,
             "base": project.default_branch,
             "body": proposal.body,
-            "draft": true,
+            "draft": !proposal.ready,
         }))
         .await?;
-    let pull: Value = expect_success(response, provider, "open the draft pull request")?.json()?;
+    let pull: Value = expect_success(response, provider, "open the pull request")?.json()?;
 
     Ok(DeliveryRecord {
         provider,
@@ -438,6 +441,7 @@ async fn deliver_to_github(
         commit: commit_sha,
         url: pull["html_url"].as_str().unwrap_or_default().to_string(),
         number: pull["number"].as_u64(),
+        ready: proposal.ready,
     })
 }
 
@@ -503,12 +507,12 @@ async fn deliver_to_gitlab(
         .json(json!({
             "source_branch": branch,
             "target_branch": project.default_branch,
-            "title": format!("Draft: {}", proposal.title),
+            "title": if proposal.ready { proposal.title.to_string() } else { format!("Draft: {}", proposal.title) },
             "description": proposal.body,
             "remove_source_branch": true,
         }))
         .await?;
-    let request: Value = expect_success(response, provider, "open the draft merge request")?.json()?;
+    let request: Value = expect_success(response, provider, "open the merge request")?.json()?;
 
     Ok(DeliveryRecord {
         provider,
@@ -516,6 +520,7 @@ async fn deliver_to_gitlab(
         commit: commit_sha,
         url: request["web_url"].as_str().unwrap_or_default().to_string(),
         number: request["iid"].as_u64(),
+        ready: proposal.ready,
     })
 }
 
@@ -714,11 +719,13 @@ pub async fn state(
     })
 }
 
-/// Sets Tollgate's commit status on the delivered commit.
+/// Sets Tollgate's commit status on the delivered commit: passed, unless checks the rules
+/// name haven't.
 pub async fn report_status(
     connection: &Connection,
     project: &Project,
     commit: &str,
+    standing: Standing,
     description: &str,
     target_url: &str,
 ) -> laravel::Result<()> {
@@ -729,21 +736,31 @@ pub async fn report_status(
                 .api()
                 .post("/repos/{owner}/{repo}/statuses/{sha}")
                 .url_parameters([("owner", owner), ("repo", name), ("sha", commit)])
-                .json(json!({ "state": "success", "context": "tollgate", "description": description, "target_url": target_url }))
+                .json(json!({ "state": match standing {
+                    Standing::Passed => "success",
+                    Standing::Waiting => "pending",
+                    Standing::Failed => "failure",
+                }, "context": "tollgate", "description": description, "target_url": target_url }))
                 .await?
         }
-        Provider::Gitlab => connection
-            .api()
-            .post("/projects/{project}/statuses/{sha}")
-            .url_parameters([("project", project.repo.as_str()), ("sha", commit)])
-            .json(
-                json!({ "state": "success", "name": "tollgate", "description": description, "target_url": target_url }),
-            )
-            .await?,
-        Provider::AzureDevops => {
-            azure_devops::report_status(connection, project, commit, description, target_url).await?
+        Provider::Gitlab => {
+            connection
+                .api()
+                .post("/projects/{project}/statuses/{sha}")
+                .url_parameters([("project", project.repo.as_str()), ("sha", commit)])
+                .json(json!({ "state": match standing {
+                    Standing::Passed => "success",
+                    Standing::Waiting => "pending",
+                    Standing::Failed => "failed",
+                }, "name": "tollgate", "description": description, "target_url": target_url }))
+                .await?
         }
-        Provider::Bitbucket => bitbucket::report_status(connection, project, commit, description, target_url).await?,
+        Provider::AzureDevops => {
+            azure_devops::report_status(connection, project, commit, standing, description, target_url).await?
+        }
+        Provider::Bitbucket => {
+            bitbucket::report_status(connection, project, commit, standing, description, target_url).await?
+        }
         _ => return Ok(()),
     };
     expect_success(response, connection.provider, "set the commit status")?;

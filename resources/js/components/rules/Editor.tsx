@@ -9,6 +9,7 @@ import type {
     CheckSpec,
     ImprovementsDocument,
     PathReview,
+    RequestDocument,
     ReviewDocument,
     ReviewerSpec,
     RuleDocument,
@@ -73,6 +74,7 @@ export const editorSections: { id: string; title: string; icon: IconName }[] = [
     { id: 'agents', title: 'Agents and models', icon: 'models' },
     { id: 'challenger', title: 'Challenger', icon: 'analyze' },
     { id: 'automatic', title: 'By itself', icon: 'autopilot' },
+    { id: 'request', title: 'Pull requests', icon: 'branch' },
     { id: 'budget', title: 'Budget', icon: 'cost' },
     { id: 'proposals', title: 'Proposals from production', icon: 'proposals' },
 ];
@@ -90,6 +92,18 @@ const isEmptyReview = (review: ReviewDocument) =>
 
 const nameProblem = (name: string) =>
     /^[a-z0-9][a-z0-9._-]{0,63}$/.test(name) ? null : 'Use lowercase letters, digits, dots, dashes or underscores.';
+
+/** Why a name can't be another service's check, as the trust core reads one. */
+function checkProblem(name: string): string | null {
+    const start = name.trim().replace(/\*$/, '');
+    if (start.trim() === '') return 'Write the check’s name.';
+    if (start.includes('*')) return 'Use * only at the end.';
+    const own = 'tollgate';
+    if (name.trim().endsWith('*') ? own.startsWith(start.toLowerCase()) : start.toLowerCase() === own) {
+        return 'This is Tollgate’s own check, which waits for the others.';
+    }
+    return name.length > 200 ? 'Use at most 200 characters.' : null;
+}
 
 /** Stands for the password Tollgate makes for each run. */
 const PASSWORD = '{password}';
@@ -265,6 +279,16 @@ export function readDocument(value: unknown): RuleDocument | string {
             return '“automatic.at_once” must be a whole number.';
         }
     }
+    if (document.request != null) {
+        const request = document.request;
+        if (!isRecord(request)) return '“request” must be null or an object.';
+        if (request.open_as !== undefined && request.open_as !== 'ready' && request.open_as !== 'draft') {
+            return '“request.open_as” must be “ready” or “draft”.';
+        }
+        if (request.checks !== undefined && !paths(request.checks)) {
+            return '“request.checks” must be a list of names.';
+        }
+    }
     if (document.improvements != null) {
         if (!isRecord(document.improvements)) return '“improvements” must be null or an object.';
         for (const kind of ['tests', 'alerts', 'docs'] as const) {
@@ -359,6 +383,10 @@ export function problems(document: RuleDocument): string[] {
     const guide = document.review?.guide;
     if (guide && (guide.agent === 'command' || guide.agent === 'acp') && (guide.command ?? []).length === 0) {
         found.push('Review guide: its agent needs a command to run.');
+    }
+    for (const name of document.request?.checks ?? []) {
+        const problem = checkProblem(name);
+        if (problem) found.push(`Pull requests: “${name}”. ${problem}`);
     }
     const label = document.automatic?.label;
     if (label !== undefined && !/^[\p{L}\p{N} ._:/-]{1,50}$/u.test(label.trim())) {
@@ -544,6 +572,62 @@ function ChallengerSection({
                     </p>
                 </>
             )}
+        </EditorSection>
+    );
+}
+
+function RequestSection({
+    request,
+    onChange,
+    seen,
+}: {
+    request: RequestDocument | null;
+    onChange: (request: RequestDocument | null) => void;
+    seen: string[];
+}) {
+    const patch = (next: Partial<RequestDocument>) => {
+        const merged: RequestDocument = { ...request, ...next };
+        if (!merged.open_as) delete merged.open_as;
+        if (!merged.checks?.length) delete merged.checks;
+        onChange(Object.keys(merged).length === 0 ? null : merged);
+    };
+    return (
+        <EditorSection
+            id="request"
+            icon="branch"
+            title="Pull requests"
+            description="What happens to an approved change on your code host, where CI and services such as Snyk, SonarQube or CodeQL check it too."
+        >
+            <Field
+                label="Open as"
+                hint="Some services skip drafts. When no level says, a change opens ready for someone who works alone, and as a draft in a team. Any level’s draft wins."
+            >
+                <Segmented
+                    label="Open as"
+                    value={request?.open_as ?? 'none'}
+                    options={[
+                        { value: 'none', label: 'Leave it to other levels' },
+                        { value: 'ready', label: 'Ready for review' },
+                        { value: 'draft', label: 'Draft' },
+                    ]}
+                    onChange={(value) => patch({ open_as: value === 'none' ? undefined : value })}
+                />
+            </Field>
+            <Field
+                label="Checks that must pass"
+                htmlFor="request_checks"
+                hint="Tollgate shows every check it finds. The ones named here must pass before Tollgate’s own check does, so your code host only has to require “tollgate”. Skipped is not passed. End a name with * to match its start."
+            >
+                <PathList
+                    id="request_checks"
+                    label="Checks that must pass"
+                    value={request?.checks ?? []}
+                    onChange={(checks) => patch({ checks })}
+                    placeholder="Type a check’s name and press Enter"
+                    suggestions={seen}
+                    validate={checkProblem}
+                />
+            </Field>
         </EditorSection>
     );
 }
@@ -1075,6 +1159,11 @@ export default function RulesEditor({ document, onChange, options }: Props) {
             />
 
             <AutomaticSection automatic={document.automatic ?? null} onChange={(automatic) => set({ automatic })} />
+            <RequestSection
+                request={document.request ?? null}
+                onChange={(request) => set({ request })}
+                seen={options.outside_checks}
+            />
 
             <EditorSection
                 id="budget"

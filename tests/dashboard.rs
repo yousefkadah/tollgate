@@ -179,6 +179,7 @@ async fn it_shows_what_is_under_way_and_what_became_of_the_rest(app: Application
     let mut merged = run(&project, &engineer, RunStatus::Delivered, "Delivered").await?;
     update!(merged {
         delivery: Json(DeliveryRecord {
+            ready: false,
             provider: Provider::Github,
             branch: "tollgate/run-1".into(),
             commit: "a".repeat(40),

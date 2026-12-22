@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use laravel::http::client::Response;
 use serde_json::{Value, json};
 use tollgate_core::hash::git_blob_id;
+use tollgate_core::request::Standing;
 
 use super::{Proposal, Upload, check_delivered, segment};
 use crate::integrations::{BranchRules, Connection, DeliveryRecord, OutcomeState, expect_success};
@@ -163,7 +164,7 @@ fn glob(pattern: &str, branch: &str) -> bool {
     pattern[p..].iter().all(|&c| c == b'*')
 }
 
-/// Uploads the approved change as one commit on a new branch, checks it, and opens a draft
+/// Uploads the approved change as one commit on a new branch, checks it, and opens a
 /// pull request.
 pub(super) async fn deliver(
     connection: &Connection,
@@ -239,11 +240,11 @@ pub(super) async fn deliver(
             "description": proposal.body,
             "source": { "branch": { "name": branch } },
             "destination": { "branch": { "name": project.default_branch } },
-            "draft": true,
+            "draft": !proposal.ready,
             "close_source_branch": true,
         }))
         .await?;
-    let pull: Value = expect_success(response, provider, "open the draft pull request")?.json()?;
+    let pull: Value = expect_success(response, provider, "open the pull request")?.json()?;
 
     Ok(DeliveryRecord {
         provider,
@@ -251,6 +252,7 @@ pub(super) async fn deliver(
         commit,
         url: pull["links"]["html"]["href"].as_str().unwrap_or_default().to_string(),
         number: pull["id"].as_u64(),
+        ready: proposal.ready,
     })
 }
 
@@ -447,6 +449,7 @@ pub(super) async fn report_status(
     connection: &Connection,
     project: &Project,
     commit: &str,
+    standing: Standing,
     description: &str,
     target_url: &str,
 ) -> laravel::Result<Response> {
@@ -457,7 +460,7 @@ pub(super) async fn report_status(
         .url_parameters([names[0], names[1], ("commit", commit)])
         .json(json!({
             "key": "tollgate",
-            "state": "SUCCESSFUL",
+            "state": match standing { Standing::Passed => "SUCCESSFUL", Standing::Waiting => "INPROGRESS", Standing::Failed => "FAILED" },
             "name": "Tollgate",
             "description": description,
             "url": target_url,

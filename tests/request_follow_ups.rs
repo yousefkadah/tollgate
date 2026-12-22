@@ -6,14 +6,14 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
-use app::actions::request_follow_ups;
 use app::actions::runs::{self, approval_token};
+use app::actions::{outside_checks, request_follow_ups};
 use app::integrations::code_host::answers::{self, Comment};
 use app::integrations::code_host::{self, Earlier, Proposal};
 use app::integrations::{Connection, DeliveryRecord, OutcomeState};
 use app::models::{
-    AgentRun, AutomaticDocument, ByItself, CodeHost, Integration, Organization, Project, Provider, ReviewDocument,
-    RuleDocument, RunEvent, RunMode, RunStatus, User,
+    AgentRun, AutomaticDocument, ByItself, CodeHost, Integration, Membership, Organization, Project, Provider,
+    RequestDocument, ReviewDocument, RuleDocument, RuleVersion, RunEvent, RunMode, RunStatus, User,
 };
 use app::support::artifacts::{StoredChange, StoredChangeKind, StoredEntry};
 use app::workflows::RunAgent;
@@ -25,6 +25,7 @@ use laravel::workflow;
 use serde_json::{Value, json};
 use tollgate_core::automatic::Author;
 use tollgate_core::hash::git_blob_id;
+use tollgate_core::request::State;
 
 use common::github::{self, DELIVERED, Github, PULL_URL, UPDATED};
 use common::{IMAGE, Scratch, awaiting_approval_in, github_project, org_rules, unique_dir, verify_source};
@@ -409,6 +410,7 @@ async fn hosted(host: CodeHost, provider: Provider, api: &str) -> laravel::Resul
 
 fn record(provider: Provider, commit: &str) -> DeliveryRecord {
     DeliveryRecord {
+        ready: false,
         provider,
         branch: "tollgate-run-1".into(),
         commit: commit.into(),
@@ -422,6 +424,14 @@ fn seen(comments: &[Comment]) -> Vec<(&str, Author, Option<&str>)> {
     comments
         .iter()
         .map(|comment| (comment.text.as_str(), comment.author, comment.place.as_deref()))
+        .collect()
+}
+
+fn standing(answers: &answers::Answers) -> Vec<(&str, State)> {
+    answers
+        .checks
+        .iter()
+        .map(|check| (check.name.as_str(), check.state))
         .collect()
 }
 
@@ -465,6 +475,14 @@ async fn gitlab_says_which_jobs_failed_and_who_wrote_on_the_code() -> laravel::R
         .map(|c| (c.name.as_str(), c.said.as_str()))
         .collect();
     assert_eq!(failed, [("test", "boom")]);
+    assert_eq!(
+        standing(&answers),
+        [
+            ("test", State::Failed),
+            ("style", State::NoResult),
+            ("deploy", State::Running)
+        ]
+    );
     let place = Some("src/lib.rs:3");
     assert_eq!(
         seen(&answers.comments),
@@ -496,7 +514,10 @@ async fn azure_devops_and_bitbucket_count_people_only_where_the_repository_is_pr
                     "9" => client::response().json(json!({ "status": "active", "repository": { "project": {
                         "id": "p1", "visibility": if private { "private" } else { "public" } } } })),
                     "statuses" if path.contains("/commits/") => list(json!([
-                        { "state": "failed", "context": { "name": "scan" }, "description": "2 findings" },
+                        { "id": 2, "state": "failed", "context": { "name": "scan" }, "description": "2 findings" },
+                        { "id": 1, "state": "succeeded", "context": { "name": "scan" } },
+                        { "id": 3, "state": "failed", "context": { "name": "lint" } },
+                        { "id": 4, "state": "succeeded", "context": { "name": "lint" } },
                         { "state": "succeeded", "context": { "name": "tollgate" } },
                     ])),
                     "statuses" => list(json!([])),
@@ -521,6 +542,15 @@ async fn azure_devops_and_bitbucket_count_people_only_where_the_repository_is_pr
         let answers = answers::read(&connection, &project, &record(Provider::AzureDevops, DELIVERED)).await?;
         let failed: Vec<_> = answers.failed.iter().map(|check| check.name.as_str()).collect();
         assert_eq!((failed, answers.running), (vec!["scan", "ci"], false));
+        assert_eq!(
+            standing(&answers),
+            [
+                ("lint", State::Passed),
+                ("scan", State::Failed),
+                ("ci", State::Failed),
+                ("Build", State::Running)
+            ]
+        );
         let place = Some("src/lib.rs:3");
         assert_eq!(
             seen(&answers.comments),
@@ -559,6 +589,10 @@ async fn azure_devops_and_bitbucket_count_people_only_where_the_repository_is_pr
             ("Pipeline #4", true)
         );
         assert_eq!(
+            standing(&answers),
+            [("Pipeline #4", State::Failed), ("q", State::Running)]
+        );
+        assert_eq!(
             seen(&answers.comments),
             [("comment 1", person, place), ("comment 2", Author::Outsider, place)]
         );
@@ -594,6 +628,7 @@ async fn update_to_three(
     let earlier = record(provider, DELIVERED);
     let proposal = Proposal {
         run_id: 2,
+        ready: false,
         base_commit: "unused",
         title: "Count",
         body: "",
@@ -701,5 +736,156 @@ async fn every_other_host_gets_one_commit_on_top_of_the_delivered_one() -> larav
         request.url().ends_with("/src") && body.contains(DELIVERED) && body.contains("tollgate-run-1")
     });
     http.assert_not_sent(|request| request.method().as_str() == "POST" && request.url().ends_with("/pullrequests"));
+    Ok(())
+}
+
+fn naming(open_as: Option<&str>, checks: &[&str]) -> RuleDocument {
+    RuleDocument {
+        request: Some(RequestDocument {
+            open_as: open_as.map(String::from),
+            checks: checks.iter().map(|name| name.to_string()).collect(),
+        }),
+        ..org_rules()
+    }
+}
+
+/// The states Tollgate's own status on the pull request was set to, in order.
+fn statuses(http: &HttpFake) -> Vec<String> {
+    http.recorded()
+        .into_iter()
+        .filter(|(request, _)| request.url().contains(&format!("/statuses/{DELIVERED}")))
+        .map(|(request, _)| request.data()["state"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+fn check(name: &str, status: &str, conclusion: Value) -> Value {
+    json!({ "id": 9, "name": name, "status": status, "conclusion": conclusion, "output": {},
+            "html_url": "https://snyk.test/9" })
+}
+
+// A company requires one status, Tollgate's. It passes once every check the rules name did,
+// on the delivered commit.
+#[laravel::test(app = common::app_with_local_remotes)]
+async fn tollgates_status_waits_for_the_checks_the_rules_name(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let Delivered {
+        engineer,
+        run,
+        request,
+        http,
+    } = Box::pin(delivered(
+        &app,
+        &mut scratch,
+        naming(Some("ready"), &["snyk", "sonar*"]),
+    ))
+    .await?;
+    http.assert_sent(|request| request.url().ends_with("/pulls") && request.data()["draft"] == json!(false));
+    assert!(run.delivery.as_ref().unwrap().ready);
+    assert_eq!(statuses(&http), ["pending"]);
+
+    let finds = async |checks: Value| -> laravel::Result<AgentRun> {
+        request.lock().unwrap()["check_runs"] = json!({ "check_runs": checks });
+        let looked = outside_checks::check().await?;
+        assert_eq!((looked.asked, looked.failed.len()), (1, 0), "{:?}", looked.failed);
+        AgentRun::find_or_fail(run.id).await
+    };
+    let done = json!("success");
+    let seen = finds(json!([
+        check("Snyk", "in_progress", Value::Null),
+        check("lint", "completed", json!("failure"))
+    ]));
+    let seen = seen.await?.outside.unwrap();
+    assert_eq!(
+        (seen.standing.as_deref(), &seen.missing[..]),
+        (Some("waiting"), &["sonar*".to_string()][..])
+    );
+    assert_eq!(statuses(&http), ["pending"], "nothing changed, so nothing is sent");
+
+    finds(json!([
+        check("Snyk", "completed", json!("failure")),
+        check("SonarCloud", "completed", done.clone())
+    ]))
+    .await?;
+    finds(json!([
+        check("Snyk", "completed", done.clone()),
+        check("SonarCloud", "completed", done.clone())
+    ]))
+    .await?;
+    assert_eq!(statuses(&http), ["pending", "failure", "success"]);
+    let events = RunEvent::query()
+        .filter(RunEvent::agent_run_id.eq(run.id) & RunEvent::kind.eq("request.checks"))
+        .count()
+        .await?;
+    assert_eq!(events, 2);
+
+    app.get(format!("/runs/{}", run.id))
+        .acting_as(&engineer)
+        .await
+        .assert_inertia()
+        .equals("run.outside.standing", "passed")
+        .equals("run.outside.checks.0.name", "Snyk")
+        .equals("run.outside.checks.0.needed", true);
+
+    // A host that stops answering can't leave the status passed on an old answer's word, nor
+    // fail it.
+    request.lock().unwrap()["check_runs"] = Value::Null;
+    request.lock().unwrap()["runs"] = Value::Null;
+    outside_checks::check().await?;
+    let seen = AgentRun::find_or_fail(run.id).await?.outside.unwrap();
+    assert!(seen.unread.is_some());
+    assert_eq!(statuses(&http).last().unwrap(), "pending");
+    Ok(())
+}
+
+// Nothing to set up: the checks a code host already runs show on the run's page, and one
+// person's change opens ready, so services that skip drafts run too.
+#[laravel::test(app = common::app_with_local_remotes)]
+async fn alone_a_change_opens_ready_and_shows_every_check(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let organization = Organization::factory().create().await?;
+    let (project, head) = github_project(&organization, &mut scratch).await?;
+    let request = Arc::new(Mutex::new(open_at(DELIVERED)));
+    request.lock().unwrap()["check_runs"] = json!({ "check_runs": [check("CodeQL", "completed", json!("neutral"))] });
+    let http = github::fake(Github {
+        head,
+        request,
+        ..Github::default()
+    });
+    let organization_id = organization.id;
+    let fixture = Box::pin(awaiting_approval_in(organization, project, org_rules())).await?;
+    Membership::query()
+        .filter(Membership::organization_id.eq(organization_id) & Membership::user_id.ne(fixture.engineer.id))
+        .delete()
+        .await?;
+    let run = Box::pin(approve(&app, &fixture.engineer, fixture.run)).await?;
+    assert_eq!(run.status, RunStatus::Delivered, "{:?}", run.failure);
+    http.assert_sent(|request| request.url().ends_with("/pulls") && request.data()["draft"] == json!(false));
+
+    outside_checks::check().await?;
+    let seen = AgentRun::find_or_fail(run.id).await?.outside.unwrap();
+    assert_eq!(seen.standing, None);
+    assert_eq!((seen.checks.len(), seen.checks[0].state.as_str()), (1, "no_result"));
+    assert_eq!(statuses(&http), ["success"]);
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn rules_for_pull_requests_that_make_no_sense_are_refused(_app: Application) -> laravel::Result<()> {
+    let organization = Organization::factory().create().await?;
+    let version = common::active_rules(&organization, naming(None, &["snyk"])).await?;
+    let set = app::models::RuleSet::find_or_fail(version.rule_set_id).await?;
+    for bad in [
+        naming(Some("open"), &[]),
+        naming(None, &["*"]),
+        naming(None, &["Tollgate"]),
+    ] {
+        let version = RuleVersion {
+            fingerprint: bad.fingerprint(),
+            document: bad,
+            ..version.clone()
+        };
+        let refused = app::actions::rules::combine(&[(set.clone(), version)]).err().unwrap();
+        assert!(refused.to_string().contains("pull requests"), "{refused}");
+    }
     Ok(())
 }

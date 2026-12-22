@@ -429,6 +429,18 @@ Acceptance tests:
 - [x] A guide, or its failure, leaves the score, the requirements and the confirmation code as they were (`tests/reviewers.rs`, `tests/own_computer.rs`)
 - [x] The person's Claude Code gets only reading tools and none of Tollgate's secrets, leaves nothing behind, and only the requester sees the command (`tests/own_computer.rs`)
 
+### V17 Checks other services run
+
+- [x] Each delivered run's page shows every check on its pull request, on every code host (0073)
+- [x] Rules name checks that must pass, and Tollgate's own status waits for them
+- [x] A request opens ready or as a draft: ready for one person alone, a draft in a team, or as the rules say
+- [ ] Tried with a real security scanner
+
+Acceptance tests:
+
+- [x] Only a pass counts; a missing, skipped or unread check doesn't; a level can only add (`crates/tollgate-core/tests/request.rs`)
+- [x] The status goes from waiting to failed to passed with the named checks, and back to waiting when the host stops answering; checks show without any rule; someone alone opens ready (`tests/request_follow_ups.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

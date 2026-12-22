@@ -4,6 +4,8 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 ## Not released yet
 
+- **Checks from your other systems.** A delivered run's page shows every check on its pull request, such as CI, Snyk, SonarQube or CodeQL: passed, running or failed, with a link. Nothing to set up. Rules can name the ones that must pass, and then Tollgate's own check on the pull request waits for them, so your code host only has to require `tollgate`.
+- **Pull requests can open ready.** If you work alone they now do, so services that skip drafts run too. In a team they stay drafts. Rules can say either, under Pull requests. Run `./tollgate migrate` after updating.
 - **A guide to each change.** An agent can explain a change above its files, in two views. **Simple flow** shows what happens before and now, step by step. **Performance flow** shows what gets faster or slower. With your own Claude plan, `tollgate:claude` offers it once the checks pass, and `tollgate:guide <run>` writes it later; Claude can only read the change. A team can name an agent for it in the rules, under Review guide. It only explains: approvals and scores ignore it.
 - AI reviewers are told their name, so one called `security` or `speed` looks for that first.
 - **Changes you can read.** A run's change is now a list of files, code first, with line numbers, the exact words that changed, and long lines that wrap. Tick each file as you read it. Characters that hide or reorder text are shown by their code. It sits right above the approval, and Git's own text is one click away.

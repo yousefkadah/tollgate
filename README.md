@@ -35,7 +35,7 @@ Tollgate is a neutral layer that works across code hosts and agents, and you run
 3. **Execute.** The agent (Claude Code, Codex CLI, Gemini CLI or any ACP agent) runs in a sandbox. Protected files are read-only, network access is closed except to the model, and it holds no push or deploy credentials.
 4. **Verify.** Tollgate diffs the result itself and checks it against the rules. It then reruns the base branch's tests in a fresh sandbox the agent never touched, beside any database or cache the rules say the tests need.
 5. **Approve.** The run's page shows the change file by file, with the words that changed marked. An agent can explain it above the files, as a simple flow and a performance flow; the guide counts for nothing in the approval (0072). People approve one candidate hash covering the source, patch, checks and rules, by typing its confirmation code. Rules can ask for more than one person, or a chief engineer, for some paths or for a change the trust core scores as risky; every point of the score comes with its reason. Anyone who may approve can instead decline the change, saying why, or send it back to the agent with notes. The next attempt starts from the same source with the notes in its task. It is checked and verified again, and needs its own approvals, up to the rules' attempt cap (three unless they say otherwise). Tollgate tells the people who can approve the change as soon as it waits, by email, Slack or Teams.
-6. **Deliver.** Tollgate recomputes the hash. If anything changed, nothing ships; otherwise it opens a draft PR and records signed evidence.
+6. **Deliver.** Tollgate recomputes the hash. If anything changed, nothing ships; otherwise it opens a pull request, ready or as a draft, and records signed evidence. The run's page then shows every check your other systems run there, such as CI, Snyk or SonarQube, and Tollgate's own check can wait for the ones your rules name (0073).
 
 ## Repository
 
@@ -95,7 +95,7 @@ cp .env.example .env
    The dashboard shows how far you are and has one button for the next step, until you approve your first change.
 3. **Your first run.** Describe a task. "Claude Code on your computer" is chosen for you: you run your own Claude Code, on your own Claude plan. The other agents need a model route, and an image with their CLI.
 
-When you approve a change to a project in a folder, the run's page gives you one command that puts it on a new branch there. On a code host, it arrives as a draft pull or merge request.
+When you approve a change to a project in a folder, the run's page gives you one command that puts it on a new branch there. On a code host, it arrives as a pull or merge request: ready for review if you work alone, a draft in a team, or as your rules say.
 
 **Checks run without internet,** so the image must already have the packages your tests need. The page gives you a command that builds one. For a Node project it looks like this:
 

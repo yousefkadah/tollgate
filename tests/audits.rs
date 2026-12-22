@@ -159,6 +159,7 @@ async fn delivered_run(
         patch_tree: Some("a".repeat(64)),
         review: Some(Json(assessed(3, "low", &["files"]))),
         delivery: Some(Json(DeliveryRecord {
+            ready: false,
             provider: Provider::Github,
             branch: "tollgate/run".into(),
             commit: commit.to_string(),

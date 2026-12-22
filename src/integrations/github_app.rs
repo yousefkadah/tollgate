@@ -110,7 +110,7 @@ pub fn manifest(here: &str) -> Value {
         // Names are unique across GitHub, and at most 34 characters.
         "name": format!("Tollgate {}", str::random(6).to_lowercase()),
         "url": "https://github.com/yousefkadah/tollgate",
-        "description": "Reads the repositories you choose, and opens draft pull requests with changes you approved.",
+        "description": "Reads the repositories you choose, and opens pull requests with changes you approved.",
         "public": false,
         "redirect_url": format!("{here}/github-app"),
         "setup_url": format!("{here}/github-installation"),

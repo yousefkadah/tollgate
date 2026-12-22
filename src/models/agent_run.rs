@@ -86,6 +86,8 @@ pub struct AgentRun {
     pub failed_checks: Option<String>,
     /// What the delivered change's request was answered with, as Tollgate last read it.
     pub answers: Option<Json<RequestAnswers>>,
+    /// The checks other services ran on the delivered commit, as Tollgate last read them.
+    pub outside: Option<Json<OutsideChecks>>,
     /// The delivered run whose open request this attempt goes to, instead of a new one.
     pub updates_run_id: Option<u64>,
     /// What the run drew when its rules named a challenger.
@@ -129,6 +131,32 @@ pub enum ByItself {
     FailedChecks,
     /// The delivered change's pull or merge request was answered.
     AnsweredRequest,
+}
+
+/// The checks other services ran on a delivered change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutsideChecks {
+    pub checks: Vec<OutsideCheck>,
+    /// Checks the rules name that nothing reported yet.
+    pub missing: Vec<String>,
+    /// How the checks the rules name stand, as Tollgate's own status on the request says:
+    /// `passed`, `waiting` or `failed`. `None` when they name none.
+    pub standing: Option<String>,
+    /// Why they couldn't be read.
+    pub unread: Option<String>,
+    /// When they were first and last read.
+    pub since: Timestamp,
+    pub read_at: Timestamp,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutsideCheck {
+    pub name: String,
+    /// `running`, `passed`, `failed` or `no_result`.
+    pub state: String,
+    pub url: Option<String>,
+    /// Whether the run's rules want it to pass.
+    pub needed: bool,
 }
 
 /// What a delivered change's pull or merge request was answered with.

@@ -231,6 +231,7 @@ async fn the_dashboard_places_every_run_where_it_is_now(app: Application) -> lar
             let mut run = run(&hosted, &engineer, title, Delivered, &delivered).await?;
             update!(run {
                 delivery: Some(Json(DeliveryRecord {
+                    ready: false,
                     provider: Provider::Github,
                     branch: "tollgate/run".into(),
                     commit: "a".repeat(40),

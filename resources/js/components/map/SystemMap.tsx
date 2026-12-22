@@ -192,7 +192,7 @@ const everyStep: Step[] = [
         text: (map) =>
             onlyFolders(map)
                 ? 'Exactly what was approved waits for you as one command, which puts it on a branch in your folder.'
-                : 'Exactly what was approved becomes a draft on your code host, with signed evidence.',
+                : 'Exactly what was approved becomes a pull request on your code host, with signed evidence.',
         here: ['delivered'],
         empty: 'Nothing is on its way out.',
     },
