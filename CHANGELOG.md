@@ -4,6 +4,9 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 ## Not released yet
 
+- Fixed: a run's page stayed empty when it offered or showed a guide to its change.
+- A run's page shows the first line of a long task as its title, with the whole task one click away.
+- Adding a second project leads to the Projects page, where you say which one uses which.
 - **Projects that use each other.** A new Projects page draws how your projects fit together: say which one uses which, and what for. A change's page then names the projects that use the changed one, its guide says what the change may mean for each, and once it waits for approval one click opens the next run there with the task already written. You read it and start it. Run `./tollgate migrate` after updating.
 - **Changes that merge in order.** A run started from a change in another project waits for that change: Tollgate's check on its pull request passes only once the other one is merged. The run's page draws the changes that belong together in merge order. You approve each one as before, and can have one stop waiting.
 - **Checks from your other systems.** A delivered run's page shows every check on its pull request, such as CI, Snyk, SonarQube or CodeQL: passed, running or failed, with a link. Nothing to set up. Rules can name the ones that must pass, and then Tollgate's own check on the pull request waits for them, so your code host only has to require `tollgate`.

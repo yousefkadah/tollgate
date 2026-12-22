@@ -71,7 +71,7 @@ echo '{"guide": {"summary": "Adding adds now.", "before": [], "after": [{"text":
             "usedBy",
             json!([{ "id": web.id, "name": "shop-web", "how": "calls its API", "asked": true, "may_start": true }]),
         )
-        .equals("guide.guide.affects.0.project", "shop-web");
+        .equals("changeGuide.guide.affects.0.project", "shop-web");
 
     let page = app
         .get(format!("/runs/create?project_id={}&after={}", web.id, fixture.run.id))

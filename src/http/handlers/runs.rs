@@ -440,7 +440,8 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             planTokens => plan_tokens,
             ownComputer => own_computer,
             takeHome => take_home,
-            guide,
+            // Not `guide`: every page gets the setup guide by that name.
+            changeGuide => guide,
             usedBy => used_by,
             changeSet => change_sets::of(&agent_run).await?,
             mayLetGo => may_let_go,

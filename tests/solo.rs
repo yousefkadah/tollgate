@@ -386,6 +386,14 @@ async fn a_folder_becomes_a_project_with_its_own_rules(app: Application) -> lara
         .acting_as(&person)
         .form(a_project(&folder))
         .await;
+    // From the second on, there is another project to link it to.
+    let mut second = a_project(&folder);
+    second[2] = ("name", "second");
+    app.post(format!("/organizations/{}/projects", organization.id))
+        .acting_as(&person)
+        .form(second)
+        .await
+        .assert_redirect_to("/projects");
     drop(docker);
     let project = Project::query().first().await?.unwrap();
     response.assert_redirect_to(format!("/runs/create?project_id={}", project.id));

@@ -90,7 +90,7 @@ interface Props {
     /** The command that puts a delivered change on a branch in the requester's own folder. */
     takeHome: string | null;
     /** An agent's explanation of the change, or how to get one. */
-    guide: ShownGuide | null;
+    changeGuide: ShownGuide | null;
     usedBy: UsingProject[];
     changeSet: ChangeInSet[];
     mayLetGo: boolean;
@@ -135,7 +135,7 @@ export default function Show({
     planTokens,
     ownComputer,
     takeHome,
-    guide,
+    changeGuide,
     usedBy,
     changeSet,
     mayLetGo,
@@ -144,6 +144,8 @@ export default function Show({
     week,
 }: Props) {
     const { auth } = usePage<SharedProps>().props;
+    const [title, ...rest] = run.ticket.trim().split('\n');
+    const details = rest.join('\n').trim();
     const next = attempts.list.find((attempt) => attempt.number === run.attempt + 1);
     const live = groupOf[run.status] === 'in_progress';
     const { start, stop } = usePoll(REFRESH_MS, {}, { autoStart: false });
@@ -163,7 +165,13 @@ export default function Show({
                         </Link>{' '}
                         / #{run.id}
                     </p>
-                    <h1 className="mt-1 text-2xl font-semibold">{run.ticket_source?.title ?? run.ticket}</h1>
+                    <h1 className="mt-1 text-2xl font-semibold break-words">{run.ticket_source?.title ?? title}</h1>
+                    {!run.ticket_source && details && (
+                        <details className="mt-1 text-sm">
+                            <summary className="cursor-pointer text-sign">The whole task</summary>
+                            <p className="mt-2 max-w-3xl break-words whitespace-pre-wrap text-muted">{details}</p>
+                        </details>
+                    )}
                     {run.ticket_source && (
                         <p className="mt-1 text-sm text-muted">
                             From{' '}
@@ -415,11 +423,11 @@ export default function Show({
 
             <ChangeSet changes={changeSet} run={run.id} mayLetGo={mayLetGo} />
 
-            {patch && <Changes key={run.patch_hash} patch={patch} hash={run.patch_hash} guide={guide} />}
+            {patch && <Changes key={run.patch_hash} patch={patch} hash={run.patch_hash} guide={changeGuide} />}
 
             <UsedBy
                 projects={usedBy}
-                affects={guide?.guide?.affects ?? null}
+                affects={changeGuide?.guide?.affects ?? null}
                 run={run.id}
                 ready={['awaiting_approval', 'approved', 'delivered'].includes(run.status)}
             />

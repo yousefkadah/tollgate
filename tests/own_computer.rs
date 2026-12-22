@@ -1037,11 +1037,14 @@ async fn the_persons_claude_code_explains_the_change_and_changes_nothing(app: Ap
     let code = runs::confirmation_code(&run).await?;
     let page = app.get(format!("/runs/{}", run.id)).acting_as(&place.person).await;
     page.assert_inertia()
-        .equals("guide.by", "claude-code-local")
-        .equals("guide.guide.summary", "Adding adds now.")
-        .equals("guide.guide.after.0.changed", true)
-        .equals("guide.guide.after.0.place", json!({ "path": "src/lib.rs", "line": 1 }))
-        .equals("guide.guide.speed.effect", "same");
+        .equals("changeGuide.by", "claude-code-local")
+        .equals("changeGuide.guide.summary", "Adding adds now.")
+        .equals("changeGuide.guide.after.0.changed", true)
+        .equals(
+            "changeGuide.guide.after.0.place",
+            json!({ "path": "src/lib.rs", "line": 1 }),
+        )
+        .equals("changeGuide.guide.speed.effect", "same");
 
     let arguments = read(seen.join("arguments"));
     for flag in [
@@ -1074,8 +1077,10 @@ async fn the_persons_claude_code_explains_the_change_and_changes_nothing(app: Ap
         .acting_as(&other)
         .await
         .assert_inertia()
-        .equals("guide.guide.summary", "Adding adds now.")
-        .equals("guide.command", Value::Null);
+        .equals("changeGuide.guide.summary", "Adding adds now.")
+        .equals("changeGuide.command", Value::Null)
+        // The menu on every page reads the setup guide by this name.
+        .equals("guide.steps.0.key", "account");
 
     // A later try that fails leaves the guide there is.
     claude(&mut scratch, None, &explains("Approve it."));
@@ -1087,7 +1092,7 @@ async fn the_persons_claude_code_explains_the_change_and_changes_nothing(app: Ap
         .acting_as(&place.person)
         .await
         .assert_inertia()
-        .equals("guide.guide.summary", "Adding adds now.");
+        .equals("changeGuide.guide.summary", "Adding adds now.");
 
     // The approval is for the same change as before any guide.
     assert_eq!(runs::confirmation_code(&run).await?, code);
