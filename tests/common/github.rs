@@ -14,6 +14,8 @@ use tollgate_core::hash::git_blob_id;
 pub const API: &str = "https://api.github.test";
 pub const TOKEN: &str = "ghs_test_token";
 pub const DELIVERED: &str = "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0";
+/// The commit made on top of [`DELIVERED`].
+pub const UPDATED: &str = "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1";
 pub const PULL_URL: &str = "https://github.test/acme/demo/pull/5";
 
 #[derive(Clone, Default)]
@@ -27,6 +29,9 @@ pub struct Github {
     pub extra_file: bool,
     /// What the host says when it won't tell its branch rules.
     pub rules_refusal: Option<&'static str>,
+    /// The open pull request: `pull`, `check_runs`, `runs`, `jobs`, `log`, `statuses`, `comments` and
+    /// `reviews`, as the API answers with them.
+    pub request: Arc<Mutex<Value>>,
 }
 
 /// The host's copy of the repository, set up as `acme/demo` under `host`.
@@ -104,7 +109,18 @@ fn respond(github: &Github, tree: &Mutex<Vec<Value>>, request: &Request) -> Fake
             *tree.lock().unwrap() = request.data()["tree"].as_array().cloned().unwrap_or_default();
             created(json!({ "sha": "new-tree" }))
         }
+        (true, "/git/commits") if request.data()["parents"] == json!([DELIVERED]) => created(json!({ "sha": UPDATED })),
         (true, "/git/commits") => created(json!({ "sha": DELIVERED })),
+        _ if request.method().as_str() == "PATCH" && path.starts_with("/git/refs/heads/tollgate/run-") => {
+            ok(json!({ "ref": path.trim_start_matches("/git/") }))
+        }
+        (false, path) if answered(github, path).is_some() => match answered(github, path).unwrap() {
+            Value::String(text) => client::response().body(text),
+            Value::Null => client::response()
+                .status(403)
+                .json(json!({ "message": "Resource not accessible by integration" })),
+            answer => ok(answer),
+        },
         (false, compare) if compare.starts_with("/compare/") => {
             let mut files: Vec<Value> = tree
                 .lock()
@@ -127,4 +143,21 @@ fn respond(github: &Github, tree: &Mutex<Vec<Value>>, request: &Request) -> Fake
         (true, status) if status.starts_with("/statuses/") => created(json!({})),
         _ => client::response().status(404).json(json!({ "message": "Not Found" })),
     }
+}
+
+/// What the open pull request's own pages say, if the test set one up.
+fn answered(github: &Github, path: &str) -> Option<Value> {
+    let request = github.request.lock().unwrap();
+    let key = match path {
+        "/pulls/5" => "pull",
+        "/pulls/5/comments" => "comments",
+        "/pulls/5/reviews" => "reviews",
+        path if path.ends_with("/check-runs") => "check_runs",
+        path if path.ends_with("/status") => "statuses",
+        path if path.starts_with("/actions/jobs/") => "log",
+        "/actions/runs" => "runs",
+        "/actions/runs/8/jobs" => "jobs",
+        _ => return None,
+    };
+    request.get(key).cloned()
 }

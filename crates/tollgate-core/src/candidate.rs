@@ -101,6 +101,40 @@ impl Attempt {
             previous: previous.finish(),
         })
     }
+
+    /// The attempt numbered `number` after the candidate hashed `delivered` went out and its
+    /// pull request was answered: with comments the team wrote, in `notes`, with checks that
+    /// failed, in `failed`, or with both. Its digests have domains of their own.
+    pub fn after_delivery(
+        delivered: Digest,
+        number: u32,
+        notes: Option<&str>,
+        failed: Option<&str>,
+    ) -> Result<Attempt> {
+        if number < 2 {
+            return Err(Error::InvalidAttempt {
+                reason: "only a delivered change has a later attempt, numbered from 2",
+            });
+        }
+        let says = |text: Option<&str>| text.is_some_and(|text| !text.trim().is_empty());
+        if !says(notes) && !says(failed) {
+            return Err(Error::InvalidAttempt {
+                reason: "another attempt is told what its pull request was answered with",
+            });
+        }
+        let mut told = FieldHasher::new("tollgate.request-answer.v1");
+        for (given, absent, text) in [("notes", "no notes", notes), ("failed", "none failed", failed)] {
+            told.text(if text.is_some() { given } else { absent })
+                .text(text.unwrap_or_default());
+        }
+        let mut previous = FieldHasher::new("tollgate.delivered-attempt.v1");
+        previous.digest(&delivered);
+        Ok(Attempt {
+            number,
+            notes: told.finish(),
+            previous: previous.finish(),
+        })
+    }
 }
 
 impl Candidate {

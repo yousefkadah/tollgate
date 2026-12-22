@@ -1,18 +1,21 @@
 //! What Tollgate starts by itself, so nobody has to press start for it.
 //!
-//! A person starts every run unless the rules hand two of those starts to Tollgate:
+//! A person starts every run unless the rules hand some of those starts to Tollgate:
 //!
 //! - another attempt at a change whose required checks failed, told what failed
 //!   ([`Automatic::may_retry`]);
-//! - a ticket someone marked with a label ([`Marked::may_start`]).
+//! - a ticket someone marked with a label ([`Marked::may_start`]);
+//! - another attempt at a delivered change, once a check failed on its pull request or the
+//!   team commented on it ([`Automatic::may_follow`]).
 //!
-//! Both are off until a level of the rules turns them on, and any level can refuse
-//! ([`Automatic::resolve`]). Neither changes what comes after: the run goes through the same
+//! All are off until a level of the rules turns them on, and any level can refuse
+//! ([`Automatic::resolve`]). None changes what comes after: the run goes through the same
 //! gate, and people approve its change as always.
 //!
 //! A ticket is text from outside. Nobody reads it before it starts by itself, so one is
 //! held for a person when someone outside the team wrote it, when it isn't known who did,
-//! or when it hides text a reader wouldn't see.
+//! or when it hides text a reader wouldn't see. Comments on a pull request are held to the
+//! same ([`may_tell`]).
 
 use std::fmt;
 
@@ -31,7 +34,7 @@ pub const MAX_AT_ONCE: u32 = 10;
 /// The longest label, in characters.
 const MAX_LABEL: usize = 50;
 
-/// The most text about failed checks an agent is given, in bytes. It reaches the agent in
+/// The most text about failed checks, or from comments, an agent is given, in bytes. It reaches the agent in
 /// an environment variable, beside the ticket and the previous change.
 const MAX_TOLD: usize = 16 * 1024;
 
@@ -77,6 +80,9 @@ pub struct Level {
     pub retry_checks: Option<bool>,
     /// Whether marked tickets start: yes, no, or nothing.
     pub start_marked: Option<bool>,
+    /// Whether a delivered change gets another attempt once its pull request was answered:
+    /// yes, no, or nothing.
+    pub follow_requests: Option<bool>,
     /// A label a ticket must carry to start.
     pub label: Option<Label>,
     /// How many changes started this way a project may have under way at once.
@@ -88,6 +94,7 @@ pub struct Level {
 pub struct Automatic {
     retry_checks: bool,
     marked: Option<Marked>,
+    follow_requests: bool,
 }
 
 impl Automatic {
@@ -125,6 +132,7 @@ impl Automatic {
                 labels,
                 at_once: at_once.unwrap_or(1),
             }),
+            follow_requests: on(|level| level.follow_requests),
         })
     }
 
@@ -136,6 +144,39 @@ impl Automatic {
     /// Which marked tickets start by themselves, if any do.
     pub fn marked(&self) -> Option<&Marked> {
         self.marked.as_ref()
+    }
+
+    /// Whether a delivered change gets another attempt once a check failed on its pull
+    /// request, or the team commented on it.
+    pub fn follows_requests(&self) -> bool {
+        self.follow_requests
+    }
+
+    /// Whether the change delivered as `request` gets another attempt by itself, under the
+    /// run's `review` rules. The attempts are the ones every change has, so checks that keep
+    /// failing can't start runs without end.
+    pub fn may_follow(&self, review: &Review, request: &Request) -> std::result::Result<(), NoFollow> {
+        if !self.follow_requests {
+            return Err(NoFollow::Off);
+        }
+        if request.failed == 0 && request.remarks == 0 {
+            return Err(NoFollow::Nothing);
+        }
+        if !request.as_delivered {
+            return Err(NoFollow::Changed);
+        }
+        if !review.may_send_back(request.number) {
+            return Err(NoFollow::NoAttemptsLeft {
+                attempts: review.attempts(),
+            });
+        }
+        if request.running {
+            return Err(NoFollow::Running);
+        }
+        if request.still_writing {
+            return Err(NoFollow::StillWriting);
+        }
+        Ok(())
     }
 
     /// Whether `failed` may be tried again by itself, under the run's `review` rules, whose
@@ -199,6 +240,102 @@ impl fmt::Display for NoRetry {
                 write!(f, "The change has had all {attempts} attempts the rules allow.")
             }
         }
+    }
+}
+
+/// A delivered change's pull or merge request, as its host shows it, still open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Request {
+    /// Which attempt at the change it holds, from 1.
+    pub number: u32,
+    /// Whether it still ends at the commit Tollgate delivered.
+    pub as_delivered: bool,
+    /// Whether some of its checks haven't ended.
+    pub running: bool,
+    /// How many of its checks failed.
+    pub failed: usize,
+    /// How many comments the agent may be told ([`may_tell`]) and wasn't yet.
+    pub remarks: usize,
+    /// Whether the last of those is so new that more may follow.
+    pub still_writing: bool,
+}
+
+/// Why a delivered change doesn't get another attempt by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoFollow {
+    /// The rules don't ask for it.
+    Off,
+    /// No check failed and nobody on the team commented.
+    Nothing,
+    /// Someone else added commits, which another attempt would write over.
+    Changed,
+    /// The change has had every attempt the rules allow.
+    NoAttemptsLeft {
+        /// How many that is.
+        attempts: u32,
+    },
+    /// Some checks haven't ended.
+    Running,
+    /// Someone commented just now.
+    StillWriting,
+}
+
+impl NoFollow {
+    /// Whether it may still happen later, without a person doing anything about it.
+    pub fn passes(self) -> bool {
+        matches!(self, NoFollow::Nothing | NoFollow::Running | NoFollow::StillWriting)
+    }
+}
+
+impl fmt::Display for NoFollow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            NoFollow::Off => f.write_str("The rules don't let Tollgate follow up on pull requests by itself."),
+            NoFollow::Nothing => f.write_str("No check failed and nobody on your team commented."),
+            NoFollow::Changed => f.write_str(
+                "Someone added commits to the pull request, and another attempt would write over them. Go on from there yourself.",
+            ),
+            NoFollow::NoAttemptsLeft { attempts } => {
+                write!(f, "The change has had all {attempts} attempts the rules allow.")
+            }
+            NoFollow::Running => f.write_str("Its other checks are still running."),
+            NoFollow::StillWriting => f.write_str("Someone commented just now, so Tollgate waits for the rest."),
+        }
+    }
+}
+
+/// Why the agent isn't told a comment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Untold {
+    /// Someone outside the team wrote it.
+    Outsider,
+    /// It isn't known who wrote it.
+    UnknownAuthor,
+    /// It hides text.
+    HiddenText,
+    /// It says nothing.
+    Empty,
+}
+
+impl fmt::Display for Untold {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Untold::Outsider => "Someone outside your team, or a bot, wrote it.",
+            Untold::UnknownAuthor => "The code host doesn't say whether its author is on your team.",
+            Untold::HiddenText => "It hides text a reader wouldn't see.",
+            Untold::Empty => "It says nothing an agent could work on.",
+        })
+    }
+}
+
+/// Whether the agent may be told a comment on a pull request that nobody read first.
+pub fn may_tell(author: Author, hidden: bool, empty: bool) -> std::result::Result<(), Untold> {
+    match author {
+        Author::Member if hidden => Err(Untold::HiddenText),
+        Author::Member if empty => Err(Untold::Empty),
+        Author::Member => Ok(()),
+        Author::Outsider => Err(Untold::Outsider),
+        Author::Unknown => Err(Untold::UnknownAuthor),
     }
 }
 
@@ -356,18 +493,97 @@ pub fn failed_checks(report: &Report) -> Option<String> {
             continue;
         }
         told.push_str("\nThe end of what it printed, quoted:\n\n");
-        let mut quoted: Vec<String> = Vec::new();
-        let mut size = 0;
-        for line in check.printed.lines().rev() {
-            size += line.len() + 5;
-            if size > share {
-                break;
-            }
-            quoted.push(format!("    {line}"));
-        }
-        quoted.reverse();
-        told.push_str(&quoted.join("\n"));
+        told.push_str(&end_of(&check.printed, share));
         told.push('\n');
     }
     Some(told)
+}
+
+/// The last lines of `text` that fit in `share` bytes, as an indented block.
+fn end_of(text: &str, share: usize) -> String {
+    let mut quoted: Vec<String> = Vec::new();
+    let mut size = 0;
+    for line in text.lines().rev() {
+        size += line.len() + 5;
+        if size > share {
+            break;
+        }
+        quoted.push(format!("    {line}"));
+    }
+    quoted.reverse();
+    quoted.join("\n")
+}
+
+/// A check that failed on a pull request, with what its host shows of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HostCheck<'a> {
+    /// Its name on the host.
+    pub name: &'a str,
+    /// Its summary, or the end of its log.
+    pub said: &'a str,
+}
+
+/// What the next attempt's agent is told about the checks that failed on its change's pull
+/// request. `None` when none failed. Like what a required check printed, it comes from code
+/// an agent wrote, so it is quoted.
+pub fn failed_on_request(failed: &[HostCheck<'_>]) -> Option<String> {
+    if failed.is_empty() {
+        return None;
+    }
+    let share = MAX_TOLD / failed.len();
+    let mut told = String::from("These checks failed on the change's pull request:\n");
+    for check in failed {
+        told.push_str(&format!("\n## {}\n", one_line(check.name)));
+        let said = end_of(check.said.trim_end(), share);
+        if said.trim().is_empty() {
+            told.push_str("\nIt said nothing more.\n");
+        } else {
+            told.push_str(&format!("\nThe end of what it said, quoted:\n\n{said}\n"));
+        }
+    }
+    Some(told)
+}
+
+/// A comment the agent may be told ([`may_tell`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Remark<'a> {
+    /// Who wrote it.
+    pub by: &'a str,
+    /// The file and line it is about, if it is about one.
+    pub place: Option<&'a str>,
+    /// What a reader sees of it.
+    pub text: &'a str,
+}
+
+/// The comments the next attempt answers, each quoted under its author. `None` for none.
+pub fn remarks(written: &[Remark<'_>]) -> Option<String> {
+    if written.is_empty() {
+        return None;
+    }
+    let share = MAX_TOLD / written.len();
+    let each: Vec<String> = written
+        .iter()
+        .map(|remark| {
+            let place = remark
+                .place
+                .map(|place| format!(", on {}", one_line(place)))
+                .unwrap_or_default();
+            let mut text = remark.text.trim();
+            let mut cut = "";
+            if text.len() > share {
+                let end = (0..=share).rev().find(|&end| text.is_char_boundary(end)).unwrap_or(0);
+                text = &text[..end];
+                cut = "…";
+            }
+            let quoted: Vec<String> = text.lines().map(|line| format!("> {line}")).collect();
+            format!("{}{place}:\n\n{}{cut}\n", one_line(remark.by), quoted.join("\n"))
+        })
+        .collect();
+    Some(each.join("\n"))
+}
+
+/// A name from a host, on one line and not too long.
+fn one_line(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    words.join(" ").chars().take(200).collect()
 }

@@ -85,6 +85,11 @@ async fn take_on(console: &mut Console, id: u64, version: &str) -> laravel::Resu
             from.map(|from| format!(": {from}")).unwrap_or_else(|| ".".into())
         ));
     }
+    if session.run.by_itself == Some(ByItself::AnsweredRequest) {
+        console.warn(
+            "The change's pull request was answered, so Tollgate prepared this attempt by itself. Claude Code is told which checks failed and what your team wrote. Once you approve it, it goes to the same pull request.",
+        );
+    }
     let mut worked = Duration::ZERO;
     let mut left = session.left().await?;
     loop {

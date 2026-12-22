@@ -233,7 +233,7 @@ async fn allowing_tollgate_on_github_connects_it_without_a_token(app: Applicatio
     assert_eq!(manifest["public"], json!(false), "nobody else can install it");
     assert_eq!(
         manifest["default_permissions"],
-        json!({ "contents": "write", "pull_requests": "write", "statuses": "write", "issues": "write" }),
+        json!({ "contents": "write", "pull_requests": "write", "statuses": "write", "checks": "read", "actions": "read", "issues": "write" }),
         "only what Tollgate uses: no workflows, no administration"
     );
     assert_eq!(

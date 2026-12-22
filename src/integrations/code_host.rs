@@ -5,11 +5,12 @@
 //! that the commit differs from the base by exactly the approved paths, each with exactly
 //! the approved bytes (by Git blob ID), before opening a draft pull or merge request.
 
+pub mod answers;
 mod azure_devops;
 mod bitbucket;
 pub mod browse;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -196,12 +197,93 @@ fn uploads(changes: &[StoredChange], patched: &Path) -> laravel::Result<Vec<Uplo
         .collect()
 }
 
+/// What has to change for a branch that holds `delivered` to hold `approved` instead, both
+/// changes to the same source. A file only the earlier one touched goes back to what it was,
+/// which the approved tree has.
+fn difference(delivered: &[StoredChange], approved: &[StoredChange]) -> Vec<StoredChange> {
+    let by_path = |changes: &[StoredChange]| -> BTreeMap<String, StoredChange> {
+        changes
+            .iter()
+            .map(|change| (change.path.clone(), change.clone()))
+            .collect()
+    };
+    let (delivered, approved) = (by_path(delivered), by_path(approved));
+    let paths: BTreeSet<&String> = delivered.keys().chain(approved.keys()).collect();
+    paths
+        .into_iter()
+        .filter_map(|path| {
+            let (was, will) = (delivered.get(path), approved.get(path));
+            let before = was.map_or_else(|| will.and_then(|c| c.before.clone()), |c| c.after.clone());
+            let after = will.map_or_else(|| was.and_then(|c| c.before.clone()), |c| c.after.clone());
+            let kind = match (&before, &after) {
+                (before, after) if before == after => return None,
+                (None, _) => StoredChangeKind::Added,
+                (_, None) => StoredChangeKind::Deleted,
+                _ => StoredChangeKind::Modified,
+            };
+            Some(StoredChange {
+                path: path.clone(),
+                kind,
+                before,
+                after,
+            })
+        })
+        .collect()
+}
+
 /// The request a delivery opens.
+#[derive(Clone, Copy)]
 pub struct Proposal<'a> {
     pub run_id: u64,
+    /// The commit the change is made on: the run's base, or what an open request holds.
     pub base_commit: &'a str,
     pub title: &'a str,
     pub body: &'a str,
+    /// The open request the change goes to, instead of opening one.
+    pub onto: Option<&'a DeliveryRecord>,
+}
+
+/// An earlier delivery of the same change, still open, that an approved one replaces.
+pub struct Earlier<'a> {
+    pub delivery: &'a DeliveryRecord,
+    pub changes: &'a [StoredChange],
+}
+
+/// Adds one commit to the request `earlier` opened, after which its branch holds exactly the
+/// approved change. Refused once the request ended or holds commits Tollgate didn't deliver.
+/// The commit is checked against the one before it, which was checked the same way.
+pub async fn update(
+    connection: &Connection,
+    project: &Project,
+    proposal: &Proposal<'_>,
+    earlier: &Earlier<'_>,
+    changes: &[StoredChange],
+    patched: &Path,
+) -> laravel::Result<DeliveryRecord> {
+    let delivery = earlier.delivery;
+    let request = Box::pin(state(connection, project, delivery)).await?;
+    if request.ended.is_some() {
+        return Err(laravel::Error::msg(format!(
+            "the pull request was merged or closed meanwhile: {}",
+            delivery.url
+        )));
+    }
+    if !request.is_at(&delivery.commit) {
+        return Err(laravel::Error::msg(format!(
+            "someone added commits to the pull request, which this change would write over: {}",
+            delivery.url
+        )));
+    }
+    let changes = difference(earlier.changes, changes);
+    if changes.is_empty() {
+        return Ok(delivery.clone());
+    }
+    let proposal = Proposal {
+        base_commit: &delivery.commit,
+        onto: Some(delivery),
+        ..*proposal
+    };
+    Box::pin(deliver(connection, project, &proposal, &changes, patched)).await
 }
 
 /// Commits the approved change to a new branch, checks the host stored exactly it, and
@@ -215,6 +297,7 @@ pub async fn deliver(
 ) -> laravel::Result<DeliveryRecord> {
     let uploads = uploads(changes, patched)?;
     let branch = match connection.provider {
+        _ if proposal.onto.is_some() => proposal.onto.map(|onto| onto.branch.clone()).unwrap_or_default(),
         Provider::Bitbucket => bitbucket::branch(proposal.run_id),
         _ => format!("tollgate/run-{}", proposal.run_id),
     };
@@ -319,6 +402,16 @@ async fn deliver_to_github(
         reported.len(),
     )?;
 
+    if let Some(onto) = proposal.onto {
+        // Not forced, so GitHub refuses if the branch moved.
+        let response = api
+            .patch("/repos/{owner}/{repo}/git/refs/heads/{+branch}")
+            .url_parameters([("owner", owner), ("repo", name), ("branch", branch)])
+            .json(json!({ "sha": commit_sha, "force": false }))
+            .await?;
+        expect_success(response, provider, "update the branch")?;
+        return Ok(onto.at(commit_sha));
+    }
     let response = api
         .post("/repos/{owner}/{repo}/git/refs")
         .url_parameters(repo)
@@ -372,15 +465,18 @@ async fn deliver_to_gitlab(
             None => json!({ "action": "delete", "file_path": upload.path }),
         })
         .collect();
+    let mut commit = json!({
+        "branch": branch,
+        "commit_message": format!("{}\n\nDelivered by Tollgate run {}.", proposal.title, proposal.run_id),
+        "actions": actions,
+    });
+    if proposal.onto.is_none() {
+        commit["start_sha"] = json!(proposal.base_commit);
+    }
     let response = api
         .post("/projects/{project}/repository/commits")
         .url_parameters(id)
-        .json(json!({
-            "branch": branch,
-            "start_sha": proposal.base_commit,
-            "commit_message": format!("{}\n\nDelivered by Tollgate run {}.", proposal.title, proposal.run_id),
-            "actions": actions,
-        }))
+        .json(commit)
         .await?;
     let commit: Value = expect_success(response, provider, "create the commit")?.json()?;
     let commit_sha = commit["id"].as_str().unwrap_or_default().to_string();
@@ -388,11 +484,17 @@ async fn deliver_to_gitlab(
     // GitLab creates the branch with the commit, so a commit that fails the check is
     // removed again rather than left for someone to open a merge request from.
     if let Err(error) = verify_on_gitlab(connection, project, proposal, uploads, &commit_sha).await {
-        let _ = api
-            .delete("/projects/{project}/repository/branches/{branch}")
-            .url_parameters([("project", project.repo.as_str()), ("branch", branch)])
-            .await;
+        // An open request keeps its branch, and the run says what went wrong.
+        if proposal.onto.is_none() {
+            let _ = api
+                .delete("/projects/{project}/repository/branches/{branch}")
+                .url_parameters([("project", project.repo.as_str()), ("branch", branch)])
+                .await;
+        }
         return Err(error);
+    }
+    if let Some(onto) = proposal.onto {
+        return Ok(onto.at(commit_sha));
     }
 
     let response = api
@@ -495,14 +597,43 @@ fn stored_wrong_bytes(provider: Provider, path: &str) -> laravel::Error {
     ))
 }
 
+/// A delivered pull or merge request as its host shows it now.
+pub struct RequestState {
+    /// What became of it, once it ended.
+    pub ended: Option<Outcome>,
+    /// The commit it ends at. Bitbucket may give a short one.
+    pub head: Option<String>,
+}
+
+impl RequestState {
+    /// Whether the request ends at `commit`.
+    pub fn is_at(&self, commit: &str) -> bool {
+        self.head
+            .as_deref()
+            .is_some_and(|head| head.len() >= 12 && commit.to_ascii_lowercase().starts_with(head))
+    }
+}
+
 /// What became of a delivered pull or merge request: `None` while it is still open.
 pub async fn outcome(
     connection: &Connection,
     project: &Project,
     delivery: &DeliveryRecord,
 ) -> laravel::Result<Option<Outcome>> {
+    Ok(state(connection, project, delivery).await?.ended)
+}
+
+/// How a delivered pull or merge request stands.
+pub async fn state(
+    connection: &Connection,
+    project: &Project,
+    delivery: &DeliveryRecord,
+) -> laravel::Result<RequestState> {
     let Some(number) = delivery.number.map(|number| number.to_string()) else {
-        return Ok(None);
+        return Ok(RequestState {
+            ended: None,
+            head: None,
+        });
     };
     let what = "show the delivered request";
     let (state, merged_at, closed_at, head) = match connection.provider {
@@ -555,12 +686,13 @@ pub async fn outcome(
         }
         _ => return Err(laravel::Error::msg("not a code host")),
     };
+    let head = head.as_str().map(str::to_ascii_lowercase);
     let Some(state) = state else {
-        return Ok(None);
+        return Ok(RequestState { ended: None, head });
     };
     let at = match state {
         OutcomeState::Merged => merged_at,
-        OutcomeState::Closed => closed_at,
+        _ => closed_at,
     };
     let at = at.as_str().and_then(|at| at.parse().ok()).ok_or_else(|| {
         laravel::Error::msg(format!(
@@ -568,15 +700,18 @@ pub async fn outcome(
             connection.provider.label(),
             match state {
                 OutcomeState::Merged => "merge",
-                OutcomeState::Closed => "closing",
+                _ => "closing",
             }
         ))
     })?;
-    Ok(Some(Outcome {
-        state,
-        at,
-        head: head.as_str().map(str::to_ascii_lowercase),
-    }))
+    Ok(RequestState {
+        ended: Some(Outcome {
+            state,
+            at,
+            head: head.clone(),
+        }),
+        head,
+    })
 }
 
 /// Sets Tollgate's commit status on the delivered commit.
@@ -635,7 +770,53 @@ fn owner_and_name(project: &Project) -> laravel::Result<(&str, &str)> {
 
 #[cfg(test)]
 mod tests {
-    use super::segment;
+    use super::{difference, segment};
+    use crate::support::artifacts::{StoredChange, StoredChangeKind, StoredEntry};
+
+    fn change(path: &str, before: Option<&str>, after: Option<&str>) -> StoredChange {
+        let entry = |digest: &str| StoredEntry {
+            kind: "file".into(),
+            digest: digest.into(),
+            size: 1,
+        };
+        StoredChange {
+            path: path.into(),
+            kind: match (before, after) {
+                (None, _) => StoredChangeKind::Added,
+                (_, None) => StoredChangeKind::Deleted,
+                _ => StoredChangeKind::Modified,
+            },
+            before: before.map(entry),
+            after: after.map(entry),
+        }
+    }
+
+    #[test]
+    fn an_update_is_what_turns_the_delivered_change_into_the_approved_one() {
+        let delivered = [
+            change("added", None, Some("1")),
+            change("edited", Some("0"), Some("1")),
+            change("edited-again", Some("0"), Some("1")),
+            change("removed", Some("0"), None),
+            change("same", Some("0"), Some("1")),
+        ];
+        let approved = [
+            change("edited-again", Some("0"), Some("2")),
+            change("new", None, Some("1")),
+            change("same", Some("0"), Some("1")),
+        ];
+        assert_eq!(
+            difference(&delivered, &approved),
+            [
+                change("added", Some("1"), None),
+                change("edited", Some("1"), Some("0")),
+                change("edited-again", Some("1"), Some("2")),
+                change("new", None, Some("1")),
+                change("removed", None, Some("0")),
+            ]
+        );
+        assert_eq!(difference(&delivered, &delivered), []);
+    }
 
     #[test]
     fn names_with_spaces_are_one_path_segment_each() {

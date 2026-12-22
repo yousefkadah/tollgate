@@ -245,8 +245,9 @@ pub async fn for_organization(organization: &Organization, days: i64) -> laravel
                     merged_with_other_commits += 1;
                 }
             }
-            Some(_) => closed_unmerged += 1,
-            None => {}
+            Some(outcome) if outcome.state == OutcomeState::Closed => closed_unmerged += 1,
+            // Still open, or gone on in a later attempt, which has an end of its own.
+            _ => {}
         }
         if let (Some(ready), Some(approved)) = (first(run.id, "candidate.proposed"), first(run.id, "approved")) {
             review_wait.push(ready.diff_in_seconds(&approved));

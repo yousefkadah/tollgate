@@ -19,6 +19,7 @@ pub mod plans;
 pub mod policy_repository;
 pub mod progress;
 pub mod projects;
+pub mod request_follow_ups;
 pub mod reviewers;
 pub mod rule_packs;
 pub mod rules;

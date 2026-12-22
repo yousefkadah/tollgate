@@ -2,7 +2,7 @@ import { Form, Link } from '@inertiajs/react';
 
 import Layout from '../../components/Layout';
 import { LoopKey, LoopStrip, SwitchTile, Tracker, placeHints, trackerNames } from '../../components/autopilot';
-import { Icon } from '../../components/icons';
+import { Icon, type IconName } from '../../components/icons';
 import { Dot } from '../../components/overview';
 import { StepStrip, ago, groupOf, groups, whereItIs } from '../../components/progress';
 import { selectClass, inputClass } from '../../components/rules/fields';
@@ -37,6 +37,9 @@ interface ProjectAutopilot {
     name: string;
     can_start: boolean;
     retries: boolean;
+    follows: boolean;
+    /** Where its pull requests are; null when changes go to a folder. */
+    on_host: Provider | null;
     attempts: number | null;
     marked: { labels: string[]; at_once: number } | null;
     rules_problem: string | null;
@@ -65,12 +68,13 @@ interface Props {
     steps: Record<number, RunStep[]>;
 }
 
-const turnOn = (project: ProjectAutopilot, what: 'retry_checks' | 'start_marked') =>
+const turnOn = (project: ProjectAutopilot, what: 'retry_checks' | 'start_marked' | 'follow_requests') =>
     project.rule_set === null ? null : `/rule-sets/${project.rule_set}/versions/create?turn_on=${what}`;
 
 export default function Index({ projects, started, steps }: Props) {
     const anyMarked = projects.some((project) => project.marked !== null && project.watch !== null);
     const anyRetries = projects.some((project) => project.retries);
+    const anyFollows = projects.some((project) => project.follows && project.on_host !== null);
     const ownComputer = projects.some((project) => project.marked !== null && project.watch?.agent === OWN_COMPUTER);
     return (
         <Layout title="Autopilot">
@@ -83,7 +87,7 @@ export default function Index({ projects, started, steps }: Props) {
             </div>
 
             <section className="mb-8" aria-label="The loop">
-                <LoopStrip marked={anyMarked} retries={anyRetries} ownComputer={ownComputer} />
+                <LoopStrip marked={anyMarked} retries={anyRetries} follows={anyFollows} ownComputer={ownComputer} />
                 <LoopKey />
             </section>
 
@@ -120,15 +124,9 @@ export default function Index({ projects, started, steps }: Props) {
                                                 <span className="flex min-w-0 items-center gap-2">
                                                     <span className="truncate font-medium">{run.title}</span>
                                                     <span className="flex shrink-0 items-center gap-1 rounded-full bg-sign/10 px-2 py-0.5 text-xs font-medium text-sign">
-                                                        <Icon
-                                                            name={
-                                                                run.by_itself === 'failed_checks' ? 'retry' : 'ticket'
-                                                            }
-                                                            className="size-3"
-                                                        />
-                                                        {run.by_itself === 'failed_checks'
-                                                            ? `Tried again · attempt ${run.attempt}`
-                                                            : 'Marked ticket'}
+                                                        <Icon name={causes[run.by_itself].icon} className="size-3" />
+                                                        {causes[run.by_itself].label}
+                                                        {run.attempt > 1 && ` · attempt ${run.attempt}`}
                                                     </span>
                                                 </span>
                                                 <span className="block truncate text-xs text-muted">
@@ -152,6 +150,13 @@ export default function Index({ projects, started, steps }: Props) {
     );
 }
 
+/** Why Tollgate started a run by itself. */
+const causes: Record<ByItself, { icon: IconName; label: string }> = {
+    marked_ticket: { icon: 'ticket', label: 'Marked ticket' },
+    failed_checks: { icon: 'retry', label: 'Tried again' },
+    answered_request: { icon: 'branch', label: 'Pull request answered' },
+};
+
 function ProjectCard({ project }: { project: ProjectAutopilot }) {
     const attempts = project.attempts ?? 3;
     return (
@@ -166,7 +171,7 @@ function ProjectCard({ project }: { project: ProjectAutopilot }) {
                     {project.rules_problem}
                 </p>
             )}
-            <div className="mt-4 grid gap-3 md:grid-cols-2">
+            <div className="mt-4 grid gap-3 lg:grid-cols-3">
                 <SwitchTile
                     icon="retry"
                     label="Retry failed checks"
@@ -188,6 +193,19 @@ function ProjectCard({ project }: { project: ProjectAutopilot }) {
                             : 'Every run starts when a person starts it.'
                     }
                     turnOn={turnOn(project, 'start_marked')}
+                />
+                <SwitchTile
+                    icon="branch"
+                    label="Follow up on pull requests"
+                    on={project.follows}
+                    detail={
+                        project.on_host === null
+                            ? 'Changes to this project go to a folder, so there is no pull request to follow up on.'
+                            : project.follows
+                              ? `When a check fails there or your team comments on the code, the agent tries again, told so, up to ${attempts} attempts in all. You approve before the pull request changes.`
+                              : 'After delivery, failed checks and comments on the pull request wait for you.'
+                    }
+                    turnOn={project.on_host === null ? null : turnOn(project, 'follow_requests')}
                 />
             </div>
             {project.marked && <Watching project={project} />}

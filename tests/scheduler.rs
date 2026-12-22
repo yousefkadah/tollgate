@@ -56,6 +56,7 @@ async fn each_job_runs_on_one_runner_a_minute(app: Application) -> laravel::Resu
     let commands: Vec<&str> = jobs.iter().filter_map(|job| job["command"].as_str()).collect();
     for expected in [
         "tollgate:check-merges",
+        "tollgate:follow-up-requests",
         "tollgate:check-connections",
         "tollgate:audit-deliveries",
         "tollgate:collect-signals",

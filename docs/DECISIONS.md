@@ -938,3 +938,23 @@ Only GitHub connected without a token. The owner asked that a person go to the s
 **Trade-off:** a signed-in connection can do what the person allowed, as that person. GitHub's app reaches only the repositories chosen; GitLab's `api` permission reaches everything the person does there. The panel names the permissions, and a token limited to one project still works.
 
 See THREAT-MODEL.md, T38.
+
+## 0070 Follow up on delivered pull requests
+
+**Decided:** December 2026. Adds to 0066 and 0068.
+
+Tollgate's part ended when it opened the pull request. If the host's own checks then failed, or a colleague asked for something on a line of the code, a person had to start over with a new run and a second pull request. The owner asked for the loop to go on from there, and to keep approving every change.
+
+- **`automatic.follow_requests` turns it on**, combined as the other two are: off unless a level turns it on, and any level can say never. The rules the run started with and the ones in force now must both allow it. With it off, the host isn't even asked.
+- **Every five minutes Tollgate reads each open request it delivered**: failed checks on the delivered commit, comments on lines of code and the words of reviews. The conversation below a request is people talking to each other, so it is left out. The next attempt starts from the same source, in the same person's name, and counts toward the attempts a change gets (0060).
+- **Only the team's words reach the agent.** The trust core's `may_tell` holds comments by outsiders and bots, comments that hide text, and ones whose author the host doesn't place. GitHub and GitLab say who is a member. Azure DevOps and Bitbucket don't, so there a person's comment counts only in a private repository. The run's page shows what was held and why. What a failed check printed goes to the agent quoted, as output, and never to reviewers (0066).
+- **It waits while other checks run and for five minutes after the last comment**, because reviews come in pieces. A comment an earlier attempt was told isn't told again.
+- **The approved change goes to the same request, as one more commit.** The commit is the difference between the delivered change and the approved one, on top of the delivered commit, and is checked exactly as every delivery is. Since the commit below it was checked too, the branch holds what people approved. If someone added commits meanwhile, Tollgate stops instead of writing over them, both when it looks and again when it delivers. The branch is never forced.
+- **The approval names the whole change, not the difference**, because that is what the request then holds.
+- **The earlier run's outcome becomes `updated`**, so a request's end counts once, on the run whose change it held. Audits and proposals follow it there.
+- **GitHub's app now asks to read Checks and Actions.** An app made before asks its owner to allow it on GitHub. Until then the run's page says that the checks can't be read, and comments still count. A fine-grained token can't be allowed to read checks at all, so with one Tollgate reads the jobs of GitHub Actions instead.
+- Tested with stand-ins that answer as each host documents. **Not yet tried with the real hosts.** No dependency was added.
+
+**Trade-off:** a check that fails for a reason outside the change costs an attempt. The limit on attempts keeps that small.
+
+See THREAT-MODEL.md, T39.

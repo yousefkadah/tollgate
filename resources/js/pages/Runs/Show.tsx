@@ -13,6 +13,7 @@ import type {
     GatewayRequest,
     LoopRules,
     Project,
+    RequestAnswers,
     Requirement,
     Review,
     Risk,
@@ -257,6 +258,8 @@ export default function Show({
                         <p className="font-medium">
                             {next.by_itself === 'failed_checks' ? (
                                 <>Its checks failed, so Tollgate tried again by itself</>
+                            ) : next.by_itself === 'answered_request' ? (
+                                <>Its pull request was answered, so Tollgate tried again by itself</>
                             ) : (
                                 <>Sent back{next.by && <> by {next.by}</>}</>
                             )}
@@ -265,6 +268,11 @@ export default function Show({
                         {next.by_itself === 'failed_checks' ? (
                             <p className="mt-0.5">
                                 The next attempt was told what failed, and starts from the same source.
+                                {run.agent === OWN_COMPUTER && ' It waits for whoever started this one to open it.'}
+                            </p>
+                        ) : next.by_itself === 'answered_request' ? (
+                            <p className="mt-0.5">
+                                The next attempt was told how. Once approved, it goes to the same pull request.
                                 {run.agent === OWN_COMPUTER && ' It waits for whoever started this one to open it.'}
                             </p>
                         ) : (
@@ -338,6 +346,16 @@ export default function Show({
                     {run.outcome?.state === 'closed' && (
                         <> Closed without merging {new Date(run.outcome.at).toLocaleString()}.</>
                     )}
+                    {run.outcome?.state === 'updated' && next && (
+                        <>
+                            {' '}
+                            It holds{' '}
+                            <Link href={`/runs/${next.id}`} className="font-medium text-sign hover:underline">
+                                a later attempt
+                            </Link>{' '}
+                            since {new Date(run.outcome.at).toLocaleString()}.
+                        </>
+                    )}
                     {run.outcome?.state === 'merged' && run.outcome.head === run.delivery.commit && (
                         <> Merged as delivered {new Date(run.outcome.at).toLocaleString()}.</>
                     )}
@@ -352,6 +370,8 @@ export default function Show({
                     delivered commit.
                 </p>
             )}
+
+            {run.answers && <Answers answers={run.answers} answered={next !== undefined} />}
 
             {run.audit && <AuditNote audit={run.audit} />}
 
@@ -992,6 +1012,13 @@ function OnTheirComputer({
                         failed.
                     </p>
                 )}
+                {yours && !opened && byItself === 'answered_request' && (
+                    <p className="mt-5 flex items-start gap-2 rounded-lg bg-amber/20 p-3 text-sm">
+                        <Icon name="branch" className="mt-0.5 size-4 shrink-0" />
+                        The change&apos;s pull request was answered, so Tollgate prepared this attempt. Claude Code is
+                        told which checks failed and what your team wrote.
+                    </p>
+                )}
                 {yours && !opened && byItself === 'marked_ticket' && (
                     <div className="mt-5 rounded-lg bg-amber/20 p-3 text-sm">
                         <p className="flex items-start gap-2 font-medium">
@@ -1053,6 +1080,92 @@ function OnTheirComputer({
     );
 }
 
+/** What the pull request was answered with: its failed checks and the comments on its code. */
+function Answers({ answers, answered }: { answers: RequestAnswers; answered: boolean }) {
+    const { failed, comments, running, waiting, unread } = answers;
+    return (
+        <section aria-label="On the pull request" className="mb-6 rounded-xl border border-rule bg-white p-5 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="flex items-center gap-2 text-sm font-medium">
+                    <Icon name="branch" className="size-4" />
+                    On the pull request
+                </h2>
+                <span className="flex flex-wrap gap-1.5 text-xs font-semibold">
+                    {running && <span className="rounded-full bg-live/20 px-2.5 py-0.5">Checks running</span>}
+                    {failed.length > 0 && (
+                        <span className="rounded-full bg-stop px-2.5 py-0.5 text-white">
+                            {failed.length} failed {failed.length === 1 ? 'check' : 'checks'}
+                        </span>
+                    )}
+                    {comments.length > 0 && (
+                        <span className="rounded-full bg-amber px-2.5 py-0.5 text-ink">
+                            {comments.length} {comments.length === 1 ? 'comment' : 'comments'}
+                        </span>
+                    )}
+                </span>
+            </div>
+            {failed.length > 0 && (
+                <ul className="mt-3 flex flex-wrap gap-2">
+                    {failed.map((check, index) => (
+                        <li
+                            key={index}
+                            className="flex items-center gap-1.5 rounded-lg border border-stop/40 bg-stop/5 px-3 py-1.5 text-sm"
+                        >
+                            <Icon name="stop" className="size-3.5 text-stop" />
+                            {check.url ? (
+                                <a href={check.url} target="_blank" rel="noreferrer" className="hover:underline">
+                                    {check.name}
+                                </a>
+                            ) : (
+                                check.name
+                            )}
+                        </li>
+                    ))}
+                </ul>
+            )}
+            {comments.length > 0 && (
+                <ul className="mt-3 space-y-2">
+                    {comments.map((comment) => (
+                        <li key={comment.id} className="rounded-lg border border-rule px-3 py-2 text-sm">
+                            <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted">
+                                <span className="font-medium text-ink">{comment.by || 'Someone'}</span>
+                                {comment.place && <code className="font-mono break-all">{comment.place}</code>}
+                                {comment.url && (
+                                    <a
+                                        href={comment.url}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="text-sign hover:underline"
+                                    >
+                                        Read it there
+                                    </a>
+                                )}
+                            </p>
+                            {comment.text !== null ? (
+                                <p className="mt-1 max-h-40 overflow-y-auto break-words whitespace-pre-wrap">
+                                    {comment.text}
+                                </p>
+                            ) : (
+                                <p className="mt-1 flex items-start gap-1.5 text-muted">
+                                    <Icon name="lock" className="mt-0.5 size-3.5 shrink-0" />
+                                    The agent isn&apos;t told this one. {comment.held}
+                                </p>
+                            )}
+                        </li>
+                    ))}
+                </ul>
+            )}
+            {unread && (
+                <p className="mt-3 flex items-start gap-2 rounded-lg bg-amber/20 p-3 text-sm">
+                    <Icon name="warning" className="mt-0.5 size-4 shrink-0" />
+                    {unread}
+                </p>
+            )}
+            {!answered && waiting && <p className="mt-3 text-sm text-muted">No new attempt so far. {waiting}</p>}
+        </section>
+    );
+}
+
 /** Every attempt at the change as a row of cards, with the attempts the rules still allow. */
 function Attempts({ attempts, current }: { attempts: Props['attempts']; current: number }) {
     const left = Math.max(attempts.max - attempts.list.length, 0);
@@ -1092,6 +1205,12 @@ function Attempts({ attempts, current }: { attempts: Props['attempts']; current:
                                         <span className="mt-0.5 flex items-center gap-1 text-xs font-medium text-sign">
                                             <Icon name="retry" className="size-3" />
                                             Tried again by itself
+                                        </span>
+                                    )}
+                                    {attempt.by_itself === 'answered_request' && (
+                                        <span className="mt-0.5 flex items-center gap-1 text-xs font-medium text-sign">
+                                            <Icon name="branch" className="size-3" />
+                                            Pull request answered
                                         </span>
                                     )}
                                 </span>

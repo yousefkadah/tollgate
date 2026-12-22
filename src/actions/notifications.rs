@@ -52,6 +52,9 @@ pub async fn person_wanted(run: &AgentRun) {
         Some(ByItself::FailedChecks) => {
             "Its checks failed, so Tollgate prepared another attempt that is told why. Open Claude Code with the command on the run's page."
         }
+        Some(ByItself::AnsweredRequest) => {
+            "Its pull request was answered, so Tollgate prepared another attempt that is told how. Open Claude Code with the command on the run's page."
+        }
         None => return,
     };
     let event = NotificationEvent::RunWaitingForPerson;

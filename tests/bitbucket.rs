@@ -173,6 +173,7 @@ async fn an_executable_file_keeps_its_mode_or_is_removed(_app: Application) -> l
             base_commit: &head,
             title: "Make the script executable",
             body: "",
+            onto: None,
         };
         let delivered = code_host::deliver(&connection, &project, &proposal, &[change], &patched).await;
         http.assert_sent(|request| {
@@ -212,6 +213,7 @@ async fn a_path_the_upload_cannot_name_is_refused_before_anything_is_sent(_app: 
         base_commit: &head,
         title: "Odd names",
         body: "",
+        onto: None,
     };
     for path in ["say \"hi\".txt", "back\\slash.txt", "line\nbreak.txt", "tab\there.txt"] {
         std::fs::write(patched.join(path), "x")?;

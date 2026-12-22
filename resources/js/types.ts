@@ -189,10 +189,30 @@ export interface Audit {
 }
 
 export interface Outcome {
-    state: 'merged' | 'closed';
+    /** `updated`: a later attempt was delivered to the same request. */
+    state: 'merged' | 'closed' | 'updated';
     at: string;
     /** The request's head when it ended; on a merge, anything but the delivered commit was added later. */
     head: string | null;
+}
+
+/** What a delivered change's pull or merge request was answered with. */
+export interface RequestAnswers {
+    failed: { name: string; url: string | null }[];
+    comments: {
+        id: string;
+        by: string;
+        place: string | null;
+        url: string | null;
+        /** What it says, unless the agent isn't told it. */
+        text: string | null;
+        held: string | null;
+    }[];
+    running: boolean;
+    /** Why no attempt answers them, or not yet. */
+    waiting: string | null;
+    /** Why the checks couldn't be read. */
+    unread: string | null;
 }
 
 export interface AgentRun {
@@ -216,6 +236,10 @@ export interface AgentRun {
     by_itself: ByItself | null;
     /** What the agent was told about the previous attempt's failed checks. */
     failed_checks: string | null;
+    /** What the delivered change's request was answered with, once Tollgate read something. */
+    answers: RequestAnswers | null;
+    /** The delivered run whose open request this change goes to, instead of a new one. */
+    updates_run_id: number | null;
     changes: StoredChange[] | null;
     violations: string[] | null;
     patch_hash: string | null;
@@ -396,12 +420,13 @@ export interface ChallengerDraw {
 
 /** Another agent, model route or both that a share of build runs goes to. */
 /** Why Tollgate started a run by itself. */
-export type ByItself = 'marked_ticket' | 'failed_checks';
+export type ByItself = 'marked_ticket' | 'failed_checks' | 'answered_request';
 
 /** What a level of the rules says about work Tollgate starts by itself. */
 export interface AutomaticDocument {
     retry_checks?: boolean;
     start_marked?: boolean;
+    follow_requests?: boolean;
     label?: string;
     at_once?: number;
 }

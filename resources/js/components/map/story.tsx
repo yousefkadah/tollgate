@@ -491,7 +491,7 @@ function merge({ run }: Told, now: boolean, failed: boolean): Part {
             ...(run.outcome
                 ? [
                       [
-                          run.outcome.state === 'merged' ? 'Merged' : 'Closed',
+                          { merged: 'Merged', closed: 'Closed', updated: 'Updated' }[run.outcome.state],
                           new Date(run.outcome.at).toLocaleDateString([], { dateStyle: 'medium' }),
                       ] as [string, ReactNode],
                   ]

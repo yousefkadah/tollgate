@@ -130,10 +130,15 @@ impl Connection {
 
     /// A request template for the provider's API, authenticated.
     pub fn api(&self) -> PendingRequest {
+        self.api_in("7.1")
+    }
+
+    /// [`Self::api`], naming the version of Azure DevOps's API a call needs. Others ignore it.
+    pub fn api_in(&self, version: &str) -> PendingRequest {
         let mut request = client::base_url(&self.api_url).accept_json().timeout(30.seconds());
         if self.provider == Provider::AzureDevops {
             // Every call names the API version Tollgate was written against.
-            request = request.query([("api-version", "7.1")]);
+            request = request.query([("api-version", version)]);
         }
         let Some(token) = &self.token else { return request };
         match self.provider {
@@ -314,6 +319,13 @@ pub struct DeliveryRecord {
     pub number: Option<u64>,
 }
 
+impl DeliveryRecord {
+    /// The same request, once it ends at `commit`.
+    pub fn at(&self, commit: String) -> DeliveryRecord {
+        DeliveryRecord { commit, ..self.clone() }
+    }
+}
+
 /// What became of a delivered pull or merge request, once the code host has merged or
 /// closed it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -331,4 +343,6 @@ pub struct Outcome {
 pub enum OutcomeState {
     Merged,
     Closed,
+    /// It goes on: a later attempt was delivered to the same request.
+    Updated,
 }

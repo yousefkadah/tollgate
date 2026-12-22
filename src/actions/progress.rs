@@ -111,10 +111,10 @@ pub fn of(run: &AgentRun, host: CodeHost, events: &[RunEvent]) -> Vec<Step> {
             "approved" => checked("approved"),
             "delivered" => checked("delivered"),
             "merged" => outcome.map(|outcome| {
-                let state = if outcome.state == OutcomeState::Merged {
-                    StepState::Done
-                } else {
+                let state = if outcome.state == OutcomeState::Closed {
                     StepState::Failed
+                } else {
+                    StepState::Done
                 };
                 (state, Some(outcome.at))
             }),
@@ -149,7 +149,13 @@ pub fn of(run: &AgentRun, host: CodeHost, events: &[RunEvent]) -> Vec<Step> {
                     }
                 }
             };
-            Step { key, label, state, at }
+            let updated = key == "merged" && outcome.is_some_and(|outcome| outcome.state == OutcomeState::Updated);
+            Step {
+                key,
+                label: if updated { "Updated" } else { label },
+                state,
+                at,
+            }
         })
         .collect()
 }

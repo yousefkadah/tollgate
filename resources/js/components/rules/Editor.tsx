@@ -254,7 +254,7 @@ export function readDocument(value: unknown): RuleDocument | string {
     if (document.automatic != null) {
         const automatic = document.automatic;
         if (!isRecord(automatic)) return '“automatic” must be null or an object.';
-        for (const key of ['retry_checks', 'start_marked'] as const) {
+        for (const key of ['retry_checks', 'start_marked', 'follow_requests'] as const) {
             if (automatic[key] !== undefined && typeof automatic[key] !== 'boolean') {
                 return `“automatic.${key}” must be true or false.`;
             }
@@ -556,7 +556,7 @@ function AutomaticSection({
         }
         onChange(Object.keys(merged).length === 0 ? null : merged);
     };
-    const choice = (key: 'retry_checks' | 'start_marked', value: Says) =>
+    const choice = (key: 'retry_checks' | 'start_marked' | 'follow_requests', value: Says) =>
         patch({ [key]: value === 'none' ? undefined : value === 'on' });
     const options: { value: Says; label: string }[] = [
         { value: 'none', label: 'Leave it to other levels' },
@@ -579,6 +579,17 @@ function AutomaticSection({
                     value={says(current.retry_checks)}
                     options={options}
                     onChange={(value) => choice('retry_checks', value)}
+                />
+            </Field>
+            <Field
+                label="Follow up on pull requests"
+                hint="When a check fails on a delivered change's pull request, or your team comments on its code, the agent tries again, told so, within the attempts a change gets. Once approved, the change goes to the same pull request. Comments from outside the team, or hiding text, are left out."
+            >
+                <Segmented
+                    label="Follow up on pull requests"
+                    value={says(current.follow_requests)}
+                    options={options}
+                    onChange={(value) => choice('follow_requests', value)}
                 />
             </Field>
             <Field

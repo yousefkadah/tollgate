@@ -28,12 +28,16 @@ const levelNotes: Record<RuleSet['level'], string> = {
 const pretty = (document: RuleDocument) => JSON.stringify(document, null, 2);
 
 /** What the Autopilot page asked to turn on, if it sent the person here. */
-const turnOn = (url: string): 'retry_checks' | 'start_marked' | null => {
+const turnOn = (url: string): keyof typeof switchedOn | null => {
     const asked = new URLSearchParams(url.split('?')[1] ?? '').get('turn_on');
-    return asked === 'retry_checks' || asked === 'start_marked' ? asked : null;
+    return asked !== null && Object.hasOwn(switchedOn, asked) ? (asked as keyof typeof switchedOn) : null;
 };
 
-const switchedOn = { retry_checks: 'Retry failed checks', start_marked: 'Start marked tickets' };
+const switchedOn = {
+    retry_checks: 'Retry failed checks',
+    start_marked: 'Start marked tickets',
+    follow_requests: 'Follow up on pull requests',
+};
 
 export default function Create({ ruleSet, document: original, basedOn, options, alone }: Props) {
     const opened = useDraft('rules');

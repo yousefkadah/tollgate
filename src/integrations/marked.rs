@@ -163,7 +163,7 @@ async fn from_gitlab(connection: &Connection, place: &str, labels: &[&str]) -> l
 }
 
 /// Whether the user belongs to the project with a role that manages its issues.
-async fn gitlab_member(connection: &Connection, project: &str, user: u64) -> laravel::Result<Author> {
+pub(super) async fn gitlab_member(connection: &Connection, project: &str, user: u64) -> laravel::Result<Author> {
     let response = connection
         .api()
         .get("/projects/{project}/members/all/{user}")
@@ -180,7 +180,7 @@ async fn gitlab_member(connection: &Connection, project: &str, user: u64) -> lar
 }
 
 /// The user behind a project's or group's access token, such as `project_12_bot_a1b2`.
-fn is_gitlab_bot(username: &str) -> bool {
+pub(super) fn is_gitlab_bot(username: &str) -> bool {
     ["project_", "group_"].iter().any(|prefix| {
         username
             .strip_prefix(prefix)
