@@ -9,13 +9,15 @@ use crate::models::organization::access;
 use crate::models::{Project, Role, User};
 
 /// One reading of how an organization's projects are built, by the Claude Code of the
-/// person who asked for it. It decides nothing.
+/// person who asked for it or by the agent the rules name. It decides nothing.
 #[model]
 pub struct Study {
     pub id: u64,
     pub organization_id: u64,
     pub requested_by_id: u64,
     pub projects: Json<Vec<StudiedProject>>,
+    /// The run that does it in the sandbox. `None` for one on the person's own computer.
+    pub agent_run_id: Option<u64>,
     /// The agent's answer, which the trust core reads again wherever it is used.
     #[serde(skip)]
     pub answer: Option<String>,
@@ -34,6 +36,9 @@ pub struct StudiedProject {
     pub folder: String,
     /// The commit that was read.
     pub commit: Option<String>,
+    /// The versions of its rules a study in the sandbox runs under.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rule_version_ids: Vec<u64>,
 }
 
 /// A change to one project's structure that a study suggests. A person starts it as an

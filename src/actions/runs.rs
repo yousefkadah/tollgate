@@ -34,7 +34,7 @@ use tollgate_core::verify::{self, Findings, Report};
 
 use crate::actions::agents::{Agent, Gateway};
 use crate::actions::own_computer::word;
-use crate::actions::{budgets, evidence, journal, notifications, outside_checks, reviewers, rules};
+use crate::actions::{budgets, evidence, journal, notifications, outside_checks, reviewers, rules, studies};
 use crate::config::tollgate::Tollgate;
 use crate::integrations::code_host::{self, Earlier, Proposal};
 use crate::integrations::repository::fetch_commit;
@@ -43,8 +43,8 @@ use crate::integrations::{
 };
 use crate::models::{
     AgentRun, Approval, ByItself, ChallengerDraw, CodeHost, Improvement, ImprovementKind, JobKind, Membership,
-    ModelProvider, ModelRoute, Organization, Project, ProjectPolicy, Role, RunMode, RunStatus, ServiceSpec, User,
-    Worker,
+    ModelProvider, ModelRoute, Organization, Project, ProjectPolicy, Role, RunMode, RunStatus, ServiceSpec,
+    StudiedProject, User, Worker,
 };
 use crate::support::artifacts::{
     StoredAssessment, StoredChange, StoredReport, StoredRequirement, digest, exit_code, parse_exit,
@@ -165,25 +165,37 @@ pub async fn submit_after(
     new: NewRun,
     follows: Option<u64>,
 ) -> laravel::Result<AgentRun> {
-    let (run, on_workers) = record(project, requester, new, None, follows).await?;
+    let (run, on_workers) = record(project, requester, new, None, follows, &[]).await?;
     launch(run, on_workers).await
 }
 
 /// [`submit`], for a run no request waits for: it goes on beside whatever started it.
 pub async fn submit_beside(project: &Project, requester: &User, new: NewRun) -> laravel::Result<AgentRun> {
-    let (run, on_workers) = record(project, requester, new, None, None).await?;
+    let (run, on_workers) = record(project, requester, new, None, None, &[]).await?;
     launch_beside(run.clone(), on_workers).await?;
     Ok(run)
 }
 
+/// Checks and records the run that studies the projects in `studied`, without starting it:
+/// the study is kept with it first. Returns it with whether workers run it.
+pub(crate) async fn record_study(
+    project: &Project,
+    requester: &User,
+    new: NewRun,
+    studied: &[StudiedProject],
+) -> laravel::Result<(AgentRun, bool)> {
+    record(project, requester, new, None, None, studied).await
+}
+
 /// Checks and records a run under the rules in force now, without starting it. Returns
-/// it with whether workers run it.
+/// it with whether workers run it. One that studies projects names them in `studied`.
 async fn record(
     project: &Project,
     requester: &User,
     new: NewRun,
     attempt: Option<NextAttempt>,
     follows: Option<u64>,
+    studied: &[StudiedProject],
 ) -> laravel::Result<(AgentRun, bool)> {
     let Some(agent) = Agent::named(&new.agent) else {
         return Err(laravel::abort_with(
@@ -195,14 +207,16 @@ async fn record(
             ),
         ));
     };
-    if matches!(agent, Agent::Acp | Agent::Command) && project.agent_command.is_empty() {
+    // The rules hold the command of an agent that studies.
+    if studied.is_empty() && matches!(agent, Agent::Acp | Agent::Command) && project.agent_command.is_empty() {
         return Err(laravel::abort_with(
             422,
             "The project has no command that starts an agent. Choose another agent.",
         ));
     }
     let levels = rules::in_force(project).await?;
-    let rules = rules::combine_for(&levels, new.improvement)?;
+    let mut rules = rules::combine_for(&levels, new.improvement)?;
+    rules::narrow_to(&mut rules, studied).await?;
     if !rules.allows_agent(&new.agent) {
         return Err(laravel::abort_with(
             422,
@@ -432,7 +446,7 @@ async fn draw_challenger(
 }
 
 /// Starts a recorded run's workflow.
-async fn launch(mut run: AgentRun, on_workers: bool) -> laravel::Result<AgentRun> {
+pub(crate) async fn launch(mut run: AgentRun, on_workers: bool) -> laravel::Result<AgentRun> {
     let mut start = RunAgent {
         agent_run_id: run.id,
         mode: run.mode,
@@ -484,16 +498,21 @@ pub async fn seal(run_id: u64) -> laravel::Result<()> {
     .await?;
 
     let dirs = RunDirs::of(run_id);
-    // A later attempt is recorded with the commit the attempt it answers sealed, so both
-    // start from the same source even if the branch has moved since.
-    let seal = seal_source(
-        &project,
-        &run.base_ref,
-        run.base_commit.clone(),
-        dirs.root.clone(),
-        dirs.sealed.clone(),
-    )
-    .await?;
+    let seal = match studies::done_by(&run).await? {
+        Some(study) => studies::seal(study, &run, &dirs).await?,
+        // A later attempt is recorded with the commit the attempt it answers sealed, so both
+        // start from the same source even if the branch has moved since.
+        None => {
+            seal_source(
+                &project,
+                &run.base_ref,
+                run.base_commit.clone(),
+                dirs.root.clone(),
+                dirs.sealed.clone(),
+            )
+            .await?
+        }
+    };
 
     let seal_hash = seal.tree_hash().to_hex();
     update!(run {
@@ -622,11 +641,24 @@ pub async fn agent_job(run: &mut AgentRun, read_only: Vec<String>) -> laravel::R
         Some(route) => Some(open_gateway(run, &project, &route).await?),
         None => None,
     };
+    let study = studies::done_by(run).await?;
+    let (image, command, ticket) = match (&study, &rules.study) {
+        (Some(study), Some(named)) => (
+            named.image.clone().unwrap_or_else(|| project.image.clone()),
+            named.command.clone(),
+            studies::brief(&study.projects).await?,
+        ),
+        _ => (
+            project.image.clone(),
+            project.agent_command.0.clone(),
+            agent_task(run).await?,
+        ),
+    };
     Ok(Some(AgentJob {
         agent: run.agent.clone(),
-        image: project.image.clone(),
-        command: project.agent_command.0.clone(),
-        ticket: agent_task(run).await?,
+        image,
+        command,
+        ticket,
         mode: run.mode,
         read_only,
         timeout_seconds: settings().agent_timeout_seconds,
@@ -1343,7 +1375,7 @@ async fn attempt_after(
         by_itself: Some(why),
         ..same_again(run)
     };
-    record(&project, &requester, again, Some(next), run.follows_run_id).await
+    record(&project, &requester, again, Some(next), run.follows_run_id, &[]).await
 }
 
 /// Another run for `run`'s change, asked for as it was.
@@ -1800,7 +1832,16 @@ pub async fn send_back(run: &AgentRun, by: &User, notes: &str) -> laravel::Resul
         base_commit,
         updates: run.updates_run_id,
     };
-    let (next, on_workers) = match record(&project, &requester, same_again(run), Some(next), run.follows_run_id).await {
+    let (next, on_workers) = match record(
+        &project,
+        &requester,
+        same_again(run),
+        Some(next),
+        run.follows_run_id,
+        &[],
+    )
+    .await
+    {
         Ok(recorded) => recorded,
         Err(error) => {
             // The next attempt can't start, so nothing has moved on: the change waits for
@@ -2175,6 +2216,8 @@ async fn close(run: &mut AgentRun, status: RunStatus, failure: &str) -> laravel:
     journal::record(run, "run.ended", json!({ "status": status, "reason": failure })).await?;
     budgets::settle(run).await?;
     budgets::settle_reviewers(run).await?;
+    // Reads the sealed source, so before it goes.
+    studies::run_ended(run).await?;
     cleanup(run.id);
     Ok(())
 }

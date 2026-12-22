@@ -264,6 +264,11 @@ pub struct RuleDocument {
     /// The pull request an approved change opens. Left out of the fingerprint when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<RequestDocument>,
+    /// The agent that studies how projects are built, in the sandbox. It only reads and
+    /// suggests, so the nearest level that names one decides. Left out of the fingerprint
+    /// when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub study: Option<GuideSpec>,
 }
 
 /// What a level says about the pull or merge request an approved change opens.
@@ -384,7 +389,7 @@ pub struct ReviewDocument {
     pub attempts: Option<u32>,
 }
 
-/// Who writes review guides.
+/// Who writes review guides, or who studies how projects are built.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GuideSpec {

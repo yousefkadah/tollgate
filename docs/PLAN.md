@@ -461,7 +461,7 @@ Acceptance tests:
 - [x] A person's own Claude Code reads the projects they pick together, maps each one's parts and suggests changes (0076)
 - [x] The next study is told the links between projects and what became of earlier suggestions
 - [x] One click opens the start page with the task written, for a person to read, change and start
-- [ ] Studies in the sandbox with an agent the rules name, for organizations that keep code off people's computers
+- [x] Studies in the sandbox with an agent the rules name, for organizations that keep code off people's computers (0077)
 - [ ] Tried on real projects
 
 Acceptance tests:
@@ -469,7 +469,8 @@ Acceptance tests:
 - [x] An answer out of format, or about a project that wasn't given, is no study (`crates/tollgate-core/tests/structure.rs`)
 - [x] The agent gets the source and reading tools, and none of Tollgate's secrets; nothing starts by itself and nothing stays on the computer (`tests/studies.rs`)
 - [x] Only someone who may start runs asks for a study or decides on a suggestion, one suggestion is one run, and a reason for turning one down reaches the next study (`tests/studies.rs`)
-- [x] Rules that keep code in the sandbox allow no study (`tests/studies.rs`)
+- [x] Rules that keep code in the sandbox allow no study on a person's computer (`tests/studies.rs`)
+- [x] In the sandbox, the agent gets every project read-only, under the strictest of their rules, and one that changes a file or answers badly leaves no study (`tests/sandbox_studies.rs`)
 
 ## Open questions
 

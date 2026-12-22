@@ -281,6 +281,14 @@ export function settings(document: Partial<RuleDocument>): Setting[] {
                 : 'No agent from these rules',
             unset: !review?.guide,
         },
+        {
+            key: 'study',
+            label: 'Structure studies',
+            value: document.study
+                ? `${agentLabels[document.study.agent] ?? document.study.agent} studies projects in the sandbox`
+                : 'No agent from these rules',
+            unset: !document.study,
+        },
         ...(
             [
                 ['tests', 'Test proposals may write'],

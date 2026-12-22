@@ -15,10 +15,10 @@ use tollgate_core::tree::Change;
 use tollgate_core::verify::{self, Checks, RequiredCheck};
 
 use crate::actions::agents::Agent;
-use crate::actions::{journal, notifications};
+use crate::actions::{journal, notifications, studies};
 use crate::models::{
     AgentRun, ChallengerDocument, GuideSpec, ImprovementKind, ImprovementsDocument, Organization, Project,
-    ReviewerSpec, Role, RuleDocument, RuleLevel, RuleSet, RuleStatus, RuleVersion, User,
+    ReviewerSpec, Role, RuleDocument, RuleLevel, RuleSet, RuleStatus, RuleVersion, StudiedProject, User,
 };
 
 /// The levels that give one kind of proposal paths, each with its paths.
@@ -52,6 +52,9 @@ pub struct Rules {
     /// Who writes each change's review guide, if anyone. Not in the fingerprint: a guide
     /// counts for nothing.
     pub guide: Option<GuideSpec>,
+    /// Who studies how the project is built, if anyone does in the sandbox. Not in the
+    /// fingerprint: a study counts for nothing.
+    pub study: Option<GuideSpec>,
     /// For each kind of proposal, each level that gives it paths, with its paths.
     pub proposal_paths: Vec<(ImprovementKind, ProposalPaths)>,
     /// What the candidate binds: scope rules, checks and services.
@@ -152,6 +155,7 @@ fn combine_documents(
     let mut reviews = Vec::new();
     let mut reviewers = Vec::new();
     let mut guide: Option<GuideSpec> = None;
+    let mut study: Option<GuideSpec> = None;
     let mut agents: Option<Vec<String>> = None;
     let mut models: Option<Vec<String>> = None;
     let mut sandboxes: Option<Vec<String>> = None;
@@ -189,6 +193,15 @@ fn combine_documents(
         if let Some(named) = document.review.as_ref().and_then(|review| review.guide.as_ref()) {
             runnable("The review guide", &named.agent, named.image.as_deref(), &named.command)?;
             guide = Some(named.clone());
+        }
+        if let Some(named) = &document.study {
+            runnable(
+                "The study of the structure",
+                &named.agent,
+                named.image.as_deref(),
+                &named.command,
+            )?;
+            study = Some(named.clone());
         }
 
         if !document.agents.is_empty() {
@@ -262,6 +275,7 @@ fn combine_documents(
         review,
         reviewers,
         guide,
+        study,
         proposal_paths,
         fingerprint,
         challenger,
@@ -284,6 +298,15 @@ fn combine_documents(
             format!(
                 "The review guide is written by {}, an agent the rules don't allow.",
                 guide.agent
+            ),
+        ));
+    }
+    if let Some(study) = rules.study.iter().find(|study| !rules.allows_agent(&study.agent)) {
+        return Err(laravel::abort_with(
+            422,
+            format!(
+                "The structure is studied by {}, an agent the rules don't allow.",
+                study.agent
             ),
         ));
     }
@@ -322,13 +345,52 @@ pub async fn in_shadow(project: &Project) -> laravel::Result<Vec<(RuleSet, RuleV
 
 /// The rules a run started with, rebuilt from the versions it recorded.
 pub async fn for_run(run: &AgentRun) -> laravel::Result<Rules> {
+    let mut rules = combine_for(&pinned(&run.rule_version_ids).await?, run.improvement)?;
+    if let Some(study) = studies::done_by(run).await? {
+        narrow_to(&mut rules, &study.projects).await?;
+    }
+    Ok(rules)
+}
+
+/// Rule versions by ID, each with its set.
+async fn pinned(ids: &[u64]) -> laravel::Result<Vec<(RuleSet, RuleVersion)>> {
     let mut levels = Vec::new();
-    for id in run.rule_version_ids.iter() {
+    for id in ids {
         let version = RuleVersion::find_or_fail(*id).await?;
         let set = RuleSet::find_or_fail(version.rule_set_id).await?;
         levels.push((set, version));
     }
-    combine_for(&levels, run.improvement)
+    Ok(levels)
+}
+
+/// Narrows the rules of a study's run to what every project in `studied` allows. One agent
+/// reads them all at once, so each one's limits hold for the whole run.
+pub async fn narrow_to(rules: &mut Rules, studied: &[StudiedProject]) -> laravel::Result<()> {
+    for project in studied {
+        let other = combine(&pinned(&project.rule_version_ids).await?)?;
+        if other.study != rules.study {
+            return Err(laravel::abort_with(
+                422,
+                "The projects' rules name different agents to study them, so they can't be read together.",
+            ));
+        }
+        shared(&mut rules.agents, other.agents);
+        shared(&mut rules.models, other.models);
+        shared(&mut rules.sandboxes, other.sandboxes);
+        rules.max_data_class = [rules.max_data_class, other.max_data_class].into_iter().flatten().min();
+        rules.budget_cents = [rules.budget_cents, other.budget_cents].into_iter().flatten().min();
+        rules.agent_services = false;
+    }
+    Ok(())
+}
+
+/// Keeps in `allowed` only what `also` allows too. `None` allows everything.
+fn shared(allowed: &mut Option<Vec<String>>, also: Option<Vec<String>>) {
+    let Some(also) = also else { return };
+    *allowed = Some(match allowed.take() {
+        None => also,
+        Some(names) => names.into_iter().filter(|name| also.contains(name)).collect(),
+    });
 }
 
 /// Checks that `document` is one the trust core accepts as `set`'s rules on its own.

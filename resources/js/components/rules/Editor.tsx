@@ -7,6 +7,7 @@ import type {
     AutomaticDocument,
     ChallengerDocument,
     CheckSpec,
+    GuideSpec,
     ImprovementsDocument,
     PathReview,
     RequestDocument,
@@ -253,6 +254,12 @@ export function readDocument(value: unknown): RuleDocument | string {
     if (document.agent_services != null && typeof document.agent_services !== 'boolean') {
         return '“agent_services” must be null, true or false.';
     }
+    if (
+        document.study != null &&
+        !(isRecord(document.study) && isText(document.study.agent) && paths(document.study.command ?? []))
+    ) {
+        return '“study” needs an “agent”.';
+    }
     if (document.own_computer != null && typeof document.own_computer !== 'boolean') {
         return '“own_computer” must be null, true or false.';
     }
@@ -383,6 +390,10 @@ export function problems(document: RuleDocument): string[] {
     const guide = document.review?.guide;
     if (guide && (guide.agent === 'command' || guide.agent === 'acp') && (guide.command ?? []).length === 0) {
         found.push('Review guide: its agent needs a command to run.');
+    }
+    const study = document.study;
+    if (study && (study.agent === 'command' || study.agent === 'acp') && (study.command ?? []).length === 0) {
+        found.push('Structure studies: the agent needs a command to run.');
     }
     for (const name of document.request?.checks ?? []) {
         const problem = checkProblem(name);
@@ -731,6 +742,51 @@ function AutomaticSection({
     );
 }
 
+/** Picks an agent that only reads and explains, with its command where it needs one. */
+function AgentThatReads({
+    id,
+    value,
+    onChange,
+    agents,
+    commandLabel,
+    placeholder,
+}: {
+    id: string;
+    value: GuideSpec | undefined;
+    onChange: (value: GuideSpec | undefined) => void;
+    agents: string[];
+    commandLabel: string;
+    placeholder: string;
+}) {
+    return (
+        <div className="space-y-2">
+            <select
+                id={id}
+                value={value?.agent ?? ''}
+                onChange={(event) => onChange(event.target.value ? { ...value, agent: event.target.value } : undefined)}
+                className={selectClass}
+            >
+                <option value="">No agent from these rules</option>
+                {sandboxed(agents).map((agent) => (
+                    <option key={agent} value={agent}>
+                        {agentLabels[agent] ?? agent}
+                    </option>
+                ))}
+            </select>
+            {value && (value.agent === 'command' || value.agent === 'acp') && (
+                <input
+                    aria-label={commandLabel}
+                    value={commandText(value.command)}
+                    onChange={(event) => onChange({ ...value, command: shellCommand(event.target.value) })}
+                    placeholder={placeholder}
+                    spellCheck={false}
+                    className={`${inputClass} w-full max-w-md font-mono`}
+                />
+            )}
+        </div>
+    );
+}
+
 export default function RulesEditor({ document, onChange, options }: Props) {
     const set = (patch: Partial<RuleDocument>) => onChange({ ...document, ...patch });
     const review = document.review ?? null;
@@ -1037,41 +1093,14 @@ export default function RulesEditor({ document, onChange, options }: Props) {
                     htmlFor="review_guide"
                     hint="An agent explains each change on its page: what happens before and now, and what it does to speed. It only explains. With Claude Code on your computer, Tollgate offers a guide without this."
                 >
-                    <div className="space-y-2">
-                        <select
-                            id="review_guide"
-                            value={review?.guide?.agent ?? ''}
-                            onChange={(event) =>
-                                setReview({
-                                    guide: event.target.value
-                                        ? { ...review?.guide, agent: event.target.value }
-                                        : undefined,
-                                })
-                            }
-                            className={selectClass}
-                        >
-                            <option value="">No agent from these rules</option>
-                            {sandboxed(options.agents).map((agent) => (
-                                <option key={agent} value={agent}>
-                                    {agentLabels[agent] ?? agent}
-                                </option>
-                            ))}
-                        </select>
-                        {review?.guide && (review.guide.agent === 'command' || review.guide.agent === 'acp') && (
-                            <input
-                                aria-label="The command that writes the guide"
-                                value={commandText(review.guide.command)}
-                                onChange={(event) =>
-                                    setReview({
-                                        guide: { ...review.guide!, command: shellCommand(event.target.value) },
-                                    })
-                                }
-                                placeholder="explain-change"
-                                spellCheck={false}
-                                className={`${inputClass} w-full max-w-md font-mono`}
-                            />
-                        )}
-                    </div>
+                    <AgentThatReads
+                        id="review_guide"
+                        value={review?.guide}
+                        onChange={(guide) => setReview({ guide })}
+                        agents={options.agents}
+                        commandLabel="The command that writes the guide"
+                        placeholder="explain-change"
+                    />
                 </Field>
             </EditorSection>
 
@@ -1128,6 +1157,24 @@ export default function RulesEditor({ document, onChange, options }: Props) {
                             else next.own_computer = choice === 'yes';
                             onChange(next);
                         }}
+                    />
+                </Field>
+                <Field
+                    label="Agent that studies the structure"
+                    htmlFor="study"
+                    hint="On the Structure page, this agent reads projects together in the sandbox and suggests changes to how they are built. It can only read, and people start each one."
+                >
+                    <AgentThatReads
+                        id="study"
+                        value={document.study ?? undefined}
+                        onChange={(study) => {
+                            const next = { ...document, study };
+                            if (!study) delete next.study;
+                            onChange(next);
+                        }}
+                        agents={options.agents}
+                        commandLabel="The command that studies projects"
+                        placeholder="study-projects"
                     />
                 </Field>
                 <Field

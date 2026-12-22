@@ -479,6 +479,8 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             changeSet => change_sets::of(&agent_run).await?,
             mayLetGo => may_let_go,
             steps,
+            // Whether its findings are a study, which has a page of its own.
+            study => studies::done_by(&agent_run).await?.is_some(),
             loopRules => in_force.as_ref().map(LoopRules::of),
             week,
         },

@@ -1,6 +1,7 @@
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::invalid;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tollgate_core::structure::MAX_PROJECTS;
 
@@ -15,6 +16,19 @@ pub struct AskForStudy {
     /// The projects to read together. All that may be read, if none are named.
     #[serde(default)]
     projects: Vec<u64>,
+    /// Where the agent reads them.
+    #[serde(default)]
+    place: StudyPlace,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum StudyPlace {
+    /// With the person's own Claude Code.
+    #[default]
+    OwnComputer,
+    /// With the agent the rules name.
+    Sandbox,
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
@@ -27,13 +41,21 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             .get()
             .await?;
         let readable: Vec<u64> = studies::readable(&organization).await?.iter().map(|p| p.id).collect();
+        let sandboxed: Vec<u64> = studies::sandboxed(&organization).await?.iter().map(|p| p.id).collect();
         // The command names folders on this machine, so only whoever runs it sees it.
         let waiting = match studies::waiting(organization.id, &user).await? {
             Some(study) => Some(json!({
                 "id": study.id,
                 "projects": study.projects.iter().map(|one| one.id).collect::<Vec<_>>(),
-                "command": own_computer::typed_for("tollgate:study", study.id)?,
-                "refusal": studies::refusal(&study).await?,
+                "run": study.agent_run_id,
+                "command": match study.agent_run_id {
+                    Some(_) => None,
+                    None => Some(own_computer::typed_for("tollgate:study", study.id)?),
+                },
+                "refusal": match study.agent_run_id {
+                    Some(_) => None,
+                    None => studies::refusal(&study).await?,
+                },
             })),
             None => None,
         };
@@ -52,6 +74,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             "suggestions": studies::suggestions(&projects).await?,
             "projects": projects,
             "readable": readable,
+            "sandboxed": sandboxed,
             "study": studies::latest(&organization).await?,
             "waiting": waiting,
             "failed": last.and_then(|study| study.failure),
@@ -70,19 +93,33 @@ pub async fn store(
 ) -> laravel::Result<Redirect> {
     let organization = Organization::find_or_fail(form.organization_id).await?;
     user.authorize(OrganizationPolicy::study, &organization).await?;
-    let mut projects = studies::readable(&organization).await?;
+    let mut projects = match form.place {
+        StudyPlace::OwnComputer => studies::readable(&organization).await?,
+        StudyPlace::Sandbox => studies::sandboxed(&organization).await?,
+    };
     if form.projects.is_empty() {
         projects.truncate(MAX_PROJECTS);
     } else {
         let asked = form.projects.len();
         projects.retain(|project| form.projects.contains(&project.id));
         if projects.len() != asked {
-            invalid!(projects => "Pick only projects whose rules let Claude Code on your computer read them.");
+            invalid!(projects => match form.place {
+                StudyPlace::OwnComputer => "Pick only projects whose rules let Claude Code on your computer read them.",
+                StudyPlace::Sandbox => "Pick only projects whose rules name an agent that studies them.",
+            });
         }
     }
     if projects.is_empty() || projects.len() > MAX_PROJECTS {
         invalid!(projects => format!("Pick between 1 and {MAX_PROJECTS} projects."));
     }
-    studies::ask_for(&organization, &user, &projects).await?;
+    let asked = match form.place {
+        StudyPlace::OwnComputer => studies::ask_for(&organization, &user, &projects).await,
+        StudyPlace::Sandbox => studies::start(&organization, &user, &projects).await,
+    };
+    match asked {
+        // Said beside the choice it refuses, not on a page of its own.
+        Err(error) if error.status().as_u16() == 422 => invalid!(projects => error.to_string()),
+        asked => asked?,
+    };
     Ok(Redirect::to("/structure"))
 }

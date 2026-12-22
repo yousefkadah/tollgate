@@ -1,4 +1,4 @@
-import { Form, usePoll } from '@inertiajs/react';
+import { Form, Link, usePoll } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
 import CommandBox from '../../components/CommandBox';
@@ -17,9 +17,18 @@ interface Owned {
     projects: Project[];
     /** The projects whose rules let a person's own Claude Code read them. */
     readable: number[];
+    /** The projects whose rules name an agent that studies them in the sandbox. */
+    sandboxed: number[];
     study: { id: number; summary: string; at: string; by: string | null; projects: Mapped[] } | null;
     suggestions: Suggestion[];
-    waiting: { id: number; projects: number[]; command: string; refusal: string | null } | null;
+    /** This person's study under way: a run in the sandbox, or a command they run themself. */
+    waiting: {
+        id: number;
+        projects: number[];
+        run: number | null;
+        command: string | null;
+        refusal: string | null;
+    } | null;
     /** Why this person's last study came to nothing. */
     failed: string | null;
     may_study: boolean;
@@ -39,8 +48,8 @@ export default function Index({ organizations, mostProjects }: { organizations: 
         <Layout title="Structure">
             <h1 className="text-2xl font-semibold">Structure</h1>
             <p className="mt-1 mb-6 max-w-2xl text-sm text-muted">
-                Your Claude Code reads your projects together, learns how they are built and suggests what would make
-                them easier to change. It can only read. Nothing starts until you start it.
+                An agent reads your projects together, learns how they are built and suggests what would make them
+                easier to change. It can only read. Nothing starts until you start it.
             </p>
             {organizations.map((organization) => (
                 <Organization
@@ -142,13 +151,50 @@ function Organization({ organization, named, most }: { organization: Owned; name
     );
 }
 
-/** Asks for a study, and shows the command that does it. */
+const PLACES = {
+    sandbox: {
+        label: 'Tollgate’s sandbox',
+        note: 'The agent your rules name reads them. It counts toward the budget.',
+    },
+    own_computer: { label: 'My computer', note: 'Uses some of your Claude plan.' },
+};
+type PlaceName = keyof typeof PLACES;
+
+/** Asks for a study, and shows how the one under way is done. */
 function Ask({ organization, most }: { organization: Owned; most: number }) {
-    const { id, projects, readable, waiting, failed, study } = organization;
-    const [chosen, setChosen] = useState(() => waiting?.projects ?? readable.slice(0, most));
+    const { id, projects, readable, sandboxed, waiting, failed, study } = organization;
+    const [chosen, setChosen] = useState(
+        () => waiting?.projects ?? (sandboxed.length > 0 ? sandboxed : readable).slice(0, most),
+    );
+    const [wanted, setWanted] = useState<PlaceName>('sandbox');
     const [picking, setPicking] = useState(false);
-    const may = projects.filter((project) => readable.includes(project.id));
-    if (waiting && !picking) {
+    const may = projects.filter(({ id }) => readable.includes(id) || sandboxed.includes(id));
+    // Every chosen project's rules must let the same agent read it.
+    const places = (['sandbox', 'own_computer'] as const).filter((place) =>
+        chosen.every((id) => (place === 'sandbox' ? sandboxed : readable).includes(id)),
+    );
+    const place = places.includes(wanted) ? wanted : places[0];
+    if (waiting?.run) {
+        const names = projects.filter((project) => waiting.projects.includes(project.id)).map(({ name }) => name);
+        return (
+            <div className="flex items-start gap-3 rounded-xl border border-sign/30 bg-tint p-5" role="status">
+                <span
+                    aria-hidden
+                    className="mt-1 size-4 shrink-0 animate-spin rounded-full border-2 border-sign/30 border-t-sign motion-reduce:animate-none"
+                />
+                <div>
+                    <h2 className="font-medium">An agent reads your projects now</h2>
+                    <p className="mt-1 text-sm text-muted">
+                        It reads {names.join(', ')} in the sandbox. This page fills in by itself.{' '}
+                        <Link href={`/runs/${waiting.run}`} className="text-sign hover:underline">
+                            Watch run #{waiting.run}
+                        </Link>
+                    </p>
+                </div>
+            </div>
+        );
+    }
+    if (waiting?.command && !picking) {
         const names = projects.filter((project) => waiting.projects.includes(project.id)).map(({ name }) => name);
         return (
             <div className="rounded-xl border border-sign/30 bg-tint p-5">
@@ -177,8 +223,8 @@ function Ask({ organization, most }: { organization: Owned; most: number }) {
         return (
             <p className="rounded-xl border border-dashed border-rule bg-white p-6 text-sm text-muted">
                 {projects.length === 0
-                    ? 'Add a project first. Then your Claude Code can study it.'
-                    : 'Your rules don’t let Claude Code on a person’s computer work on these projects, so it can’t study them.'}
+                    ? 'Add a project first. Then an agent can study it.'
+                    : 'Your rules name no agent that studies these projects, and don’t let Claude Code on a person’s computer read them. Someone who writes rules can allow either.'}
             </p>
         );
     }
@@ -193,6 +239,7 @@ function Ask({ organization, most }: { organization: Owned; most: number }) {
             {({ errors, processing }) => (
                 <>
                     <input type="hidden" name="organization_id" value={id} />
+                    {place && <input type="hidden" name="place" value={place} />}
                     <fieldset>
                         <legend className="mb-2 text-sm font-medium">Projects to read together</legend>
                         <div className="flex flex-wrap gap-2">
@@ -219,17 +266,43 @@ function Ask({ organization, most }: { organization: Owned; most: number }) {
                             ))}
                         </div>
                     </fieldset>
+                    {chosen.length > 0 && places.length > 1 && (
+                        <div className="mt-4">
+                            <p className="mb-2 text-sm font-medium">Where the agent reads them</p>
+                            <div className="flex flex-wrap gap-2" role="group" aria-label="Where the agent reads them">
+                                {places.map((name) => (
+                                    <button
+                                        key={name}
+                                        type="button"
+                                        aria-pressed={name === place}
+                                        onClick={() => setWanted(name)}
+                                        className={`min-h-10 rounded-lg border px-4 text-sm ${
+                                            name === place
+                                                ? 'border-sign bg-tint font-medium text-sign'
+                                                : 'border-rule bg-white hover:bg-paper'
+                                        }`}
+                                    >
+                                        {PLACES[name].label}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    )}
                     <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
                         <button
                             type="submit"
-                            disabled={processing || chosen.length === 0 || chosen.length > most}
+                            disabled={processing || chosen.length === 0 || chosen.length > most || !place}
                             className="flex min-h-11 items-center gap-2 rounded-lg bg-sign px-5 font-medium text-white shadow-sm hover:bg-sign-deep disabled:opacity-60"
                         >
                             <Icon name="structure" />
                             {study ? 'Study again' : 'Study my projects'}
                         </button>
                         <span className="text-sm text-muted">
-                            {chosen.length > most ? `At most ${most} at once.` : 'Uses some of your Claude plan.'}
+                            {chosen.length > most
+                                ? `At most ${most} at once.`
+                                : place
+                                  ? PLACES[place].note
+                                  : 'Your rules don’t let one agent read all of these. Pick fewer.'}
                         </span>
                     </div>
                     {failed && <p className="mt-3 text-sm text-stop">The last study came to nothing: {failed}.</p>}
