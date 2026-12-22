@@ -19,6 +19,7 @@ cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 npm run check
+npm test
 ```
 
 ## Sign your commits (DCO)

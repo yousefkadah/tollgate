@@ -2,6 +2,7 @@ import { Form, Link, usePage, usePoll } from '@inertiajs/react';
 import { type ReactNode, useEffect, useState } from 'react';
 
 import CommandBox from '../../components/CommandBox';
+import Changes from '../../components/changes/Changes';
 import Layout, { Badge, Hash, Section } from '../../components/Layout';
 import { RunMap } from '../../components/map/RunMap';
 import { Stepper, groupOf, stepDetail, whereItIs } from '../../components/progress';
@@ -394,6 +395,8 @@ export default function Show({
                 </div>
             )}
 
+            {patch && <Changes key={run.patch_hash} patch={patch} hash={run.patch_hash} />}
+
             {run.status === 'awaiting_approval' && code && (
                 <ApprovalPanel
                     runId={run.id}
@@ -546,12 +549,6 @@ export default function Show({
                                 </pre>
                             </details>
                         ))}
-                </Section>
-            )}
-
-            {patch !== null && (
-                <Section title={`Diff · ${run.changes?.length ?? 0} ${run.changes?.length === 1 ? 'file' : 'files'}`}>
-                    <Diff patch={patch} />
                 </Section>
             )}
 
@@ -731,13 +728,13 @@ function ApprovalPanel({
     const [last] = stillNeeded;
     const delivers = stillNeeded.length === 1 && !last.role && last.approvals - (last.have ?? 0) === 1;
     return (
-        <section aria-labelledby="approve" className="mb-8 rounded-lg border-2 border-amber bg-white p-5">
+        <section aria-labelledby="approve" className="mb-8 scroll-mt-20 rounded-lg border-2 border-amber bg-white p-5">
             <h2 id="approve" className="text-lg font-semibold">
                 Approve this exact change
             </h2>
             <p className="mt-1 text-sm text-muted">
-                Read the diff and the verification below. Approval binds to this candidate only: any later change to the
-                patch, the report or the rules voids it.
+                Read the change above and the verification below. Approval binds to this candidate only: any later
+                change to the patch, the report or the rules voids it.
             </p>
             {challenger && (
                 <p className="mt-2 flex items-start gap-2 rounded-lg bg-live/10 p-2.5 text-sm">
@@ -1268,27 +1265,6 @@ function Attempts({ attempts, current }: { attempts: Props['attempts']; current:
                     </details>
                 ))}
         </section>
-    );
-}
-
-function Diff({ patch }: { patch: string }) {
-    const lineClass = (line: string) => {
-        if (line.startsWith('+++') || line.startsWith('---')) return 'text-muted';
-        if (line.startsWith('diff --git')) return 'mt-3 bg-paper font-semibold first:mt-0';
-        if (line.startsWith('@@')) return 'text-sign';
-        if (line.startsWith('+')) return 'bg-sign/10 text-sign-deep';
-        if (line.startsWith('-')) return 'bg-stop/10 text-stop';
-        return '';
-    };
-
-    return (
-        <pre className="overflow-x-auto rounded-lg border border-rule bg-white py-2 font-mono text-xs leading-5">
-            {patch.split('\n').map((line, index) => (
-                <div key={index} className={`px-4 ${lineClass(line)}`}>
-                    {line || ' '}
-                </div>
-            ))}
-        </pre>
     );
 }
 

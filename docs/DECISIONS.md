@@ -953,8 +953,23 @@ Tollgate's part ended when it opened the pull request. If the host's own checks 
 - **The approval names the whole change, not the difference**, because that is what the request then holds.
 - **The earlier run's outcome becomes `updated`**, so a request's end counts once, on the run whose change it held. Audits and proposals follow it there.
 - **GitHub's app now asks to read Checks and Actions.** An app made before asks its owner to allow it on GitHub. Until then the run's page says that the checks can't be read, and comments still count. A fine-grained token can't be allowed to read checks at all, so with one Tollgate reads the jobs of GitHub Actions instead.
-- Tested with stand-ins that answer as each host documents. **Not yet tried with the real hosts.** No dependency was added.
+- Tested with stand-ins that answer as each host documents. On 2026-12-22 a comment on a real GitHub pull request led to a second attempt, and its approved change went to the same request. **Not yet tried:** a failed check on the real GitHub, and the other hosts. No dependency was added.
 
 **Trade-off:** a check that fails for a reason outside the change costs an attempt. The limit on attempts keeps that small.
 
 See THREAT-MODEL.md, T39.
+
+## 0071 Show a change so that people read it
+
+**Decided:** December 2026.
+
+An approval is worth what its reader understood. The run's page showed Git's own text: hashes, headers, long lines cut off, far below the button that approves it. The owner found it very hard to read, even for a change of three files.
+
+- **The page shows files, not a patch.** Code comes first, then tests, then text, then files tools write. Each has line numbers and its lines wrapped, with the words that changed marked. It sits right above the approval.
+- **Reading never leaves anything out.** Lines are read by the counts in Git's headers, so a changed line that looks like a header can't end a file early. A line of the patch the page doesn't know is shown as it is. Files are folded when they are very large or written by tools, and then say how many lines they hold. What the change does besides its lines, such as making a file a program or a link, is said in words.
+- **Characters that hide or reorder text are shown by their code**, because the change comes from an agent. The list follows the trust core's, with control characters added. This only shows them. It decides nothing.
+- **Ticking a file as read stays in the browser**, for that exact change. It is a reading aid, not an approval, so it isn't recorded and nothing waits for it.
+- **The patch itself is one click away**, and the approval still binds to its bytes.
+- The reader is a small part of the frontend with its own tests, run by `npm test` with the tools already installed. It was compared with Git's counts for every commit of this repository. No dependency was added, so there is no colouring by language.
+
+**Trade-off:** the page parses the patch itself, so a new kind of line in Git's output shows as plain text until the reader learns it.
