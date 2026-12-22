@@ -13,16 +13,29 @@ interface LoopStep {
     who: 'self' | 'person' | 'always';
 }
 
-/** The loop from a marked ticket to a change waiting for a person, as the rules set it. */
-export function LoopStrip({ marked, retries }: { marked: boolean; retries: boolean }) {
+/**
+ * The loop from a marked ticket to a change waiting for a person, as the rules set it. With `ownComputer`,
+ * marked tickets wait for a person to open Claude Code.
+ */
+export function LoopStrip({
+    marked,
+    retries,
+    ownComputer,
+}: {
+    marked: boolean;
+    retries: boolean;
+    ownComputer: boolean;
+}) {
     const steps: LoopStep[] = [
         {
             icon: 'ticket',
             label: 'Ticket marked',
-            note: marked ? 'Starts by itself' : 'A person starts it',
+            note: marked ? (ownComputer ? 'Prepared by itself' : 'Starts by itself') : 'A person starts it',
             who: marked ? 'self' : 'person',
         },
-        { icon: 'build', label: 'Agent works', note: 'In a sandbox', who: 'always' },
+        ownComputer
+            ? { icon: 'terminal', label: 'Agent works', note: 'You open Claude Code', who: 'person' }
+            : { icon: 'build', label: 'Agent works', note: 'In a sandbox', who: 'always' },
         { icon: 'check', label: 'Checks run', note: 'On Tollgate’s own copy', who: 'always' },
         {
             icon: 'retry',

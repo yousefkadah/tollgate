@@ -60,6 +60,8 @@ impl Notice {
             NotificationEvent::RunAwaitingApproval | NotificationEvent::RuleVersionAwaitingApproval => {
                 format!("{title} waits for approval")
             }
+            NotificationEvent::RunWaitingForPerson if personal => format!("{title} waits for your Claude Code"),
+            NotificationEvent::RunWaitingForPerson => format!("{title} waits for its person's Claude Code"),
             NotificationEvent::ProposalWaiting => format!("A proposal waits to be started: {title}"),
             NotificationEvent::RunFailed => format!("{title} failed"),
             NotificationEvent::RunBlocked => format!("{title} was blocked"),
@@ -78,7 +80,9 @@ impl Notice {
             NotificationEvent::RunAwaitingApproval => "Review the change",
             NotificationEvent::RuleVersionAwaitingApproval => "Review the rules",
             NotificationEvent::ProposalWaiting => "Open the proposal",
-            NotificationEvent::RunFailed | NotificationEvent::RunBlocked => "Open the run",
+            NotificationEvent::RunWaitingForPerson | NotificationEvent::RunFailed | NotificationEvent::RunBlocked => {
+                "Open the run"
+            }
         }
     }
 

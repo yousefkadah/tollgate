@@ -377,7 +377,7 @@ async fn a_start_the_rules_refuse_waits_with_the_reason(_app: Application) -> la
 }
 
 #[laravel::test(app = common::app)]
-async fn only_a_person_in_the_browser_may_switch_it_on_with_an_agent_that_needs_nobody(
+async fn only_a_person_in_the_browser_may_switch_it_on_with_an_agent_the_rules_allow(
     app: Application,
 ) -> laravel::Result<()> {
     let watched = watched(marking()).await?;
@@ -389,6 +389,7 @@ async fn only_a_person_in_the_browser_may_switch_it_on_with_an_agent_that_needs_
         .form(switch_on(&watched.project))
         .await
         .assert_forbidden();
+    // These rules keep every agent in a sandbox.
     let mut own_computer = switch_on(&watched.project);
     own_computer[3].1 = "claude-code-local".into();
     app.post("/ticket-watches")

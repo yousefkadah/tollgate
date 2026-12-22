@@ -8,7 +8,7 @@ use tollgate_core::tree::ChangeKind;
 
 use crate::actions::own_computer::{self, Made, Next, Session};
 use crate::actions::runs;
-use crate::models::{AgentRun, RunStatus, User};
+use crate::models::{AgentRun, ByItself, RunStatus, User};
 
 /// How often a session reads what Claude Code reported.
 const PULSE: Duration = Duration::from_millis(250);
@@ -22,7 +22,7 @@ pub async fn claude(
     console: &mut Console,
 ) -> laravel::Result<u8> {
     own_computer::tidy().await?;
-    let id = match run {
+    let mut id = match run {
         Some(id) => id,
         None => match choose(console).await? {
             Some(id) => id,
@@ -36,7 +36,29 @@ pub async fn claude(
         ));
         return Ok(1);
     };
-    let session = match own_computer::open(id, &version).await {
+
+    // Ctrl+C is for Claude Code, which shares this terminal.
+    let _shutdown = console.trap_shutdown()?;
+    loop {
+        let code = take_on(console, id, &version).await?;
+        let Some(next) = own_computer::next_attempt(id).await? else {
+            return Ok(code);
+        };
+        console.info(format!(
+            "Tollgate prepared attempt {} as run {}, told what failed.",
+            next.attempt, next.id
+        ));
+        if !console.confirm("Open it now?").default(true).await? {
+            console.info("It waits for you. Run this again to open it.");
+            return Ok(code);
+        }
+        id = next.id;
+    }
+}
+
+/// Opens run `id` for its person, until they hand it over, leave it for later or give it up.
+async fn take_on(console: &mut Console, id: u64, version: &str) -> laravel::Result<u8> {
+    let session = match own_computer::open(id, version).await {
         Ok(session) => session,
         Err(error) => {
             console.error(error.to_string());
@@ -49,8 +71,20 @@ pub async fn claude(
         session.run.ticket.lines().next().unwrap_or_default()
     ));
 
-    // Ctrl+C is for Claude Code, which shares this terminal.
-    let _shutdown = console.trap_shutdown()?;
+    if session.run.by_itself == Some(ByItself::MarkedTicket) {
+        let from = session.run.ticket_source.as_ref().map(|source| {
+            let source = &source.0;
+            if source.url.is_empty() {
+                &source.reference
+            } else {
+                &source.url
+            }
+        });
+        console.warn(format!(
+            "A marked ticket became this run by itself. Read it before you allow what Claude Code asks{}",
+            from.map(|from| format!(": {from}")).unwrap_or_else(|| ".".into())
+        ));
+    }
     let mut worked = Duration::ZERO;
     let mut left = session.left().await?;
     loop {

@@ -236,7 +236,15 @@ export default function Show({
                 })}
             />
 
-            {ownComputer && <OnTheirComputer standing={ownComputer} runId={run.id} requester={requester.name} />}
+            {ownComputer && (
+                <OnTheirComputer
+                    standing={ownComputer}
+                    runId={run.id}
+                    requester={requester.name}
+                    byItself={run.by_itself}
+                    task={run.ticket}
+                />
+            )}
 
             {(attempts.list.length > 1 || attempts.not_retried) && <Attempts attempts={attempts} current={run.id} />}
 
@@ -257,6 +265,7 @@ export default function Show({
                         {next.by_itself === 'failed_checks' ? (
                             <p className="mt-0.5">
                                 The next attempt was told what failed, and starts from the same source.
+                                {run.agent === OWN_COMPUTER && ' It waits for whoever started this one to open it.'}
                             </p>
                         ) : (
                             next.notes && <p className="mt-0.5 whitespace-pre-wrap">{next.notes}</p>
@@ -917,7 +926,19 @@ function attemptState(status: AgentRun['status']): { icon: IconName; label: stri
 }
 
 /** The run waits for whoever started it: the command that opens Claude Code, and how to stop. */
-function OnTheirComputer({ standing, runId, requester }: { standing: OwnComputer; runId: number; requester: string }) {
+function OnTheirComputer({
+    standing,
+    runId,
+    requester,
+    byItself,
+    task,
+}: {
+    standing: OwnComputer;
+    runId: number;
+    requester: string;
+    byItself: AgentRun['by_itself'];
+    task: string;
+}) {
     const [asking, setAsking] = useState(false);
     const yours = standing.command !== null;
     const opened = standing.opened_at !== null;
@@ -964,6 +985,24 @@ function OnTheirComputer({ standing, runId, requester }: { standing: OwnComputer
                         { label: 'Hand it over', detail: 'Tollgate checks the change', state: 'waiting' },
                     ]}
                 />
+                {yours && !opened && byItself === 'failed_checks' && (
+                    <p className="mt-5 flex items-start gap-2 rounded-lg bg-amber/20 p-3 text-sm">
+                        <Icon name="retry" className="mt-0.5 size-4 shrink-0" />
+                        The last attempt failed its checks, so Tollgate prepared this one. Claude Code is told what
+                        failed.
+                    </p>
+                )}
+                {yours && !opened && byItself === 'marked_ticket' && (
+                    <div className="mt-5 rounded-lg bg-amber/20 p-3 text-sm">
+                        <p className="flex items-start gap-2 font-medium">
+                            <Icon name="ticket" className="mt-0.5 size-4 shrink-0" />
+                            A marked ticket became this run. Read it before you open Claude Code:
+                        </p>
+                        <p className="mt-2 max-h-60 overflow-y-auto rounded-md bg-white p-3 break-words whitespace-pre-wrap">
+                            {task}
+                        </p>
+                    </div>
+                )}
                 {yours && (
                     <div className="mt-5">
                         <CommandBox command={standing.command ?? ''} />

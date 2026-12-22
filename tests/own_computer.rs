@@ -14,14 +14,18 @@ use app::actions::runs::{self, NewRun};
 use app::actions::{own_computer, scorecards};
 use app::config::tollgate::Tollgate;
 use app::models::{
-    AgentRun, ClaudeAccount, JobKind, JobStatus, ModelProvider, ModelRoute, Organization, Project, Role, RuleDocument,
-    RuleLevel, RuleSet, RuleStatus, RuleVersion, RunEvent, RunMode, RunStatus, User, Worker, WorkerJob, WorkerLocation,
+    AgentRun, AutomaticDocument, ByItself, ClaudeAccount, Integration, JobKind, JobStatus, ModelProvider, ModelRoute,
+    NotificationEvent, Organization, Project, Provider, Role, RuleDocument, RuleLevel, RuleSet, RuleStatus,
+    RuleVersion, RunEvent, RunMode, RunStatus, User, Worker, WorkerJob, WorkerLocation,
 };
+use app::notifications::{Notice, Person};
 use app::workers::coordinator;
+use laravel::http::client::{self, Request};
 use laravel::model::{create, update};
+use laravel::notification;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tollgate_core::rules::DataClass;
 
 use common::{Scratch, active_rules, demo_repo, docker_ready, member, org_rules, project, unique_dir};
@@ -813,5 +817,190 @@ async fn a_person_sets_their_own_limit_and_sees_only_their_own_week(app: Applica
     let page = app.get("/accounts").acting_as(&other).await;
     assert_eq!(page.assert_inertia().prop("claude"), Some(&Value::Null));
     assert_eq!(ClaudeAccount::query().count().await?, 1);
+    Ok(())
+}
+
+/// Rules that let people use their own computer and failed checks be tried again.
+fn retrying() -> RuleDocument {
+    RuleDocument {
+        automatic: Some(AutomaticDocument {
+            retry_checks: Some(true),
+            ..AutomaticDocument::default()
+        }),
+        ..rules()
+    }
+}
+
+async fn next_of(run: &AgentRun) -> laravel::Result<Option<AgentRun>> {
+    AgentRun::first_where(AgentRun::previous_run_id.eq(run.id)).await
+}
+
+#[laravel::test(app = local_app)]
+async fn a_marked_ticket_waits_for_the_claude_code_of_whoever_switched_it_on(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let mut document = rules();
+    document.automatic = Some(AutomaticDocument {
+        start_marked: Some(true),
+        ..AutomaticDocument::default()
+    });
+    let place = place(&mut scratch, document).await?;
+    create!(Integration {
+        organization_id: place.organization.id,
+        provider: Provider::Github,
+        settings: json!({ "api_url": common::github::API }),
+        token: common::github::TOKEN,
+    })
+    .await?;
+    let _http = client::fake()
+        .with("api.github.test/*", |request: &Request| {
+            if request.method().as_str() == "POST" {
+                return client::response().status(201).json(json!({ "id": 1 }));
+            }
+            client::response().json(json!([{
+                "number": 7,
+                "html_url": "https://github.test/acme/demo/issues/7",
+                "title": "Make add add",
+                "body": "It should add.",
+                "state": "open",
+                "labels": [{ "name": "tollgate" }],
+                "user": { "login": "ada", "type": "User" },
+                "author_association": "MEMBER",
+            }]))
+        })
+        .prevent_stray_requests();
+    let colleague = member(&place.organization, Role::Engineer).await?;
+    let seen = claude(&mut scratch, None, FIX);
+    let notifications = notification::fake();
+
+    app.get("/autopilot")
+        .acting_as(&place.person)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("projects.0.agents.5", "claude-code-local");
+    app.post("/ticket-watches")
+        .acting_as(&place.person)
+        .form([
+            ("project_id", place.project.id.to_string()),
+            ("provider", "github".into()),
+            ("place", "acme/demo".into()),
+            ("agent", "claude-code-local".into()),
+        ])
+        .await
+        .assert_redirect();
+
+    // Tollgate prepared the run and went no further: opening Claude Code is the person's.
+    let run = AgentRun::first_where(AgentRun::by_itself.eq(ByItself::MarkedTicket))
+        .await?
+        .expect("the ticket became a run");
+    assert_eq!((run.status, run.requested_by_id), (RunStatus::Running, place.person.id));
+    assert!(run.base_commit.is_some() && !seen.join("arguments").exists());
+    assert_eq!(own_computer::waiting_for(&place.person).await?.len(), 1);
+    assert!(own_computer::waiting_for(&colleague).await?.is_empty());
+
+    // Nobody pressed start, so the person is told, and only they are.
+    notifications.assert_sent_to_where::<Notice>(&Person::of(&place.person).await?, |sent| {
+        let notice = sent.notification();
+        notice.event == NotificationEvent::RunWaitingForPerson
+            && notice.heading(true).ends_with("waits for your Claude Code")
+            && notice.url == runs::run_url(run.id)
+    });
+    notifications.assert_not_sent_to::<Notice>(&Person::of(&colleague).await?);
+
+    // They may not have read the ticket, so the terminal says where the task came from.
+    app.command("tollgate:claude")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("https://github.test/acme/demo/issues/7");
+    assert!(read(seen.join("arguments")).contains("It should add."));
+    let run = reloaded(&run).await?;
+    assert_eq!(changed(&run), ["src/lib.rs"]);
+    Ok(())
+}
+
+#[laravel::test(app = local_app)]
+async fn a_run_someone_starts_tells_them_nothing_they_know(_app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let place = place(&mut scratch, rules()).await?;
+    let notifications = notification::fake();
+    let run = start(&place).await?;
+    assert!(coordinator::persons_job(&run).await?.is_some());
+    notifications.assert_sent_times::<Notice>(0);
+    Ok(())
+}
+
+/// Gets it right only once the task says what failed.
+const LEARNS: &str = "if grep -q 'attempt 2' \"$seen/arguments\"; then
+  printf 'pub fn add(a: i32, b: i32) -> i32 { a + b }\\n' > src/lib.rs
+else
+  echo 'pub fn add(_: i32, _: i32) -> i32 { 9 }' > src/lib.rs
+fi";
+
+#[laravel::test(app = docker_app)]
+async fn failed_checks_offer_the_next_attempt_in_the_same_terminal(app: Application) -> laravel::Result<()> {
+    if !docker_ready() {
+        return Ok(());
+    }
+    let mut scratch = Scratch::new();
+    let place = place(&mut scratch, retrying()).await?;
+    claude(&mut scratch, None, LEARNS);
+    let run = start(&place).await?;
+    app.command("tollgate:claude")
+        .expects_choice("What next?", Next::HandOver)
+        .expects_confirmation("Open it now?", true)
+        .expects_choice("What next?", Next::HandOver)
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Required checks failed: tests");
+
+    assert_eq!(reloaded(&run).await?.status, RunStatus::Failed);
+    let next = next_of(&run).await?.expect("a second attempt");
+    assert_eq!((next.attempt, next.by_itself), (2, Some(ByItself::FailedChecks)));
+    assert_eq!(next.agent, "claude-code-local");
+    assert_eq!(next.requested_by_id, place.person.id);
+    // Passing checks is as far as it goes: a person approves it.
+    assert_eq!(next.status, RunStatus::AwaitingApproval);
+    Ok(())
+}
+
+#[laravel::test(app = docker_app)]
+async fn an_attempt_not_opened_now_waits_like_any_other(app: Application) -> laravel::Result<()> {
+    if !docker_ready() {
+        return Ok(());
+    }
+    let mut scratch = Scratch::new();
+    let place = place(&mut scratch, retrying()).await?;
+    claude(&mut scratch, None, LEARNS);
+    let run = start(&place).await?;
+    app.command("tollgate:claude")
+        .expects_choice("What next?", Next::HandOver)
+        .expects_confirmation("Open it now?", false)
+        .await
+        .assert_failed();
+    let next = next_of(&run).await?.unwrap();
+    assert_eq!(
+        coordinator::persons_job(&next).await?.unwrap().status,
+        JobStatus::Queued
+    );
+    assert_eq!(own_computer::waiting_for(&place.person).await?.len(), 1);
+
+    // Rules that no longer let people leave the sandbox start no further attempt.
+    let mut version = RuleVersion::first_where(RuleVersion::status.eq(RuleStatus::Active))
+        .await?
+        .unwrap();
+    let document = RuleDocument {
+        own_computer: None,
+        ..retrying()
+    };
+    let fingerprint = document.fingerprint();
+    update!(version {
+        document: document,
+        fingerprint: fingerprint
+    })
+    .await?;
+    let failed = common::fail_checks(next.id, "pub fn add(_: i32, _: i32) -> i32 { 7 }\n", "no").await?;
+    runs::retry(failed.id).await?;
+    assert!(next_of(&failed).await?.is_none());
+    assert!(journal(&failed, "not_retried").await?.is_some());
     Ok(())
 }

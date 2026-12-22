@@ -31,7 +31,9 @@ use tollgate_core::tree::{Manifest, remove_tree};
 
 use crate::actions::runs::{self, AgentRan, RunDirs};
 use crate::actions::{journal, rules};
-use crate::models::{AgentRun, ClaudeAccount, JobKind, JobStatus, ModelRoute, Project, RunStatus, User, WorkerJob};
+use crate::models::{
+    AgentRun, ByItself, ClaudeAccount, JobKind, JobStatus, ModelRoute, Project, RunStatus, User, WorkerJob,
+};
 use crate::support::artifacts::exit_code;
 use crate::support::program_here;
 use crate::workers::coordinator;
@@ -98,6 +100,17 @@ async fn waiting_in(runs: Builder<AgentRun>) -> laravel::Result<Vec<AgentRun>> {
         .order_by(AgentRun::id.asc())
         .get()
         .await
+}
+
+/// The attempt Tollgate prepared by itself after run `id` failed its checks, if it waits for
+/// its person.
+pub async fn next_attempt(id: u64) -> laravel::Result<Option<AgentRun>> {
+    let next = AgentRun::first_where(AgentRun::previous_run_id.eq(id) & AgentRun::by_itself.eq(ByItself::FailedChecks))
+        .await?;
+    Ok(match next {
+        Some(next) if coordinator::persons_job(&next).await?.is_some() => Some(next),
+        _ => None,
+    })
 }
 
 /// The version of the person's Claude Code, or `None` if this computer has none.

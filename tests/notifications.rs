@@ -32,6 +32,7 @@ use NotificationEvent::*;
 fn every_event() -> Vec<NotificationEvent> {
     vec![
         RunAwaitingApproval,
+        RunWaitingForPerson,
         RuleVersionAwaitingApproval,
         ProposalWaiting,
         RunFailed,

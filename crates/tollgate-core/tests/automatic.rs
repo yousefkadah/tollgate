@@ -39,7 +39,6 @@ fn attempts(most: u32) -> Review {
 const FAILED: FailedAttempt = FailedAttempt {
     number: 1,
     checks_failed: true,
-    own_computer: false,
     same_change: false,
 };
 
@@ -204,13 +203,6 @@ fn only_failed_checks_are_tried_again_and_only_up_to_the_attempts_the_rules_allo
                 ..FAILED
             },
             NoRetry::NotChecks,
-        ),
-        (
-            FailedAttempt {
-                own_computer: true,
-                ..FAILED
-            },
-            NoRetry::OwnComputer,
         ),
         (
             FailedAttempt {

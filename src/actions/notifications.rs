@@ -8,8 +8,8 @@ use tollgate_core::ticket;
 
 use crate::actions::runs;
 use crate::models::{
-    AgentRun, Improvement, Membership, NotificationChannel, NotificationEvent, Organization, Project, Role, RuleLevel,
-    RuleSet, RuleVersion, RunStatus, User,
+    AgentRun, ByItself, Improvement, Membership, NotificationChannel, NotificationEvent, Organization, Project, Role,
+    RuleLevel, RuleSet, RuleVersion, RunStatus, User,
 };
 use crate::notifications::{Notice, Person, Subject};
 use crate::support::artifacts::StoredAssessment;
@@ -40,6 +40,28 @@ pub async fn change_waiting(run: &AgentRun, assessment: &Assessment) {
         tell(notice, people).await
     };
     log(NotificationEvent::RunAwaitingApproval, result.await);
+}
+
+/// A run Tollgate started by itself waits for its person to open Claude Code on their
+/// computer: tell them. Whoever started one themselves knows.
+pub async fn person_wanted(run: &AgentRun) {
+    let needed = match run.by_itself {
+        Some(ByItself::MarkedTicket) => {
+            "A marked ticket became this run. Read the task, then open Claude Code with the command on the run's page."
+        }
+        Some(ByItself::FailedChecks) => {
+            "Its checks failed, so Tollgate prepared another attempt that is told why. Open Claude Code with the command on the run's page."
+        }
+        None => return,
+    };
+    let event = NotificationEvent::RunWaitingForPerson;
+    let result = async {
+        let project = Project::find_or_fail(run.project_id).await?;
+        let person = User::find_or_fail(run.requested_by_id).await?;
+        let notice = run_notice(run, &project, event, needed.to_string(), None).await?;
+        tell(notice, vec![person]).await
+    };
+    log(event, result.await);
 }
 
 /// A run failed, broke a scope rule or had its delivery refused: tell the person who
