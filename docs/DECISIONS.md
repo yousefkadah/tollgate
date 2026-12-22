@@ -989,3 +989,18 @@ Readable lines (0071) still ask the reader to know the code. The owner asked for
 - **A reviewer is told its name.** One called `security` or `speed` now looks for that first.
 
 **Trade-off:** a wrong guide can mislead a reader who skips the lines. It stands above them, not in place of them.
+
+## 0073 Show the checks other services run, and wait for the ones the rules name
+
+**Decided:** December 2026. Changes 0011: a request may now open ready.
+
+Most companies run other systems on every new pull request: CI, a security scanner, a code quality service. Tollgate only said when one had failed, and opened every request as a draft, which some of those services skip.
+
+- **Every check is found and shown.** Tollgate reads what services reported on the delivered commit, every minute for two hours after a delivery and every half hour after that, and draws it on the run's page. This works on GitHub, GitLab, Azure DevOps and Bitbucket, with nothing to set up.
+- **Rules can name checks that must pass:** `{"request": {"checks": ["security/snyk", "SonarCloud*"]}}`. Every level's names count, so a company names them once for all projects, and a level can only add. The trust core reads the names and decides.
+- **Tollgate's own status waits for them.** It starts as waiting, and passes or fails with them, so a code host only has to require `tollgate`. Tollgate still doesn't merge, and the code host's own rules still apply.
+- **Only a pass is a pass.** Skipped, stopped, neutral and never reported all leave it waiting, and so does a host that doesn't answer or lists more checks than are read. The names in the run's rules count, not later ones.
+- **The approval doesn't change.** It binds the change, before any of this runs. Each change in how the named checks stand goes in the journal with their results. A failed check goes back to the agent where the rules follow up on requests (0070), and that attempt needs its own approval.
+- **A request opens ready or as a draft.** Any level's draft wins. When no level says, it opens ready for one person working alone, who just approved it, and as a draft in a team, as before.
+
+**Trade-off:** a check is known only by its name, so whoever may report checks to the repository can report one under a named service's name. A code host that can tie a required check to one app does that better. Two hours after the delivery, a check that runs again can take half an hour to show.

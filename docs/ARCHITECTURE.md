@@ -82,7 +82,7 @@ flowchart TB
 | Review | Each AI reviewer the rules name reads the verified change in its own sandbox, on a fresh copy of the tree; the trust core reads its findings, which can only add points and requirements | Each verdict's hash, findings, answer hash |
 | Guide | If the rules name an agent for it, or a person asks their own Claude Code, it explains the verified change as a flow before and now and its effect on speed; nothing depends on it (0072) | Its writer and the answer's hash |
 | Approve | Humans type the confirmation code for the candidate hash, until distinct approvers meet every requirement of the review rules and the change's risk score | Approvers, candidate hash, risk score and requirements |
-| Deliver | Candidate and approvals recomputed from stored artifacts; must match and still meet the review rules; draft PR or MR opened | PR link, commit |
+| Deliver | Candidate and approvals recomputed from stored artifacts; must match and still meet the review rules; PR or MR opened, ready or as a draft (0073) | PR link, commit |
 | Settle | Actual spend recorded; evidence statement signed | Spend, evidence digest |
 | Merge | The code host merges or closes the request; a scheduled check asks it which | Merge time, head commit, whether it was the delivered one |
 | Follow up on the request (optional) | Where the rules say so, every five minutes Tollgate reads the checks that failed on a delivered request and the comments on its code. The trust core decides whether the next attempt starts and which comments it is told; that attempt goes through the same steps, and its delivery is one more commit on the same request (`automatic`, 0070) | Which checks and comments, the next attempt, or why none; the commit that updated the request |

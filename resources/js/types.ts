@@ -176,6 +176,26 @@ export interface Delivery {
     commit: string;
     url: string;
     number: number | null;
+    /** Whether it opened ready for review, not as a draft. */
+    ready: boolean;
+}
+
+export interface OutsideCheck {
+    name: string;
+    state: 'running' | 'passed' | 'failed' | 'no_result';
+    url: string | null;
+    /** Whether the run's rules want it to pass. */
+    needed: boolean;
+}
+
+/** The checks other services ran on a delivered change. */
+export interface OutsideChecks {
+    checks: OutsideCheck[];
+    /** Checks the rules name that nothing reported yet. */
+    missing: string[];
+    standing: 'passed' | 'waiting' | 'failed' | null;
+    unread: string | null;
+    read_at: string;
 }
 
 /** What became of a delivered request, once the code host merged or closed it. */
@@ -238,6 +258,7 @@ export interface AgentRun {
     failed_checks: string | null;
     /** What the delivered change's request was answered with, once Tollgate read something. */
     answers: RequestAnswers | null;
+    outside: OutsideChecks | null;
     /** The delivered run whose open request this change goes to, instead of a new one. */
     updates_run_id: number | null;
     changes: StoredChange[] | null;
@@ -430,6 +451,13 @@ export interface ReviewerSpec {
     role?: string | null;
 }
 
+/** The pull request an approved change opens. */
+export interface RequestDocument {
+    open_as?: 'ready' | 'draft';
+    /** Checks other services run there that must pass. */
+    checks?: string[];
+}
+
 export interface GuideSpec {
     agent: string;
     image?: string | null;
@@ -500,6 +528,7 @@ export interface RuleDocument {
     own_computer?: boolean | null;
     challenger?: ChallengerDocument | null;
     automatic?: AutomaticDocument | null;
+    request?: RequestDocument | null;
     [field: string]: unknown;
 }
 
@@ -513,6 +542,8 @@ export interface RuleOptions {
     models: string[];
     /** The organization's model routes, by name. */
     routes: string[];
+    /** Checks other services ran on its latest pull requests. */
+    outside_checks: string[];
 }
 
 export interface RuleVersion {

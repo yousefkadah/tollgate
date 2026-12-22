@@ -261,6 +261,24 @@ pub struct RuleDocument {
     /// `sandboxes`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automatic: Option<AutomaticDocument>,
+    /// The pull request an approved change opens. Left out of the fingerprint when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<RequestDocument>,
+}
+
+/// What a level says about the pull or merge request an approved change opens.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequestDocument {
+    /// `ready` or `draft`. Any level's draft wins. When no level says, it opens ready for
+    /// someone who works alone and as a draft in a team.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_as: Option<String>,
+    /// Checks other services run on it that must pass, by the names the code host shows, or
+    /// the start of one and `*`. Every level's must. Until they do, Tollgate's own status on
+    /// the request doesn't pass either.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<String>,
 }
 
 /// What a level says about work Tollgate starts by itself. Any level saying no wins, and

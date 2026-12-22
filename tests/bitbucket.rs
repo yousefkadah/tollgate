@@ -170,6 +170,7 @@ async fn an_executable_file_keeps_its_mode_or_is_removed(_app: Application) -> l
         let connection = Connection::for_organization(organization.id, Provider::Bitbucket).await?;
         let proposal = Proposal {
             run_id: 3,
+            ready: false,
             base_commit: &head,
             title: "Make the script executable",
             body: "",
@@ -210,6 +211,7 @@ async fn a_path_the_upload_cannot_name_is_refused_before_anything_is_sent(_app: 
     let connection = Connection::for_organization(organization.id, Provider::Bitbucket).await?;
     let proposal = Proposal {
         run_id: 4,
+        ready: false,
         base_commit: &head,
         title: "Odd names",
         body: "",
@@ -376,6 +378,7 @@ async fn delivered(project: &Project) -> laravel::Result<AgentRun> {
         agent: "command",
         base_ref: "main",
         delivery: Some(Json(DeliveryRecord {
+            ready: false,
             provider: Provider::Bitbucket,
             branch: "tollgate-run-1".into(),
             commit: DELIVERED.into(),

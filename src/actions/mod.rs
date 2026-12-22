@@ -15,6 +15,7 @@ pub mod marked_tickets;
 pub mod merges;
 pub mod metrics;
 pub mod notifications;
+pub mod outside_checks;
 pub mod own_computer;
 pub mod plans;
 pub mod policy_repository;

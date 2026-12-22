@@ -4,6 +4,7 @@ use serde::Serialize;
 use tollgate_core::automatic::{self, Automatic, Label};
 use tollgate_core::hash::Digest;
 use tollgate_core::own_computer;
+use tollgate_core::request::{self, CheckName, OpensAs, RequestRules};
 use tollgate_core::review::{HighRisk, PathRule, Review, ReviewRules, ReviewerRule, Severity};
 use tollgate_core::routing;
 use tollgate_core::rules::{DataClass, EffectiveScope, ScopeRules};
@@ -60,6 +61,8 @@ pub struct Rules {
     /// What Tollgate may start by itself. Not in the fingerprint: it changes nothing about
     /// how a change is checked or approved.
     pub automatic: Automatic,
+    /// How a delivered change's request opens, and which checks there must pass.
+    pub request: RequestRules,
 }
 
 /// The challenger the rules name: the most specific level's that names one, unless it
@@ -145,6 +148,7 @@ fn combine_documents(
     let mut agent_services = None;
     let mut own_levels = Vec::new();
     let mut automatic_levels = Vec::new();
+    let mut request_levels = Vec::new();
     let mut reviews = Vec::new();
     let mut reviewers = Vec::new();
     let mut guide: Option<GuideSpec> = None;
@@ -178,6 +182,7 @@ fn combine_documents(
             restricts: !document.sandboxes.is_empty() || !document.models.is_empty(),
         });
         automatic_levels.push(automatic_level(document)?);
+        request_levels.push(request_level(document)?);
         let (review, specs) = review_rules(label, document)?;
         reviews.push(review);
         reviewers.extend(specs);
@@ -261,6 +266,7 @@ fn combine_documents(
         fingerprint,
         challenger,
         automatic: Automatic::resolve(&automatic_levels).map_err(invalid_rules)?,
+        request: RequestRules::resolve(&request_levels).map_err(invalid_rules)?,
     };
     // A reviewer is an agent on the code like any other.
     if let Some(reviewer) = rules.reviewers.iter().find(|r| !rules.allows_agent(&r.agent)) {
@@ -640,6 +646,26 @@ fn review_rules(label: &str, document: &RuleDocument) -> laravel::Result<(Review
         rules = rules.attempts(attempts).map_err(invalid_rules)?;
     }
     Ok((rules, review.reviewers.clone()))
+}
+
+fn request_level(document: &RuleDocument) -> laravel::Result<request::Level> {
+    let Some(named) = &document.request else {
+        return Ok(request::Level::default());
+    };
+    Ok(request::Level {
+        opens_as: named
+            .open_as
+            .as_deref()
+            .map(OpensAs::parse)
+            .transpose()
+            .map_err(invalid_rules)?,
+        checks: named
+            .checks
+            .iter()
+            .map(|name| CheckName::new(name))
+            .collect::<Result<_, _>>()
+            .map_err(invalid_rules)?,
+    })
 }
 
 fn automatic_level(document: &RuleDocument) -> laravel::Result<automatic::Level> {

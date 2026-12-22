@@ -20,8 +20,8 @@ mod user;
 mod worker;
 
 pub use agent_run::{
-    AgentRun, AgentRunFactory, AgentRunPolicy, AnsweredCheck, Approval, ByItself, ChallengerDraw, RequestAnswers,
-    RequestComment, RunEvent, RunMode, RunStatus,
+    AgentRun, AgentRunFactory, AgentRunPolicy, AnsweredCheck, Approval, ByItself, ChallengerDraw, OutsideCheck,
+    OutsideChecks, RequestAnswers, RequestComment, RunEvent, RunMode, RunStatus,
 };
 pub use api_token::{ApiToken, Scope, TokenScopes};
 pub use budget::{Budget, GatewayRequest};
@@ -43,8 +43,9 @@ pub use project::{CodeHost, Project, ProjectFactory, ProjectPolicy};
 pub use reviewer_run::ReviewerRun;
 pub use rule::{
     AutomaticDocument, ChallengerDocument, CheckSpec, GuideSpec, HighRiskReview, ImprovementsDocument, PathReview,
-    ReviewDocument, ReviewerSpec, RuleDocument, RuleDraft, RuleDraftPolicy, RuleDraftStatus, RuleLevel, RuleSet,
-    RuleSetFactory, RuleSetPolicy, RuleStatus, RuleVersion, RuleVersionFactory, RuleVersionPolicy, ServiceSpec,
+    RequestDocument, ReviewDocument, ReviewerSpec, RuleDocument, RuleDraft, RuleDraftPolicy, RuleDraftStatus,
+    RuleLevel, RuleSet, RuleSetFactory, RuleSetPolicy, RuleStatus, RuleVersion, RuleVersionFactory, RuleVersionPolicy,
+    ServiceSpec,
 };
 pub use user::{User, UserFactory};
 pub use worker::{JobKind, JobStatus, Worker, WorkerJob, WorkerLocation};

@@ -144,7 +144,7 @@ pub async fn issue(
 ) -> laravel::Result<()> {
     let mut run = AgentRun::find_or_fail(run_id).await?;
     let key = SigningKey::configured()?;
-    let statement = statement(&run, approval, approvals, review).await?;
+    let statement = Box::pin(statement(&run, approval, approvals, review)).await?;
     let envelope = envelope(&statement, key.as_ref());
     update!(run {
         evidence: laravel::db::Json(envelope.clone())

@@ -317,6 +317,9 @@ pub struct DeliveryRecord {
     pub commit: String,
     pub url: String,
     pub number: Option<u64>,
+    /// Whether it opened ready for review, not as a draft.
+    #[serde(default)]
+    pub ready: bool,
 }
 
 impl DeliveryRecord {

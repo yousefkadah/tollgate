@@ -20,6 +20,7 @@ use tollgate_core::candidate::{Approval as Grant, ApprovalPolicy, Attempt, Candi
 use tollgate_core::hash::{Digest, sha256};
 use tollgate_core::own_computer;
 use tollgate_core::patch::Patch;
+use tollgate_core::request::OpensAs;
 use tollgate_core::review::{Approver, Assessment, Shortfall};
 use tollgate_core::routing::{self, Challenge};
 use tollgate_core::sandbox::{
@@ -33,7 +34,7 @@ use tollgate_core::verify::{self, Findings, Report};
 
 use crate::actions::agents::{Agent, Gateway};
 use crate::actions::own_computer::word;
-use crate::actions::{budgets, evidence, journal, notifications, reviewers, rules};
+use crate::actions::{budgets, evidence, journal, notifications, outside_checks, reviewers, rules};
 use crate::config::tollgate::Tollgate;
 use crate::integrations::code_host::{self, Earlier, Proposal};
 use crate::integrations::repository::fetch_commit;
@@ -42,7 +43,8 @@ use crate::integrations::{
 };
 use crate::models::{
     AgentRun, Approval, ByItself, ChallengerDraw, CodeHost, Improvement, ImprovementKind, JobKind, Membership,
-    ModelProvider, ModelRoute, Project, ProjectPolicy, Role, RunMode, RunStatus, ServiceSpec, User, Worker,
+    ModelProvider, ModelRoute, Organization, Project, ProjectPolicy, Role, RunMode, RunStatus, ServiceSpec, User,
+    Worker,
 };
 use crate::support::artifacts::{
     StoredAssessment, StoredChange, StoredReport, StoredRequirement, digest, exit_code, parse_exit,
@@ -1358,7 +1360,7 @@ pub async fn propose_candidate(run_id: u64) -> laravel::Result<String> {
 
 /// Who owns the changed paths, from the CODEOWNERS file in the sealed base revision, and
 /// what the target branch requires. Neither can fail the run: the code host enforces its
-/// own rules on the draft pull request whatever this shows.
+/// own rules on the pull request whatever this shows.
 async fn review(run: &AgentRun) -> laravel::Result<Review> {
     let project = Project::find_or_fail(run.project_id).await?;
     let paths: Vec<String> = run
@@ -1812,9 +1814,9 @@ pub async fn deliver(run_id: u64, approval_id: u64) -> laravel::Result<bool> {
         approved_at: 0,
     };
 
-    let checked = match assess(&run).await {
+    let checked = match Box::pin(assess(&run)).await {
         Ok((current, assessment)) => match grant.check(&current) {
-            Ok(()) => approvals_to_deliver(&run, &current, &assessment).await,
+            Ok(()) => Box::pin(approvals_to_deliver(&run, &current, &assessment)).await,
             Err(error) => Err(error.into()),
         },
         Err(error) => Err(error),
@@ -1901,18 +1903,18 @@ pub async fn deliver(run_id: u64, approval_id: u64) -> laravel::Result<bool> {
         Box::pin(replace(&run, earlier, delivered)).await?;
     }
     // The change is delivered either way; a run without evidence says why.
-    if let Err(error) = evidence::issue(run_id, &approval, &approvals, &assessment).await {
+    if let Err(error) = Box::pin(evidence::issue(run_id, &approval, &approvals, &assessment)).await {
         journal::record(&run, "evidence.failed", json!({ "reason": error.to_string() })).await?;
     }
     cleanup(run_id);
     if let Some(delivered) = &record {
-        announce(
+        Box::pin(announce(
             &run,
             format!(
-                "Tollgate run #{} was approved. Draft for review: {}",
+                "Tollgate run #{} was approved. Its pull request: {}",
                 run.id, delivered.url
             ),
-        )
+        ))
         .await?;
     }
 
@@ -1972,6 +1974,12 @@ async fn approvals_to_deliver(
     Ok((approvals, assessment.clone()))
 }
 
+/// Whether the change's request opens ready for review, as the trust core decides.
+async fn opens_ready(run: &AgentRun, project: &Project) -> laravel::Result<bool> {
+    let alone = Organization::people_of(project.organization_id).await?.alone();
+    Ok(rules::for_run(run).await?.request.opens_as(alone) == OpensAs::Ready)
+}
+
 async fn deliver_to_code_host(
     run: &AgentRun,
     project: &Project,
@@ -2003,11 +2011,13 @@ async fn deliver_to_code_host(
         run_url(run.id)
     ));
 
+    let ready = Box::pin(opens_ready(run, project)).await?;
     let proposal = Proposal {
         run_id: run.id,
         base_commit,
         title: &title,
         body: &body,
+        ready,
         onto: None,
     };
     let earlier = match run.updates_run_id {
@@ -2035,14 +2045,13 @@ async fn deliver_to_code_host(
             .await?
         }
     };
-    let short: String = candidate.chars().take(8).collect();
-    if let Err(error) = code_host::report_status(
+    if let Err(error) = Box::pin(outside_checks::delivered(
         &connection,
         project,
-        &delivered.commit,
-        &format!("Verified and approved (candidate {short})"),
-        &run_url(run.id),
-    )
+        run,
+        &delivered,
+        candidate,
+    ))
     .await
     {
         journal::record(run, "status.failed", json!({ "reason": error.to_string() })).await?;

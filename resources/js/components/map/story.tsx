@@ -444,7 +444,9 @@ function delivery({ run, project }: Told, now: boolean, failed: boolean, why: st
               ? 'The delivery was refused'
               : home
                 ? 'Ready for your folder'
-                : 'Delivered as a draft',
+                : run.delivery?.ready
+                  ? 'Delivered as a pull request'
+                  : 'Delivered as a draft',
         text: now
             ? 'Tollgate checks every hash one last time, then delivers exactly what was approved.'
             : failed
@@ -475,7 +477,7 @@ function delivery({ run, project }: Told, now: boolean, failed: boolean, why: st
 const opened = (run: AgentRun) =>
     run.delivery ? (
         <a href={run.delivery.url} target="_blank" rel="noreferrer" className={button}>
-            Open {run.delivery.number === null ? 'the draft' : `#${run.delivery.number}`} on{' '}
+            Open {run.delivery.number === null ? 'the request' : `#${run.delivery.number}`} on{' '}
             {hostNames[run.delivery.provider]}
         </a>
     ) : undefined;

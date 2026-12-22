@@ -8,6 +8,7 @@
 use laravel::time::Timestamp;
 use serde_json::Value;
 use tollgate_core::automatic::Author;
+use tollgate_core::request::{OWN, State};
 use tollgate_core::verify::printed;
 
 use super::super::marked::{gitlab_member, is_gitlab_bot};
@@ -18,6 +19,8 @@ use crate::models::{Project, Provider};
 const PAGE: &str = "100";
 /// The most pages of reviews read, oldest first, which is the only order GitHub has.
 const REVIEW_PAGES: usize = 10;
+/// The most pages of checks read.
+const CHECK_PAGES: usize = 5;
 /// The most failed checks whose log is read.
 const LOGS: usize = 5;
 /// Azure DevOps's fixed ID for the policy that a build passes.
@@ -28,10 +31,22 @@ const BUILD_POLICY: &str = "0609b952-1397-4640-95ec-e00a01b2c241";
 pub struct Answers {
     /// Whether some checks haven't ended.
     pub running: bool,
+    /// Every check reported on the commit, but Tollgate's own.
+    pub checks: Vec<HostCheck>,
+    /// Whether the host has more checks than were read.
+    pub cut_short: bool,
     pub failed: Vec<FailedCheck>,
     pub comments: Vec<Comment>,
     /// Why the checks couldn't be read, if they couldn't.
     pub unread: Option<String>,
+}
+
+/// A check as the code host shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostCheck {
+    pub name: String,
+    pub state: State,
+    pub url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,18 +75,44 @@ pub async fn read(connection: &Connection, project: &Project, delivery: &Deliver
     let Some(number) = delivery.number.map(|number| number.to_string()) else {
         return Ok(Answers::default());
     };
+    let mut answers = Box::pin(checks_of(connection, project, delivery, true)).await?;
+    answers.comments = match connection.provider {
+        Provider::Github => Box::pin(github_comments(connection, project, &number)).await,
+        Provider::Gitlab => Box::pin(gitlab_comments(connection, project, delivery, &number)).await,
+        Provider::AzureDevops => Box::pin(azure_comments(connection, project, delivery, &number)).await,
+        Provider::Bitbucket => Box::pin(bitbucket_comments(connection, project, &number)).await,
+        _ => Err(laravel::Error::msg("not a code host")),
+    }?;
+    Ok(answers)
+}
+
+/// Reads only the checks on `delivery`'s commit, without what the failed ones printed.
+pub async fn checks(connection: &Connection, project: &Project, delivery: &DeliveryRecord) -> laravel::Result<Answers> {
+    checks_of(connection, project, delivery, false).await
+}
+
+async fn checks_of(
+    connection: &Connection,
+    project: &Project,
+    delivery: &DeliveryRecord,
+    logs: bool,
+) -> laravel::Result<Answers> {
     let mut answers = match connection.provider {
-        Provider::Github => github(connection, project, delivery, &number).await,
-        Provider::Gitlab => gitlab(connection, project, delivery, &number).await,
-        Provider::AzureDevops => azure_devops(connection, project, delivery, &number).await,
-        Provider::Bitbucket => bitbucket(connection, project, delivery, &number).await,
+        Provider::Github => Box::pin(github_checks(connection, project, delivery, logs)).await,
+        Provider::Gitlab => Box::pin(gitlab_checks(connection, project, delivery, logs)).await,
+        Provider::AzureDevops => Box::pin(azure_checks(connection, project, delivery)).await,
+        Provider::Bitbucket => Box::pin(bitbucket_checks(connection, project, delivery)).await,
         _ => Err(laravel::Error::msg("not a code host")),
     }?;
     // Tollgate's own status says what it approved, not what a check found.
-    answers
-        .failed
-        .retain(|check| !check.name.eq_ignore_ascii_case("tollgate"));
+    answers.failed.retain(|check| !check.name.eq_ignore_ascii_case(OWN));
+    answers.checks.retain(|check| !check.name.eq_ignore_ascii_case(OWN));
     Ok(answers)
+}
+
+/// Whether `listed` fills a page, so there may be more.
+fn full(listed: &Value) -> bool {
+    items(listed).count() >= 100
 }
 
 fn items(value: &Value) -> impl Iterator<Item = &Value> {
@@ -118,11 +159,11 @@ fn not_allowed(provider: Provider, status: u16, allow: &str) -> String {
     }
 }
 
-async fn github(
+async fn github_checks(
     connection: &Connection,
     project: &Project,
     delivery: &DeliveryRecord,
-    number: &str,
+    logs: bool,
 ) -> laravel::Result<Answers> {
     let (owner, repo) = owner_and_name(project)?;
     let provider = connection.provider;
@@ -130,30 +171,47 @@ async fn github(
     let at_commit = [names[0], names[1], ("sha", delivery.commit.as_str())];
     let mut answers = Answers::default();
 
-    let response = connection
-        .api()
-        .get("/repos/{owner}/{repo}/commits/{sha}/check-runs")
-        .url_parameters(at_commit)
-        .query([("per_page", PAGE)])
-        .await?;
-    let checks = if response.successful() {
-        let listed: Value = response.json()?;
-        items(&listed["check_runs"]).cloned().collect()
-    } else {
+    let mut checks: Vec<Value> = Vec::new();
+    for page in 1..=CHECK_PAGES {
+        let response = connection
+            .api()
+            .get("/repos/{owner}/{repo}/commits/{sha}/check-runs")
+            .url_parameters(at_commit)
+            .query([("per_page", PAGE), ("page", page.to_string().as_str())])
+            .await?;
+        if response.successful() {
+            let listed: Value = response.json()?;
+            checks.extend(items(&listed["check_runs"]).cloned());
+            if !full(&listed["check_runs"]) {
+                break;
+            }
+            answers.cut_short = page == CHECK_PAGES;
+            continue;
+        }
         // A fine-grained token can't be allowed to read checks, but it can read Actions.
         match actions_jobs(connection, names, &delivery.commit).await? {
-            Some(jobs) => jobs,
+            Some(jobs) => checks = jobs,
             None => {
                 answers.unread = Some(not_allowed(
                     provider,
                     response.status().as_u16(),
                     "Allow its app to read Checks and Actions, or its token to read Actions, in GitHub's settings.",
                 ));
-                Vec::new()
             }
         }
-    };
+        break;
+    }
     for check in &checks {
+        answers.checks.push(HostCheck {
+            name: text(&check["name"]),
+            state: match (check["status"].as_str(), check["conclusion"].as_str()) {
+                (Some("completed"), Some("success")) => State::Passed,
+                (Some("completed"), Some("failure" | "timed_out" | "startup_failure")) => State::Failed,
+                (Some("completed"), _) => State::NoResult,
+                _ => State::Running,
+            },
+            url: link(&check["html_url"]),
+        });
         if check["status"] != "completed" {
             answers.running = true;
             continue;
@@ -169,7 +227,8 @@ async fn github(
             .join("\n");
         // A job of GitHub Actions has the check's ID, and its log says what failed.
         let is_job = check["run_id"].is_u64() || check["app"]["slug"] == "github-actions";
-        if is_job
+        if logs
+            && is_job
             && answers.failed.len() < LOGS
             && let Some(job) = check["id"].as_u64()
         {
@@ -201,7 +260,17 @@ async fn github(
         .await?;
     if response.successful() {
         let combined: Value = response.json()?;
+        answers.cut_short |= full(&combined["statuses"]);
         for status in items(&combined["statuses"]) {
+            answers.checks.push(HostCheck {
+                name: text(&status["context"]),
+                state: match status["state"].as_str() {
+                    Some("success") => State::Passed,
+                    Some("failure" | "error") => State::Failed,
+                    _ => State::Running,
+                },
+                url: link(&status["target_url"]),
+            });
             if matches!(status["state"].as_str(), Some("failure" | "error")) {
                 answers.failed.push(FailedCheck {
                     name: text(&status["context"]),
@@ -212,7 +281,14 @@ async fn github(
         }
     }
 
-    let at_request = [names[0], names[1], ("number", number)];
+    Ok(answers)
+}
+
+async fn github_comments(connection: &Connection, project: &Project, number: &str) -> laravel::Result<Vec<Comment>> {
+    let (owner, repo) = owner_and_name(project)?;
+    let provider = connection.provider;
+    let mut comments = Vec::new();
+    let at_request = [("owner", owner), ("repo", repo), ("number", number)];
     let author = |written: &Value| {
         // A bot can copy anyone's text into a comment, so what it writes is from outside.
         match (written["user"]["type"].as_str(), written["author_association"].as_str()) {
@@ -234,7 +310,7 @@ async fn github(
         } else {
             &comment["original_line"]
         };
-        answers.comments.push(Comment {
+        comments.push(Comment {
             id: format!("comment-{}", comment["id"]),
             by: text(&comment["user"]["login"]),
             author: author(comment),
@@ -255,7 +331,7 @@ async fn github(
         for review in items(&reviews) {
             let asks = matches!(review["state"].as_str(), Some("CHANGES_REQUESTED" | "COMMENTED"));
             if asks && review["body"].as_str().is_some_and(|body| !body.trim().is_empty()) {
-                answers.comments.push(Comment {
+                comments.push(Comment {
                     id: format!("review-{}", review["id"]),
                     by: text(&review["user"]["login"]),
                     author: author(review),
@@ -270,7 +346,7 @@ async fn github(
             break;
         }
     }
-    Ok(answers)
+    Ok(comments)
 }
 
 /// The jobs GitHub Actions ran for `commit`, which have the shape of checks. `None` when they
@@ -324,11 +400,11 @@ fn github_log(log: &str) -> String {
     lines[..end].join("\n")
 }
 
-async fn gitlab(
+async fn gitlab_checks(
     connection: &Connection,
     project: &Project,
     delivery: &DeliveryRecord,
-    number: &str,
+    logs: bool,
 ) -> laravel::Result<Answers> {
     let provider = connection.provider;
     let id = ("project", project.repo.as_str());
@@ -342,13 +418,25 @@ async fn gitlab(
         .await?;
     if response.successful() {
         let statuses: Value = response.json()?;
+        answers.cut_short = full(&statuses);
         for status in items(&statuses) {
+            answers.checks.push(HostCheck {
+                name: text(&status["name"]),
+                state: match status["status"].as_str() {
+                    Some("success") => State::Passed,
+                    Some("failed") if status["allow_failure"] != true => State::Failed,
+                    Some("failed" | "canceled" | "skipped" | "manual") => State::NoResult,
+                    _ => State::Running,
+                },
+                url: link(&status["target_url"]),
+            });
             match status["status"].as_str() {
                 Some("pending" | "running" | "preparing" | "waiting_for_resource") => answers.running = true,
                 Some("failed") if status["allow_failure"] != true => {
                     let mut said = text(&status["description"]);
                     // A job has a log; a status another service set has none.
-                    if answers.failed.len() < LOGS
+                    if logs
+                        && answers.failed.len() < LOGS
                         && let Some(job) = status["id"].as_u64()
                     {
                         let log = connection
@@ -379,6 +467,18 @@ async fn gitlab(
         ));
     }
 
+    Ok(answers)
+}
+
+async fn gitlab_comments(
+    connection: &Connection,
+    project: &Project,
+    delivery: &DeliveryRecord,
+    number: &str,
+) -> laravel::Result<Vec<Comment>> {
+    let provider = connection.provider;
+    let id = ("project", project.repo.as_str());
+    let mut comments = Vec::new();
     let response = connection
         .api()
         .get("/projects/{project}/merge_requests/{number}/notes")
@@ -405,7 +505,7 @@ async fn gitlab(
             },
         };
         let position = &note["position"];
-        answers.comments.push(Comment {
+        comments.push(Comment {
             id: note["id"].to_string(),
             by: username.to_string(),
             author,
@@ -415,28 +515,33 @@ async fn gitlab(
             at: time(&note["created_at"]),
         });
     }
-    Ok(answers)
+    Ok(comments)
 }
 
-async fn azure_devops(
+/// The project of `number`'s repository, as Azure DevOps describes it.
+async fn azure_project(connection: &Connection, project: &Project, number: &str) -> laravel::Result<Value> {
+    let names = super::azure_devops::names(project)?;
+    let response = connection
+        .api()
+        .get(super::azure_devops::path("/pullrequests/{number}"))
+        .url_parameters([names[0], names[1], ("number", number)])
+        .await?;
+    let request: Value = expect_success(response, connection.provider, "show the delivered request")?.json()?;
+    Ok(request["repository"]["project"].clone())
+}
+
+async fn azure_checks(
     connection: &Connection,
     project: &Project,
     delivery: &DeliveryRecord,
-    number: &str,
 ) -> laravel::Result<Answers> {
     let provider = connection.provider;
     let names = super::azure_devops::names(project)?;
-    let at_request = [names[0], names[1], ("number", number)];
+    let number = delivery.number.unwrap_or_default().to_string();
+    let at_request = [names[0], names[1], ("number", number.as_str())];
     let path = super::azure_devops::path;
     let mut answers = Answers::default();
-
-    let response = connection
-        .api()
-        .get(path("/pullrequests/{number}"))
-        .url_parameters(at_request)
-        .await?;
-    let request: Value = expect_success(response, provider, "show the delivered request")?.json()?;
-    let within = &request["repository"]["project"];
+    let within = azure_project(connection, project, &number).await?;
 
     let commit = [names[0], names[1], ("commit", delivery.commit.as_str())];
     for (at, parameters) in [
@@ -453,7 +558,28 @@ async fn azure_devops(
             continue;
         }
         let statuses: Value = response.json()?;
+        answers.cut_short |= full(&statuses["value"]);
+        // It keeps every status a service ever set. The last one of each is how it stands.
+        let mut last = std::collections::BTreeMap::new();
         for status in items(&statuses["value"]) {
+            let context = (text(&status["context"]["genre"]), text(&status["context"]["name"]));
+            let id = status["id"].as_u64().unwrap_or_default();
+            if last.get(&context).is_none_or(|(before, _)| *before <= id) {
+                last.insert(context, (id, status));
+            }
+        }
+        for (_, status) in last.into_values() {
+            let state = match status["state"].as_str() {
+                Some("succeeded") => State::Passed,
+                Some("failed" | "error") => State::Failed,
+                Some("notApplicable") => State::NoResult,
+                _ => State::Running,
+            };
+            answers.checks.push(HostCheck {
+                name: text(&status["context"]["name"]),
+                state,
+                url: link(&status["targetUrl"]),
+            });
             if matches!(status["state"].as_str(), Some("failed" | "error")) {
                 answers.failed.push(FailedCheck {
                     name: text(&status["context"]["name"]),
@@ -479,6 +605,20 @@ async fn azure_devops(
                 if configuration["type"]["id"] != BUILD_POLICY {
                     continue;
                 }
+                let state = match evaluation["status"].as_str() {
+                    Some("approved") => State::Passed,
+                    Some("rejected" | "broken") => State::Failed,
+                    Some("notApplicable") => continue,
+                    _ => State::Running,
+                };
+                answers.checks.push(HostCheck {
+                    name: configuration["settings"]["displayName"]
+                        .as_str()
+                        .unwrap_or("Build")
+                        .to_string(),
+                    state,
+                    url: Some(delivery.url.clone()),
+                });
                 match evaluation["status"].as_str() {
                     // A queued one may wait until the draft is published.
                     Some("running") => answers.running = true,
@@ -496,9 +636,23 @@ async fn azure_devops(
         }
     }
 
+    Ok(answers)
+}
+
+async fn azure_comments(
+    connection: &Connection,
+    project: &Project,
+    delivery: &DeliveryRecord,
+    number: &str,
+) -> laravel::Result<Vec<Comment>> {
+    let provider = connection.provider;
+    let names = super::azure_devops::names(project)?;
+    let at_request = [names[0], names[1], ("number", number)];
+    let within = azure_project(connection, project, number).await?;
+    let mut comments = Vec::new();
     let response = connection
         .api()
-        .get(path("/pullrequests/{number}/threads"))
+        .get(super::azure_devops::path("/pullrequests/{number}/threads"))
         .url_parameters(at_request)
         .await?;
     let threads: Value = expect_success(response, provider, "list the comments")?.json()?;
@@ -515,7 +669,7 @@ async fn azure_devops(
             let person = comment["author"]["descriptor"]
                 .as_str()
                 .is_some_and(|who| who.starts_with("aad.") || who.starts_with("msa."));
-            answers.comments.push(Comment {
+            comments.push(Comment {
                 id: format!("{}-{}", thread["id"], comment["id"]),
                 by: text(&comment["author"]["displayName"]),
                 author: on_private(within["visibility"] == "private", person),
@@ -526,7 +680,7 @@ async fn azure_devops(
             });
         }
     }
-    Ok(answers)
+    Ok(comments)
 }
 
 /// Who wrote a comment where the host doesn't say who is a member. In a private repository
@@ -539,11 +693,10 @@ fn on_private(private: bool, person: bool) -> Author {
     }
 }
 
-async fn bitbucket(
+async fn bitbucket_checks(
     connection: &Connection,
     project: &Project,
     delivery: &DeliveryRecord,
-    number: &str,
 ) -> laravel::Result<Answers> {
     let provider = connection.provider;
     let names = super::bitbucket::names(project)?;
@@ -558,7 +711,22 @@ async fn bitbucket(
         .await?;
     if response.successful() {
         let statuses: Value = response.json()?;
+        answers.cut_short = statuses["next"].is_string();
         for status in items(&statuses["values"]) {
+            answers.checks.push(HostCheck {
+                name: text(if status["name"].is_string() {
+                    &status["name"]
+                } else {
+                    &status["key"]
+                }),
+                state: match status["state"].as_str() {
+                    Some("SUCCESSFUL") => State::Passed,
+                    Some("FAILED") => State::Failed,
+                    Some("INPROGRESS") => State::Running,
+                    _ => State::NoResult,
+                },
+                url: link(&status["url"]),
+            });
             match status["state"].as_str() {
                 Some("INPROGRESS") => answers.running = true,
                 Some("FAILED") => answers.failed.push(FailedCheck {
@@ -581,6 +749,14 @@ async fn bitbucket(
         ));
     }
 
+    Ok(answers)
+}
+
+async fn bitbucket_comments(connection: &Connection, project: &Project, number: &str) -> laravel::Result<Vec<Comment>> {
+    let provider = connection.provider;
+    let names = super::bitbucket::names(project)?;
+    let path = super::bitbucket::path;
+    let mut comments = Vec::new();
     let response = connection.api().get(path("")).url_parameters(names).await?;
     let repository: Value = expect_success(response, provider, "show the repository")?.json()?;
     let private = repository["is_private"] == true;
@@ -597,7 +773,7 @@ async fn bitbucket(
         if done || !about["path"].is_string() {
             continue;
         }
-        answers.comments.push(Comment {
+        comments.push(Comment {
             id: comment["id"].to_string(),
             by: text(&comment["user"]["display_name"]),
             author: on_private(private, comment["user"]["type"] == "user"),
@@ -607,7 +783,7 @@ async fn bitbucket(
             at: time(&comment["created_on"]),
         });
     }
-    Ok(answers)
+    Ok(comments)
 }
 
 #[cfg(test)]

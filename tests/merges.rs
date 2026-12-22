@@ -243,6 +243,7 @@ async fn delivered(project: &Project, provider: Provider, number: u64, commit: &
         agent: "command",
         base_ref: "main",
         delivery: Some(Json(DeliveryRecord {
+            ready: false,
             provider,
             branch: format!("tollgate/run-{number}"),
             commit: commit.to_string(),

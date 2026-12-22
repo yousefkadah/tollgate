@@ -3,6 +3,8 @@ import { type ReactNode, useEffect, useState } from 'react';
 
 import CommandBox from '../../components/CommandBox';
 import Changes from '../../components/changes/Changes';
+import OutsideChecks from '../../components/changes/OutsideChecks';
+import { hostNames } from '../../components/map/LoopScene';
 import Layout, { Badge, Hash, Section } from '../../components/Layout';
 import { RunMap } from '../../components/map/RunMap';
 import { Stepper, groupOf, stepDetail, whereItIs } from '../../components/progress';
@@ -337,7 +339,7 @@ export default function Show({
 
             {run.delivery && (
                 <p className="mb-6 rounded border border-sign/40 bg-sign/10 px-4 py-3 text-sm">
-                    Delivered as a draft for review:{' '}
+                    Delivered as {run.delivery.ready ? 'a pull request, ready for review' : 'a draft for review'}:{' '}
                     <a
                         href={run.delivery.url}
                         className="font-medium text-sign hover:underline"
@@ -374,6 +376,10 @@ export default function Show({
                     {run.outcome.head ? <Hash value={run.outcome.head} length={10} /> : 'not reported'}, not the
                     delivered commit.
                 </p>
+            )}
+
+            {run.delivery && run.outside && (
+                <OutsideChecks outside={run.outside} host={hostNames[run.delivery.provider]} />
             )}
 
             {run.answers && <Answers answers={run.answers} answered={next !== undefined} />}

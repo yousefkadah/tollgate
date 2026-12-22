@@ -7,6 +7,7 @@
 //! sent.
 
 use std::collections::BTreeMap;
+use tollgate_core::request::Standing;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -152,7 +153,7 @@ pub(super) async fn branch_rules(
     Ok(())
 }
 
-/// Pushes the approved change as one commit on a new branch, checks it, and opens a draft
+/// Pushes the approved change as one commit on a new branch, checks it, and opens a
 /// pull request.
 pub(super) async fn deliver(
     connection: &Connection,
@@ -238,10 +239,10 @@ pub(super) async fn deliver(
             "targetRefName": format!("refs/heads/{}", project.default_branch),
             "title": proposal.title,
             "description": description(proposal.body),
-            "isDraft": true,
+            "isDraft": !proposal.ready,
         }))
         .await?;
-    let request: Value = expect_success(response, provider, "open the draft pull request")?.json()?;
+    let request: Value = expect_success(response, provider, "open the pull request")?.json()?;
     let number = request["pullRequestId"]
         .as_u64()
         .ok_or_else(|| laravel::Error::msg("Azure DevOps opened a pull request without an ID"))?;
@@ -252,6 +253,7 @@ pub(super) async fn deliver(
         commit,
         url: format!("{}/pullrequest/{number}", remote_url(connection, &project.repo)),
         number: Some(number),
+        ready: proposal.ready,
     })
 }
 
@@ -370,6 +372,7 @@ pub(super) async fn report_status(
     connection: &Connection,
     project: &Project,
     commit: &str,
+    standing: Standing,
     description: &str,
     target_url: &str,
 ) -> laravel::Result<Response> {
@@ -379,7 +382,7 @@ pub(super) async fn report_status(
         .post(path("/commits/{commit}/statuses"))
         .url_parameters([names[0], names[1], ("commit", commit)])
         .json(json!({
-            "state": "succeeded",
+            "state": match standing { Standing::Passed => "succeeded", Standing::Waiting => "pending", Standing::Failed => "failed" },
             "description": description,
             "targetUrl": target_url,
             "context": { "name": "tollgate", "genre": "tollgate" },
