@@ -1,6 +1,9 @@
+use std::io::Write as _;
+
 use laravel::foundation::ApplicationBuilder;
 use laravel::prelude::*;
-use laravel::{Application, inertia, model};
+use laravel::process::{OutputKind, Process};
+use laravel::{Application, cache, inertia, model, task};
 
 use crate::actions::marked_tickets;
 use crate::config::sso::Sso;
@@ -40,6 +43,10 @@ pub fn configure() -> ApplicationBuilder {
                 .every(60.seconds(), start_marked_tickets)
                 .name("marked-tickets")
                 .when(|host| host.is_server());
+            ticks
+                .every(10.seconds(), run_timed_jobs)
+                .name("timed-jobs")
+                .when(|host| host.is_server());
         })
         .with_middleware(|middleware, _| {
             middleware.web(|web| {
@@ -53,6 +60,41 @@ async fn start_marked_tickets() -> laravel::Result<()> {
     for failure in &checked.failed {
         tracing::warn!(%failure, "marked tickets could not be read");
     }
+    Ok(())
+}
+
+/// Starts the scheduler once at the start of each minute, as `schedule:work` would, so a
+/// Tollgate that runs only `serve` still checks merges, audits deliveries, reads production
+/// signals and exports its journal. What the jobs log goes where `serve` writes its own, and
+/// they say nothing while they succeed.
+async fn run_timed_jobs() -> laravel::Result<()> {
+    let minute = laravel::now().timestamp().as_second().div_euclid(60);
+    if !cache::add(&format!("tollgate:timed-jobs:{minute}"), true, 2.minutes()).await? {
+        return Ok(());
+    }
+    let run = Process::new([
+        std::env::current_exe()?.into_os_string(),
+        "schedule:run".into(),
+        "--no-interaction".into(),
+        "--silent-when-idle".into(),
+        "--quiet".into(),
+    ])
+    .forever()
+    .quietly()
+    .on_output(|output| {
+        let _ = match output.kind() {
+            OutputKind::Stdout => std::io::stdout().write_all(output.bytes()),
+            OutputKind::Stderr => std::io::stderr().write_all(output.bytes()),
+        };
+    })
+    .start()?;
+    task::background(async move {
+        let ended = run.wait().await?;
+        if !ended.successful() {
+            tracing::warn!(exit_code = ?ended.exit_code(), "a timed job failed; its error is logged above");
+        }
+        Ok(())
+    })?;
     Ok(())
 }
 

@@ -889,3 +889,16 @@ The owner's aim is development that runs by itself. Two steps of the loop still 
 **Not decided here:** shipping a low-risk change with nobody approving it. That would change what Tollgate promises, and needs a decision of its own.
 
 **Trade-off:** a ticket's author is only as trustworthy as the tracker's account of it, and anyone a tracker counts as a member can start a run by labelling a ticket. That is the same trust as letting them start a run, which they could already do; the Autopilot page says whose name runs start in.
+
+## 0067 `serve` runs the timed jobs
+
+**Decided:** December 2026.
+
+Checking merges, the audit two weeks after a merge, follow-ups, production signals, policy repositories and journal exports were scheduled commands, and only ran with `schedule:run` from cron or `schedule:work` beside the server. One developer on their own computer runs `./tollgate serve` and nothing else, so none of them ran, and the metrics, audits and proposals stayed empty without saying why.
+
+- **A tick inside `serve` starts the scheduler once a minute.** It looks every ten seconds and, at the first look in a new minute, starts `schedule:run` as its own process, as `schedule:work` does. A job that takes long, like an audit, never holds up the next minute. A key in the cache for each minute lets one server of several start it.
+- **Each job runs on one runner a minute.** Every scheduled job is marked `on_one_runner`, and the cache store is the database, which every process shares. A cron entry or `schedule:work` beside `serve`, as the README described until now, still runs each job once.
+- **What the jobs log goes where `serve` writes its own.** They run with `--quiet`, so nothing is printed while they succeed; their errors and warnings appear beside the server's.
+- No dependency was added.
+
+**Trade-off:** a Tollgate that runs `serve` on many servers starts a scheduler process on one of them each minute, which then does nothing where another runner took the job. That is a process a minute, which a cron entry also costs.

@@ -164,3 +164,4 @@ The app uses Laravel Rust 0.x (public beta, Rust 1.99+). Before writing app code
 - Stateless auth: `RequestGuard` for API tokens
 - Secrets on models: `Encrypted<String>`
 - Authorization: `#[policy]`
+- Timed work inside `serve`: ticks (`with_ticks`) look for marked tickets and start `schedule:run` once a minute, and every scheduled job runs `on_one_runner` through the database cache (0066, 0067)
