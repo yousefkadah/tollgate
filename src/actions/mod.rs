@@ -6,6 +6,7 @@ pub mod evidence;
 pub mod exports;
 pub mod github_connection;
 pub mod guide;
+pub mod guides;
 pub mod helper;
 pub mod improvements;
 pub mod journal;

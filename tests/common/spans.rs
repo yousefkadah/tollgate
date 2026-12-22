@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
@@ -21,6 +21,11 @@ impl Spans {
     /// Captures spans on this thread, and on threads that carry its dispatcher, until
     /// the guard drops.
     pub fn capture(&self) -> DefaultGuard {
+        // While only one subscriber exists, tracing asks the thread that reaches a line first
+        // whether anyone listens to it, and keeps the answer. Another test's thread would say
+        // no for all. A second subscriber makes it ask every subscriber.
+        static SECOND: OnceLock<tracing::Dispatch> = OnceLock::new();
+        SECOND.get_or_init(|| tracing::Dispatch::new(Registry::default()));
         tracing::subscriber::set_default(Registry::default().with(Capture(self.clone())))
     }
 

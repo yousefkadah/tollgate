@@ -16,8 +16,8 @@ use tollgate_core::verify::{self, Checks, RequiredCheck};
 use crate::actions::agents::Agent;
 use crate::actions::{journal, notifications};
 use crate::models::{
-    AgentRun, ChallengerDocument, ImprovementKind, ImprovementsDocument, Organization, Project, ReviewerSpec, Role,
-    RuleDocument, RuleLevel, RuleSet, RuleStatus, RuleVersion, User,
+    AgentRun, ChallengerDocument, GuideSpec, ImprovementKind, ImprovementsDocument, Organization, Project,
+    ReviewerSpec, Role, RuleDocument, RuleLevel, RuleSet, RuleStatus, RuleVersion, User,
 };
 
 /// The levels that give one kind of proposal paths, each with its paths.
@@ -48,6 +48,9 @@ pub struct Rules {
     pub review: Review,
     /// The reviewers every change goes to, in the order of `review.reviewers()`.
     pub reviewers: Vec<ReviewerSpec>,
+    /// Who writes each change's review guide, if anyone. Not in the fingerprint: a guide
+    /// counts for nothing.
+    pub guide: Option<GuideSpec>,
     /// For each kind of proposal, each level that gives it paths, with its paths.
     pub proposal_paths: Vec<(ImprovementKind, ProposalPaths)>,
     /// What the candidate binds: scope rules, checks and services.
@@ -144,6 +147,7 @@ fn combine_documents(
     let mut automatic_levels = Vec::new();
     let mut reviews = Vec::new();
     let mut reviewers = Vec::new();
+    let mut guide: Option<GuideSpec> = None;
     let mut agents: Option<Vec<String>> = None;
     let mut models: Option<Vec<String>> = None;
     let mut sandboxes: Option<Vec<String>> = None;
@@ -177,6 +181,10 @@ fn combine_documents(
         let (review, specs) = review_rules(label, document)?;
         reviews.push(review);
         reviewers.extend(specs);
+        if let Some(named) = document.review.as_ref().and_then(|review| review.guide.as_ref()) {
+            runnable("The review guide", &named.agent, named.image.as_deref(), &named.command)?;
+            guide = Some(named.clone());
+        }
 
         if !document.agents.is_empty() {
             agents = Some(match agents {
@@ -248,6 +256,7 @@ fn combine_documents(
         budget_cents,
         review,
         reviewers,
+        guide,
         proposal_paths,
         fingerprint,
         challenger,
@@ -260,6 +269,15 @@ fn combine_documents(
             format!(
                 "The {} reviewer runs {}, an agent the rules don't allow.",
                 reviewer.name, reviewer.agent
+            ),
+        ));
+    }
+    if let Some(guide) = rules.guide.iter().find(|guide| !rules.allows_agent(&guide.agent)) {
+        return Err(laravel::abort_with(
+            422,
+            format!(
+                "The review guide is written by {}, an agent the rules don't allow.",
+                guide.agent
             ),
         ));
     }
@@ -681,40 +699,42 @@ fn challenger_rule(label: &str, named: &ChallengerDocument) -> laravel::Result<O
 
 /// The trust core's rule for a reviewer, once Tollgate can run it as written.
 fn reviewer_rule(reviewer: &ReviewerSpec) -> laravel::Result<ReviewerRule> {
-    let refuse = |why: String| {
-        Err(laravel::abort_with(
-            422,
-            format!("The {} reviewer {why}", reviewer.name),
-        ))
-    };
-    let Some(agent) = Agent::sandboxed(&reviewer.agent) else {
-        return refuse(format!(
-            "names {:?}, which is not an agent Tollgate can run by itself. Use one of {}.",
-            reviewer.agent,
-            Agent::SANDBOXED.join(", ")
-        ));
-    };
-    if matches!(agent, Agent::Command | Agent::Acp) && reviewer.command.is_empty() {
-        return refuse(format!("needs a command to run as a {} agent.", reviewer.agent));
-    }
-    if let Some(image) = &reviewer.image
-        && Image::pinned(image).is_err()
-    {
-        return refuse(format!("runs in {image:?}, which is not an image pinned by digest."));
-    }
+    let who = format!("The {} reviewer", reviewer.name);
+    runnable(&who, &reviewer.agent, reviewer.image.as_deref(), &reviewer.command)?;
     let at = match reviewer.on.as_deref() {
         None => None,
         Some(on) => match Severity::parse(on) {
             Some(severity) => Some(severity),
             None => {
-                return refuse(format!(
-                    "asks for its requirement on {on:?}. Use low, medium, high or critical."
+                return Err(laravel::abort_with(
+                    422,
+                    format!("{who} asks for its requirement on {on:?}. Use low, medium, high or critical."),
                 ));
             }
         },
     };
     let role = approving_role(reviewer.role)?;
     ReviewerRule::new(&reviewer.name, at, reviewer.approvals, role).map_err(invalid_rules)
+}
+
+/// Refuses an agent Tollgate can't run beside a change by itself. `who` names it.
+fn runnable(who: &str, agent: &str, image: Option<&str>, command: &[String]) -> laravel::Result<()> {
+    let refuse = |why: String| Err(laravel::abort_with(422, format!("{who} {why}")));
+    let Some(known) = Agent::sandboxed(agent) else {
+        return refuse(format!(
+            "names {agent:?}, which is not an agent Tollgate can run by itself. Use one of {}.",
+            Agent::SANDBOXED.join(", ")
+        ));
+    };
+    if matches!(known, Agent::Command | Agent::Acp) && command.is_empty() {
+        return refuse(format!("needs a command to run as a {agent} agent."));
+    }
+    if let Some(image) = image
+        && Image::pinned(image).is_err()
+    {
+        return refuse(format!("runs in {image:?}, which is not an image pinned by digest."));
+    }
+    Ok(())
 }
 
 /// A review rule may only ask for a role whose holders approve changes, or nobody could

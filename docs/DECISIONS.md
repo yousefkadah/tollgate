@@ -973,3 +973,19 @@ An approval is worth what its reader understood. The run's page showed Git's own
 - The reader is a small part of the frontend with its own tests, run by `npm test` with the tools already installed. It was compared with Git's counts for every commit of this repository. No dependency was added, so there is no colouring by language.
 
 **Trade-off:** the page parses the patch itself, so a new kind of line in Git's output shows as plain text until the reader learns it.
+
+## 0072 A review guide explains a change and counts for nothing
+
+**Decided:** December 2026.
+
+Readable lines (0071) still ask the reader to know the code. The owner asked for an agent that shows a change as a simple flow and as a performance flow.
+
+- **An agent writes a guide:** a summary, the steps before and now with the changed ones marked, and what the change does to speed, place by place. The page draws it above the files, and each step leads to its line.
+- **A guide is not a verdict.** Reviewers judge (0039); a guide only explains. It is left out of the score, the requirements, the candidate and the reviewers' verdicts, and a missing or failed one holds nothing up. The page says an agent wrote it and can be wrong.
+- **The trust core reads it as strictly as a verdict,** and refuses anything out of format. The page shows characters that hide or reorder text by their code, as in the change itself.
+- **By rule,** `{"review": {"guide": {"agent": "claude-code"}}}` has an agent write it in the sandbox, after the reviewers. It is stored and paid for like a reviewer, under the name `#guide`, which no reviewer can have. The nearest level that names one decides, since it can't loosen anything, and every level must still allow its agent.
+- **With a person's own Claude plan** no rule is needed. After a run done with `tollgate:claude` passes its checks, the same terminal offers the guide, and `tollgate:guide <run>` writes it later. It is their plan and their decision, so nothing starts by itself. It stops at the same weekly limit as a run.
+- **There, Claude can only read.** The change's own files could hold settings, hooks or instructions, so Claude Code starts with `--restricted --safe-mode --strict-mcp-config` and only its reading tools, in a private folder with the source and the change, without Tollgate's own variables. The folder is deleted afterwards.
+- **A reviewer is told its name.** One called `security` or `speed` now looks for that first.
+
+**Trade-off:** a wrong guide can mislead a reader who skips the lines. It stands above them, not in place of them.

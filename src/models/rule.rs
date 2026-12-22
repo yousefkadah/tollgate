@@ -355,11 +355,29 @@ pub struct ReviewDocument {
     /// it needs. Left out of the fingerprint when empty, so older versions keep theirs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reviewers: Vec<ReviewerSpec>,
+    /// The agent that writes each verified change's review guide. It only explains, so the
+    /// nearest level that names one decides. Left out of the fingerprint when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guide: Option<GuideSpec>,
     /// How many attempts a change gets, the first included, before it must be approved
     /// or declined. Three when no level says; the fewest any level allows wins. Left out
     /// of the fingerprint when unset, so older versions keep theirs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempts: Option<u32>,
+}
+
+/// Who writes review guides.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuideSpec {
+    /// The agent, by the name a run gives one, such as `claude-code`.
+    pub agent: String,
+    /// The image it runs in, pinned by digest. The project's image when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    /// What it runs: required for `command` and `acp` agents; for a CLI, what starts it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub command: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

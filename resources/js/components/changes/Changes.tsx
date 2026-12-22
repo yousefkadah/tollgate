@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 
+import type { GuidePlace, ShownGuide } from '../../types';
 import { Icon } from '../icons';
-import { type DiffFile, type DiffLine, type Group, type Hunk, groupOf, marked, readPatch, seen } from './patch';
+import Guide from './Guide';
+import { Text } from './Text';
+import { type DiffFile, type DiffLine, type Group, type Hunk, groupOf, marked, readPatch } from './patch';
 
 const groups: { key: Group; title: string }[] = [
     { key: 'code', title: 'Code' },
@@ -19,7 +22,15 @@ const size = (file: DiffFile) => file.hunks.reduce((sum, hunk) => sum + hunk.lin
 const count = (number: number, one: string) => `${number.toLocaleString()} ${one}${number === 1 ? '' : 's'}`;
 
 /** The change a person approves: which files, and what happens to each line. */
-export default function Changes({ patch, hash }: { patch: string; hash: string | null }) {
+export default function Changes({
+    patch,
+    hash,
+    guide,
+}: {
+    patch: string;
+    hash: string | null;
+    guide: ShownGuide | null;
+}) {
     const files = useMemo(
         () =>
             readPatch(patch)
@@ -40,6 +51,24 @@ export default function Changes({ patch, hash }: { patch: string; hash: string |
         );
     });
     const fold = (path: string, closed: boolean) => setFolded((now) => ({ ...now, [path]: closed }));
+
+    /** Opens a file at a line, or at its start when the line isn't one of those shown. */
+    const goTo = ({ path, line }: GuidePlace) => {
+        const index = files.findIndex(({ file }) => file.path === path);
+        if (index < 0) return null;
+        return () => {
+            setRaw(false);
+            fold(path, false);
+            requestAnimationFrame(() => {
+                const at = line ? document.getElementById(`file-${index}-${line}`) : null;
+                const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                const behavior = calm ? 'auto' : 'smooth';
+                if (at) at.scrollIntoView({ block: 'center', behavior });
+                else document.getElementById(`file-${index}`)?.scrollIntoView({ behavior });
+                at?.animate?.([{ backgroundColor: 'var(--color-amber)' }, {}], { duration: 1600 });
+            });
+        };
+    };
 
     const added = files.reduce((sum, { file }) => sum + file.added, 0);
     const removed = files.reduce((sum, { file }) => sum + file.removed, 0);
@@ -65,6 +94,8 @@ export default function Changes({ patch, hash }: { patch: string; hash: string |
                     {raw ? 'Easy view' : 'Git’s own text'}
                 </button>
             </div>
+
+            {guide && <Guide shown={guide} goTo={goTo} />}
 
             {raw ? (
                 <pre className="overflow-x-auto rounded-xl border border-rule bg-white p-4 font-mono text-xs leading-5">
@@ -342,7 +373,7 @@ function FileCard({
             {!folded && lines > 0 && (
                 <div className="overflow-hidden rounded-b-xl border-t border-rule pb-1 font-mono text-[13px] leading-6">
                     {file.hunks.map((hunk, index) => (
-                        <HunkLines key={index} hunk={hunk} ends={ends} />
+                        <HunkLines key={index} id={id} hunk={hunk} ends={ends} />
                     ))}
                 </div>
             )}
@@ -350,7 +381,7 @@ function FileCard({
     );
 }
 
-function HunkLines({ hunk, ends }: { hunk: Hunk; ends: boolean }) {
+function HunkLines({ id, hunk, ends }: { id: string; hunk: Hunk; ends: boolean }) {
     const lines = useMemo(() => marked(hunk.lines), [hunk]);
     return (
         <>
@@ -365,7 +396,7 @@ function HunkLines({ hunk, ends }: { hunk: Hunk; ends: boolean }) {
                 </div>
             )}
             {lines.map((line, index) => (
-                <Line key={index} line={line} ends={ends} />
+                <Line key={index} id={line.after ? `${id}-${line.after}` : undefined} line={line} ends={ends} />
             ))}
         </>
     );
@@ -377,12 +408,12 @@ const looks = {
     ' ': { row: '', edge: 'border-transparent', sign: '', word: '', says: '' },
 } as const;
 
-function Line({ line, ends }: { line: DiffLine; ends: boolean }) {
+function Line({ id, line, ends }: { id?: string; line: DiffLine; ends: boolean }) {
     const look = looks[line.op];
     const number = 'w-9 shrink-0 pr-2 text-right text-[11px] text-muted tabular-nums select-none sm:w-11';
     const tidy = (text: string) => (ends ? text : text.replace(/\r$/, ''));
     return (
-        <div className={`flex border-l-4 ${look.edge} ${look.row}`}>
+        <div id={id} className={`flex border-l-4 ${look.edge} ${look.row}`}>
             <span className={`hidden sm:block ${number}`} aria-hidden="true">
                 {line.before}
             </span>
@@ -413,22 +444,5 @@ function Line({ line, ends }: { line: DiffLine; ends: boolean }) {
                 )}
             </span>
         </div>
-    );
-}
-
-/** Text with characters that hide or reorder it shown by their code. */
-function Text({ text }: { text: string }) {
-    return seen(text).map((part, index) =>
-        part.hidden ? (
-            <span
-                key={index}
-                title="A character you wouldn’t see"
-                className="mx-0.5 rounded bg-amber px-1 font-sans text-[11px] font-medium text-ink"
-            >
-                {part.hidden}
-            </span>
-        ) : (
-            part.text
-        ),
     );
 }

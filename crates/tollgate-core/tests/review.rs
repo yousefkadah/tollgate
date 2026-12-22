@@ -795,14 +795,14 @@ fn a_reviewer_is_told_the_ticket_the_change_and_how_to_answer() {
         b"diff --git a/src/lib.rs b/src/lib.rs\n-    a - b\n+    a + b\n".to_vec(),
         patch.tree(),
     );
-    let task = reviewer_task("Fix add", &diff, &changes);
+    let task = reviewer_task("security", "Fix add", &diff, &changes);
     assert!(task.contains("Fix add"), "{task}");
     assert!(task.contains("+    a + b"), "{task}");
     assert!(task.contains(ANSWER_FORMAT), "{task}");
 
     // A patch too long to include is named by the paths it changes.
     let long = Patch::new(vec![b'+'; 300 * 1024], patch.tree());
-    let task = reviewer_task("Fix add", &long, &changes);
+    let task = reviewer_task("security", "Fix add", &long, &changes);
     assert!(!task.contains("++++++++"));
     assert!(task.contains("src/lib.rs") && task.contains(ANSWER_FORMAT), "{task}");
     assert!(task.len() < 20_000);

@@ -1,4 +1,5 @@
 mod claude;
+mod guide;
 mod quickstart;
 mod setup;
 mod tollgate;

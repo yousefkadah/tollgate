@@ -284,6 +284,41 @@ export interface LoopRules {
     retries_checks: boolean;
 }
 
+export interface GuidePlace {
+    path: string;
+    line: number | null;
+}
+
+export type GuideEffect = 'faster' | 'slower' | 'same' | 'unknown';
+
+export interface GuideStep {
+    text: string;
+    changed: boolean;
+    place: GuidePlace | null;
+}
+
+/** What an agent says a change does. */
+export interface ChangeGuide {
+    summary: string;
+    before: GuideStep[];
+    after: GuideStep[];
+    speed: {
+        effect: GuideEffect;
+        summary: string;
+        parts: { text: string; before: string; after: string; effect: GuideEffect; place: GuidePlace | null }[];
+    };
+}
+
+/** A change's guide on its run's page, or how to get one. */
+export interface ShownGuide {
+    by: string | null;
+    at: string | null;
+    guide: ChangeGuide | null;
+    why_not: string | null;
+    /** What the reader types to have their own Claude Code write one. */
+    command: string | null;
+}
+
 /** A DSSE envelope holding the run's in-toto statement. */
 export interface Evidence {
     payloadType: string;
@@ -395,12 +430,20 @@ export interface ReviewerSpec {
     role?: string | null;
 }
 
+export interface GuideSpec {
+    agent: string;
+    image?: string | null;
+    command?: string[];
+}
+
 export interface ReviewDocument {
     approvals: number | null;
     sensitive: string[];
     require: PathReview[];
     high_risk: HighRiskReview | null;
     reviewers?: ReviewerSpec[];
+    /** Who writes each change's review guide. */
+    guide?: GuideSpec;
     /** Attempts a change gets, the first included. Three when no level says. */
     attempts?: number | null;
 }

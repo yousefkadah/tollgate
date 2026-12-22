@@ -388,6 +388,11 @@ pub async fn tidy() -> laravel::Result<()> {
         };
         // Another Tollgate on this computer may have a run with the same number.
         let Some(run) = AgentRun::find(id).await? else { continue };
+        // A guide's folder is there only while it is written, before the change is decided on.
+        if run.status != RunStatus::AwaitingApproval && guide_folder(&run).is_ok_and(|folder| folder == item.path()) {
+            remove_tree(&item.path())?;
+            continue;
+        }
         if folder_name(&run).is_ok_and(|expected| expected == name) && coordinator::persons_job(&run).await?.is_none() {
             remove_tree(&item.path())?;
         }
@@ -400,14 +405,30 @@ pub async fn standing(run: &AgentRun) -> laravel::Result<Option<Value>> {
     let Some(job) = coordinator::persons_job(run).await? else {
         return Ok(None);
     };
-    let here = std::env::current_dir()?;
-    let program = word(&program_here().map_or_else(std::env::current_exe, Ok)?);
     Ok(Some(json!({
-        "command": format!("cd {} && {program} tollgate:claude {}", word(&here), run.id),
+        "command": typed("tollgate:claude", run)?,
         "can_stop": true,
         "opened_at": job.claimed_at,
         "waits_until": job.created_at + coordinator::patience(JobKind::Person),
     })))
+}
+
+/// What a person types in a terminal to run `command` for `run`.
+pub fn typed(command: &str, run: &AgentRun) -> laravel::Result<String> {
+    let here = std::env::current_dir()?;
+    let program = word(&program_here().map_or_else(std::env::current_exe, Ok)?);
+    Ok(format!("cd {} && {program} {command} {}", word(&here), run.id))
+}
+
+/// Where the source with the change applied is while its guide is written.
+pub fn guide_folder(run: &AgentRun) -> laravel::Result<PathBuf> {
+    Ok(own_dir()?.join(format!("{}-guide", folder_name(run)?)))
+}
+
+/// Why Tollgate leaves the person's Claude Code alone now, if it does.
+pub async fn stopped(user_id: u64) -> laravel::Result<Option<String>> {
+    let account = account(user_id).await?;
+    Ok(account.filter(ClaudeAccount::stopped).as_ref().map(stop_reason))
 }
 
 pub async fn account(user_id: u64) -> laravel::Result<Option<ClaudeAccount>> {

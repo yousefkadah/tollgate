@@ -842,9 +842,22 @@ impl Verdict {
 /// What a reviewer is asked: to review the change in its working directory, the ticket
 /// the agent was given, the patch (or its paths, if it is too long to include) and
 /// [`ANSWER_FORMAT`].
-pub fn reviewer_task(ticket: &str, patch: &Patch, changes: &[Change]) -> String {
+pub fn reviewer_task(name: &str, ticket: &str, patch: &Patch, changes: &[Change]) -> String {
+    let focus = format!("You are the {name} reviewer: look for {name} problems first, then for anything else.");
+    task_about(
+        &format!("{REVIEWER_BRIEF}\n\n{focus}"),
+        ticket,
+        patch,
+        changes,
+        ANSWER_FORMAT,
+    )
+}
+
+/// A task about a change: the `brief`, the ticket, the patch or its paths, and the `format`
+/// to answer in.
+pub(crate) fn task_about(brief: &str, ticket: &str, patch: &Patch, changes: &[Change], format: &str) -> String {
     let ticket: String = ticket.trim().chars().take(64 * 1024).collect();
-    let mut task = format!("{REVIEWER_BRIEF}\n\nThe ticket the agent was given:\n\n<ticket>\n{ticket}\n</ticket>\n\n");
+    let mut task = format!("{brief}\n\nThe ticket the agent was given:\n\n<ticket>\n{ticket}\n</ticket>\n\n");
     match std::str::from_utf8(patch.bytes()) {
         Ok(text) if text.len() <= MAX_PATCH_IN_TASK => {
             task.push_str("The change, as the patch that would be delivered:\n\n<patch>\n");
@@ -871,35 +884,13 @@ pub fn reviewer_task(ticket: &str, patch: &Patch, changes: &[Change]) -> String 
             task.push('\n');
         }
     }
-    task.push_str(ANSWER_FORMAT);
+    task.push_str(format);
     task
 }
 
 /// The findings in an answer, or why there are none to read.
 fn findings(answer: &str) -> std::result::Result<Vec<Finding>, String> {
-    if answer.len() > MAX_ANSWER {
-        return Err(format!("its answer is longer than {} KiB", MAX_ANSWER / 1024));
-    }
-    let Some(start) = last_findings_object(answer) else {
-        return Err("its answer has no findings object".into());
-    };
-    let mut text = answer[start..].trim_end();
-    if let Some(fenced) = text.strip_suffix("```") {
-        text = fenced.trim_end();
-    }
-    let value =
-        json::parse(text).map_err(|error| format!("its findings object doesn't read as JSON: {}", error.reason))?;
-    if let Some((key, _)) = value
-        .as_object()
-        .unwrap_or_default()
-        .iter()
-        .find(|(key, _)| key != "findings")
-    {
-        return Err(format!(
-            "its findings object has a member {:?} the format doesn't",
-            cut(key)
-        ));
-    }
+    let value = last_object(answer, "findings")?;
     let items = value
         .get("findings")
         .and_then(Value::as_array)
@@ -917,15 +908,66 @@ fn findings(answer: &str) -> std::result::Result<Vec<Finding>, String> {
         .collect()
 }
 
-/// Where the last object whose first member is `findings` starts.
-fn last_findings_object(answer: &str) -> Option<usize> {
+/// The last object in `answer` whose only member is `member`, with nothing after it but a
+/// closing code fence, or why there is none.
+pub(crate) fn last_object(answer: &str, member: &str) -> std::result::Result<Value, String> {
+    if answer.len() > MAX_ANSWER {
+        return Err(format!("its answer is longer than {} KiB", MAX_ANSWER / 1024));
+    }
+    let quoted = format!("\"{member}\"");
     let bytes = answer.as_bytes();
-    (0..bytes.len()).rev().find(|&i| {
+    let start = (0..bytes.len()).rev().find(|&i| {
         bytes[i] == b'{'
             && answer[i + 1..]
                 .trim_start_matches([' ', '\t', '\n', '\r'])
-                .starts_with("\"findings\"")
-    })
+                .starts_with(&quoted)
+    });
+    let Some(start) = start else {
+        return Err(format!("its answer has no {member} object"));
+    };
+    let mut text = answer[start..].trim_end();
+    if let Some(fenced) = text.strip_suffix("```") {
+        text = fenced.trim_end();
+    }
+    let value =
+        json::parse(text).map_err(|error| format!("its {member} object doesn't read as JSON: {}", error.reason))?;
+    only(&value, &[member]).map_err(|key| format!("its {member} object has a member {key:?} the format doesn't"))?;
+    Ok(value)
+}
+
+/// Refuses an object with a member that isn't one of `members`, naming it.
+pub(crate) fn only(value: &Value, members: &[&str]) -> std::result::Result<(), String> {
+    let found = value.as_object().unwrap_or_default();
+    match found.iter().find(|(key, _)| !members.contains(&key.as_str())) {
+        Some((key, _)) => Err(cut(key)),
+        None => Ok(()),
+    }
+}
+
+/// The repository path in `item`'s `path`, if it has one.
+pub(crate) fn path_in(item: &Value) -> std::result::Result<Option<String>, String> {
+    let Some(path) = item.get("path") else {
+        return Ok(None);
+    };
+    let path = path.as_str().ok_or("has a path that isn't text")?;
+    let clean = normalize_path(path)
+        .ok()
+        .filter(|p| p.len() <= 1024 && !p.chars().any(char::is_control))
+        .ok_or("has a path that isn't one in the repository")?;
+    Ok(Some(clean))
+}
+
+/// The line number in `item`'s `line`, if it has one.
+pub(crate) fn line_in(item: &Value) -> std::result::Result<Option<u32>, String> {
+    let Some(line) = item.get("line") else {
+        return Ok(None);
+    };
+    let line = line
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|&n| n >= 1)
+        .ok_or("has a line that isn't a line number")?;
+    Ok(Some(line))
 }
 
 fn finding(item: &Value) -> std::result::Result<Finding, String> {
@@ -955,30 +997,10 @@ fn finding(item: &Value) -> std::result::Result<Finding, String> {
     if message.chars().any(|c| c.is_control() && c != '\n' && c != '\t') {
         return Err("has a control character in its message".into());
     }
-    let path = match item.get("path") {
-        None => None,
-        Some(path) => {
-            let path = path.as_str().ok_or("has a path that isn't text")?;
-            let clean = normalize_path(path)
-                .ok()
-                .filter(|p| p.len() <= 1024 && !p.chars().any(char::is_control))
-                .ok_or("has a path that isn't one in the repository")?;
-            Some(clean)
-        }
-    };
-    let line = match item.get("line") {
-        None => None,
-        Some(line) => Some(
-            line.as_u64()
-                .and_then(|n| u32::try_from(n).ok())
-                .filter(|&n| n >= 1)
-                .ok_or("has a line that isn't a line number")?,
-        ),
-    };
     Ok(Finding {
         severity,
-        path,
-        line,
+        path: path_in(item)?,
+        line: line_in(item)?,
         message: message.to_string(),
     })
 }

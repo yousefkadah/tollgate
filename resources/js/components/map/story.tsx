@@ -331,6 +331,16 @@ function reviewers({ loopRules, events }: Told): Part {
     const finished = events
         .filter((event) => event.kind === 'reviewed')
         .map((event) => (JSON.parse(event.payload) as { reviewer?: string }).reviewer);
+    // The guide's writer comes after the last reviewer.
+    if (finished.length >= names.length) {
+        return {
+            at: 'checks',
+            title: 'An agent explains the change',
+            text: 'The checks passed. Its guide helps you read the change, and counts for nothing in the approval.',
+            facts: [],
+            moving: [{ way: 'through', kind: 'change' }],
+        };
+    }
     return {
         at: 'checks',
         title: 'AI reviewers read the change',

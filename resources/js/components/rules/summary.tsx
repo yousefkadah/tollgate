@@ -256,6 +256,14 @@ export function settings(document: Partial<RuleDocument>): Setting[] {
             none: 'None',
             unset: reviewers.length === 0,
         },
+        {
+            key: 'review.guide',
+            label: 'Review guide',
+            value: review?.guide
+                ? `${agentLabels[review.guide.agent] ?? review.guide.agent} explains each change`
+                : 'No agent from these rules',
+            unset: !review?.guide,
+        },
         ...(
             [
                 ['tests', 'Test proposals may write'],

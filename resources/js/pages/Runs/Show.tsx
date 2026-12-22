@@ -22,6 +22,7 @@ import type {
     RunStep,
     Severity,
     SharedProps,
+    ShownGuide,
     Verdict,
 } from '../../types';
 import { Icon, type IconName } from '../../components/icons';
@@ -84,6 +85,8 @@ interface Props {
     ownComputer: OwnComputer | null;
     /** The command that puts a delivered change on a branch in the requester's own folder. */
     takeHome: string | null;
+    /** An agent's explanation of the change, or how to get one. */
+    guide: ShownGuide | null;
     steps: RunStep[];
     /** The loop the run's rules set, unless they can't be read any more. */
     loopRules: LoopRules | null;
@@ -125,6 +128,7 @@ export default function Show({
     planTokens,
     ownComputer,
     takeHome,
+    guide,
     steps,
     loopRules,
     week,
@@ -395,7 +399,7 @@ export default function Show({
                 </div>
             )}
 
-            {patch && <Changes key={run.patch_hash} patch={patch} hash={run.patch_hash} />}
+            {patch && <Changes key={run.patch_hash} patch={patch} hash={run.patch_hash} guide={guide} />}
 
             {run.status === 'awaiting_approval' && code && (
                 <ApprovalPanel
