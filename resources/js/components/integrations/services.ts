@@ -18,6 +18,14 @@ export interface IntegrationRow {
         account?: string | null;
         repositories?: string | null;
         manage_url?: string | null;
+        /** Whether someone allowed Tollgate there, instead of pasting a token. */
+        signed_in?: boolean;
+        client_id?: string | null;
+        /** What the service last said: whose connection it is, what it reaches, and why it stopped. */
+        who?: string | null;
+        reaches?: string | null;
+        checked_at?: string | null;
+        problem?: string | null;
     };
     has_token: boolean;
 }
@@ -43,6 +51,18 @@ export interface Service {
     /** What to press and pick there. */
     how: string;
     token: string;
+    /** For a service people sign in to: how to make Tollgate's app there, where Tollgate has none. */
+    app?: {
+        label: string;
+        at: (address: string) => string;
+        how: string;
+        /** What its form asks for, beside the name and the address to come back to. */
+        permissions: string;
+        /** What the service calls the app's ID. */
+        id: string;
+        /** Whether the person allows a code there, instead of being sent back. */
+        code?: boolean;
+    };
 }
 
 const https = (address: string) => {
@@ -86,6 +106,13 @@ export const services: Record<string, Service> = {
         ],
         how: 'The name and the one permission it needs, api, are filled in. Press the button to create it.',
         token: 'Access token',
+        app: {
+            label: 'Open GitLab’s applications',
+            at: (address) => `${https(address) ?? 'https://gitlab.com'}/-/user_settings/applications`,
+            how: 'Press Add new application, fill in these, and untick Confidential.',
+            permissions: 'api',
+            id: 'Application ID',
+        },
     },
     azure_devops: {
         name: 'Azure DevOps',
@@ -102,6 +129,13 @@ export const services: Record<string, Service> = {
         ],
         how: 'Press New Token. Under Code, tick Read & write and Status.',
         token: 'Personal access token',
+        app: {
+            label: 'Open Microsoft Entra',
+            at: () => 'https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/CreateApplicationBlade',
+            how: 'Register an app for accounts in any organizational directory. Add the platform “Mobile and desktop applications” with this address, and the Azure DevOps permissions.',
+            permissions: 'vso.code_write, vso.code_status',
+            id: 'Application (client) ID',
+        },
     },
     bitbucket: {
         name: 'Bitbucket Cloud',
@@ -134,6 +168,13 @@ export const services: Record<string, Service> = {
         make: [{ label: 'Open Linear’s API keys', at: () => 'https://linear.app/settings/account/security' }],
         how: 'Under Personal API keys, make a new key that can read and write: Tollgate comments on the issue.',
         token: 'API key',
+        app: {
+            label: 'Open Linear’s new app form',
+            at: () => 'https://linear.app/settings/api/applications/new',
+            how: 'Fill in these and press Create. Tollgate doesn’t need the client secret it shows.',
+            permissions: 'read, write',
+            id: 'Client ID',
+        },
     },
     sentry: {
         name: 'Sentry',
@@ -146,8 +187,16 @@ export const services: Record<string, Service> = {
                 at: (address) => `${https(address) ?? 'https://sentry.io'}/settings/account/api/auth-tokens/`,
             },
         ],
-        how: 'Press Create New Token. Reading is enough: give it no permission to write.',
+        how: 'Press Create New Token. Set Project, Issue & Event and Organization to Read, and nothing to write.',
         token: 'Auth token',
+        app: {
+            label: 'Open Sentry’s applications',
+            at: (address) => `${https(address) ?? 'https://sentry.io'}/settings/account/api/applications/`,
+            how: 'Press Create New Application and choose a public one, which has no secret.',
+            permissions: 'org:read, project:read, event:read',
+            id: 'Client ID',
+            code: true,
+        },
     },
     pagerduty: {
         name: 'PagerDuty',

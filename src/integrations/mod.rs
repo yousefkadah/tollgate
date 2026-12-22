@@ -11,8 +11,10 @@ pub mod exports;
 pub mod github_app;
 pub mod marked;
 pub mod pagerduty;
+pub mod reach;
 pub mod repository;
 pub mod sentry;
+pub mod sign_in;
 pub mod tickets;
 
 use base64::Engine;
@@ -33,10 +35,12 @@ pub struct Connection {
     pub api_url: String,
     token: Option<String>,
     email: Option<String>,
-    /// The organization's slug, for services that put it in every path (Sentry).
+    /// The organization's slug on Sentry, or the workspace's on Bitbucket.
     pub organization: Option<String>,
     /// Whether it signs in as a GitHub App's installation, rather than with a token.
     pub as_app: bool,
+    /// Whether a person allowed it at the service, rather than pasting a token.
+    pub signed_in: bool,
 }
 
 impl Connection {
@@ -48,15 +52,34 @@ impl Connection {
             .first()
             .await?
             .ok_or_else(|| laravel::abort_with(422, format!("Set up the {} integration first.", provider.label())))?;
+        Connection::of(&integration).await
+    }
+
+    /// The connection `integration` stores, with its sign-in renewed if it is about to end.
+    pub async fn of(integration: &Integration) -> laravel::Result<Connection> {
+        let provider = integration.provider;
+        if sign_in::is_one(&integration.settings) {
+            let access = sign_in::access(integration).await?;
+            return Ok(Connection::allowed(provider, &integration.settings, access));
+        }
         let secret = integration.token.as_ref().map(|token| token.to_string());
-        let mut connection = Connection::new(provider, &integration.settings, secret);
+        Connection::with(provider, &integration.settings, secret).await
+    }
+
+    /// The connection of a person who allowed Tollgate at the service.
+    pub fn allowed(provider: Provider, settings: &Value, access: String) -> Connection {
+        Connection {
+            signed_in: true,
+            ..Connection::new(provider, settings, Some(access))
+        }
+    }
+
+    /// The connection `settings` and a pasted `secret` make, whether they are stored yet or
+    /// not.
+    pub async fn with(provider: Provider, settings: &Value, secret: Option<String>) -> laravel::Result<Connection> {
+        let mut connection = Connection::new(provider, settings, secret);
         // A GitHub App stores its private key as the secret and signs in for each use.
-        let setting = |key: &str| {
-            integration.settings[key]
-                .as_str()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-        };
+        let setting = |key: &str| settings[key].as_str().map(str::trim).filter(|v| !v.is_empty());
         if provider == Provider::Github
             && let (Some(app_id), Some(installation)) = (setting("app_id"), setting("installation_id"))
         {
@@ -101,6 +124,7 @@ impl Connection {
             email: setting("email"),
             organization: setting("organization"),
             as_app: false,
+            signed_in: false,
         }
     }
 
@@ -136,6 +160,7 @@ impl Connection {
                 Some(email) => request.basic_auth(email, token),
                 None => request.token(token),
             },
+            Provider::Linear | Provider::AzureDevops if self.signed_in => request.token(token),
             Provider::Linear => request.header("authorization", token.as_str()),
             // A personal access token, as Basic credentials with an empty user name.
             Provider::AzureDevops => request.basic_auth("", token),
@@ -145,6 +170,9 @@ impl Connection {
     /// The `Authorization` header Git sends when fetching, if there is a token.
     pub fn git_authorization(&self) -> Option<String> {
         let token = self.token.as_ref()?;
+        if self.provider == Provider::AzureDevops && self.signed_in {
+            return Some(format!("Bearer {token}"));
+        }
         let user = match self.provider {
             Provider::Github => "x-access-token",
             Provider::AzureDevops => "",

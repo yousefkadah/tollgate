@@ -13,6 +13,7 @@ use app::models::{AgentRun, CodeHost, Integration, Organization, Project, Provid
 use app::support::artifacts::{StoredChange, StoredChangeKind, StoredEntry};
 use app::workflows::RunAgent;
 use laravel::db::Json;
+use laravel::http::client;
 use laravel::model::create;
 use laravel::testing::TestRun;
 use laravel::testing::prelude::*;
@@ -298,10 +299,14 @@ async fn a_bitbucket_integration_is_bitbucket_clouds(app: Application) -> larave
     let organization = Organization::factory().create().await?;
     let chief = member(&organization, Role::ChiefEngineer).await?;
     let organization_id = organization.id.to_string();
+    let _http = client::fake()
+        .with("api.bitbucket.org/2.0/*", json!({ "values": [] }))
+        .prevent_stray_requests();
     let save = |url: &'static str| {
         app.post("/integrations").acting_as(&chief).form([
             ("organization_id", organization_id.as_str()),
             ("provider", "bitbucket"),
+            ("organization", "acme"),
             ("url", url),
             ("token", bitbucket::TOKEN),
         ])

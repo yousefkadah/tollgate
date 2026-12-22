@@ -15,6 +15,7 @@ use app::workflows::RunAgent;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use laravel::db::Json;
+use laravel::http::client;
 use laravel::model::create;
 use laravel::testing::TestRun;
 use laravel::testing::prelude::*;
@@ -266,6 +267,9 @@ async fn an_azure_devops_integration_needs_its_organizations_address(app: Applic
     let organization = Organization::factory().create().await?;
     let chief = member(&organization, Role::ChiefEngineer).await?;
     let organization_id = organization.id.to_string();
+    let _http = client::fake()
+        .with("dev.azure.com/contoso/*", json!({ "value": [] }))
+        .prevent_stray_requests();
     let save = |url: &'static str| {
         app.post("/integrations").acting_as(&chief).form([
             ("organization_id", organization_id.as_str()),

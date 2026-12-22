@@ -15,6 +15,7 @@ use app::models::{
     Organization, Project, Provider, Role, RuleDocument, RunMode, RunStatus, Scope, User,
 };
 use app::workflows::RunAgent;
+use laravel::http::client;
 use laravel::model::{create, update};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
@@ -89,8 +90,8 @@ async fn watched(scratch: &mut Scratch, rules: RuleDocument, sentry_project: &st
 }
 
 /// An organization whose project reads PagerDuty service `PCHECKOUT` and the Datadog
-/// monitors tagged `service:checkout`, with both integrations saved through the form.
-async fn on_call(app: &Application, scratch: &mut Scratch, rules: RuleDocument) -> laravel::Result<Watched> {
+/// monitors tagged `service:checkout`, with both connected.
+async fn on_call(scratch: &mut Scratch, rules: RuleDocument) -> laravel::Result<Watched> {
     let organization = Organization::factory().create().await?;
     active_rules(&organization, rules).await?;
     let repo = demo_repo(scratch);
@@ -100,29 +101,21 @@ async fn on_call(app: &Application, scratch: &mut Scratch, rules: RuleDocument) 
         datadog_monitor_tag: Some(datadog::TAG.to_string()),
     })
     .await?;
-    let chief = member(&organization, Role::ChiefEngineer).await?;
-    let organization_id = organization.id.to_string();
-    for fields in [
-        vec![
-            ("provider", "pagerduty"),
-            ("url", pagerduty::URL),
-            ("token", pagerduty::TOKEN),
-        ],
-        vec![
-            ("provider", "datadog"),
-            ("url", datadog::URL),
-            ("token", datadog::API_KEY),
-            ("application_key", datadog::APPLICATION_KEY),
-        ],
+    for (provider, url, token) in [
+        (Provider::Pagerduty, pagerduty::URL, pagerduty::TOKEN.to_string()),
+        (
+            Provider::Datadog,
+            datadog::URL,
+            format!("{}:{}", datadog::API_KEY, datadog::APPLICATION_KEY),
+        ),
     ] {
-        let mut form = vec![("organization_id", organization_id.as_str())];
-        form.extend(fields);
-        app.post("/integrations")
-            .acting_as(&chief)
-            .from("/integrations")
-            .form(form)
-            .await
-            .assert_redirect_back_without_errors();
+        create!(Integration {
+            organization_id: organization.id,
+            provider,
+            settings: json!({ "url": url }),
+            token,
+        })
+        .await?;
     }
     let engineer = member(&organization, Role::Engineer).await?;
     Ok(Watched {
@@ -448,14 +441,13 @@ async fn a_dismissed_proposal_cannot_be_started(app: Application) -> laravel::Re
 
 #[laravel::test(app = common::app)]
 async fn incidents_and_monitors_become_alerts_and_runbooks_once_where_the_rules_give_their_kind_paths(
-    app: Application,
+    _app: Application,
 ) -> laravel::Result<()> {
     let mut scratch = Scratch::new();
     let (pager, dog) = (PagerDuty::default(), Datadog::default());
     let _http = signals::fake(Sentry::default(), pager.clone(), dog.clone());
-    let watched = on_call(&app, &mut scratch, rules_for_on_call()).await?;
+    let watched = on_call(&mut scratch, rules_for_on_call()).await?;
     let runbooks_only = on_call(
-        &app,
         &mut scratch,
         RuleDocument {
             improvements: Some(ImprovementsDocument {
@@ -466,7 +458,7 @@ async fn incidents_and_monitors_become_alerts_and_runbooks_once_where_the_rules_
         },
     )
     .await?;
-    let tests_only = on_call(&app, &mut scratch, rules_with_tests()).await?;
+    let tests_only = on_call(&mut scratch, rules_with_tests()).await?;
 
     let collected = improvements::collect().await?;
     assert!(collected.failed.is_empty(), "{:?}", collected.failed);
@@ -616,7 +608,7 @@ async fn alert_and_runbook_proposals_start_through_the_same_gate_on_their_paths(
 ) -> laravel::Result<()> {
     let mut scratch = Scratch::new();
     let _http = signals::fake(Sentry::default(), PagerDuty::default(), Datadog::default());
-    let watched = on_call(&app, &mut scratch, rules_for_on_call()).await?;
+    let watched = on_call(&mut scratch, rules_for_on_call()).await?;
     improvements::collect().await?;
     let found = proposals(&watched.project).await?;
     let (alert, runbook) = (&found[0], &found[2]);
@@ -692,7 +684,7 @@ async fn alert_and_runbook_proposals_start_through_the_same_gate_on_their_paths(
 }
 
 #[laravel::test(app = common::app)]
-async fn a_source_that_cannot_be_read_does_not_stop_the_others(app: Application) -> laravel::Result<()> {
+async fn a_source_that_cannot_be_read_does_not_stop_the_others(_app: Application) -> laravel::Result<()> {
     let mut scratch = Scratch::new();
     let rules = RuleDocument {
         improvements: Some(ImprovementsDocument {
@@ -701,7 +693,7 @@ async fn a_source_that_cannot_be_read_does_not_stop_the_others(app: Application)
         }),
         ..rules_with_tests()
     };
-    let mut watched = on_call(&app, &mut scratch, rules).await?;
+    let mut watched = on_call(&mut scratch, rules).await?;
     update!(watched.project {
         sentry_project: Some("demo-api".to_string()),
     })
@@ -760,6 +752,12 @@ async fn a_source_that_cannot_be_read_does_not_stop_the_others(app: Application)
 
 #[laravel::test(app = common::app)]
 async fn pagerduty_and_datadog_integrations_keep_their_keys_encrypted(app: Application) -> laravel::Result<()> {
+    let monitors = json!({ "monitors": [], "metadata": { "total_count": 5 } });
+    let _http = client::fake()
+        .with("api.datadog.test/*", monitors.clone())
+        .with("api.datadoghq.eu/*", monitors)
+        .with("api.pagerduty.com/*", json!({ "services": [], "more": false }))
+        .prevent_stray_requests();
     let organization = Organization::factory().create().await?;
     let chief = member(&organization, Role::ChiefEngineer).await?;
     let organization_id = organization.id.to_string();

@@ -5,7 +5,9 @@ use laravel::prelude::*;
 use crate::actions::evidence::{self, SigningKey};
 use crate::actions::projects::{self, NewProject};
 use crate::actions::runs::{self, NewRun};
-use crate::actions::{audits, exports, improvements, journal, marked_tickets, merges, policy_repository, tokens};
+use crate::actions::{
+    audits, connections, exports, improvements, journal, marked_tickets, merges, policy_repository, tokens,
+};
 use crate::integrations::{datadog, pagerduty, sentry};
 use crate::models::{
     AgentRun, CodeHost, Organization, Project, ProjectPolicy, RunMode, RunStatus, Scope, User, Worker, WorkerLocation,
@@ -344,6 +346,18 @@ pub async fn check_merges(console: &mut Console) -> laravel::Result<u8> {
         checked.merged,
         checked.closed,
         checked.failed.len()
+    ));
+    Ok(0)
+}
+
+/// Ask each connected service whether its token still works, once a day. The scheduler
+/// runs this hourly.
+#[command("tollgate:check-connections")]
+pub async fn check_connections(console: &mut Console) -> laravel::Result<u8> {
+    let checked = connections::check_due().await?;
+    console.line(format!(
+        "Asked {} services: {} no longer accept their token.",
+        checked.asked, checked.broken
     ));
     Ok(0)
 }

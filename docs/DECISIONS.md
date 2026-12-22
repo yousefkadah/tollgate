@@ -918,3 +918,23 @@ Autopilot refused the one agent a developer with a Claude plan and no API key ca
 - No dependency was added.
 
 **Trade-off:** the person still types a command, so this isn't development that runs by itself. A sandboxed agent with a model route is. And with one change under way at a time, a run nobody opens holds up the project's other marked tickets until it is opened, given up or a week old.
+
+## 0069 Connect every service by going there, where it allows that
+
+**Decided:** December 2026. Changes 0062.
+
+Only GitHub connected without a token. The owner asked that a person go to the service, allow Tollgate there and come back, with no token or key to copy. No other service makes an app on the spot, as GitHub does from a manifest. They have OAuth, where the vendor registers an app once and usually keeps a secret. Tollgate is open source and runs on people's own machines, so a secret in it would be no secret.
+
+- **Where the service accepts an app without a secret, people sign in there**: GitLab, Linear and Azure DevOps with a code and PKCE, Sentry with a code the person allows there (its device flow). GitLab and Sentry work on a server of one's own too.
+- **The app's ID is public.** Once Tollgate's owner has registered it with a service, the ID ships in `sign_in::BUILT_IN`. An operator can set their own with `TOLLGATE_*_APP_ID`. **None is registered yet**, so for now each Tollgate registers its own once: the panel opens the service's page, gives the name, the address to come back to and the permissions to copy, and asks for the ID. After that, connecting again asks for nothing.
+- **What comes back decides nothing by itself.** The trust core's `connect::accept`, written for GitHub, decides here too: an answer counts only with the random value of a sign-in this person started, for this organization, within the hour, once. The attempt and its PKCE verifier stay in the server's session.
+- **Access is renewed as it runs out**, under a lock, because these services replace the renewal token each time and two runs renewing at once would lose the connection. Both tokens are encrypted together. If the service ended the sign-in, the page says to connect again.
+- **Jira, Bitbucket, PagerDuty and Datadog keep a token.** Jira and Bitbucket want a client secret, PagerDuty reviews an app before other accounts may use it and refuses `http://localhost`, and Datadog lets apps sign in only for AI tools. The dynamic registration some services offer is for AI tools too, and its tokens don't work on the API Tollgate uses. The panel opens the right page and says what to allow.
+- **Every connection is tried before it is kept.** Tollgate asks the service who it is and what it reaches. A refused token is explained beside its field, and the connection that worked stays. The page shows whose connection it is and what it reaches. `tollgate:check-connections` asks each one again once a day, and one that stopped says why.
+- **Every code host lists its repositories, and Tollgate looks inside them**, as it did only on GitHub. The guess at usual places is gone. Bitbucket no longer lists repositories across workspaces, so it asks for the workspace's name.
+- Tested with stand-ins that answer as each service documents. **Not yet tried with the real services.** Two things the documents leave open: whether Azure DevOps takes these access tokens for Git itself, and personal Microsoft accounts, which its sign-in doesn't support.
+- No dependency was added.
+
+**Trade-off:** a signed-in connection can do what the person allowed, as that person. GitHub's app reaches only the repositories chosen; GitLab's `api` permission reaches everything the person does there. The panel names the permissions, and a token limited to one project still works.
+
+See THREAT-MODEL.md, T38.

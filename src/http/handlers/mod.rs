@@ -15,6 +15,8 @@ pub mod helper_messages;
 pub mod improvement_dismissals;
 pub mod improvement_runs;
 pub mod improvements;
+pub mod integration_checks;
+pub mod integration_sign_ins;
 pub mod integrations;
 pub mod metrics;
 pub mod model_routes;

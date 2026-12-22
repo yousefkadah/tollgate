@@ -13,11 +13,10 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use laravel::http::client::{self, PendingRequest};
 use laravel::prelude::*;
 use laravel::str;
-use serde::Serialize;
 use serde_json::{Value, json};
 use tollgate_core::connect;
 
-use super::{Connection, expect_success};
+use super::expect_success;
 use crate::models::Provider;
 
 /// The JWT that identifies the App itself, issued at `now` (seconds since the epoch).
@@ -177,98 +176,6 @@ pub async fn installation(app_id: &str, owner: &str, private_key_pem: &str) -> l
                 .filter(|url| url.starts_with("https://github.com/"))
                 .map(String::from),
         })
-    }))
-}
-
-/// A repository Tollgate may use.
-#[derive(Clone, Debug, Serialize)]
-pub struct Repository {
-    /// Its path, such as `owner/name`.
-    pub name: String,
-    pub branch: String,
-}
-
-/// The repositories the connection reaches, up to a hundred, by name. An app lists what it
-/// is installed on; a token, what its owner gave it.
-pub async fn repositories(connection: &Connection) -> laravel::Result<Vec<Repository>> {
-    let by_app = connection.as_app;
-    let response = connection
-        .api()
-        .get(if by_app {
-            "/installation/repositories"
-        } else {
-            "/user/repos"
-        })
-        .query([("per_page", "100")])
-        .await?;
-    let body: Value = expect_success(response, Provider::Github, "list the repositories")?.json()?;
-    let listed = if by_app { &body["repositories"] } else { &body };
-    let mut found: Vec<Repository> = listed
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|repository| repository["archived"] != true)
-        .filter_map(|repository| {
-            Some(Repository {
-                name: repository["full_name"].as_str()?.to_string(),
-                branch: repository["default_branch"].as_str()?.to_string(),
-            })
-        })
-        .collect();
-    found.sort_by_key(|repository| repository.name.to_lowercase());
-    Ok(found)
-}
-
-/// What a repository holds, for whoever adds it as a project.
-pub struct Contents {
-    /// Its path as GitHub spells it.
-    pub repo: String,
-    pub branch: String,
-    /// The files on that branch.
-    pub files: Vec<String>,
-    /// Whether that is all of them: GitHub lists only part of a very large repository.
-    pub complete: bool,
-}
-
-/// Reads what the default branch of `repo` holds. `Err` says why it can't be read, for
-/// whoever named it.
-pub async fn contents(connection: &Connection, repo: &str) -> laravel::Result<Result<Contents, String>> {
-    let Some((owner, name)) = repo.split_once('/') else {
-        return Ok(Err("That isn't a repository's path. Use owner/name.".to_string()));
-    };
-    let get = |path: &str| {
-        connection
-            .api()
-            .get(path)
-            .url_parameters([("owner", owner), ("repo", name)])
-    };
-    let response = get("/repos/{owner}/{repo}").await?;
-    if matches!(response.status().as_u16(), 403 | 404) {
-        return Ok(Err(format!(
-            "GitHub shows Tollgate no repository named {repo}. Check its name, or allow Tollgate to use it on GitHub."
-        )));
-    }
-    let about: Value = expect_success(response, Provider::Github, "show the repository")?.json()?;
-    let response = get("/repos/{owner}/{repo}/git/trees/HEAD")
-        .query([("recursive", "1")])
-        .await?;
-    if response.status().as_u16() == 409 {
-        return Ok(Err(
-            "The repository has no commits yet. Tollgate works from what is committed.".to_string(),
-        ));
-    }
-    let tree: Value = expect_success(response, Provider::Github, "list the repository's files")?.json()?;
-    Ok(Ok(Contents {
-        repo: about["full_name"].as_str().unwrap_or(repo).to_string(),
-        branch: about["default_branch"].as_str().unwrap_or("main").to_string(),
-        files: tree["tree"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|entry| entry["type"] == "blob")
-            .filter_map(|entry| Some(entry["path"].as_str()?.to_string()))
-            .collect(),
-        complete: tree["truncated"] == false,
     }))
 }
 

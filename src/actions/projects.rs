@@ -17,7 +17,8 @@ use tollgate_core::sandbox::Image;
 
 use crate::actions::own_computer::word;
 use crate::actions::{journal, rules};
-use crate::integrations::{Connection, github_app};
+use crate::integrations::Connection;
+use crate::integrations::code_host::browse;
 use crate::models::{CheckSpec, CodeHost, Organization, Project, RuleDocument, RuleLevel, RuleSet, User};
 use crate::support::slug_or;
 
@@ -106,7 +107,7 @@ pub async fn add_with_rules(
 /// What a repository holds, as a start for the form.
 #[derive(Debug, Serialize)]
 pub struct Found {
-    /// Its path on GitHub, or its own folder here, which the given one may be inside.
+    /// Its path on its code host, or its own folder here, which the given one may be inside.
     pub repo: String,
     pub name: String,
     pub branch: String,
@@ -118,6 +119,8 @@ pub struct Found {
     pub build: Option<Build>,
     pub protected: Vec<String>,
     pub files: usize,
+    /// Whether that is all of them: a code host lists only part of a very large repository.
+    pub complete: bool,
 }
 
 impl Found {
@@ -133,18 +136,22 @@ impl Found {
             build: None,
             protected: worth_protecting(files),
             files: files.len(),
+            complete: true,
         }
     }
 }
 
-/// Reads the repository `repo` names on GitHub, from what GitHub lists of it. `Err` says
+/// Reads the repository `repo` names on `host`, from what the host lists of it. `Err` says
 /// what is wrong, for whoever named it.
-pub async fn look_on_github(connection: &Connection, repo: &str) -> laravel::Result<Result<Found, String>> {
+pub async fn look_on(host: CodeHost, connection: &Connection, repo: &str) -> laravel::Result<Result<Found, String>> {
     let repo = repo.trim();
-    if !hosted_repository(repo, CodeHost::Github) {
-        return Ok(Err("That isn't a repository's path. Use owner/name.".to_string()));
+    if !hosted_repository(repo, host) {
+        return Ok(Err(format!(
+            "That isn't a repository's path. Use {}.",
+            repository_form(host)
+        )));
     }
-    let contents = match github_app::contents(connection, repo).await? {
+    let contents = match browse::contents(connection, repo).await? {
         Ok(contents) => contents,
         Err(problem) => return Ok(Err(problem)),
     };
@@ -152,7 +159,11 @@ pub async fn look_on_github(connection: &Connection, repo: &str) -> laravel::Res
     let files: Vec<&str> = contents.files.iter().map(String::as_str).collect();
     let mut found = Found::of(contents.repo.clone(), name, contents.branch, &files);
     if !contents.complete {
+        found.complete = false;
         for usual in USUAL_PLACES {
+            if usual.starts_with(".github") && host != CodeHost::Github {
+                continue;
+            }
             if !found.protected.iter().any(|pattern| pattern == usual) {
                 found.protected.push(usual.to_string());
             }
@@ -345,8 +356,10 @@ fn worth_protecting(files: &[&str]) -> Vec<String> {
     if files.iter().any(|file| file.starts_with(".github/")) {
         patterns.push(".github/**".to_string());
     }
-    if files.contains(&".gitlab-ci.yml") {
-        patterns.push(".gitlab-ci.yml".to_string());
+    for pipeline in [".gitlab-ci.yml", "azure-pipelines.yml", "bitbucket-pipelines.yml"] {
+        if files.contains(&pipeline) {
+            patterns.push(pipeline.to_string());
+        }
     }
     for folder in ["tests", "test", "spec", "__tests__"] {
         if files
@@ -513,6 +526,16 @@ pub fn hosted_repository(repo: &str, host: CodeHost) -> bool {
         _ => segments.len() == 2,
     };
     count_ok && segments.iter().all(plain)
+}
+
+fn repository_form(host: CodeHost) -> &'static str {
+    match host {
+        CodeHost::Local => "a folder",
+        CodeHost::Github => "owner/name",
+        CodeHost::Gitlab => "group/project",
+        CodeHost::AzureDevops => "project/repository",
+        CodeHost::Bitbucket => "workspace/repository",
+    }
 }
 
 /// What a repository path looks like on each host.

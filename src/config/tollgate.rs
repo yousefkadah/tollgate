@@ -75,6 +75,17 @@ pub struct Tollgate {
     #[env("TOLLGATE_ROUTE_ESTIMATE_OUTPUT_TOKENS", default = 50000)]
     pub route_estimate_output_tokens: u64,
 
+    /// The IDs of the apps Tollgate signs in to these services with, in place of the ones
+    /// it comes with. They are public, not secrets: each app has none.
+    #[env("TOLLGATE_GITLAB_APP_ID")]
+    pub gitlab_app_id: Option<String>,
+    #[env("TOLLGATE_LINEAR_APP_ID")]
+    pub linear_app_id: Option<String>,
+    #[env("TOLLGATE_SENTRY_APP_ID")]
+    pub sentry_app_id: Option<String>,
+    #[env("TOLLGATE_AZURE_DEVOPS_APP_ID")]
+    pub azure_devops_app_id: Option<String>,
+
     /// Where an agent's model traffic goes: this application's own address, as Docker
     /// containers reach it. The relay on each run's network forwards here and nowhere
     /// else.

@@ -84,6 +84,8 @@ impl Github {
                     { "full_name": "dev/old", "default_branch": "main", "archived": true },
                 ] }),
             )
+            .with("api.github.com/user", json!({ "login": "dev" }))
+            .with("api.github.com/user/repos*", json!([]))
             .with("api.github.com/repos/dev/*", |request: &Request| {
                 let path = request.url().split_once("/repos/dev/").unwrap().1;
                 let file = |path: &str| json!({ "path": path, "type": "blob" });
@@ -565,11 +567,11 @@ async fn a_new_project_picks_from_the_repositories_tollgate_may_use(app: Applica
         .get(format!("/organizations/{}/projects/create", organization.id))
         .acting_as(&person)
         .await;
-    page.assert_ok().assert_inertia().missing("repositories");
+    page.assert_ok().assert_inertia().missing("offered");
     github.http.assert_nothing_sent();
-    page.assert_inertia().reload_only(&["repositories"]).await.equals(
-        "repositories",
-        json!([{ "name": "dev/parking-fees", "branch": "trunk" }]),
+    page.assert_inertia().reload_only(&["offered"]).await.equals(
+        "offered",
+        json!({ "host": "github", "repositories": [{ "name": "dev/parking-fees", "branch": "trunk" }] }),
     );
     Ok(())
 }
