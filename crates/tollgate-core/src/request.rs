@@ -143,6 +143,67 @@ impl Standing {
     }
 }
 
+/// How one attempt at a change stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Attempt {
+    /// It is under way, or its request is open.
+    Open,
+    /// Its request was merged.
+    Merged,
+    /// It ended without a merge, or a later attempt took its place.
+    Stopped,
+}
+
+/// How a change stands that another one follows, and so may not merge before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Followed {
+    /// It merged.
+    Merged,
+    /// It may still merge.
+    Open,
+    /// No attempt at it can merge any more.
+    Stopped,
+}
+
+impl Followed {
+    /// How the change stands, given every attempt at it. One merged attempt is enough, and
+    /// a change nothing is known of can't merge.
+    pub fn by(attempts: &[Attempt]) -> Followed {
+        if attempts.contains(&Attempt::Merged) {
+            Followed::Merged
+        } else if attempts.contains(&Attempt::Open) {
+            Followed::Open
+        } else {
+            Followed::Stopped
+        }
+    }
+
+    /// Its name in the record.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Followed::Merged => "merged",
+            Followed::Open => "open",
+            Followed::Stopped => "stopped",
+        }
+    }
+}
+
+/// How everything Tollgate's own status waits for stands together: the `checks` the rules
+/// name and the change this one follows. `None` when there is neither.
+pub fn together(checks: Option<Standing>, followed: Option<Followed>) -> Option<Standing> {
+    let followed = followed.map(|followed| match followed {
+        Followed::Merged => Standing::Passed,
+        Followed::Open => Standing::Waiting,
+        Followed::Stopped => Standing::Failed,
+    });
+    match (checks, followed) {
+        (None, only) | (only, None) => only,
+        (Some(Standing::Failed), _) | (_, Some(Standing::Failed)) => Some(Standing::Failed),
+        (Some(Standing::Passed), Some(Standing::Passed)) => Some(Standing::Passed),
+        _ => Some(Standing::Waiting),
+    }
+}
+
 impl RequestRules {
     /// Combines the levels. A draft wins over ready, and every check any level names must
     /// pass, so a level can only add to what another asks.

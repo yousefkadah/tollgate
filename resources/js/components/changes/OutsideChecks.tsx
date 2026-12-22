@@ -15,14 +15,14 @@ const states: Record<State, { says: string; icon: IconName; look: string; bar: s
 const order: State[] = ['failed', 'running', 'missing', 'no_result', 'passed'];
 
 const standings = {
-    passed: { says: 'Every check your rules name passed', look: 'bg-sign text-white' },
-    waiting: { says: 'Waiting for the checks your rules name', look: 'bg-live/20 text-ink' },
-    failed: { says: 'A check your rules name failed', look: 'bg-stop text-white' },
+    passed: { says: 'Nothing left to wait for', look: 'bg-sign text-white' },
+    waiting: { says: 'Waiting for what must pass', look: 'bg-live/20 text-ink' },
+    failed: { says: 'Something that must pass failed', look: 'bg-stop text-white' },
 };
 
 /** The checks other services ran on the delivered change: CI, scanners and code quality. */
 export default function OutsideChecks({ outside, host }: { outside: Outside; host: string }) {
-    const { checks, missing, standing, unread } = outside;
+    const { checks, missing, standing, unread, followed } = outside;
     const all: { name: string; url: string | null; needed: boolean; state: State }[] = [
         ...checks,
         ...missing.map((name) => ({ name, url: null, needed: true, state: 'missing' as const })),
@@ -71,8 +71,8 @@ export default function OutsideChecks({ outside, host }: { outside: Outside; hos
             )}
             {standing && (
                 <p className="mt-3 text-xs text-muted">
-                    Tollgate’s own check on {host} passes once the ones that must pass do, so {host} only has to require
-                    that one.
+                    Tollgate’s own check on {host} passes once the ones that must pass do
+                    {followed && ' and the change this one follows is merged'}, so {host} only has to require that one.
                 </p>
             )}
         </section>

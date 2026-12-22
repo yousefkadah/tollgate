@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 
 import CommandBox from '../../components/CommandBox';
 import Changes from '../../components/changes/Changes';
+import ChangeSet, { type ChangeInSet } from '../../components/changes/ChangeSet';
 import OutsideChecks from '../../components/changes/OutsideChecks';
 import UsedBy, { type UsingProject } from '../../components/changes/UsedBy';
 import { hostNames } from '../../components/map/LoopScene';
@@ -91,6 +92,8 @@ interface Props {
     /** An agent's explanation of the change, or how to get one. */
     guide: ShownGuide | null;
     usedBy: UsingProject[];
+    changeSet: ChangeInSet[];
+    mayLetGo: boolean;
     steps: RunStep[];
     /** The loop the run's rules set, unless they can't be read any more. */
     loopRules: LoopRules | null;
@@ -134,6 +137,8 @@ export default function Show({
     takeHome,
     guide,
     usedBy,
+    changeSet,
+    mayLetGo,
     steps,
     loopRules,
     week,
@@ -408,13 +413,15 @@ export default function Show({
                 </div>
             )}
 
+            <ChangeSet changes={changeSet} run={run.id} mayLetGo={mayLetGo} />
+
             {patch && <Changes key={run.patch_hash} patch={patch} hash={run.patch_hash} guide={guide} />}
 
             <UsedBy
                 projects={usedBy}
                 affects={guide?.guide?.affects ?? null}
                 run={run.id}
-                delivered={run.status === 'delivered'}
+                ready={['awaiting_approval', 'approved', 'delivered'].includes(run.status)}
             />
 
             {run.status === 'awaiting_approval' && code && (

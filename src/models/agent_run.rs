@@ -90,6 +90,8 @@ pub struct AgentRun {
     pub outside: Option<Json<OutsideChecks>>,
     /// The delivered run whose open request this attempt goes to, instead of a new one.
     pub updates_run_id: Option<u64>,
+    /// An attempt at the change in another project this one waits for, so they merge in order.
+    pub follows_run_id: Option<u64>,
     /// What the run drew when its rules named a challenger.
     pub challenger: Option<Json<ChallengerDraw>>,
     pub created_at: Timestamp,
@@ -139,9 +141,12 @@ pub struct OutsideChecks {
     pub checks: Vec<OutsideCheck>,
     /// Checks the rules name that nothing reported yet.
     pub missing: Vec<String>,
-    /// How the checks the rules name stand, as Tollgate's own status on the request says:
-    /// `passed`, `waiting` or `failed`. `None` when they name none.
+    /// What Tollgate's own status on the request says of the checks the rules name and the
+    /// change this one follows: `passed`, `waiting` or `failed`. `None` without either.
     pub standing: Option<String>,
+    /// How the change this one follows stood: `merged`, `open` or `stopped`.
+    #[serde(default)]
+    pub followed: Option<String>,
     /// Why they couldn't be read.
     pub unread: Option<String>,
     /// When they were first and last read.

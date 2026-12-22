@@ -18,13 +18,14 @@ export default function UsedBy({
     projects,
     affects,
     run,
-    delivered,
+    ready,
 }: {
     projects: UsingProject[];
     /** `null` when no guide says. */
     affects: ChangeGuide['affects'];
     run: number;
-    delivered: boolean;
+    /** Whether the change is far enough for another to follow it. */
+    ready: boolean;
 }) {
     if (projects.length === 0) return null;
     const said = (name: string) => affects?.filter((one) => one.project === name) ?? [];
@@ -60,7 +61,7 @@ export default function UsedBy({
                             {affects && project.asked && touched.length === 0 && (
                                 <p className="mt-2 text-muted">The guide sees nothing to change here.</p>
                             )}
-                            {delivered && project.may_start && (
+                            {ready && project.may_start && (
                                 <Link
                                     href={`/runs/create?project_id=${project.id}&after=${run}`}
                                     className="mt-3 inline-flex min-h-10 items-center gap-1.5 self-start rounded-lg border border-rule px-3 font-medium text-sign hover:bg-paper"

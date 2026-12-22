@@ -43,7 +43,17 @@ pub async fn follow_on(run: &AgentRun, project: &Project) -> laravel::Result<Opt
         return Ok(None);
     };
     let changed = Project::find_or_fail(run.project_id).await?;
-    let mut task = format!("{} changed, and this project uses it", changed.name);
+    let changes = if run.delivery.is_some() {
+        "changed"
+    } else {
+        "is about to change"
+    };
+    // The first line names the request on the code host, which may be public, so the other
+    // project's name comes after it.
+    let mut task = format!(
+        "Keep up with a change in a project this one uses\n\n{} {changes}, and this project uses it",
+        changed.name
+    );
     if let Some(how) = &link.how {
         task.push_str(&format!(" ({how})"));
     }
