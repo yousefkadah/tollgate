@@ -7,6 +7,9 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - **A live map.** Each run's page now draws the run: where its agent is in the loop, what happened at every step, and the rules you set for it. Pick a step to go back to it, or play the run from its start.
 - **Your whole system on the dashboard.** One map of everything Tollgate connects, which of its ten steps run by themselves, which need you, and what is at each now. A second view shows every agent at once.
 - While AI reviewers read a change, its run says so instead of "Waiting for approval".
+- **Autopilot.** A new page with two switches per project, both off until your rules turn them on. **Retry failed checks** sends a change whose required checks failed back to its agent, told what failed, within the attempts a change gets. **Start marked tickets** starts open tickets labelled `tollgate` on GitHub, GitLab, Jira or Linear, in the name of whoever switched it on, one at a time by default. Tickets from outside the team, from bots or hiding text wait for a person. A person still approves every change.
+- A failed check's run page shows the end of what it printed.
+- `serve` now looks for marked tickets every minute; `tollgate:start-marked` does the same once. Run `./tollgate migrate` after updating: one migration adds what this needs.
 
 ## 1.0.0-beta.1 (December 2026)
 

@@ -9,8 +9,8 @@ use serde::Serialize;
 
 use crate::actions::{own_computer, runs};
 use crate::models::{
-    AgentRun, AgentRunPolicy, Improvement, ImprovementPolicy, ImprovementState, Project, RuleLevel, RuleSet,
-    RuleStatus, RuleVersion, RuleVersionPolicy, RunStatus, User,
+    AgentRun, AgentRunPolicy, Improvement, ImprovementPolicy, ImprovementState, MarkedTicket, MarkedTicketState,
+    Project, ProjectPolicy, RuleLevel, RuleSet, RuleStatus, RuleVersion, RuleVersionPolicy, RunStatus, User,
 };
 
 /// How many changes and proposals are looked at, newest first. What a person has to do
@@ -49,6 +49,8 @@ pub enum Kind {
     Rules,
     /// An improvement to start or dismiss.
     Proposal,
+    /// A marked ticket that waits for a person to read it before it starts.
+    Ticket,
 }
 
 /// What waits for `user` in `projects`, and in the organizations named in `organizations`.
@@ -131,7 +133,7 @@ pub async fn of(user: &User, projects: &[Project], organizations: &BTreeMap<u64,
     }
 
     let proposals = Improvement::query()
-        .filter(Improvement::project_id.is_in(ids) & Improvement::state.eq(ImprovementState::Proposed))
+        .filter(Improvement::project_id.is_in(ids.clone()) & Improvement::state.eq(ImprovementState::Proposed))
         .latest(Improvement::id)
         .limit(LOOKED_AT)
         .get()
@@ -145,6 +147,27 @@ pub async fn of(user: &User, projects: &[Project], organizations: &BTreeMap<u64,
                 title: improvement.title,
                 tier: None,
                 since: improvement.created_at,
+            });
+        }
+    }
+    let held = MarkedTicket::query()
+        .filter(MarkedTicket::project_id.is_in(ids.clone()) & MarkedTicket::state.eq(MarkedTicketState::Held))
+        .latest(MarkedTicket::id)
+        .limit(LOOKED_AT)
+        .get()
+        .await?;
+    for ticket in held {
+        let Some(project) = projects.iter().find(|project| project.id == ticket.project_id) else {
+            continue;
+        };
+        if user.can(ProjectPolicy::start_run, project).await? {
+            for_you.push(Item {
+                kind: Kind::Ticket,
+                id: ticket.id,
+                place: project.name.clone(),
+                title: ticket.title,
+                tier: None,
+                since: ticket.updated_at,
             });
         }
     }

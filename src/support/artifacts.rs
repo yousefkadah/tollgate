@@ -10,7 +10,7 @@ use tollgate_core::hash::Digest;
 use tollgate_core::review::{Assessment, Requirement, Shortfall, Verdict};
 use tollgate_core::sandbox::Exit;
 use tollgate_core::tree::{Change, ChangeKind, Entry, EntryKind};
-use tollgate_core::verify::{CheckResult, Report};
+use tollgate_core::verify::{self, CheckResult, Report};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredChange {
@@ -69,6 +69,9 @@ pub struct StoredCheck {
     pub stderr: String,
     pub truncated: bool,
     pub passed: bool,
+    /// The end of what a failed check printed. Absent from reports made before it was kept.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub printed: String,
 }
 
 /// A change's risk score and what its approval needs, kept for the run page. Never read
@@ -368,6 +371,7 @@ impl From<&CheckResult> for StoredCheck {
             stderr: check.stderr.to_hex(),
             truncated: check.truncated,
             passed: check.passed(),
+            printed: check.printed.clone(),
         }
     }
 }
@@ -385,6 +389,11 @@ impl TryFrom<&StoredCheck> for CheckResult {
             stdout: digest(&stored.stdout, "check output digest")?,
             stderr: digest(&stored.stderr, "check output digest")?,
             truncated: stored.truncated,
+            // A worker may have sent it, so it is cut and cleaned here again.
+            printed: match exit {
+                Exit::Code(0) => String::new(),
+                _ => verify::printed(stored.printed.as_bytes(), b""),
+            },
         })
     }
 }
@@ -437,6 +446,7 @@ mod tests {
                     stdout: sha256(b"out"),
                     stderr: sha256(b"err"),
                     truncated: true,
+                    printed: "out\nerr".into(),
                 },
                 CheckResult {
                     name: "lint".into(),
@@ -446,6 +456,7 @@ mod tests {
                     stdout: sha256(b""),
                     stderr: sha256(b""),
                     truncated: false,
+                    printed: String::new(),
                 },
             ],
             services: Vec::new(),

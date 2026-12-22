@@ -71,13 +71,19 @@ pub struct AgentRun {
     pub audited_at: Option<Timestamp>,
     /// The kind of improvement the run was proposed as, whose paths narrow its scope.
     pub improvement: Option<crate::models::ImprovementKind>,
-    /// Which attempt at the change this run is: 1, or more once earlier ones were sent back.
+    /// Which attempt at the change this run is: 1, or more once earlier ones were sent back
+    /// or failed their checks.
     #[default]
     pub attempt: i32,
-    /// The attempt that was sent back for this one.
+    /// The attempt before this one: the one sent back, or the one whose checks failed.
     pub previous_run_id: Option<u64>,
-    /// The notes the previous attempt was sent back with, which this one answers.
+    /// The notes an earlier attempt was sent back with, which this one answers.
     pub notes: Option<String>,
+    /// Why Tollgate started the run by itself. `None` for one a person started.
+    pub by_itself: Option<ByItself>,
+    /// What the agent is told about the checks that failed on the previous attempt's
+    /// change. It holds what they printed, so no reviewer and no journal gets it.
+    pub failed_checks: Option<String>,
     /// What the run drew when its rules named a challenger.
     pub challenger: Option<Json<ChallengerDraw>>,
     pub created_at: Timestamp,
@@ -107,6 +113,16 @@ impl AgentRun {
             .as_deref()
             .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
     }
+}
+
+/// Why Tollgate started a run by itself, as its rules let it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum ByItself {
+    /// Someone marked its ticket.
+    MarkedTicket,
+    /// The previous attempt's required checks failed.
+    FailedChecks,
 }
 
 /// What a build run drew when its rules named a challenger. Every attempt of a change

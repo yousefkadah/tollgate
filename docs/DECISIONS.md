@@ -869,3 +869,23 @@ The dashboard and the stepper say how far a run has got, in lists and bars. They
 - No dependency was added.
 
 **Trade-off:** the pictures in `site/` are copies, so they have to be exported again when the drawing changes much.
+
+## 0066 Autopilot: starting work and retrying failed checks by itself
+
+**Decided:** December 2026.
+
+The owner's aim is development that runs by itself. Two steps of the loop still needed someone to press a button although nothing about them needs judgement: starting a ticket the team already chose, and sending a change back when a required check failed. Approving a change does need judgement, and stays with people.
+
+- **Off until the rules say so, and any level can say never.** A new `automatic` part of the rule document has two switches. Something is on where some level says yes and none says no, so an organization can forbid it for every project. The trust core resolves the levels (`automatic::Automatic::resolve`) and decides each start (`may_retry`, `Marked::may_start`). The part is left out of the fingerprint when absent, so existing rules keep theirs.
+- **A failed check is tried again within the attempts a change gets.** The next attempt starts from the same sealed commit, for the person who asked for the change, under the rules in force now, with a budget reservation of its own. Both the run's own rules and today's must allow it, so turning it off stops retries at once. A change the gate refused is never retried: another attempt would only look for a way around the rule. An agent that hands in the same change again is stopped, because it would fail the same way. When no attempt starts, the journal says why and the person is told, as for any failed run.
+- **The agent is told what the check printed; nobody else reads it as an instruction.** Check reports now keep the cleaned end of a failed check's output (`verify::printed`), outside the report's hash. The next agent gets it quoted, beside its last change. It never goes into the text AI reviewers judge the change against, nor into the journal, which keeps only its hash: code an agent wrote had a hand in it. The candidate binds what the attempt was told (`Attempt::after_failed_checks`).
+- **A marked ticket starts in the name of whoever switched it on.** Someone who may start runs switches it on for a project, in a browser, never with a token. They are the requester of every run it starts, so their budget pays and separation of duties holds. Losing that right stops it. The agent on a person's own computer can't be chosen: nobody is there.
+- **Only tickets the team wrote start.** Nobody reads a ticket before it starts by itself, so the tracker's word on its author is kept beside its text, and the trust core holds tickets written outside the team, by bots, by someone the tracker can't name, or hiding text. They wait for a person, on the Autopilot page and the dashboard. GitHub says who belongs to a repository, GitLab who is a member of the project, Jira Cloud who is a customer or an app, and Linear who is a guest; a self-hosted Jira doesn't say, so its tickets wait.
+- **Each ticket starts once, a few at a time.** A ticket already run, by anyone, is remembered and never started again. A project has one change from marked tickets under way at a time unless the rules allow up to ten; one waiting for approval counts.
+- **`serve` looks every minute.** It is a tick, not a scheduled command, because a single developer's Tollgate often runs only `serve`. `tollgate:start-marked` does the same, and the page has a button to look now. A lock keeps two servers from starting the same ticket.
+- **One page for it.** Autopilot shows both switches per project, what was found and why something waits, and links to the rules form with the switch already set. The live map counts starting the work as Tollgate's where marked tickets start by themselves.
+- No dependency was added.
+
+**Not decided here:** shipping a low-risk change with nobody approving it. That would change what Tollgate promises, and needs a decision of its own.
+
+**Trade-off:** a ticket's author is only as trustworthy as the tracker's account of it, and anyone a tracker counts as a member can start a run by labelling a ticket. That is the same trust as letting them start a run, which they could already do; the Autopilot page says whose name runs start in.

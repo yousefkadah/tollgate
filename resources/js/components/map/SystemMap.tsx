@@ -105,7 +105,7 @@ interface Step {
 const onlyFolders = (map: SystemMapData) => map.hosts.length > 0 && map.hosts.every((host) => host === 'local');
 
 /** One change's way through everything Tollgate connects, from the work coming in to what it teaches. */
-const steps: Step[] = [
+const everyStep: Step[] = [
     {
         name: 'Work comes in',
         at: 'sources',
@@ -232,7 +232,29 @@ const START = 1;
 const AGENTS = 3;
 const APPROVE = 6;
 
-const byPeople = steps.filter((step) => step.person).map((step) => step.name);
+/** The steps as the rules set them: marked tickets may start by themselves, and failed checks be tried again. */
+function stepsOf(map: SystemMapData): Step[] {
+    return everyStep.map((step) => {
+        if (step.name === 'Start' && map.autopilot.starts) {
+            return {
+                ...step,
+                person: false,
+                at: 'tollgate',
+                title: 'Marked tickets start by themselves',
+                text: () =>
+                    'Tickets your team labelled start as runs, in the name of whoever switched it on. Ones written outside the team, or hiding text, wait for a person.',
+            };
+        }
+        if (step.name === 'Checks' && map.autopilot.retries) {
+            return {
+                ...step,
+                text: () =>
+                    'Your checks run in a clean room, and AI reviewers can only ask for more care. When a check fails, the agent tries again, told what failed.',
+            };
+        }
+        return step;
+    });
+}
 
 /** How long each step shows while the map explains itself. */
 const TOUR_MS = 4200;
@@ -282,6 +304,8 @@ export function SystemMap({ map, waiting }: { map: SystemMapData; waiting: Waiti
 }
 
 function System({ map, waiting }: { map: SystemMapData; waiting: WaitingRef[] }) {
+    const steps = stepsOf(map);
+    const byPeople = steps.filter((step) => step.person).map((step) => step.name);
     const [picked, setPicked] = useState<number | null>(null);
     const [touring, setTouring] = useState(false);
     const [paused, setPaused] = useState(false);
@@ -515,18 +539,26 @@ function System({ map, waiting }: { map: SystemMapData; waiting: WaitingRef[] })
                     </div>
                 </div>
             </div>
-            <Rail there={there} off={steps.map((one) => one.off?.(map) ?? false)} index={index} pick={pick} />
+            <Rail
+                steps={steps}
+                there={there}
+                off={steps.map((one) => one.off?.(map) ?? false)}
+                index={index}
+                pick={pick}
+            />
         </>
     );
 }
 
 /** The ten steps in a row, with who does each and how many runs are there now. */
 function Rail({
+    steps,
     there,
     off,
     index,
     pick,
 }: {
+    steps: Step[];
     there: number[];
     off: boolean[];
     index: number;
@@ -643,7 +675,11 @@ function Here({
             <ul className="mt-1 -mx-2">
                 {runs.slice(0, 4).map((run) => {
                     const yours = waiting.some(
-                        (item) => item.id === run.id && item.kind !== 'proposal' && item.kind !== 'rules',
+                        (item) =>
+                            item.id === run.id &&
+                            item.kind !== 'proposal' &&
+                            item.kind !== 'rules' &&
+                            item.kind !== 'ticket',
                     );
                     return (
                         <li key={run.id}>

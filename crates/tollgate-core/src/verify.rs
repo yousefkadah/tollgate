@@ -143,12 +143,93 @@ pub struct CheckResult {
     pub stderr: Digest,
     /// Whether output was cut off before hashing.
     pub truncated: bool,
+    /// The end of what a failed check printed ([`printed`]), for people and for the next
+    /// attempt's agent. Empty for a check that passed. Nothing is decided from it, so the
+    /// report's hash covers the digests and not this.
+    pub printed: String,
 }
 
 impl CheckResult {
     /// Whether the check exited with status 0.
     pub fn passed(&self) -> bool {
         self.exit == Exit::Code(0)
+    }
+}
+
+/// The most characters of a failed check's output that are kept.
+const PRINTED: usize = 6000;
+
+/// The end of what a command printed, its standard output and then its standard error, as
+/// plain text: without terminal colours, control characters or anything invisible. Each
+/// gets half of the room, and what one leaves goes to the other. Text that was cut starts
+/// with an ellipsis. Reading the result again gives the same text.
+pub fn printed(stdout: &[u8], stderr: &[u8]) -> String {
+    let (stdout, stderr) = (plain(stdout), plain(stderr));
+    let (out, err) = (stdout.chars().count(), stderr.chars().count());
+    let half = PRINTED / 2;
+    let out_room = half.max(PRINTED.saturating_sub(err));
+    let err_room = half.max(PRINTED.saturating_sub(out));
+    let parts = [end_of(&stdout, out, out_room), end_of(&stderr, err, err_room)];
+    let parts: Vec<&str> = parts
+        .iter()
+        .map(String::as_str)
+        .filter(|part| !part.is_empty())
+        .collect();
+    parts.join("\n")
+}
+
+/// The last `room` characters of `text`, from the start of a line where one starts there.
+fn end_of(text: &str, length: usize, room: usize) -> String {
+    if length <= room {
+        return text.to_string();
+    }
+    // Room for the ellipsis and its line break.
+    let end: String = text.chars().skip(length - room + 2).collect();
+    let from_a_line = end.split_once('\n').map_or(end.as_str(), |(_, rest)| rest);
+    format!("…\n{from_a_line}")
+}
+
+/// Output as a reader would see it: no escape sequences, control characters or invisible
+/// ones, and one kind of line break.
+fn plain(output: &[u8]) -> String {
+    let text = String::from_utf8_lossy(output)
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    let mut plain = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            skip_escape(&mut chars);
+        } else if c == '\n' || c == '\t' || !(c.is_control() || crate::ticket::is_invisible(c)) {
+            plain.push(c);
+        }
+    }
+    plain.trim_matches('\n').trim_end().to_string()
+}
+
+/// Reads past a terminal's escape sequence, after its escape character: `[…m` and the like
+/// up to a letter, or `]…` up to a bell or the next escape.
+fn skip_escape(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
+    match chars.next() {
+        Some('[') => {
+            for c in chars.by_ref() {
+                if ('@'..='~').contains(&c) || c == '\n' {
+                    break;
+                }
+            }
+        }
+        Some(']') => {
+            while let Some(c) = chars.next() {
+                if c == '\u{7}' || c == '\n' {
+                    break;
+                }
+                if c == '\u{1b}' {
+                    chars.next();
+                    break;
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -286,6 +367,10 @@ pub fn run(
             stdout: sha256(&outcome.stdout),
             stderr: sha256(&outcome.stderr),
             truncated: outcome.truncated,
+            printed: match outcome.exit {
+                Exit::Code(0) => String::new(),
+                _ => printed(&outcome.stdout, &outcome.stderr),
+            },
         });
     }
 
@@ -387,9 +472,18 @@ mod tests {
                 stdout: sha256(b"ok"),
                 stderr: sha256(b""),
                 truncated: false,
+                printed: String::new(),
             }],
             services: Vec::new(),
         }
+    }
+
+    #[test]
+    fn the_report_hash_leaves_out_what_a_check_printed() {
+        let base = report();
+        let mut other = base.clone();
+        other.checks[0].printed = "left: 0, right: 4".into();
+        assert_eq!(other.hash(), base.hash());
     }
 
     #[test]

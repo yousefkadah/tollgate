@@ -1,6 +1,8 @@
 use laravel::foundation::ApplicationBuilder;
+use laravel::prelude::*;
 use laravel::{Application, inertia, model};
 
+use crate::actions::marked_tickets;
 use crate::config::sso::Sso;
 use crate::http::middleware::HandleInertiaRequests;
 use crate::models::User;
@@ -31,11 +33,27 @@ pub fn configure() -> ApplicationBuilder {
                 .channels(routes::channels::routes)
                 .health("/up");
         })
+        // A tick rather than a scheduled command, so it works wherever `serve` runs, with
+        // no scheduler beside it.
+        .with_ticks(|ticks, _| {
+            ticks
+                .every(60.seconds(), start_marked_tickets)
+                .name("marked-tickets")
+                .when(|host| host.is_server());
+        })
         .with_middleware(|middleware, _| {
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests));
             });
         })
+}
+
+async fn start_marked_tickets() -> laravel::Result<()> {
+    let checked = marked_tickets::check_all().await?;
+    for failure in &checked.failed {
+        tracing::warn!(%failure, "marked tickets could not be read");
+    }
+    Ok(())
 }
 
 pub fn create() -> Application {

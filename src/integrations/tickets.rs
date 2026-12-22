@@ -151,7 +151,7 @@ pub async fn fetch(connection: &Connection, reference: &str) -> laravel::Result<
     }
 }
 
-fn not_a_tracker(provider: Provider) -> laravel::Error {
+pub(super) fn not_a_tracker(provider: Provider) -> laravel::Error {
     laravel::abort_with(
         422,
         format!("Tollgate doesn't read tickets from {} yet.", provider.label()),
@@ -215,28 +215,32 @@ pub async fn comment(connection: &Connection, source: &TicketSource, message: &s
 fn issue_reference(reference: &str) -> laravel::Result<(&str, u64)> {
     let (repo, number) = reference.rsplit_once('#').ok_or_else(|| invalid_reference(reference))?;
     let number: u64 = number.parse().map_err(|_| invalid_reference(reference))?;
-    let valid_repo = !repo.is_empty()
-        && repo.contains('/')
-        && repo.split('/').all(|part| {
-            !part.is_empty()
-                && part != "."
-                && part != ".."
-                && part.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
-        });
-    if !valid_repo || number == 0 {
+    if !is_repository(repo) || number == 0 {
         return Err(invalid_reference(reference));
     }
     Ok((repo, number))
 }
 
+/// Whether `path` is a repository's path, such as `owner/repo`.
+pub(super) fn is_repository(path: &str) -> bool {
+    path.contains('/')
+        && path.split('/').all(|part| {
+            !part.is_empty()
+                && part != "."
+                && part != ".."
+                && part.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+        })
+}
+
+/// Whether `key` is a Jira project's or a Linear team's, such as `ENG`.
+pub(super) fn is_key(key: &str) -> bool {
+    key.starts_with(|c: char| c.is_ascii_alphabetic()) && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 fn key_reference(reference: &str) -> laravel::Result<String> {
     let key = reference.to_ascii_uppercase();
     let valid = key.split_once('-').is_some_and(|(project, number)| {
-        !project.is_empty()
-            && project.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-            && project.starts_with(|c: char| c.is_ascii_alphabetic())
-            && !number.is_empty()
-            && number.chars().all(|c| c.is_ascii_digit())
+        is_key(project) && !number.is_empty() && number.chars().all(|c| c.is_ascii_digit())
     });
     if valid {
         Ok(key)
@@ -254,7 +258,7 @@ fn invalid_reference(reference: &str) -> laravel::Error {
     )
 }
 
-fn text(value: &Value) -> String {
+pub(super) fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_string()
 }
 

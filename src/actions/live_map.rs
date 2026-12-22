@@ -9,12 +9,12 @@ use serde::Serialize;
 use tollgate_core::rules::ALWAYS_PROTECTED;
 
 use crate::actions::progress::{self, Step, StepState};
-use crate::actions::rules::Rules;
+use crate::actions::rules::{self, Rules};
 use crate::actions::{audits, waiting};
 use crate::integrations::OutcomeState;
 use crate::models::{
     AgentRun, CodeHost, Improvement, ImprovementState, Integration, JobKind, JobStatus, Organization, Project,
-    Provider, RunStatus, WorkerJob,
+    Provider, RunStatus, TicketWatch, WorkerJob,
 };
 
 /// How many runs of a kind are placed, newest first.
@@ -51,6 +51,8 @@ pub struct LoopRules {
     pub requester_may_approve: bool,
     /// How many attempts a change gets, the first included.
     pub attempts: u32,
+    /// Whether a change whose required checks failed is tried again by itself.
+    pub retries_checks: bool,
 }
 
 impl LoopRules {
@@ -64,6 +66,7 @@ impl LoopRules {
             reviewers: rules.review.reviewers().into_iter().map(str::to_string).collect(),
             requester_may_approve: rules.requester_may_approve,
             attempts: rules.review.attempts(),
+            retries_checks: rules.automatic.retries_checks(),
         }
     }
 }
@@ -79,7 +82,40 @@ pub struct Map {
     pub agents: Vec<String>,
     /// How many proposals nobody has started or dismissed.
     pub proposals: u64,
+    /// What Tollgate starts by itself in some project.
+    pub autopilot: Autopilot,
     pub runs: Vec<Placed>,
+}
+
+/// Whether some project has marked tickets start by themselves, and failed checks tried
+/// again, as its rules and its people set it now.
+#[derive(Debug, Default, Serialize)]
+pub struct Autopilot {
+    pub starts: bool,
+    pub retries: bool,
+}
+
+async fn autopilot(projects: &[Project]) -> laravel::Result<Autopilot> {
+    let watched: Vec<u64> = TicketWatch::query()
+        .filter(TicketWatch::project_id.is_in(projects.iter().map(|project| project.id).collect::<Vec<_>>()))
+        .get()
+        .await?
+        .into_iter()
+        .map(|watch| watch.project_id)
+        .collect();
+    let mut found = Autopilot::default();
+    for project in projects {
+        // Rules that no longer read start nothing; the project's own pages say why.
+        let Ok(rules) = rules::in_force(project)
+            .await
+            .and_then(|levels| rules::combine(&levels))
+        else {
+            continue;
+        };
+        found.retries |= rules.automatic.retries_checks();
+        found.starts |= watched.contains(&project.id) && rules.automatic.marked().is_some();
+    }
+    Ok(found)
 }
 
 /// One run on the map.
@@ -116,7 +152,9 @@ pub async fn of(organizations: &[Organization], projects: &[Project]) -> laravel
     let mut agents = distinct(latest);
     agents.truncate(AGENTS);
 
+    let autopilot = autopilot(projects).await?;
     Ok(Map {
+        autopilot,
         sources: SOURCES
             .into_iter()
             .filter(|source| connected.contains(source))

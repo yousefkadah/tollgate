@@ -1,5 +1,6 @@
 pub mod accounts;
 pub mod api;
+pub mod autopilot;
 pub mod chatgpt_accounts;
 pub mod chatgpt_sign_ins;
 pub mod claude_accounts;
@@ -43,6 +44,8 @@ pub mod runs;
 pub mod sessions;
 pub mod setups;
 pub mod single_sign_on;
+pub mod ticket_watch_checks;
+pub mod ticket_watches;
 pub mod worker_claims;
 pub mod worker_job_results;
 pub mod worker_job_seals;

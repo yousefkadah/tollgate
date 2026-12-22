@@ -59,6 +59,9 @@ export interface Setting {
     unset: boolean;
 }
 
+/** A switch for work Tollgate starts by itself, as the summary words it. */
+const saying = (value: boolean | undefined) => (value == null ? 'Left to other levels' : value ? 'On' : 'Never');
+
 /** A challenger as the summary words it. */
 export function challengerText(challenger: RuleDocument['challenger']): string {
     if (challenger == null) return 'Left to other levels';
@@ -168,6 +171,21 @@ export function settings(document: Partial<RuleDocument>): Setting[] {
             label: 'Challenger',
             value: challengerText(document.challenger),
             unset: document.challenger == null,
+        },
+        {
+            key: 'automatic.retry_checks',
+            label: 'Retry failed checks by itself',
+            value: saying(document.automatic?.retry_checks),
+            unset: document.automatic?.retry_checks == null,
+        },
+        {
+            key: 'automatic.start_marked',
+            label: 'Start marked tickets by itself',
+            value:
+                document.automatic?.start_marked === true
+                    ? `Labelled “${document.automatic.label ?? 'tollgate'}”, ${document.automatic.at_once ?? 1} at a time`
+                    : saying(document.automatic?.start_marked),
+            unset: document.automatic?.start_marked == null,
         },
         {
             key: 'budget_cents',

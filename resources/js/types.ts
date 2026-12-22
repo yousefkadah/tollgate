@@ -69,6 +69,8 @@ export interface StoredCheck {
     stderr: string;
     truncated: boolean;
     passed: boolean;
+    /** The end of what a failed check printed, cleaned of control characters. */
+    printed?: string;
 }
 
 export interface StoredReport {
@@ -205,11 +207,15 @@ export interface AgentRun {
     base_ref: string;
     base_commit: string | null;
     seal_hash: string | null;
-    /** 1, or more once earlier attempts at the change were sent back. */
+    /** 1, or more once earlier attempts at the change were sent back or failed their checks. */
     attempt: number;
     previous_run_id: number | null;
-    /** The notes the previous attempt was sent back with. */
+    /** The notes an earlier attempt was sent back with. */
     notes: string | null;
+    /** Why Tollgate started the run by itself, if no person did. */
+    by_itself: ByItself | null;
+    /** What the agent was told about the previous attempt's failed checks. */
+    failed_checks: string | null;
     changes: StoredChange[] | null;
     violations: string[] | null;
     patch_hash: string | null;
@@ -250,6 +256,8 @@ export interface LoopRules {
     requester_may_approve: boolean;
     /** How many attempts a change gets, the first included. */
     attempts: number;
+    /** Whether a change whose required checks failed is tried again by itself. */
+    retries_checks: boolean;
 }
 
 /** A DSSE envelope holding the run's in-toto statement. */
@@ -387,6 +395,17 @@ export interface ChallengerDraw {
 }
 
 /** Another agent, model route or both that a share of build runs goes to. */
+/** Why Tollgate started a run by itself. */
+export type ByItself = 'marked_ticket' | 'failed_checks';
+
+/** What a level of the rules says about work Tollgate starts by itself. */
+export interface AutomaticDocument {
+    retry_checks?: boolean;
+    start_marked?: boolean;
+    label?: string;
+    at_once?: number;
+}
+
 export interface ChallengerDocument {
     agent?: string;
     route?: string;
@@ -412,6 +431,7 @@ export interface RuleDocument {
     /** Whether people may run Claude Code on their own computer, outside the sandbox. Any level saying no wins. */
     own_computer?: boolean | null;
     challenger?: ChallengerDocument | null;
+    automatic?: AutomaticDocument | null;
     [field: string]: unknown;
 }
 

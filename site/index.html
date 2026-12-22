@@ -1038,8 +1038,9 @@
                     <figcaption>
                         The console draws this live, with your own runs and the systems you connected. With a tracker
                         and a code host connected, seven of the ten steps run by themselves. A person starts the work,
-                        approves the exact change and merges it. Each run has a map of its own: where the agent is in
-                        its loop, what happened at every step, and the rules you set for it.
+                        approves the exact change and merges it. Turn on Autopilot and tickets your team marked start by
+                        themselves too. Each run has a map of its own: where the agent is in its loop, what happened at
+                        every step, and the rules you set for it.
                     </figcaption>
                 </figure>
                 <p class="lede">
@@ -1312,6 +1313,15 @@
                         </dd>
                     </div>
                     <div>
+                        <dt>Autopilot</dt>
+                        <dd>
+                            Where your rules say so, tickets your team labelled start by themselves, a few at a time and
+                            each once, in the name of whoever switched it on. A change whose checks failed goes back to
+                            its agent, told what failed, within the attempts a change gets. Tickets from outside the
+                            team, from bots or hiding text wait for you, and a person still approves every change.
+                        </dd>
+                    </div>
+                    <div>
                         <dt>Proposals from production</dt>
                         <dd>
                             Rules name where each kind of proposal may write. Tollgate proposes a regression test for
@@ -1575,6 +1585,17 @@
                             ><span class="desc"
                                 >See where every agent is now: all your systems on one map, and each run in the loop
                                 your rules set</span
+                            ></span
+                        >
+                    </li>
+                    <li>
+                        <span class="state done">Done</span
+                        ><span
+                            ><span class="name">Autopilot</span
+                            ><span class="desc"
+                                >Where your rules say so, tickets your team labelled start by themselves and failed
+                                checks go back to the agent, told what failed. A person still approves every
+                                change</span
                             ></span
                         >
                     </li>

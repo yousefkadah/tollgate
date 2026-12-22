@@ -13,13 +13,14 @@ What it does today:
 - **For a team.** Roles, single sign-on, rules that ask for more approvals as risk rises, AI reviewers, budgets and model routes, notifications, and rules from a Git repository.
 - **Where it works.** GitHub, GitLab, Bitbucket and Azure DevOps for code, and tickets from GitHub, GitLab, Jira and Linear. Runs can go to your own workers, gVisor or E2B.
 - **Proof.** Signed evidence for each delivered change, a hash-chained journal you can export, audits of what became of each merged change, and scorecards for each agent.
+- **Autopilot.** Where your rules say so, tickets your team labelled start by themselves, and a change whose checks failed goes back to its agent, told what failed. A person still approves every change.
 - **Follow-up from production.** Proposals from Sentry, PagerDuty and Datadog for a test, an alert or a runbook, each started by a person.
 
 Tried for real, and not yet: a run has gone from an issue on GitHub, through Claude Code on a Claude plan, to a draft pull request there. Codex on a ChatGPT plan and the setup helper's chat haven't met the real services yet, and the other integrations and model providers are tested against faked ones. An outside review of the threat model and a tested disclosure process are still to come. [CHANGELOG.md](CHANGELOG.md) says what is new, and [docs/PLAN.md](docs/PLAN.md) what is left.
 
 ![Tollgate's live map: work comes in from GitHub, Jira and Sentry to Tollgate in the middle, which sends sealed copies to the agents, their changes to your checks and the results to you. Marks show what runs by itself, what needs a person, and how many runs are at each place.](site/live-map.svg)
 
-*The live map on the dashboard, drawn from your own runs. With a tracker and a code host connected, seven of the ten steps run by themselves; a person starts the work, approves the exact change and merges it.*
+*The live map on the dashboard, drawn from your own runs. With a tracker and a code host connected, seven of the ten steps run by themselves; a person starts the work, approves the exact change and merges it. Turn on Autopilot and marked tickets start by themselves too, which leaves approving and merging.*
 
 ## Why
 
@@ -110,6 +111,17 @@ EOF
 Then name `my-app-checks` as the image. Tollgate copies your source to `/work`, and Node finds the packages in the folder above it.
 
 **Rule changes take two people, except when there is only one.** While you are the only member of your organization, you approve your own rule changes, after reading what they change. Each is marked as self-approved in the database, in the organization's journal and on its page. As soon as someone else joins, a second admin is needed again, also for a change you proposed before. An organization people join through single sign-on always needs two ([DECISIONS.md](docs/DECISIONS.md), 0060).
+
+### Let it start work by itself
+
+Open **Autopilot** in the menu. It shows two switches for each project, both off until your rules turn them on:
+
+- **Retry failed checks.** When a required check fails, the agent tries again from the same source, told the end of what the check printed, within the attempts a change gets (three unless your rules say otherwise). A change that broke a scope rule, or the same change handed in again, isn't retried.
+- **Start marked tickets.** Label an issue `tollgate` on GitHub or GitLab, or a ticket on Jira or Linear, and Tollgate starts it as a build run, one at a time unless your rules allow more. Tickets written by someone outside your team, by a bot, or hiding text wait for you, on this page and the dashboard. Each ticket starts once.
+
+"Turn it on in the rules" opens the rules form with the switch already set. For marked tickets you then name the tracker and the agent, and runs start in your name: your budget pays, and where the rules say so, someone else approves. `./tollgate serve` looks for marked tickets every minute; `./tollgate tollgate:start-marked` does it once.
+
+Approving stays yours. Shipping a change with nobody approving it is not part of Tollgate.
 
 ### Ask the setup helper
 

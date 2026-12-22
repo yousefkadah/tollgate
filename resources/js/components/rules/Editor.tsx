@@ -4,6 +4,7 @@ import { Icon, type IconName } from '../icons';
 import { Logo } from '../logos';
 
 import type {
+    AutomaticDocument,
     ChallengerDocument,
     CheckSpec,
     ImprovementsDocument,
@@ -71,6 +72,7 @@ export const editorSections: { id: string; title: string; icon: IconName }[] = [
     { id: 'approvals', title: 'Approvals', icon: 'people' },
     { id: 'agents', title: 'Agents and models', icon: 'models' },
     { id: 'challenger', title: 'Challenger', icon: 'analyze' },
+    { id: 'automatic', title: 'By itself', icon: 'autopilot' },
     { id: 'budget', title: 'Budget', icon: 'cost' },
     { id: 'proposals', title: 'Proposals from production', icon: 'proposals' },
 ];
@@ -249,6 +251,19 @@ export function readDocument(value: unknown): RuleDocument | string {
             }
         }
     }
+    if (document.automatic != null) {
+        const automatic = document.automatic;
+        if (!isRecord(automatic)) return '“automatic” must be null or an object.';
+        for (const key of ['retry_checks', 'start_marked'] as const) {
+            if (automatic[key] !== undefined && typeof automatic[key] !== 'boolean') {
+                return `“automatic.${key}” must be true or false.`;
+            }
+        }
+        if (automatic.label !== undefined && !isText(automatic.label)) return '“automatic.label” must be text.';
+        if (automatic.at_once !== undefined && !isWhole(automatic.at_once)) {
+            return '“automatic.at_once” must be a whole number.';
+        }
+    }
     if (document.improvements != null) {
         if (!isRecord(document.improvements)) return '“improvements” must be null or an object.';
         for (const kind of ['tests', 'alerts', 'docs'] as const) {
@@ -334,6 +349,14 @@ export function problems(document: RuleDocument): string[] {
             found.push(`AI reviewers: ${label} needs a command to run.`);
         }
     });
+    const label = document.automatic?.label;
+    if (label !== undefined && !/^[\p{L}\p{N} ._:/-]{1,50}$/u.test(label.trim())) {
+        found.push('By itself: a label has 1 to 50 letters, digits, spaces or - _ . : /.');
+    }
+    const atOnce = document.automatic?.at_once;
+    if (atOnce !== undefined && (atOnce < 1 || atOnce > 10)) {
+        found.push('By itself: between 1 and 10 changes may be under way at once.');
+    }
     const challenger = document.challenger;
     if (challenger) {
         if (challenger.share > 100) found.push('Challenger: a challenger takes at most 100% of build runs.');
@@ -508,6 +531,94 @@ function ChallengerSection({
                         Challenger runs go through the same gate, and their approvers see that a run is a challenger’s.
                         The scorecards only report: making it the usual route is a rule change to propose and approve.
                     </p>
+                </>
+            )}
+        </EditorSection>
+    );
+}
+
+type Says = 'none' | 'on' | 'off';
+
+const says = (value: boolean | undefined): Says => (value === undefined ? 'none' : value ? 'on' : 'off');
+
+function AutomaticSection({
+    automatic,
+    onChange,
+}: {
+    automatic: AutomaticDocument | null;
+    onChange: (automatic: AutomaticDocument | null) => void;
+}) {
+    const current = automatic ?? {};
+    const patch = (next: Partial<AutomaticDocument>) => {
+        const merged: AutomaticDocument = { ...current, ...next };
+        for (const key of Object.keys(merged) as (keyof AutomaticDocument)[]) {
+            if (merged[key] === undefined) delete merged[key];
+        }
+        onChange(Object.keys(merged).length === 0 ? null : merged);
+    };
+    const choice = (key: 'retry_checks' | 'start_marked', value: Says) =>
+        patch({ [key]: value === 'none' ? undefined : value === 'on' });
+    const options: { value: Says; label: string }[] = [
+        { value: 'none', label: 'Leave it to other levels' },
+        { value: 'on', label: 'On' },
+        { value: 'off', label: 'Never' },
+    ];
+    return (
+        <EditorSection
+            id="automatic"
+            icon="autopilot"
+            title="By itself"
+            description="Work Tollgate may start with nobody pressing start. Each is off unless some level turns it on, and any level can say never. Either way the change goes through the same gate, and a person approves it."
+        >
+            <Field
+                label="Retry failed checks"
+                hint="When a required check fails, the agent tries again from the same source, told what failed, within the attempts a change gets. A change that broke a scope rule never is."
+            >
+                <Segmented
+                    label="Retry failed checks"
+                    value={says(current.retry_checks)}
+                    options={options}
+                    onChange={(value) => choice('retry_checks', value)}
+                />
+            </Field>
+            <Field
+                label="Start marked tickets"
+                hint="Open tickets with the label start as build runs, in the name of whoever switches it on for a project on the Autopilot page. Tickets written outside the team, or hiding text, wait for a person."
+            >
+                <Segmented
+                    label="Start marked tickets"
+                    value={says(current.start_marked)}
+                    options={options}
+                    onChange={(value) => choice('start_marked', value)}
+                />
+            </Field>
+            {current.start_marked !== false && (
+                <>
+                    <Field
+                        label="Label"
+                        htmlFor="automatic_label"
+                        hint="A ticket must carry every level's label. When no level names one, it is “tollgate”."
+                    >
+                        <input
+                            id="automatic_label"
+                            value={current.label ?? ''}
+                            placeholder="tollgate"
+                            onChange={(event) => patch({ label: event.target.value || undefined })}
+                            className={`${inputClass} w-full max-w-xs`}
+                        />
+                    </Field>
+                    <Field
+                        label="Changes under way at once"
+                        hint="Per project, the ones waiting for approval included. The fewest any level allows wins."
+                    >
+                        <Stepper
+                            label="Changes under way at once"
+                            value={current.at_once ?? 1}
+                            min={1}
+                            max={10}
+                            onChange={(at_once) => patch({ at_once })}
+                        />
+                    </Field>
                 </>
             )}
         </EditorSection>
@@ -899,6 +1010,8 @@ export default function RulesEditor({ document, onChange, options }: Props) {
                 onChange={(challenger) => set({ challenger })}
                 options={options}
             />
+
+            <AutomaticSection automatic={document.automatic ?? null} onChange={(automatic) => set({ automatic })} />
 
             <EditorSection
                 id="budget"

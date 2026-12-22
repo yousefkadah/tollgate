@@ -57,10 +57,17 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         .get()
         .await?;
     let project_ids: Vec<u64> = projects.iter().map(|p| p.id).collect();
-    // An attempt that was sent back lives on in the next one, so each change is listed
-    // once, at its latest attempt.
+    // An attempt that was sent back or tried again lives on in the next one, so each change
+    // is listed once, at its latest attempt.
+    let answered = AgentRun::query()
+        .filter(AgentRun::previous_run_id.is_not_null())
+        .select_column(AgentRun::previous_run_id);
     let runs = AgentRun::query()
-        .filter(AgentRun::project_id.is_in(project_ids) & AgentRun::status.ne(RunStatus::SentBack))
+        .filter(
+            AgentRun::project_id.is_in(project_ids)
+                & AgentRun::status.ne(RunStatus::SentBack)
+                & AgentRun::id.is_not_in(answered),
+        )
         .latest(AgentRun::created_at)
         .limit(100)
         .get()
@@ -102,6 +109,8 @@ async fn attempts_of(run: &AgentRun) -> laravel::Result<Vec<serde_json::Value>> 
             "status": attempt.status,
             "notes": attempt.notes,
             "by": by,
+            "by_itself": attempt.by_itself,
+            "failed_checks": attempt.failed_checks,
             "at": attempt.created_at,
         }));
     }
@@ -245,6 +254,7 @@ pub async fn store(
             base_ref: form.base_ref.clone().filter(|base| !base.trim().is_empty()),
             ticket_source,
             improvement: None,
+            by_itself: None,
         },
     )
     .await;
@@ -303,7 +313,13 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
     let attempt = u32::try_from(agent_run.attempt).unwrap_or(u32::MAX);
     let can_send_back = may_decide && review.is_some_and(|review| review.may_send_back(attempt));
     let max = review.map_or(DEFAULT_ATTEMPTS, |review| review.attempts());
-    let attempts = json!({ "max": max, "list": attempts_of(&agent_run).await? });
+    // Why Tollgate didn't try this change again by itself, where the rules would have.
+    let not_retried = events
+        .iter()
+        .find(|event| event.kind == "not_retried")
+        .and_then(|event| serde_json::from_str::<serde_json::Value>(&event.payload).ok())
+        .and_then(|payload| payload["reason"].as_str().map(String::from));
+    let attempts = json!({ "max": max, "list": attempts_of(&agent_run).await?, "not_retried": not_retried });
     let declined = match events.iter().find(|event| event.kind == "declined") {
         Some(event) => {
             let payload: serde_json::Value = serde_json::from_str(&event.payload)?;

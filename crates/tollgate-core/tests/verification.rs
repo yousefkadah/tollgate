@@ -400,6 +400,7 @@ fn report_for(checks: &Checks, image: &str) -> verify::Report {
                 stdout: tollgate_core::hash::sha256(b""),
                 stderr: tollgate_core::hash::sha256(b""),
                 truncated: false,
+                printed: String::new(),
             })
             .collect(),
         services: Vec::new(),

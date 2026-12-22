@@ -51,6 +51,10 @@ interface AttemptRow {
     /** The notes this attempt answers, and who wrote them. */
     notes: string | null;
     by: string | null;
+    /** Why Tollgate started this attempt by itself, if it did. */
+    by_itself: AgentRun['by_itself'];
+    /** What this attempt was told about the previous one's failed checks. */
+    failed_checks: string | null;
     at: string | null;
 }
 
@@ -66,7 +70,7 @@ interface Props {
     canApprove: boolean;
     canDecline: boolean;
     canSendBack: boolean;
-    attempts: { max: number; list: AttemptRow[] };
+    attempts: { max: number; list: AttemptRow[]; not_retried: string | null };
     /** Who declined the change and why, once someone has. */
     declined: { by: string | null; reason: string; at: string | null } | null;
     approvedByYou: boolean;
@@ -234,7 +238,7 @@ export default function Show({
 
             {ownComputer && <OnTheirComputer standing={ownComputer} runId={run.id} requester={requester.name} />}
 
-            {attempts.list.length > 1 && <Attempts attempts={attempts} current={run.id} />}
+            {(attempts.list.length > 1 || attempts.not_retried) && <Attempts attempts={attempts} current={run.id} />}
 
             {next && (
                 <div className="mb-6 flex flex-wrap items-start gap-3 rounded-xl border border-amber/60 bg-amber/10 px-4 py-3 text-sm">
@@ -243,10 +247,20 @@ export default function Show({
                     </span>
                     <div className="min-w-0 flex-1">
                         <p className="font-medium">
-                            Sent back{next.by && <> by {next.by}</>}
+                            {next.by_itself === 'failed_checks' ? (
+                                <>Its checks failed, so Tollgate tried again by itself</>
+                            ) : (
+                                <>Sent back{next.by && <> by {next.by}</>}</>
+                            )}
                             {next.at && <> · {new Date(next.at).toLocaleString()}</>}
                         </p>
-                        {next.notes && <p className="mt-0.5 whitespace-pre-wrap">{next.notes}</p>}
+                        {next.by_itself === 'failed_checks' ? (
+                            <p className="mt-0.5">
+                                The next attempt was told what failed, and starts from the same source.
+                            </p>
+                        ) : (
+                            next.notes && <p className="mt-0.5 whitespace-pre-wrap">{next.notes}</p>
+                        )}
                     </div>
                     <Link
                         href={`/runs/${next.id}`}
@@ -488,6 +502,21 @@ export default function Show({
                             </tbody>
                         </table>
                     </div>
+                    {run.report.checks
+                        .filter((check) => !check.passed && check.printed)
+                        .map((check) => (
+                            <details
+                                key={check.name}
+                                className="mt-3 rounded-lg border border-stop/30 bg-white px-4 py-3 text-sm"
+                            >
+                                <summary className="cursor-pointer font-medium">
+                                    The end of what {check.name} printed
+                                </summary>
+                                <pre className="mt-2 max-h-80 overflow-auto font-mono text-xs whitespace-pre-wrap">
+                                    {check.printed}
+                                </pre>
+                            </details>
+                        ))}
                 </Section>
             )}
 
@@ -1020,6 +1049,12 @@ function Attempts({ attempts, current }: { attempts: Props['attempts']; current:
                                     <span className="block text-xs text-muted">
                                         {state.label} · run #{attempt.id}
                                     </span>
+                                    {attempt.by_itself === 'failed_checks' && (
+                                        <span className="mt-0.5 flex items-center gap-1 text-xs font-medium text-sign">
+                                            <Icon name="retry" className="size-3" />
+                                            Tried again by itself
+                                        </span>
+                                    )}
                                 </span>
                             </Link>
                         </li>
@@ -1049,6 +1084,30 @@ function Attempts({ attempts, current }: { attempts: Props['attempts']; current:
                         </p>
                         <p className="whitespace-pre-wrap">{attempt.notes}</p>
                     </blockquote>
+                ))}
+            {attempts.not_retried && (
+                <p className="mt-4 flex items-start gap-2 rounded-lg bg-paper p-3 text-sm">
+                    <Icon name="stop" className="mt-0.5 size-4 shrink-0 text-muted" />
+                    <span>
+                        <span className="font-medium">Not tried again by itself. </span>
+                        {attempts.not_retried}
+                    </span>
+                </p>
+            )}
+            {attempts.list
+                .filter((attempt) => attempt.id === current && attempt.failed_checks)
+                .map((attempt) => (
+                    <details
+                        key={attempt.id}
+                        className="mt-4 rounded-lg border border-rule bg-paper/60 px-4 py-3 text-sm"
+                    >
+                        <summary className="cursor-pointer font-medium">
+                            What the agent was told about the checks that failed
+                        </summary>
+                        <pre className="mt-2 max-h-80 overflow-auto font-mono text-xs whitespace-pre-wrap">
+                            {attempt.failed_checks}
+                        </pre>
+                    </details>
                 ))}
         </section>
     );

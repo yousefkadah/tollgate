@@ -26,6 +26,8 @@
 //! - [`routing`]: the cheapest model route the rules allow, and what a run may spend.
 //! - [`own_computer`]: Claude Code run by a person on their own computer: when the rules
 //!   allow it, and when it reaches the share of their week they set.
+//! - [`automatic`]: what Tollgate starts by itself: another attempt when checks failed, and
+//!   tickets someone marked.
 //! - [`solo`]: when one person alone may approve their own rule change, and add projects
 //!   from the console.
 //! - [`plan`]: a person's own ChatGPT plan: what a sign-in must prove, and the token
@@ -49,6 +51,7 @@
 
 pub mod agent;
 pub mod audit;
+pub mod automatic;
 pub mod bundle;
 pub mod candidate;
 pub mod codeowners;

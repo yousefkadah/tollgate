@@ -251,6 +251,7 @@ pub async fn start(improvement: &Improvement, user: &User, agent: String) -> lar
             base_ref: None,
             ticket_source: Some(source),
             improvement: Some(improvement.kind),
+            by_itself: None,
         },
     )
     .await;
