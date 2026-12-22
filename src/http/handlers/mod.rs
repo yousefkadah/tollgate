@@ -48,6 +48,8 @@ pub mod runs;
 pub mod sessions;
 pub mod setups;
 pub mod single_sign_on;
+pub mod studies;
+pub mod suggestion_dismissals;
 pub mod ticket_watch_checks;
 pub mod ticket_watches;
 pub mod worker_claims;

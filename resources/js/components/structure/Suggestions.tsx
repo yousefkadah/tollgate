@@ -1,0 +1,188 @@
+import { Form, Link } from '@inertiajs/react';
+import { useState } from 'react';
+
+import type { Project } from '../../types';
+import { Text } from '../changes/Text';
+import { Icon } from '../icons';
+import { groupOf, groups } from '../progress';
+import type { Suggestion } from './types';
+
+const sizes = { small: 1, medium: 2, large: 3 };
+
+/** How much work it is, as one to three bars beside the word. */
+function Size({ size }: { size: Suggestion['size'] }) {
+    return (
+        <span className="flex items-center gap-1.5 text-xs text-muted capitalize">
+            <span className="flex items-end gap-0.5" aria-hidden="true">
+                {[1, 2, 3].map((bar) => (
+                    <span
+                        key={bar}
+                        className={`w-1 rounded-sm ${bar <= sizes[size] ? 'bg-sign' : 'bg-rule'}`}
+                        style={{ height: 4 + bar * 3 }}
+                    />
+                ))}
+            </span>
+            {size}
+        </span>
+    );
+}
+
+export function SuggestionCard({
+    suggestion,
+    project,
+    mayDecide,
+}: {
+    suggestion: Suggestion;
+    project: Project | undefined;
+    mayDecide: boolean;
+}) {
+    const [refusing, setRefusing] = useState(false);
+    const { id, places } = suggestion;
+    return (
+        <li className="rounded-xl border border-rule bg-white p-5 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                <span className="text-xs font-medium text-sign">{project?.name}</span>
+                <Size size={suggestion.size} />
+            </div>
+            <h3 className="mt-1 font-medium break-words">
+                <Text text={suggestion.title} />
+            </h3>
+            <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+                <div>
+                    <dt className="text-xs text-muted">What is in the way</dt>
+                    <dd className="mt-0.5 break-words">
+                        <Text text={suggestion.why} />
+                    </dd>
+                </div>
+                <div>
+                    <dt className="text-xs text-muted">What to do</dt>
+                    <dd className="mt-0.5 break-words">
+                        <Text text={suggestion.change} />
+                    </dd>
+                </div>
+            </dl>
+            {places.length > 0 && (
+                <ul className="mt-3 flex flex-wrap gap-1.5" aria-label="Where it shows">
+                    {places.map((place, index) => (
+                        <li
+                            key={index}
+                            className="max-w-full rounded-md bg-paper px-2 py-1 font-mono text-xs break-all text-muted"
+                        >
+                            <Text text={place.path} />
+                            {place.line && `:${place.line}`}
+                        </li>
+                    ))}
+                </ul>
+            )}
+            {mayDecide && !refusing && (
+                <div className="mt-4 flex flex-wrap items-center gap-3">
+                    <Link
+                        href={`/runs/create?project_id=${suggestion.project_id}&suggestion=${id}`}
+                        className="flex min-h-10 items-center gap-1.5 rounded-lg bg-sign px-4 text-sm font-medium text-white hover:bg-sign-deep"
+                    >
+                        <Icon name="build" />
+                        Start this change
+                    </Link>
+                    <button
+                        type="button"
+                        onClick={() => setRefusing(true)}
+                        className="min-h-10 rounded-lg px-3 text-sm text-muted hover:bg-paper hover:text-ink"
+                    >
+                        Not for us
+                    </button>
+                </div>
+            )}
+            {refusing && (
+                <Form
+                    action={`/suggestions/${id}/dismissal`}
+                    method="post"
+                    options={{ preserveScroll: true }}
+                    className="mt-4 rounded-lg bg-paper p-3"
+                >
+                    {({ errors, processing }) => (
+                        <>
+                            <label htmlFor={`reason-${id}`} className="mb-1 block text-sm">
+                                Why not? The next study is told, so it won’t suggest it again.
+                            </label>
+                            <div className="flex flex-wrap gap-2">
+                                <input
+                                    id={`reason-${id}`}
+                                    name="reason"
+                                    maxLength={200}
+                                    placeholder="Such as: we replace this part soon"
+                                    className="h-10 min-w-0 flex-1 basis-56 rounded-lg border border-rule bg-white px-3 text-sm"
+                                />
+                                <button
+                                    type="submit"
+                                    disabled={processing}
+                                    className="h-10 rounded-lg bg-sign px-4 text-sm font-medium text-white hover:bg-sign-deep disabled:opacity-60"
+                                >
+                                    Turn it down
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setRefusing(false)}
+                                    className="h-10 rounded-lg px-3 text-sm text-muted hover:text-ink"
+                                >
+                                    Cancel
+                                </button>
+                            </div>
+                            {errors.reason && <p className="mt-2 text-sm text-stop">{errors.reason}</p>}
+                        </>
+                    )}
+                </Form>
+            )}
+        </li>
+    );
+}
+
+/** What people decided about earlier ones, which each new study is told. */
+export function Decided({ suggestions, projects }: { suggestions: Suggestion[]; projects: Project[] }) {
+    return (
+        <ul className="divide-y divide-rule rounded-xl border border-rule bg-white text-sm shadow-sm">
+            {suggestions.map((suggestion) => {
+                const { run } = suggestion;
+                const group = groups.find((group) => run && group.key === groupOf[run.status]);
+                const said = run?.merged ? 'Merged' : group?.key === 'done' ? 'Delivered' : group?.label;
+                return (
+                    <li key={suggestion.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
+                        <span className="min-w-0 flex-1 basis-56 break-words">
+                            <Text text={suggestion.title} />
+                            <span className="block text-xs text-muted">
+                                {projects.find((project) => project.id === suggestion.project_id)?.name}
+                                {suggestion.reason && (
+                                    <>
+                                        {' · '}
+                                        <Text text={suggestion.reason} />
+                                    </>
+                                )}
+                            </span>
+                        </span>
+                        {suggestion.state === 'started' && run ? (
+                            <Link
+                                href={`/runs/${run.id}`}
+                                className="flex items-center gap-2 text-sign hover:underline"
+                            >
+                                <span className={`size-2 rounded-full ${group?.dot}`} />
+                                {said}, run #{run.id}
+                            </Link>
+                        ) : (
+                            <span className="flex items-center gap-2 text-muted">
+                                <span className="size-2 rounded-full bg-rule" />
+                                Turned down{suggestion.decided_by && ` by ${suggestion.decided_by}`}
+                            </span>
+                        )}
+                        {suggestion.state === 'started' && suggestion.startable && (
+                            <Link
+                                href={`/runs/create?project_id=${suggestion.project_id}&suggestion=${suggestion.id}`}
+                                className="text-sign hover:underline"
+                            >
+                                Start again
+                            </Link>
+                        )}
+                    </li>
+                );
+            })}
+        </ul>
+    );
+}

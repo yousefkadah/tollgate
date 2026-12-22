@@ -11,6 +11,7 @@
 
 use std::fs::{self, File};
 use std::os::unix::fs::DirBuilderExt;
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -96,23 +97,13 @@ pub async fn write_here(run: &AgentRun, claude_version: &str) -> laravel::Result
         .await??;
     }
 
-    let mut command = Command::new(runs::settings().claude);
-    command
-        .args(READ_ONLY)
-        .current_dir(&source)
-        .stdin(File::open(root.join("task"))?)
-        .stdout(File::create(root.join("answer"))?)
-        .stderr(Stdio::null());
-    for name in own_computer::withheld().await? {
-        command.env_remove(name);
-    }
     let started = Instant::now();
-    let failure = wait(command, started).await?;
-    let answer = String::from_utf8_lossy(&fs::read(root.join("answer"))?).into_owned();
+    let answered = ask(&root, &source, PATIENCE).await;
     remove_tree(&root)?;
-    let failure = failure.or_else(|| {
-        (answer.len() > MAX_ANSWER).then(|| format!("its answer is longer than {} KiB", MAX_ANSWER / 1024))
-    });
+    let (answer, failure) = match answered? {
+        Ok(answer) => (Some(answer), None),
+        Err(failure) => (None, Some(failure)),
+    };
 
     let mut kept = match writer(run).await? {
         Some(kept) => kept,
@@ -126,9 +117,9 @@ pub async fn write_here(run: &AgentRun, claude_version: &str) -> laravel::Result
             .await?
         }
     };
-    let read = match &failure {
-        Some(failure) => Err(failure.clone()),
-        None => Guide::read(&answer),
+    let read = match (&answer, &failure) {
+        (Some(answer), _) => Guide::read(answer),
+        (None, failure) => Err(failure.clone().unwrap_or_default()),
     };
     // A guide that can be read is worth more than a failed try at a new one.
     if read.is_err() && reviewers::guide_of(&kept).is_ok() {
@@ -137,7 +128,7 @@ pub async fn write_here(run: &AgentRun, claude_version: &str) -> laravel::Result
     update!(kept {
         agent: Agent::OWN_COMPUTER,
         tree: &tree,
-        answer: failure.is_none().then_some(&answer),
+        answer: answer.clone(),
         failure: failure.clone(),
         sandbox: Some(tollgate_core::own_computer::NAME.to_string()),
         duration_ms: Some(i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX)),
@@ -152,27 +143,51 @@ pub async fn write_here(run: &AgentRun, claude_version: &str) -> laravel::Result
             "agent": Agent::OWN_COMPUTER,
             "claude_code": claude_version,
             "no_guide": read.as_ref().err(),
-            "answer": failure.is_none().then(|| tollgate_core::hash::sha256(answer.as_bytes()).to_hex()),
+            "answer": answer.map(|answer| tollgate_core::hash::sha256(answer.as_bytes()).to_hex()),
         }),
     )
     .await?;
     Ok(read)
 }
 
+/// Has the person's Claude Code answer the task in `root/task`, in the folder `source`,
+/// where it can only read. Returns its answer, or why there is none.
+pub async fn ask(root: &Path, source: &Path, patience: Duration) -> laravel::Result<Result<String, String>> {
+    let mut command = Command::new(runs::settings().claude);
+    command
+        .args(READ_ONLY)
+        .current_dir(source)
+        .stdin(File::open(root.join("task"))?)
+        .stdout(File::create(root.join("answer"))?)
+        .stderr(Stdio::null());
+    for name in own_computer::withheld().await? {
+        command.env_remove(name);
+    }
+    if let Some(failure) = wait(command, patience).await? {
+        return Ok(Err(failure));
+    }
+    let answer = String::from_utf8_lossy(&fs::read(root.join("answer"))?).into_owned();
+    if answer.len() > MAX_ANSWER {
+        return Ok(Err(format!("its answer is longer than {} KiB", MAX_ANSWER / 1024)));
+    }
+    Ok(Ok(answer))
+}
+
 /// Runs `command` to its end, or says why it didn't get there.
-async fn wait(mut command: Command, started: Instant) -> laravel::Result<Option<String>> {
+async fn wait(mut command: Command, patience: Duration) -> laravel::Result<Option<String>> {
+    let started = Instant::now();
     let mut claude = command.spawn()?;
     loop {
         if let Some(status) = claude.try_wait()? {
             return Ok((!status.success())
                 .then(|| "Claude Code stopped with an error. Sign in to it, update it, and try again".to_string()));
         }
-        if started.elapsed() > PATIENCE {
+        if started.elapsed() > patience {
             claude.kill()?;
             claude.wait()?;
             return Ok(Some(format!(
                 "Claude Code took longer than {} minutes",
-                PATIENCE.as_secs() / 60
+                patience.as_secs() / 60
             )));
         }
         task::sleep(PULSE).await;

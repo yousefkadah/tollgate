@@ -1033,3 +1033,18 @@ A change to an API and the one to the site that calls it belong together. The pl
 - **The run's page draws the set** in merge order. The other project's name stays inside Tollgate: requests and statuses give only the run's number, because the follower's repository may be public. The task Tollgate writes names it below its first line, which becomes the request's title.
 
 **Trade-off:** where a code host doesn't require `tollgate`, the order is only shown. Merges are looked for every fifteen minutes, so the follower can wait that long, and only for 90 days after a delivery. A change handed over as a patch counts as merged once delivered, since there is no request to look at.
+
+## 0076 An agent studies how projects are built, and a person decides on each suggestion
+
+**Decided:** December 2026.
+
+The owner asked for an agent that learns the system and suggests better structure for the projects. Improvements (0041) answer what goes wrong in production; nothing looked at how the code is arranged, or at several projects together.
+
+- **A study reads the projects together,** each at its default branch, in a private folder that is deleted afterwards. The person picks which. Problems between projects show only that way.
+- **It runs on the person's own Claude plan,** through the same read-only door as a guide (0072): `--restricted --safe-mode`, reading tools only, without Tollgate's variables, and it stops at the same weekly limit. A person asks for it on the Structure page and runs `tollgate:study`. It needs the rule that lets Claude Code on a person's computer work on each project, checked again when it starts.
+- **It says what it saw before what it suggests:** each project's parts and which use which, drawn as a map, then at most twelve changes with a reason, the places and a size. An empty list is a good answer.
+- **It learns from decisions, not from a memory of its own.** Each study is told the links people drew and what became of earlier suggestions: turned down and why, being worked on, merged. People can read all of it on the page.
+- **A suggestion is a task, not a run.** One click opens the start page with the task written. A person reads, edits and starts it, and it is an ordinary run under that project's rules, checks and approval. Nothing is started, scheduled or approved by a study.
+- **The trust core reads the answer** (`structure::Structure`), refuses anything out of format and any project the agent wasn't given. Files that aren't there are left out.
+
+**Trade-off:** where rules keep code in the sandbox there is no study yet. Running it there, named by a rule as reviewers are, is left for later. A study is an opinion: the page says an agent wrote it and can be wrong.

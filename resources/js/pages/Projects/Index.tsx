@@ -5,7 +5,8 @@ import Layout from '../../components/Layout';
 import { Icon } from '../../components/icons';
 import { Logo } from '../../components/logos';
 import { hostNames } from '../../components/map/LoopScene';
-import { type ProjectUse, columnsOf } from '../../components/projects/columns';
+import { type Look, Picture } from '../../components/projects/Picture';
+import type { ProjectUse } from '../../components/projects/columns';
 import type { Project } from '../../types';
 
 interface Owned {
@@ -53,7 +54,15 @@ function Organization({ organization, named }: { organization: Owned; named: boo
                     </Link>
                 )}
             </div>
-            {together.length > 0 && <Picture projects={together} uses={uses} chosen={chosen} choose={choose} />}
+            {together.length > 0 && (
+                <Picture
+                    items={together}
+                    uses={uses}
+                    chosen={chosen}
+                    choose={choose}
+                    card={(project, look) => <Card project={project} look={look} />}
+                />
+            )}
             {alone.length > 0 && (
                 <div className="mt-4">
                     {together.length > 0 && <h3 className="mb-2 text-sm text-muted">Not linked to another</h3>}
@@ -80,7 +89,7 @@ function Organization({ organization, named }: { organization: Owned; named: boo
     );
 }
 
-function Card({ project, look = 'plain' }: { project: Project; look?: 'plain' | 'chosen' | 'near' | 'far' }) {
+function Card({ project, look = 'plain' }: { project: Project; look?: Look }) {
     const looks = {
         plain: 'border-rule',
         chosen: 'border-sign ring-2 ring-sign/25',
@@ -103,110 +112,6 @@ function Card({ project, look = 'plain' }: { project: Project; look?: 'plain' | 
                 </span>
             </span>
         </span>
-    );
-}
-
-const WIDE = 208;
-const TALL = 56;
-const ACROSS = 88;
-const DOWN = 16;
-const LANE = 14;
-
-/** The linked projects in columns, what is used on the left and what uses it to its right. */
-function Picture({
-    projects,
-    uses,
-    chosen,
-    choose,
-}: {
-    projects: Project[];
-    uses: ProjectUse[];
-    chosen: number | null;
-    choose: (project: number) => void;
-}) {
-    const columns = columnsOf(projects, uses);
-    const most = Math.max(...columns.map((column) => column.length));
-    const height = most * (TALL + DOWN) - DOWN;
-    const width = columns.length * (WIDE + ACROSS) - ACROSS;
-    const at = new Map(
-        columns.flatMap((column, x) => {
-            const top = (height - (column.length * (TALL + DOWN) - DOWN)) / 2;
-            return column.map(
-                (project, y) => [project.id, { x: x * (WIDE + ACROSS), y: top + y * (TALL + DOWN) }] as const,
-            );
-        }),
-    );
-    // A link past a column runs below the cards, each in a lane of its own.
-    const long = uses.filter((use) => {
-        const [from, to] = [at.get(use.used_project_id), at.get(use.project_id)];
-        return from && to && Math.abs(to.x - from.x) !== WIDE + ACROSS;
-    });
-    const whole = height + (long.length > 0 ? DOWN + long.length * LANE : 0);
-    const touches = (use: ProjectUse) => use.project_id === chosen || use.used_project_id === chosen;
-    const near = new Set(uses.filter(touches).flatMap((use) => [use.project_id, use.used_project_id]));
-    const look = (id: number) =>
-        chosen === null ? 'plain' : id === chosen ? 'chosen' : near.has(id) ? 'near' : ('far' as const);
-    return (
-        <div className="overflow-x-auto rounded-xl border border-rule bg-paper p-5">
-            <div className="relative mx-auto" style={{ width, height: whole }}>
-                <svg width={width} height={whole} className="absolute inset-0 overflow-visible" aria-hidden="true">
-                    {uses.map((use) => {
-                        const from = at.get(use.used_project_id);
-                        const to = at.get(use.project_id);
-                        if (!from || !to) return null;
-                        const [x1, y1, x2, y2] = [from.x + WIDE, from.y + TALL / 2, to.x, to.y + TALL / 2];
-                        const lane = height + DOWN + long.indexOf(use) * LANE;
-                        // One that runs back, closing a circle, turns in the margin around the map.
-                        const back = x2 < x1;
-                        const bend = back ? 18 : ACROSS / 2;
-                        const run = back ? 0 : ACROSS;
-                        const way = long.includes(use)
-                            ? `C${x1 + bend} ${y1} ${x1 + bend} ${lane} ${x1 + run} ${lane} L${x2 - run} ${lane} C${x2 - bend} ${lane} ${x2 - bend} ${y2} ${x2 - 7} ${y2}`
-                            : `C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2 - 7} ${y2}`;
-                        const on = chosen !== null && touches(use);
-                        return (
-                            <g
-                                key={use.id}
-                                className={on ? 'text-sign' : 'text-muted'}
-                                opacity={chosen && !on ? 0.2 : 1}
-                            >
-                                <path
-                                    d={`M${x1} ${y1} ${way}`}
-                                    fill="none"
-                                    stroke="currentColor"
-                                    strokeWidth={on ? 2.5 : 1.5}
-                                />
-                                <path
-                                    d={`M${x2 - 8} ${y2 - 5} L${x2} ${y2} L${x2 - 8} ${y2 + 5} Z`}
-                                    fill="currentColor"
-                                />
-                            </g>
-                        );
-                    })}
-                </svg>
-                <ul>
-                    {projects.map((project) => {
-                        const place = at.get(project.id)!;
-                        return (
-                            <li
-                                key={project.id}
-                                className="absolute"
-                                style={{ left: place.x, top: place.y, width: WIDE }}
-                            >
-                                <button
-                                    type="button"
-                                    aria-pressed={project.id === chosen}
-                                    onClick={() => choose(project.id)}
-                                    className="block w-full"
-                                >
-                                    <Card project={project} look={look(project.id)} />
-                                </button>
-                            </li>
-                        );
-                    })}
-                </ul>
-            </div>
-        </div>
     );
 }
 

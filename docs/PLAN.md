@@ -456,6 +456,21 @@ Acceptance tests:
 - [x] The status of a change waits until the one it follows merged, through its attempts, fails when that one stops, and passes once a person lets go (`crates/tollgate-core/tests/request.rs`, `tests/change_sets.rs`)
 - [x] Every project has one place on the map, also in a circle (`resources/js/components/projects/columns.test.ts`)
 
+### V19 Suggestions for how projects are built
+
+- [x] A person's own Claude Code reads the projects they pick together, maps each one's parts and suggests changes (0076)
+- [x] The next study is told the links between projects and what became of earlier suggestions
+- [x] One click opens the start page with the task written, for a person to read, change and start
+- [ ] Studies in the sandbox with an agent the rules name, for organizations that keep code off people's computers
+- [ ] Tried on real projects
+
+Acceptance tests:
+
+- [x] An answer out of format, or about a project that wasn't given, is no study (`crates/tollgate-core/tests/structure.rs`)
+- [x] The agent gets the source and reading tools, and none of Tollgate's secrets; nothing starts by itself and nothing stays on the computer (`tests/studies.rs`)
+- [x] Only someone who may start runs asks for a study or decides on a suggestion, one suggestion is one run, and a reason for turning one down reaches the next study (`tests/studies.rs`)
+- [x] Rules that keep code in the sandbox allow no study (`tests/studies.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

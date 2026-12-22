@@ -79,6 +79,7 @@ pub mod sandbox;
 pub mod scope;
 pub mod seal;
 pub mod solo;
+pub mod structure;
 pub mod ticket;
 pub mod tree;
 pub mod verify;

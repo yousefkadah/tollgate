@@ -134,6 +134,11 @@ impl OrganizationPolicy {
         access(user, organization.id, Role::proposes_rules).await
     }
 
+    /// Having one's own Claude Code read the projects is for people who start runs.
+    pub async fn study(user: &User, organization: &Organization) -> laravel::Result<Access> {
+        access(user, organization.id, Role::starts_runs).await
+    }
+
     /// Adding a project from the console: for someone alone in the organization, since a
     /// project names the image its checks run in.
     pub async fn add_projects(user: &User, organization: &Organization) -> laravel::Result<Access> {

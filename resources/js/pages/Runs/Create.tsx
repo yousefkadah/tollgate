@@ -11,11 +11,19 @@ import type { Project, Provider, TicketSource } from '../../types';
 
 interface Props {
     projects: Project[];
-    preview: { project_id: number | null; provider: Provider | null; reference: string | null; after: number | null };
+    preview: {
+        project_id: number | null;
+        provider: Provider | null;
+        reference: string | null;
+        after: number | null;
+        suggestion: number | null;
+    };
     ticket: TicketSource | null;
     agentText: string | null;
     /** The task that follows from a change to a project this one uses. */
     followOn: string | null;
+    /** The task that carries out a suggestion from the Structure page. */
+    suggested: string | null;
     previewError: string | null;
     /** The projects whose rules let people run Claude Code on their own computer. */
     ownComputer: number[];
@@ -155,6 +163,7 @@ export default function Create({
     ticket,
     agentText,
     followOn: following,
+    suggested,
     previewError,
     ownComputer,
     addProject,
@@ -166,6 +175,8 @@ export default function Create({
     const fromTicket = ticket !== null;
     // It was written for one project, so it goes when another is picked.
     const followOn = projectId === preview.project_id ? following : null;
+    const suggestion = projectId === preview.project_id ? suggested : null;
+    const written = followOn ?? suggestion;
     const opened = useDraft('run');
     const draft = opened && !fromTicket && opened.fields.project_id === projectId ? opened.fields : null;
 
@@ -303,16 +314,16 @@ export default function Create({
                 </Section>
             )}
 
-            {followOn && !draft && (
+            {written && !draft && (
                 <p className="mb-4 flex items-start gap-2 rounded-lg border border-sign/30 bg-tint px-4 py-3 text-sm">
-                    <Icon name="chain" className="mt-0.5 size-4 shrink-0 text-sign" />
-                    Tollgate wrote this task for {project?.name} from the change you came from. Read it and change what
-                    you like before you start.
+                    <Icon name={followOn ? 'chain' : 'structure'} className="mt-0.5 size-4 shrink-0 text-sign" />
+                    Tollgate wrote this task for {project?.name} from the {followOn ? 'change' : 'suggestion'} you came
+                    from. Read it and change what you like before you start.
                 </p>
             )}
             {draft && <DraftNote next="Read the task, pick the agent, then press Start run." />}
             <Form
-                key={draft ? 'drafted' : followOn ? 'following' : 'empty'}
+                key={draft ? 'drafted' : written ? 'written' : 'empty'}
                 action="/runs"
                 method="post"
                 className="rounded-xl border border-rule bg-white p-5 shadow-sm"
@@ -334,12 +345,15 @@ export default function Create({
                                 <textarea
                                     id="ticket"
                                     name="ticket"
-                                    rows={followOn ? 12 : 6}
+                                    rows={written ? 14 : 6}
                                     placeholder="What should the agent do?"
-                                    defaultValue={draft?.task ?? followOn ?? undefined}
+                                    defaultValue={draft?.task ?? written ?? undefined}
                                     className="mb-1 w-full rounded-lg border border-rule p-3 text-sm"
                                 />
                             </>
+                        )}
+                        {suggestion && preview.suggestion && !fromTicket && (
+                            <input type="hidden" name="suggestion" value={preview.suggestion} />
                         )}
                         {followOn && preview.after && (
                             <label className="mt-3 flex items-start gap-2 rounded-lg bg-paper p-3 text-sm">

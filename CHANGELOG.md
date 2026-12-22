@@ -4,6 +4,7 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 ## Not released yet
 
+- **Suggestions for how your projects are built.** On the new Structure page, your own Claude Code reads your projects together, draws the parts of each and suggests what would make them easier to change. Start a suggestion as an ordinary run, or turn it down and the next study is told why. Run `./tollgate migrate` after updating.
 - A button that starts something shows a spinner until it is done, and takes no second press meanwhile.
 - Fixed: a run's page stayed empty when it offered or showed a guide to its change.
 - A run's page shows the first line of a long task as its title, with the whole task one click away.

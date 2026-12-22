@@ -214,6 +214,15 @@ const shapes = {
             <circle cx="6" cy="18" r="3" />
         </>
     ),
+    structure: (
+        <>
+            <rect width="7" height="7" x="3" y="3" rx="1.5" />
+            <rect width="7" height="7" x="14" y="14" rx="1.5" />
+            <rect width="7" height="7" x="3" y="14" rx="1.5" />
+            <path d="M6.5 10v4" />
+            <path d="M10 6.5h5.5a2 2 0 0 1 2 2V14" />
+        </>
+    ),
     analyze: (
         <>
             <path d="m21 21-4.34-4.34" />

@@ -268,6 +268,6 @@ fn log(event: NotificationEvent, result: laravel::Result<()>) {
     }
 }
 
-fn app_url() -> String {
+pub fn app_url() -> String {
     laravel::config().app.url.trim_end_matches('/').to_string()
 }
