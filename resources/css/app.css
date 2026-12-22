@@ -33,6 +33,50 @@
     outline-offset: 2px;
 }
 
+/* A button that works on what its press started (components/busy.ts). The spinner stands in for its icon. */
+[data-busy] {
+    pointer-events: none;
+}
+
+[data-busy] > svg {
+    display: none;
+}
+
+[data-busy]::before {
+    content: '';
+    display: inline-block;
+    flex-shrink: 0;
+    width: var(--busy-size, 1em);
+    height: var(--busy-size, 1em);
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    vertical-align: -0.125em;
+    animation: busy-fade 1.4s ease-in-out infinite;
+}
+
+[data-busy='text']::before {
+    margin-inline-end: 0.5em;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    [data-busy]::before {
+        animation: busy-spin 0.7s linear infinite;
+    }
+}
+
+@keyframes busy-spin {
+    to {
+        transform: rotate(1turn);
+    }
+}
+
+@keyframes busy-fade {
+    50% {
+        opacity: 0.35;
+    }
+}
+
 /* The live map. Nothing moves for people who asked for less motion. */
 @media (prefers-reduced-motion: no-preference) {
     .map-ring {
