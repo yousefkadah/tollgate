@@ -10,6 +10,7 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - **Autopilot.** A new page with two switches per project, both off until your rules turn them on. **Retry failed checks** sends a change whose required checks failed back to its agent, told what failed, within the attempts a change gets. **Start marked tickets** starts open tickets labelled `tollgate` on GitHub, GitLab, Jira or Linear, in the name of whoever switched it on, one at a time by default. Tickets from outside the team, from bots or hiding text wait for a person. A person still approves every change.
 - A failed check's run page shows the end of what it printed.
 - `serve` now looks for marked tickets every minute; `tollgate:start-marked` does the same once. Run `./tollgate migrate` after updating: one migration adds what this needs.
+- **`serve` runs the timed jobs itself.** Checking merges, audits two weeks after a merge, follow-ups, production signals, policy repositories and journal exports used to need `schedule:run` from cron or `schedule:work`. They now run once a minute inside `serve`. A cron entry beside it is fine: each job still runs once a minute.
 
 ## 1.0.0-beta.1 (December 2026)
 
