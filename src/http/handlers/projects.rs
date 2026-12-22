@@ -190,6 +190,19 @@ pub async fn store(
         added => added?,
     };
 
+    let others = Project::query()
+        .filter(Project::organization_id.eq(project.organization_id) & Project::id.ne(project.id))
+        .exists()
+        .await?;
+    if others {
+        return Ok(Redirect::to("/projects").with(
+            "status",
+            format!(
+                "{} is ready. If it uses another project, or another uses it, link them here.",
+                project.name
+            ),
+        ));
+    }
     Ok(Redirect::to(format!("/runs/create?project_id={}", project.id)).with(
         "status",
         format!("{} is ready. Give its first run a task.", project.name),

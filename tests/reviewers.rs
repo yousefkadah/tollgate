@@ -565,16 +565,19 @@ echo '{"guide": {"summary": "Adding adds now.", "before": [], "after": [{"text":
             .acting_as(&fixture.engineer)
             .await;
         let page = page.assert_inertia();
-        assert_eq!(page.prop("guide.guide.summary").cloned().unwrap_or_default(), summary);
         assert_eq!(
-            page.prop("guide.why_not").is_some_and(Value::is_string),
+            page.prop("changeGuide.guide.summary").cloned().unwrap_or_default(),
+            summary
+        );
+        assert_eq!(
+            page.prop("changeGuide.why_not").is_some_and(Value::is_string),
             summary.is_null()
         );
         assert_eq!(
             page.prop("run.review.risk.verdicts").cloned().unwrap_or(json!([])),
             json!([])
         );
-        assert_eq!(page.prop("guide.command"), Some(&Value::Null));
+        assert_eq!(page.prop("changeGuide.command"), Some(&Value::Null));
     }
     Ok(())
 }
