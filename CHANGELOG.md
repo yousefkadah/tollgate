@@ -4,6 +4,7 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 ## Not released yet
 
+- **Projects that use each other.** A new Projects page draws how your projects fit together: say which one uses which, and what for. A change's page then names the projects that use the changed one, its guide says what the change may mean for each, and once it is delivered one click opens the next run there with the task already written. You read it and start it. Run `./tollgate migrate` after updating.
 - **Checks from your other systems.** A delivered run's page shows every check on its pull request, such as CI, Snyk, SonarQube or CodeQL: passed, running or failed, with a link. Nothing to set up. Rules can name the ones that must pass, and then Tollgate's own check on the pull request waits for them, so your code host only has to require `tollgate`.
 - **Pull requests can open ready.** If you work alone they now do, so services that skip drafts run too. In a team they stay drafts. Rules can say either, under Pull requests. Run `./tollgate migrate` after updating.
 - **A guide to each change.** An agent can explain a change above its files, in two views. **Simple flow** shows what happens before and now, step by step. **Performance flow** shows what gets faster or slower. With your own Claude plan, `tollgate:claude` offers it once the checks pass, and `tollgate:guide <run>` writes it later; Claude can only read the change. A team can name an agent for it in the rules, under Review guide. It only explains: approvals and scores ignore it.

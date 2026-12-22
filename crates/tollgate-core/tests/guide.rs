@@ -1,7 +1,7 @@
 //! A review guide explains a change to the person who decides. It is read strictly, and
 //! nothing it says can count for or against the change.
 
-use tollgate_core::guide::{Effect, Guide, MAX_STEPS, WRITER, guide_task};
+use tollgate_core::guide::{Effect, Guide, MAX_STEPS, Related, WRITER, guide_task};
 use tollgate_core::hash::Digest;
 use tollgate_core::patch::Patch;
 use tollgate_core::review::ReviewerRule;
@@ -84,7 +84,7 @@ fn the_writer_is_told_the_ticket_the_change_and_the_format() {
         b"+    if (minutes < 0) {".to_vec(),
         Digest::from_hex(&"0".repeat(64)).unwrap(),
     );
-    let task = guide_task("Refuse negative stays", &patch, &changes);
+    let task = guide_task("Refuse negative stays", &patch, &changes, &[]);
     for part in [
         "Refuse negative stays",
         "minutes < 0",
@@ -95,6 +95,33 @@ fn the_writer_is_told_the_ticket_the_change_and_the_format() {
         assert!(task.contains(part), "{part}");
     }
     let long = Patch::new(vec![b'x'; 300 * 1024], patch.tree());
-    let task = guide_task("Refuse negative stays", &long, &changes);
+    let task = guide_task("Refuse negative stays", &long, &changes, &[]);
     assert!(task.contains("changed src/fees.js") && task.len() < 10_000);
+}
+
+#[test]
+fn projects_that_use_the_changed_one_are_named_and_asked_about() {
+    let patch = Patch::new(b"+x".to_vec(), Digest::from_hex(&"0".repeat(64)).unwrap());
+    assert!(!guide_task("Change x", &patch, &[], &[]).contains("affects"));
+    let related = [Related {
+        name: "shop-web".into(),
+        how: Some("calls its API".into()),
+    }];
+    let task = guide_task("Change x", &patch, &[], &related);
+    assert!(task.contains("- shop-web: calls its API") && task.contains("\"affects\""));
+
+    let with = |affects: &str| ANSWER.replacen(r#""speed": {"#, &format!(r#""affects": {affects}, "speed": {{"#), 1);
+    assert!(Guide::read(ANSWER).unwrap().affects.is_none());
+    let guide = Guide::read(&with(
+        r#"[{"project": "shop-web", "text": "It must catch the error."}]"#,
+    ))
+    .unwrap();
+    assert_eq!(guide.affects.unwrap()[0].project, "shop-web");
+    for bad in [
+        "{}",
+        r#"[{"project": "shop-web"}]"#,
+        r#"[{"project": "a", "text": "b", "start": true}]"#,
+    ] {
+        assert!(Guide::read(&with(bad)).is_err(), "{bad}");
+    }
 }

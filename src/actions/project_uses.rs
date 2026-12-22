@@ -1,0 +1,70 @@
+//! Projects that use each other. A change to one may need another in the others, so its
+//! run's page names them, its guide is asked what the change means for each, and a person
+//! starts the run that follows there with one click. Nothing starts by itself.
+
+use tollgate_core::guide::Related;
+
+use crate::actions::{guides, reviewers, waiting};
+use crate::models::{AgentRun, Project, ProjectUse};
+
+/// The projects that use `project_id`, each with the link, by name.
+pub async fn users_of(project_id: u64) -> laravel::Result<Vec<(Project, ProjectUse)>> {
+    let links = ProjectUse::query()
+        .filter(ProjectUse::used_project_id.eq(project_id))
+        .get()
+        .await?;
+    let mut users = Vec::new();
+    for link in links {
+        users.push((Project::find_or_fail(link.project_id).await?, link));
+    }
+    users.sort_by(|(a, _), (b, _)| a.name.cmp(&b.name));
+    Ok(users)
+}
+
+/// The same, as the guide's writer is told them.
+pub async fn related(run: &AgentRun) -> laravel::Result<Vec<Related>> {
+    Ok(users_of(run.project_id)
+        .await?
+        .into_iter()
+        .map(|(project, link)| Related {
+            name: project.name,
+            how: link.how,
+        })
+        .collect())
+}
+
+/// The task that brings `project` up to date with `run`'s change, for a person to read,
+/// change and start. `None` unless `project` uses the one `run` changed.
+pub async fn follow_on(run: &AgentRun, project: &Project) -> laravel::Result<Option<String>> {
+    let Some(link) =
+        ProjectUse::first_where(ProjectUse::project_id.eq(project.id) & ProjectUse::used_project_id.eq(run.project_id))
+            .await?
+    else {
+        return Ok(None);
+    };
+    let changed = Project::find_or_fail(run.project_id).await?;
+    let mut task = format!("{} changed, and this project uses it", changed.name);
+    if let Some(how) = &link.how {
+        task.push_str(&format!(" ({how})"));
+    }
+    task.push_str(&format!(".\n\nThe change: {}\n", waiting::title(run)));
+    let guide = guides::writer(run)
+        .await?
+        .and_then(|writer| reviewers::guide_of(&writer).ok());
+    if let Some(guide) = guide {
+        task.push_str(&format!("What it does: {}\n", guide.summary));
+        for affected in guide
+            .affects
+            .iter()
+            .flatten()
+            .filter(|affected| affected.project == project.name)
+        {
+            task.push_str(&format!("What it may mean here: {}\n", affected.text));
+        }
+    }
+    if let Some(delivery) = &run.delivery {
+        task.push_str(&format!("Where it is: {}\n", delivery.0.url));
+    }
+    task.push_str("\nCheck what this project needs to keep working with that change, and change only that.");
+    Ok(Some(task))
+}

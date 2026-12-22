@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::actions::live_map::LoopRules;
 use crate::actions::runs::{self as stages, NewRun};
-use crate::actions::{guides, own_computer, plans, progress, rules};
+use crate::actions::{guides, own_computer, plans, progress, project_uses, rules};
 use crate::integrations::{Connection, TicketSource, tickets};
 use crate::models::{
     AgentRun, AgentRunPolicy, Approval, CodeHost, GatewayRequest, Membership, Organization, OrganizationPolicy,
@@ -25,6 +25,8 @@ pub struct TicketPreview {
     provider: Option<Provider>,
     #[validate(max_length(255))]
     reference: Option<String>,
+    /// The run whose change the new one follows, in a project that uses the changed one.
+    after: Option<u64>,
 }
 
 #[laravel::input]
@@ -178,6 +180,16 @@ pub async fn create(
         }
     }
 
+    // The task that follows from a change to a project this one uses.
+    let mut follow_on = None;
+    if let (Some(id), Some(project_id)) = (preview.after, preview.project_id)
+        && let Some(project) = projects.iter().find(|project| project.id == project_id)
+        && let Some(run) = AgentRun::find(id).await?
+        && user.can(AgentRunPolicy::view, &run).await?
+    {
+        follow_on = project_uses::follow_on(&run, project).await?;
+    }
+
     let mut own_computer = Vec::new();
     for project in &projects {
         let levels = rules::in_force(project).await?;
@@ -193,6 +205,7 @@ pub async fn create(
             preview,
             ticket,
             agentText => agent_text,
+            followOn => follow_on,
             previewError => preview_error,
             ownComputer => own_computer,
             addProject => where_to_add(&user).await?,
@@ -365,6 +378,25 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
         false => None,
     };
     let guide = guides::shown(&agent_run, &user).await?;
+    // Only a change that is there to read says anything about the projects that use it.
+    let mut used_by = Vec::new();
+    if agent_run.mode == RunMode::Build && agent_run.patch.is_some() {
+        // A guide says nothing about a project linked after it was written.
+        let writer = guides::writer(&agent_run).await?;
+        for (other, link) in project_uses::users_of(project.id).await? {
+            let asked = writer
+                .as_ref()
+                .is_some_and(|writer| link.created_at <= writer.created_at);
+            let may_start = user.can(ProjectPolicy::start_run, &other).await?;
+            used_by.push(json!({
+                "id": other.id,
+                "name": other.name,
+                "how": link.how,
+                "asked": asked,
+                "may_start": may_start,
+            }));
+        }
+    }
     let take_home = match agent_run.requested_by_id == user.id {
         true => stages::take_home(&agent_run, &project),
         false => None,
@@ -393,6 +425,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             ownComputer => own_computer,
             takeHome => take_home,
             guide,
+            usedBy => used_by,
             steps,
             loopRules => in_force.as_ref().map(LoopRules::of),
             week,

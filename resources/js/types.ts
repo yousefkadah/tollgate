@@ -328,6 +328,8 @@ export interface ChangeGuide {
         summary: string;
         parts: { text: string; before: string; after: string; effect: GuideEffect; place: GuidePlace | null }[];
     };
+    /** What it may mean for the projects that use this one. `null` if it doesn't say. */
+    affects: { project: string; text: string }[] | null;
 }
 
 /** A change's guide on its run's page, or how to get one. */

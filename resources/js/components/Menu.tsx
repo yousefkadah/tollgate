@@ -26,6 +26,7 @@ const menu: { label: string | null; items: Item[] }[] = [
     {
         label: 'Set up',
         items: [
+            { href: '/projects', label: 'Projects', icon: 'folder', also: ['/organizations'] },
             { href: '/rule-sets', label: 'Rules', icon: 'rules', also: ['/rule-versions', '/rule-drafts'] },
             { href: '/routes', label: 'Models', icon: 'models' },
             { href: '/integrations', label: 'Integrations', icon: 'integrations' },

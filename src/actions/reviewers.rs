@@ -27,7 +27,7 @@ use tollgate_core::seal::Seal;
 use crate::actions::agents::Agent;
 use crate::actions::rules::Rules;
 use crate::actions::runs::{self, AgentJob, AgentRan, GatewayGrant, Machine, RunDirs};
-use crate::actions::{budgets, journal, rules};
+use crate::actions::{budgets, journal, project_uses, rules};
 use crate::models::{AgentRun, ModelRoute, Project, ReviewerRun, ReviewerSpec, RunMode, RunStatus, Worker};
 
 /// What one reviewer is given, wherever it runs. Not `Debug`: it holds the reviewer's
@@ -93,6 +93,7 @@ pub async fn jobs(run: &mut AgentRun, rules: &Rules, sandbox: &str) -> laravel::
     let patch = runs::stored_patch(run)?;
     let changes = rules::stored_changes(run)?;
     let ticket = runs::task_with_notes(run);
+    let related = project_uses::related(run).await?;
     let writer = rules.guide.as_ref().map(|guide| ReviewerSpec {
         name: WRITER.into(),
         agent: guide.agent.clone(),
@@ -105,7 +106,7 @@ pub async fn jobs(run: &mut AgentRun, rules: &Rules, sandbox: &str) -> laravel::
     let mut jobs = Vec::new();
     for spec in rules.reviewers.iter().chain(&writer) {
         let task = match spec.name.as_str() {
-            WRITER => guide_task(&ticket, &patch, &changes),
+            WRITER => guide_task(&ticket, &patch, &changes, &related),
             name => reviewer_task(name, &ticket, &patch, &changes),
         };
         let existing =

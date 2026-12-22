@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 import CommandBox from '../../components/CommandBox';
 import Changes from '../../components/changes/Changes';
 import OutsideChecks from '../../components/changes/OutsideChecks';
+import UsedBy, { type UsingProject } from '../../components/changes/UsedBy';
 import { hostNames } from '../../components/map/LoopScene';
 import Layout, { Badge, Hash, Section } from '../../components/Layout';
 import { RunMap } from '../../components/map/RunMap';
@@ -89,6 +90,7 @@ interface Props {
     takeHome: string | null;
     /** An agent's explanation of the change, or how to get one. */
     guide: ShownGuide | null;
+    usedBy: UsingProject[];
     steps: RunStep[];
     /** The loop the run's rules set, unless they can't be read any more. */
     loopRules: LoopRules | null;
@@ -131,6 +133,7 @@ export default function Show({
     ownComputer,
     takeHome,
     guide,
+    usedBy,
     steps,
     loopRules,
     week,
@@ -406,6 +409,13 @@ export default function Show({
             )}
 
             {patch && <Changes key={run.patch_hash} patch={patch} hash={run.patch_hash} guide={guide} />}
+
+            <UsedBy
+                projects={usedBy}
+                affects={guide?.guide?.affects ?? null}
+                run={run.id}
+                delivered={run.status === 'delivered'}
+            />
 
             {run.status === 'awaiting_approval' && code && (
                 <ApprovalPanel
