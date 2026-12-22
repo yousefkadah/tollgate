@@ -76,3 +76,17 @@ async fn each_job_runs_on_one_runner_a_minute(app: Application) -> laravel::Resu
 
     Ok(())
 }
+
+/// A laptop asleep at midnight would skip a daily job for the whole day.
+#[laravel::test]
+async fn no_job_waits_longer_than_an_hour_for_a_computer_that_slept(app: Application) -> laravel::Result<()> {
+    let listed = app.command("schedule:list --json").await;
+    listed.assert_successful();
+    let jobs: Vec<Value> = serde_json::from_str(listed.output().trim())?;
+    assert!(!jobs.is_empty());
+    for job in &jobs {
+        let expression = job["expression"].as_str().unwrap_or_default();
+        assert!(expression.ends_with(" * * * *"), "{job}");
+    }
+    Ok(())
+}

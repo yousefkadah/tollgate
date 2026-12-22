@@ -3,27 +3,39 @@ mod quickstart;
 mod setup;
 mod tollgate;
 
+use laravel::prelude::*;
 use laravel::schedule::{self, Schedule};
 
 // `serve` runs the scheduler each minute (`app::run_timed_jobs`), and a cron entry may as well,
 // so each job runs on one of them; the database cache store is shared between them.
+//
+// The scheduler never makes up a missed minute, and a laptop is often asleep at midnight, so
+// nothing is daily: the audits, follow-ups and pruning only do what is due and not done yet.
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
     schedule
         .command("workflow:recover")
         .every_five_minutes()
         .on_one_runner();
-    schedule.command("workflow:prune").daily().on_one_runner();
+    schedule.command("workflow:prune").hourly().on_one_runner();
     schedule
         .command("tollgate:check-merges")
         .every_fifteen_minutes()
         .on_one_runner();
-    schedule.command("tollgate:audit-deliveries").daily().on_one_runner();
+    schedule
+        .command("tollgate:audit-deliveries")
+        .hourly()
+        .on_one_runner()
+        .without_overlapping_for(3.hours());
     schedule.command("tollgate:collect-signals").hourly().on_one_runner();
     schedule
         .command("tollgate:check-policy-repositories")
         .every_five_minutes()
         .on_one_runner();
-    schedule.command("tollgate:follow-up-proposals").daily().on_one_runner();
+    schedule
+        .command("tollgate:follow-up-proposals")
+        .hourly()
+        .on_one_runner()
+        .without_overlapping_for(3.hours());
     schedule.command("tollgate:export").every_minute().on_one_runner();
 }

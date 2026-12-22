@@ -898,6 +898,7 @@ Checking merges, the audit two weeks after a merge, follow-ups, production signa
 
 - **A tick inside `serve` starts the scheduler once a minute.** It looks every ten seconds and, at the first look in a new minute, starts `schedule:run` as its own process, as `schedule:work` does. A job that takes long, like an audit, never holds up the next minute. A key in the cache for each minute lets one server of several start it.
 - **Each job runs on one runner a minute.** Every scheduled job is marked `on_one_runner`, and the cache store is the database, which every process shares. A cron entry or `schedule:work` beside `serve`, as the README described until now, still runs each job once.
+- **Nothing is daily.** The scheduler doesn't make up a minute it missed, and a laptop is often asleep at midnight UTC. Audits, follow-ups and pruning now run every hour. They only do what is due and not done yet, so looking more often repeats nothing; a host that can't be read is asked again after an hour instead of a day. This replaces the daily checks of 0040 and 0044.
 - **What the jobs log goes where `serve` writes its own.** They run with `--quiet`, so nothing is printed while they succeed; their errors and warnings appear beside the server's.
 - No dependency was added.
 
