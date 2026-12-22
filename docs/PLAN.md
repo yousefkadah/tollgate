@@ -421,7 +421,7 @@ Acceptance tests:
 - [x] An agent explains each verified change as a simple flow and a performance flow, above its files (0072)
 - [x] It works by rule in the sandbox, and with a person's own Claude plan without one
 - [x] The command was tried with the real Claude Code on a delivered change
-- [ ] Say which related projects a change may affect
+- [x] Say which related projects a change may affect (V18)
 
 Acceptance tests:
 
@@ -440,6 +440,19 @@ Acceptance tests:
 
 - [x] Only a pass counts; a missing, skipped or unread check doesn't; a level can only add (`crates/tollgate-core/tests/request.rs`)
 - [x] The status goes from waiting to failed to passed with the named checks, and back to waiting when the host stops answering; checks show without any rule; someone alone opens ready (`tests/request_follow_ups.rs`)
+
+### V18 Projects that use each other
+
+- [x] People link projects of one organization, and the Projects page draws how they fit together (0074)
+- [x] A change's page names the projects that use the changed one, and its guide says what the change may mean for each
+- [x] One click starts the run that follows there, with the task written for a person to read and edit
+- [ ] Changes to several projects that belong together, approved and delivered as one set
+
+Acceptance tests:
+
+- [x] The writer is told the projects by name, and an answer that says more than it may is refused (`crates/tollgate-core/tests/guide.rs`)
+- [x] A change names the projects that use it and offers the task; only whoever may propose rules links projects, and never across organizations (`tests/related_projects.rs`)
+- [x] Every project has one place on the map, also in a circle (`resources/js/components/projects/columns.test.ts`)
 
 ## Open questions
 

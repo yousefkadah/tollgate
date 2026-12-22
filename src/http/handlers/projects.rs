@@ -2,12 +2,13 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde::Serialize;
+use serde_json::json;
 use tollgate_core::solo::Source;
 
 use crate::actions::projects::{self, Found, NewProject};
 use crate::integrations::Connection;
 use crate::integrations::code_host::browse::{self, Repository};
-use crate::models::{CodeHost, Integration, Organization, OrganizationPolicy, Project, User};
+use crate::models::{CodeHost, Integration, Membership, Organization, OrganizationPolicy, Project, ProjectUse, User};
 
 /// What to read on the page that adds a project.
 #[laravel::query]
@@ -40,6 +41,34 @@ pub struct AddProject {
     protected: Option<String>,
     #[validate(required, max_length(255))]
     image: String,
+}
+
+/// Every project of the person's organizations, and which uses which.
+pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let mut organizations = Vec::new();
+    for membership in Membership::of(&user).await? {
+        let organization = Organization::find_or_fail(membership.organization_id).await?;
+        let projects = Project::query()
+            .filter(Project::organization_id.eq(organization.id))
+            .order_by(Project::name.asc())
+            .get()
+            .await?;
+        let ids: Vec<u64> = projects.iter().map(|project| project.id).collect();
+        let uses = ProjectUse::query()
+            .filter(ProjectUse::project_id.is_in(ids))
+            .order_by(ProjectUse::id.asc())
+            .get()
+            .await?;
+        organizations.push(json!({
+            "id": organization.id,
+            "name": organization.name,
+            "projects": projects,
+            "uses": uses,
+            "may_link": user.can(OrganizationPolicy::propose_rules, &organization).await?,
+            "may_add": user.can(OrganizationPolicy::add_projects, &organization).await?,
+        }));
+    }
+    Ok(inertia::render("Projects/Index", props! { organizations }))
 }
 
 pub async fn create(

@@ -14,6 +14,8 @@ interface Props {
     preview: { project_id: number | null; provider: Provider | null; reference: string | null };
     ticket: TicketSource | null;
     agentText: string | null;
+    /** The task that follows from a change to a project this one uses. */
+    followOn: string | null;
     previewError: string | null;
     /** The projects whose rules let people run Claude Code on their own computer. */
     ownComputer: number[];
@@ -147,12 +149,23 @@ function IconTile({ name }: { name: IconName }) {
     );
 }
 
-export default function Create({ projects, preview, ticket, agentText, previewError, ownComputer, addProject }: Props) {
+export default function Create({
+    projects,
+    preview,
+    ticket,
+    agentText,
+    followOn: following,
+    previewError,
+    ownComputer,
+    addProject,
+}: Props) {
     const [projectId, setProjectId] = useState<number | undefined>(preview.project_id ?? projects[0]?.id);
     const project = projects.find((candidate) => candidate.id === projectId);
     const [provider, setProvider] = useState<Provider>(preview.provider ?? 'github');
     const [reference, setReference] = useState(preview.reference ?? '');
     const fromTicket = ticket !== null;
+    // It was written for one project, so it goes when another is picked.
+    const followOn = projectId === preview.project_id ? following : null;
     const opened = useDraft('run');
     const draft = opened && !fromTicket && opened.fields.project_id === projectId ? opened.fields : null;
 
@@ -290,9 +303,16 @@ export default function Create({ projects, preview, ticket, agentText, previewEr
                 </Section>
             )}
 
+            {followOn && !draft && (
+                <p className="mb-4 flex items-start gap-2 rounded-lg border border-sign/30 bg-tint px-4 py-3 text-sm">
+                    <Icon name="chain" className="mt-0.5 size-4 shrink-0 text-sign" />
+                    Tollgate wrote this task for {project?.name} from the change you came from. Read it and change what
+                    you like before you start.
+                </p>
+            )}
             {draft && <DraftNote next="Read the task, pick the agent, then press Start run." />}
             <Form
-                key={draft ? 'drafted' : 'empty'}
+                key={draft ? 'drafted' : followOn ? 'following' : 'empty'}
                 action="/runs"
                 method="post"
                 className="rounded-xl border border-rule bg-white p-5 shadow-sm"
@@ -314,9 +334,9 @@ export default function Create({ projects, preview, ticket, agentText, previewEr
                                 <textarea
                                     id="ticket"
                                     name="ticket"
-                                    rows={6}
+                                    rows={followOn ? 12 : 6}
                                     placeholder="What should the agent do?"
-                                    defaultValue={draft?.task}
+                                    defaultValue={draft?.task ?? followOn ?? undefined}
                                     className="mb-1 w-full rounded-lg border border-rule p-3 text-sm"
                                 />
                             </>

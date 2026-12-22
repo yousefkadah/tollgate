@@ -23,7 +23,7 @@ use tollgate_core::tree::remove_tree;
 
 use crate::actions::agents::Agent;
 use crate::actions::runs::{self, RunDirs};
-use crate::actions::{journal, own_computer, reviewers, rules};
+use crate::actions::{journal, own_computer, project_uses, reviewers, rules};
 use crate::models::{AgentRun, ReviewerRun, RunStatus, User};
 
 /// The longest Claude Code may take.
@@ -61,7 +61,7 @@ pub async fn has(run: &AgentRun) -> laravel::Result<bool> {
         .is_some_and(|writer| reviewers::guide_of(&writer).is_ok()))
 }
 
-async fn writer(run: &AgentRun) -> laravel::Result<Option<ReviewerRun>> {
+pub async fn writer(run: &AgentRun) -> laravel::Result<Option<ReviewerRun>> {
     ReviewerRun::first_where(ReviewerRun::agent_run_id.eq(run.id) & ReviewerRun::name.eq(WRITER)).await
 }
 
@@ -72,7 +72,12 @@ pub async fn write_here(run: &AgentRun, claude_version: &str) -> laravel::Result
         return Err(laravel::abort_with(409, why));
     }
     let patch = runs::stored_patch(run)?;
-    let task = guide_task(&runs::task_with_notes(run), &patch, &rules::stored_changes(run)?);
+    let task = guide_task(
+        &runs::task_with_notes(run),
+        &patch,
+        &rules::stored_changes(run)?,
+        &project_uses::related(run).await?,
+    );
     let (base_commit, seal_hash) = runs::sealed(run)?;
     let dirs = RunDirs::of(run.id);
     let root = own_computer::guide_folder(run)?;
@@ -221,6 +226,7 @@ fn told(guide: &Guide) -> Value {
         "summary": guide.summary,
         "before": steps(&guide.before),
         "after": steps(&guide.after),
+        "affects": guide.affects.as_ref().map(|affects| affects.iter().map(|one| json!({ "project": one.project, "text": one.text })).collect::<Vec<_>>()),
         "speed": {
             "effect": guide.speed.effect.as_str(),
             "summary": guide.speed.summary,

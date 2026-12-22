@@ -14,6 +14,7 @@ mod notification;
 pub(crate) mod organization;
 mod policy_repository;
 mod project;
+mod project_use;
 mod reviewer_run;
 mod rule;
 mod user;
@@ -40,6 +41,7 @@ pub use notification::{
 pub use organization::{Membership, Organization, OrganizationEvent, OrganizationFactory, OrganizationPolicy, Role};
 pub use policy_repository::{PolicyProblem, PolicyRepository};
 pub use project::{CodeHost, Project, ProjectFactory, ProjectPolicy};
+pub use project_use::{ProjectUse, ProjectUsePolicy};
 pub use reviewer_run::ReviewerRun;
 pub use rule::{
     AutomaticDocument, ChallengerDocument, CheckSpec, GuideSpec, HighRiskReview, ImprovementsDocument, PathReview,

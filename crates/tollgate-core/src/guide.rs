@@ -32,6 +32,8 @@ const FORMAT: &str = r#"End your answer with one JSON object, and nothing after 
 
 "before" and "after" are the same flow in at most 12 steps each, in order; "before" is empty if there was none. Mark each step of "after" that is new or different with "changed": true. "effect" is "faster", "slower", "same" or "unknown". "parts" holds at most 12 places where speed changes, and is empty if there are none. "path" and "line" are optional, and a line is one in the changed file. A text is at most 200 characters and a summary at most 600. Use no other members."#;
 
+const AFFECTS: &str = r#"Beside "speed", the guide has one more member, "affects": the projects listed above that may have to change because of this one, such as [{"project": "shop-web", "text": "It reads the total this call returns, which is now in cents."}]. Give each project's name exactly as listed. Leave out those the change doesn't touch, and use an empty list if there are none."#;
+
 /// Where in the repository something is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
@@ -109,6 +111,24 @@ pub struct Speed {
     pub parts: Vec<Part>,
 }
 
+/// A project that uses the changed one, as the guide's writer is told it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Related {
+    /// Its name.
+    pub name: String,
+    /// What it uses the changed project for, in a person's words.
+    pub how: Option<String>,
+}
+
+/// What the change may mean for a project that uses the changed one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Affected {
+    /// The project's name, as the writer gave it.
+    pub project: String,
+    /// What may have to change there.
+    pub text: String,
+}
+
 /// A guide to one change.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Guide {
@@ -120,6 +140,9 @@ pub struct Guide {
     pub after: Vec<Step>,
     /// What it does to speed.
     pub speed: Speed,
+    /// The projects it may touch, among those the writer was told of. `None` if the
+    /// writer didn't say, which is not the same as none.
+    pub affects: Option<Vec<Affected>>,
 }
 
 type Read<T> = std::result::Result<T, String>;
@@ -129,7 +152,7 @@ impl Guide {
     pub fn read(answer: &str) -> Read<Guide> {
         let value = last_object(answer, "guide")?;
         let guide = value.get("guide").unwrap_or(&Value::Null);
-        members(guide, "guide", &["summary", "before", "after", "speed"])?;
+        members(guide, "guide", &["summary", "before", "after", "speed", "affects"])?;
         let speed = guide.get("speed").unwrap_or(&Value::Null);
         members(speed, "speed", &["effect", "summary", "parts"])?;
         Ok(Guide {
@@ -141,14 +164,30 @@ impl Guide {
                 summary: text(speed, "summary", MAX_SUMMARY)?,
                 parts: list(speed, "parts", part)?,
             },
+            affects: match guide.get("affects") {
+                Some(_) => Some(list(guide, "affects", affected)?),
+                None => None,
+            },
         })
     }
 }
 
 /// What the guide's writer is asked: to explain the change in its working directory, given
-/// the ticket and the patch, or its paths if it is too long to include.
-pub fn guide_task(ticket: &str, patch: &Patch, changes: &[Change]) -> String {
-    task_about(BRIEF, ticket, patch, changes, FORMAT)
+/// the ticket and the patch, or its paths if it is too long to include. Where other
+/// projects use this one, it is also asked what the change may mean for each.
+pub fn guide_task(ticket: &str, patch: &Patch, changes: &[Change], related: &[Related]) -> String {
+    if related.is_empty() {
+        return task_about(BRIEF, ticket, patch, changes, FORMAT);
+    }
+    let mut brief = format!("{BRIEF}\n\nThese other projects use this one. You can't see their code:\n");
+    for project in related.iter().take(MAX_STEPS) {
+        brief.push_str(&format!("\n- {}", project.name));
+        if let Some(how) = &project.how {
+            brief.push_str(&format!(": {how}"));
+        }
+    }
+    let format = format!("{FORMAT}\n\n{AFFECTS}");
+    task_about(&brief, ticket, patch, changes, &format)
 }
 
 fn step(item: &Value) -> Read<Step> {
@@ -172,6 +211,14 @@ fn part(item: &Value) -> Read<Part> {
         after: text(item, "after", MAX_TEXT)?,
         effect: effect(item)?,
         place: place(item)?,
+    })
+}
+
+fn affected(item: &Value) -> Read<Affected> {
+    members(item, "affected project", &["project", "text"])?;
+    Ok(Affected {
+        project: text(item, "project", MAX_TEXT)?,
+        text: text(item, "text", MAX_TEXT)?,
     })
 }
 

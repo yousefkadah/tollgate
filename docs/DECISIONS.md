@@ -1004,3 +1004,17 @@ Most companies run other systems on every new pull request: CI, a security scann
 - **A request opens ready or as a draft.** Any level's draft wins. When no level says, it opens ready for one person working alone, who just approved it, and as a draft in a team, as before.
 
 **Trade-off:** a check is known only by its name, so whoever may report checks to the repository can report one under a named service's name. A code host that can tie a required check to one app does that better. Two hours after the delivery, a check that runs again can take half an hour to show.
+
+## 0074 Say which projects use a changed one, and leave the next run to a person
+
+**Decided:** December 2026.
+
+Projects depend on each other, for one person as much as for a company: a site calls an API, services share a package. A change that is right in one can break another, and nothing said so to the person approving it.
+
+- **People draw the links.** Whoever may propose rules says which project uses which, and for what, on the Projects page. A link stays inside one organization. Nothing is guessed from the code, because a wrong guess would look like a fact.
+- **The page draws them as a map**, with what is used on the left and what uses it on the right. Projects may use each other in a circle; the map cuts it where it closes.
+- **A change names the projects that use the changed one**, on its run's page. The guide's writer (0072) is told their names and what they use this one for, and says what the change may mean for each. It can't see their code, so it says "may". When nobody asked it about a project, the page doesn't say there is nothing to change.
+- **A person starts the run that follows.** Once the change is delivered, one click opens the start page with a task written from the change, for them to read and edit. It is an ordinary run: the other project's own rules, checks and approval apply.
+- **Links decide nothing.** They add no approval and lift none, and no run starts because of one.
+
+**Trade-off:** links people don't keep up to date go stale. Changes to several projects are still approved and delivered one at a time, not together.
