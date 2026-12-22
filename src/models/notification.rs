@@ -15,6 +15,9 @@ pub enum NotificationEvent {
     /// A change waits for someone who may approve it.
     #[serde(rename = "run.awaiting_approval")]
     RunAwaitingApproval,
+    /// A run Tollgate prepared by itself waits for its person's own Claude Code.
+    #[serde(rename = "run.waiting_for_person")]
+    RunWaitingForPerson,
     /// A rule version waits for a second admin.
     #[serde(rename = "rule_version.awaiting_approval")]
     RuleVersionAwaitingApproval,
@@ -30,8 +33,9 @@ pub enum NotificationEvent {
 }
 
 impl NotificationEvent {
-    pub const ALL: [NotificationEvent; 5] = [
+    pub const ALL: [NotificationEvent; 6] = [
         NotificationEvent::RunAwaitingApproval,
+        NotificationEvent::RunWaitingForPerson,
         NotificationEvent::RuleVersionAwaitingApproval,
         NotificationEvent::ProposalWaiting,
         NotificationEvent::RunFailed,
@@ -42,6 +46,7 @@ impl NotificationEvent {
     pub fn name(self) -> &'static str {
         match self {
             NotificationEvent::RunAwaitingApproval => "run.awaiting_approval",
+            NotificationEvent::RunWaitingForPerson => "run.waiting_for_person",
             NotificationEvent::RuleVersionAwaitingApproval => "rule_version.awaiting_approval",
             NotificationEvent::ProposalWaiting => "proposal.waiting",
             NotificationEvent::RunFailed => "run.failed",

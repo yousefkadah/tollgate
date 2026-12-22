@@ -3,7 +3,8 @@
 //! Nothing is read for a project until its rules let marked tickets start and someone who
 //! may start runs switched it on, in their own name: they asked for every run it starts.
 //! Which tickets start is the trust core's decision. Each starts at most once by itself,
-//! and its run goes through the same gate and the same approval as any other.
+//! and its run goes through the same gate and the same approval as any other. Where the
+//! person chose Claude Code on their own computer, the run is prepared and waits for them.
 
 use laravel::auth::Authorizable;
 use laravel::cache;

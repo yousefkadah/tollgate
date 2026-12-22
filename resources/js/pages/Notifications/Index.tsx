@@ -47,6 +47,7 @@ interface Channel {
 
 const eventIcon: Record<EventKey, IconName> = {
     'run.awaiting_approval': 'waiting',
+    'run.waiting_for_person': 'terminal',
     'rule_version.awaiting_approval': 'rules',
     'proposal.waiting': 'proposals',
     'run.failed': 'warning',

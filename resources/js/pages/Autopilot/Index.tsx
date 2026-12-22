@@ -1,12 +1,14 @@
 import { Form, Link } from '@inertiajs/react';
 
 import Layout from '../../components/Layout';
-import { LoopKey, LoopStrip, SwitchTile, Tracker, placeHints } from '../../components/autopilot';
+import { LoopKey, LoopStrip, SwitchTile, Tracker, placeHints, trackerNames } from '../../components/autopilot';
 import { Icon } from '../../components/icons';
 import { Dot } from '../../components/overview';
 import { StepStrip, ago, groupOf, groups, whereItIs } from '../../components/progress';
 import { selectClass, inputClass } from '../../components/rules/fields';
+import { OWN_COMPUTER, agentLabels } from '../../components/rules/summary';
 import type { ByItself, Provider, RunStatus, RunStep } from '../../types';
+import { AgentPicker } from '../Runs/Create';
 
 interface Watch {
     id: number;
@@ -69,6 +71,7 @@ const turnOn = (project: ProjectAutopilot, what: 'retry_checks' | 'start_marked'
 export default function Index({ projects, started, steps }: Props) {
     const anyMarked = projects.some((project) => project.marked !== null && project.watch !== null);
     const anyRetries = projects.some((project) => project.retries);
+    const ownComputer = projects.some((project) => project.marked !== null && project.watch?.agent === OWN_COMPUTER);
     return (
         <Layout title="Autopilot">
             <div className="mb-6">
@@ -80,7 +83,7 @@ export default function Index({ projects, started, steps }: Props) {
             </div>
 
             <section className="mb-8" aria-label="The loop">
-                <LoopStrip marked={anyMarked} retries={anyRetries} />
+                <LoopStrip marked={anyMarked} retries={anyRetries} ownComputer={ownComputer} />
                 <LoopKey />
             </section>
 
@@ -129,7 +132,8 @@ export default function Index({ projects, started, steps }: Props) {
                                                     </span>
                                                 </span>
                                                 <span className="block truncate text-xs text-muted">
-                                                    #{run.id} · {run.project} · {run.agent} · {ago(run.at)}
+                                                    #{run.id} · {run.project} · {agentLabels[run.agent] ?? run.agent} ·{' '}
+                                                    {ago(run.at)}
                                                 </span>
                                             </span>
                                         </span>
@@ -203,7 +207,7 @@ function Watching({ project }: { project: ProjectAutopilot }) {
                         <Tracker provider={watch.provider} />
                         <code className="font-mono">{watch.place}</code>
                         <span className="text-muted">
-                            · runs {watch.agent} · in {watch.by}’s name
+                            · {agentLabels[watch.agent] ?? watch.agent} · in {watch.by}’s name
                             {watch.checked_at ? ` · looked ${ago(watch.checked_at)}` : ''}
                         </span>
                     </p>
@@ -236,6 +240,13 @@ function Watching({ project }: { project: ProjectAutopilot }) {
                         </div>
                     )}
                 </div>
+                {watch.agent === OWN_COMPUTER && (
+                    <p className="mt-3 flex items-start gap-2 rounded-lg bg-tint p-3 text-sm">
+                        <Icon name="terminal" className="mt-0.5 size-4 shrink-0 text-sign" />
+                        Tollgate prepares each run and tells {watch.by}, who opens Claude Code with one command. It
+                        waits up to seven days.
+                    </p>
+                )}
                 {watch.problem && (
                     <p className="mt-3 flex items-start gap-2 rounded-lg bg-amber/20 p-3 text-sm">
                         <Icon name="warning" className="mt-0.5 size-4 shrink-0" />
@@ -274,13 +285,13 @@ function SwitchOn({ project }: { project: ProjectAutopilot }) {
                 <>
                     <input type="hidden" name="project_id" value={project.id} />
                     <p className="mb-3 text-sm font-medium">Where are the tickets?</p>
-                    <div className="grid gap-3 sm:grid-cols-[auto_1fr_auto_auto] sm:items-end">
+                    <div className="grid gap-3 sm:grid-cols-[auto_1fr]">
                         <label className="text-sm">
                             <span className="mb-1 block text-xs text-muted">Tracker</span>
                             <select name="provider" defaultValue={first.provider} className={selectClass}>
                                 {project.trackers.map((tracker) => (
                                     <option key={tracker.provider} value={tracker.provider}>
-                                        {tracker.provider}
+                                        {trackerNames[tracker.provider] ?? tracker.provider}
                                     </option>
                                 ))}
                             </select>
@@ -294,25 +305,25 @@ function SwitchOn({ project }: { project: ProjectAutopilot }) {
                                 className={`${inputClass} w-full`}
                             />
                         </label>
-                        <label className="text-sm">
-                            <span className="mb-1 block text-xs text-muted">Agent</span>
-                            <select name="agent" className={selectClass}>
-                                {project.agents.map((agent) => (
-                                    <option key={agent} value={agent}>
-                                        {agent}
-                                    </option>
-                                ))}
-                            </select>
-                        </label>
-                        <button
-                            type="submit"
-                            disabled={processing}
-                            className="flex items-center justify-center gap-1.5 rounded-lg bg-sign px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-sign-deep disabled:opacity-60"
-                        >
-                            <Icon name="autopilot" className="size-4" />
-                            Switch on
-                        </button>
                     </div>
+                    <fieldset className="mt-4">
+                        <legend className="mb-2 text-sm font-medium">Who does the work?</legend>
+                        <AgentPicker allowed={project.agents} />
+                    </fieldset>
+                    {project.agents.includes(OWN_COMPUTER) && (
+                        <p className="mt-2 text-xs text-muted">
+                            With Claude Code on your computer, Tollgate prepares each run and tells you. You open it
+                            with one command. It runs outside the sandbox, so read the ticket first.
+                        </p>
+                    )}
+                    <button
+                        type="submit"
+                        disabled={processing}
+                        className="mt-4 flex w-full items-center justify-center gap-1.5 rounded-lg bg-sign px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-sign-deep disabled:opacity-60 sm:w-auto"
+                    >
+                        <Icon name="autopilot" className="size-4" />
+                        Switch on
+                    </button>
                     {Object.values(errors).map((error) => (
                         <p key={error} className="mt-2 text-sm text-stop">
                             {error}

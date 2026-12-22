@@ -2,8 +2,8 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde_json::json;
 
-use crate::actions::agents::Agent;
 use crate::actions::{improvements, rules};
+use crate::http::handlers::autopilot::startable_agents;
 use crate::integrations::OutcomeState;
 use crate::models::{AgentRun, Improvement, ImprovementPolicy, ImprovementState, Membership, Project, User};
 
@@ -61,10 +61,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, improvement: Improve
         .iter()
         .map(|(level, paths)| json!({ "level": level, "paths": paths }))
         .collect();
-    let agents: Vec<&str> = Agent::NAMES
-        .into_iter()
-        .filter(|agent| rules.allows_agent(agent) && (*agent != Agent::OWN_COMPUTER || rules.own_computer))
-        .collect();
+    let agents = startable_agents(&project, &rules);
     let can_start = improvement.state == ImprovementState::Proposed
         && !paths.is_empty()
         && user.can(ImprovementPolicy::decide, &improvement).await?;

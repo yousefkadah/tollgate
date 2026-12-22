@@ -34,8 +34,8 @@ pub async fn store(
     if rules.automatic.marked().is_none() {
         invalid!(project_id => "The rules don't let Tollgate start marked tickets by itself. Turn it on there first.");
     }
-    if !startable_agents(&rules).contains(&form.agent.as_str()) {
-        invalid!(agent => "This agent can't start by itself here. Choose one the rules allow that runs in a sandbox.");
+    if !startable_agents(&project, &rules).contains(&form.agent.as_str()) {
+        invalid!(agent => "This agent can't be used here. Choose one from the list.");
     }
     let place = form.place.trim();
     if !marked::is_place(form.provider, place) {

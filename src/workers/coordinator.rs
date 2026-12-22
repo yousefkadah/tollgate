@@ -19,7 +19,7 @@ use tollgate_core::verify::Report;
 
 use crate::actions::reviewers;
 use crate::actions::runs::{self, AgentRan, RunDirs};
-use crate::actions::{budgets, journal, rules};
+use crate::actions::{budgets, journal, notifications, rules};
 use crate::models::{
     AgentRun, CheckSpec, JobKind, JobStatus, Organization, Project, ReviewerRun, RunStatus, ServiceSpec, Worker,
     WorkerJob, WorkerLocation,
@@ -110,6 +110,9 @@ pub async fn queue(run_id: u64, kind: JobKind) -> laravel::Result<u64> {
     })
     .await?;
     journal::record(&run, "job.queued", json!({ "job": job.id, "kind": kind })).await?;
+    if kind == JobKind::Person {
+        notifications::person_wanted(&run).await;
+    }
     Ok(job.id)
 }
 

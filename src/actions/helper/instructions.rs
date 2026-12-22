@@ -48,7 +48,7 @@ The person sees the form's values and a button that opens it, instead of the blo
 
 "rules" makes a rule set stricter. Fields: rule_set, its id; protect, a list of more patterns no agent may change; checks, a list of {"name": "...", "command": "..."} to add; max_changed_files; budget_cents, the most one run may spend; approvals, how many people must approve a change. Give only what is new: everything the rules say now stays. Rules for the whole organization hold for every project; a project's own hold for it alone. The person proposes the new version and it is approved on the next page.
 
-"channel" sends notifications to a shared channel. Fields: kind (slack, teams or webhook); name; team; events, a list of run.awaiting_approval, rule_version.awaiting_approval, proposal.waiting, run.failed and run.blocked. The person pastes the address.
+"channel" sends notifications to a shared channel. Fields: kind (slack, teams or webhook); name; team; events, a list of run.awaiting_approval, run.waiting_for_person, rule_version.awaiting_approval, proposal.waiting, run.failed and run.blocked. The person pastes the address.
 
 "run" prepares a task for an agent. Fields: project, its name; task, what the agent should do, written clearly; mode (analyze, assist or build). The person picks the agent and starts it.
 

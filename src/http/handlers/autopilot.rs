@@ -150,7 +150,7 @@ async fn describe(
         "marked": marked.map(|marked| json!({ "labels": marked.labels(), "at_once": marked.at_once() })),
         "rules_problem": rules_problem,
         "rule_set": rule_set,
-        "agents": rules.as_ref().map(startable_agents).unwrap_or_default(),
+        "agents": rules.as_ref().map(|rules| startable_agents(project, rules)).unwrap_or_default(),
         "trackers": trackers
             .iter()
             .map(|provider| json!({ "provider": provider, "place": usual_place(project, *provider) }))
@@ -168,13 +168,21 @@ async fn describe(
     }))
 }
 
-/// The agents that can start with nobody there: the ones the rules allow, but not the one
-/// on a person's own computer.
-pub(crate) fn startable_agents(rules: &Rules) -> Vec<&'static str> {
-    Agent::NAMES
+/// The agents a run nobody typed can use in `project`: the ones its rules allow, without the
+/// project's own command where it has none. A run for the one on a person's own computer is
+/// prepared by itself, and waits for them to open it.
+pub(crate) fn startable_agents(project: &Project, rules: &Rules) -> Vec<&'static str> {
+    let command = !project.agent_command.is_empty();
+    let mut agents: Vec<&str> = Agent::NAMES
         .into_iter()
-        .filter(|agent| *agent != Agent::OWN_COMPUTER && rules.allows_agent(agent))
-        .collect()
+        .filter(|agent| rules.allows_agent(agent) && (*agent != Agent::OWN_COMPUTER || rules.own_computer))
+        .filter(|agent| command || !matches!(Agent::named(agent), Some(Agent::Command | Agent::Acp)))
+        .collect();
+    if !command {
+        // Most likely someone working alone, on their own plan.
+        agents.sort_by_key(|agent| *agent != Agent::OWN_COMPUTER);
+    }
+    agents
 }
 
 /// Where the project's tickets most likely are: its own repository, on its code host.

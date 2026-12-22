@@ -439,10 +439,15 @@ async fn launch(mut run: AgentRun, on_workers: bool) -> laravel::Result<AgentRun
 
 /// Starts a recorded run from inside another run's workflow or a timer. The `sync` queue
 /// runs a workflow right where it is started, and a run takes as long as its agent does, so
-/// there it starts beside whatever asked for it.
+/// there it starts beside whatever asked for it. One that waits for its person's own computer
+/// is ready as soon as its source is sealed, so that is waited for: the terminal that handed
+/// the last attempt over offers it next.
 async fn launch_beside(run: AgentRun, on_workers: bool) -> laravel::Result<()> {
     if laravel::config().queue.default != "sync" {
         return launch(run, on_workers).await.map(drop);
+    }
+    if run.on_own_computer() {
+        return task::spawn(async move { launch(run, on_workers).await.map(drop) }).await?;
     }
     task::background(async move { launch(run, on_workers).await.map(drop) })
 }
@@ -1191,7 +1196,7 @@ pub async fn retry(run_id: u64) -> laravel::Result<()> {
             }
             Err(error) => Some(error.to_string()),
         },
-        Ok(Err(NoRetry::Off | NoRetry::OwnComputer)) => None,
+        Ok(Err(NoRetry::Off)) => None,
         Ok(Err(why)) => Some(why.to_string()),
         Err(error) => Some(error.to_string()),
     };
@@ -1218,7 +1223,6 @@ async fn may_retry(run: &AgentRun) -> laravel::Result<Result<(), NoRetry>> {
     let failed = FailedAttempt {
         number: u32::try_from(run.attempt).unwrap_or(u32::MAX),
         checks_failed: true,
-        own_computer: run.on_own_computer(),
         same_change,
     };
     let project = Project::find_or_fail(run.project_id).await?;

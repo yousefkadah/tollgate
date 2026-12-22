@@ -148,9 +148,6 @@ impl Automatic {
         if !failed.checks_failed {
             return Err(NoRetry::NotChecks);
         }
-        if failed.own_computer {
-            return Err(NoRetry::OwnComputer);
-        }
         if failed.same_change {
             return Err(NoRetry::SameChange);
         }
@@ -170,8 +167,6 @@ pub struct FailedAttempt {
     pub number: u32,
     /// Whether it ended because a required check failed, and for no other reason.
     pub checks_failed: bool,
-    /// Whether a person ran its agent on their own computer.
-    pub own_computer: bool,
     /// Whether it handed in exactly the change that had failed the attempt before.
     pub same_change: bool,
 }
@@ -183,8 +178,6 @@ pub enum NoRetry {
     Off,
     /// Something other than a required check stopped it.
     NotChecks,
-    /// Only the person whose computer it ran on can start it again.
-    OwnComputer,
     /// The agent handed in the same change again.
     SameChange,
     /// The change has had every attempt the rules allow.
@@ -199,9 +192,6 @@ impl fmt::Display for NoRetry {
         match self {
             NoRetry::Off => f.write_str("The rules don't let Tollgate retry failed checks by itself."),
             NoRetry::NotChecks => f.write_str("Only a change whose required checks failed is tried again by itself."),
-            NoRetry::OwnComputer => {
-                f.write_str("Its agent runs on a person's own computer, so only they can start it.")
-            }
             NoRetry::SameChange => {
                 f.write_str("The agent handed in the same change again, so another attempt would fail the same way.")
             }
