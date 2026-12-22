@@ -349,7 +349,7 @@ pub async fn check_merges(console: &mut Console) -> laravel::Result<u8> {
 }
 
 /// Audit merged changes two weeks after their merge: whether each approved change is
-/// still on its branch, was reworked, or was reverted. The scheduler runs this daily.
+/// still on its branch, was reworked, or was reverted. The scheduler runs this hourly.
 #[command("tollgate:audit-deliveries")]
 pub async fn audit_deliveries(console: &mut Console) -> laravel::Result<u8> {
     let audited = audits::check().await?;
@@ -368,7 +368,7 @@ pub async fn audit_deliveries(console: &mut Console) -> laravel::Result<u8> {
 }
 
 /// Ask the source of each started proposal, two weeks after its change merged, whether
-/// its signal came back. The scheduler runs this daily.
+/// its signal came back. The scheduler runs this hourly.
 #[command("tollgate:follow-up-proposals")]
 pub async fn follow_up_proposals(console: &mut Console) -> laravel::Result<u8> {
     let followed = improvements::follow_up().await?;

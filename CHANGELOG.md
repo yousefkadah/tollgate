@@ -11,6 +11,7 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - A failed check's run page shows the end of what it printed.
 - `serve` now looks for marked tickets every minute; `tollgate:start-marked` does the same once. Run `./tollgate migrate` after updating: one migration adds what this needs.
 - **`serve` runs the timed jobs itself.** Checking merges, audits two weeks after a merge, follow-ups, production signals, policy repositories and journal exports used to need `schedule:run` from cron or `schedule:work`. They now run once a minute inside `serve`. A cron entry beside it is fine: each job still runs once a minute.
+- **A computer that sleeps catches up.** Audits and follow-ups ran once a day, at midnight UTC, and a laptop asleep then skipped the day. They now look every hour for what is due and not done yet.
 
 ## 1.0.0-beta.1 (December 2026)
 
