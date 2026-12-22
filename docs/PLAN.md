@@ -447,7 +447,7 @@ Acceptance tests:
 - [x] A change's page names the projects that use the changed one, and its guide says what the change may mean for each
 - [x] One click starts the run that follows there, with the task written for a person to read and edit
 - [x] Changes to several projects that belong together merge in order, each approved by itself (0075, instead of one approval for the set)
-- [ ] Tried with two real projects
+- [x] Tried with two real projects on GitHub: the second change's status waited, and passed by itself once the first merged
 
 Acceptance tests:
 
