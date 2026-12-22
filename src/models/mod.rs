@@ -17,6 +17,7 @@ mod project;
 mod project_use;
 mod reviewer_run;
 mod rule;
+mod study;
 mod user;
 mod worker;
 
@@ -49,5 +50,6 @@ pub use rule::{
     RuleLevel, RuleSet, RuleSetFactory, RuleSetPolicy, RuleStatus, RuleVersion, RuleVersionFactory, RuleVersionPolicy,
     ServiceSpec,
 };
+pub use study::{StudiedProject, Study, SuggestedPlace, Suggestion, SuggestionPolicy, SuggestionState};
 pub use user::{User, UserFactory};
 pub use worker::{JobKind, JobStatus, Worker, WorkerJob, WorkerLocation};

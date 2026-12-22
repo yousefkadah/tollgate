@@ -8,11 +8,12 @@ use serde_json::json;
 
 use crate::actions::live_map::LoopRules;
 use crate::actions::runs::{self as stages, NewRun};
-use crate::actions::{change_sets, guides, own_computer, plans, progress, project_uses, rules};
+use crate::actions::{change_sets, guides, own_computer, plans, progress, project_uses, rules, studies};
 use crate::integrations::{Connection, TicketSource, tickets};
 use crate::models::{
     AgentRun, AgentRunPolicy, Approval, CodeHost, GatewayRequest, Membership, Organization, OrganizationPolicy,
-    Project, ProjectPolicy, Provider, RuleSet, RuleVersion, RunEvent, RunMode, RunStatus, User,
+    Project, ProjectPolicy, Provider, RuleSet, RuleVersion, RunEvent, RunMode, RunStatus, Suggestion, SuggestionPolicy,
+    User,
 };
 use crate::support::artifacts::StoredRequirement;
 use tollgate_core::review::DEFAULT_ATTEMPTS;
@@ -27,6 +28,8 @@ pub struct TicketPreview {
     reference: Option<String>,
     /// The run whose change the new one follows, in a project that uses the changed one.
     after: Option<u64>,
+    /// The suggestion of a study the run carries out.
+    suggestion: Option<u64>,
 }
 
 #[laravel::input]
@@ -51,6 +54,8 @@ pub struct StartRun {
     acknowledge_hidden: bool,
     /// The run whose change this one waits for, in a project this one uses.
     follows: Option<u64>,
+    /// The suggestion of a study it carries out.
+    suggestion: Option<u64>,
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
@@ -192,6 +197,17 @@ pub async fn create(
         follow_on = project_uses::follow_on(&run, project).await?;
     }
 
+    // The task that carries out what a study suggested.
+    let mut suggested = None;
+    if let Some(id) = preview.suggestion
+        && let Some(suggestion) = Suggestion::find(id).await?
+        && Some(suggestion.project_id) == preview.project_id
+        && user.can(SuggestionPolicy::decide, &suggestion).await?
+        && studies::startable(&suggestion).await?
+    {
+        suggested = Some(studies::task(&suggestion).await?);
+    }
+
     let mut own_computer = Vec::new();
     for project in &projects {
         let levels = rules::in_force(project).await?;
@@ -208,6 +224,7 @@ pub async fn create(
             ticket,
             agentText => agent_text,
             followOn => follow_on,
+            suggested,
             previewError => preview_error,
             ownComputer => own_computer,
             addProject => where_to_add(&user).await?,
@@ -271,6 +288,18 @@ pub async fn store(
         }
     }
 
+    let suggestion = match form.suggestion {
+        Some(id) => {
+            let suggestion = Suggestion::find_or_fail(id).await?;
+            user.authorize(SuggestionPolicy::decide, &suggestion).await?;
+            if suggestion.project_id != project.id || !studies::startable(&suggestion).await? {
+                invalid!(ticket => "Someone already decided about this suggestion. Go back to the Structure page.");
+            }
+            Some(suggestion)
+        }
+        None => None,
+    };
+
     let submitted = stages::submit_after(
         &project,
         &user,
@@ -291,6 +320,10 @@ pub async fn store(
         Err(error) if error.status().as_u16() == 422 => invalid!(agent => error.to_string()),
         submitted => submitted?,
     };
+
+    if let Some(suggestion) = suggestion {
+        studies::started(suggestion, &run, &user).await?;
+    }
 
     Ok(redirect!(show, &run).with("status", "Run started."))
 }

@@ -222,7 +222,7 @@ fn affected(item: &Value) -> Read<Affected> {
     })
 }
 
-fn place(item: &Value) -> Read<Option<Place>> {
+pub(crate) fn place(item: &Value) -> Read<Option<Place>> {
     let line = line_in(item)?;
     Ok(path_in(item)?.map(|path| Place { path, line }))
 }
@@ -234,12 +234,12 @@ fn effect(item: &Value) -> Read<Effect> {
         .ok_or_else(|| "an effect is not faster, slower, same or unknown".to_string())
 }
 
-fn members(item: &Value, what: &str, known: &[&str]) -> Read<()> {
+pub(crate) fn members(item: &Value, what: &str, known: &[&str]) -> Read<()> {
     item.as_object().ok_or_else(|| format!("its {what} is not an object"))?;
     only(item, known).map_err(|key| format!("its {what} has a member {key:?} the format doesn't"))
 }
 
-fn list<T>(item: &Value, name: &str, read: fn(&Value) -> Read<T>) -> Read<Vec<T>> {
+pub(crate) fn list<T>(item: &Value, name: &str, read: fn(&Value) -> Read<T>) -> Read<Vec<T>> {
     let items = item
         .get(name)
         .and_then(Value::as_array)
@@ -254,7 +254,7 @@ fn list<T>(item: &Value, name: &str, read: fn(&Value) -> Read<T>) -> Read<Vec<T>
         .collect()
 }
 
-fn text(item: &Value, name: &str, most: usize) -> Read<String> {
+pub(crate) fn text(item: &Value, name: &str, most: usize) -> Read<String> {
     let text = item
         .get(name)
         .and_then(Value::as_str)

@@ -32,7 +32,7 @@ use tollgate_core::tree::{Manifest, remove_tree};
 use crate::actions::runs::{self, AgentRan, RunDirs};
 use crate::actions::{journal, rules};
 use crate::models::{
-    AgentRun, ByItself, ClaudeAccount, JobKind, JobStatus, ModelRoute, Project, RunStatus, User, WorkerJob,
+    AgentRun, ByItself, ClaudeAccount, JobKind, JobStatus, ModelRoute, Project, RunStatus, Study, User, WorkerJob,
 };
 use crate::support::artifacts::exit_code;
 use crate::support::program_here;
@@ -383,6 +383,17 @@ pub async fn tidy() -> laravel::Result<()> {
     };
     for item in listing.flatten() {
         let name = item.file_name().to_string_lossy().into_owned();
+        if let Some(rest) = name.strip_prefix("study-") {
+            let id = rest.split('-').next().and_then(|id| id.parse::<u64>().ok());
+            if let Some(id) = id
+                && let Some(study) = Study::find(id).await?
+                && study.finished_at.is_some()
+                && study_folder(&study)? == item.path()
+            {
+                remove_tree(&item.path())?;
+            }
+            continue;
+        }
         let Some(id) = name.split('-').next().and_then(|id| id.parse::<u64>().ok()) else {
             continue;
         };
@@ -415,14 +426,26 @@ pub async fn standing(run: &AgentRun) -> laravel::Result<Option<Value>> {
 
 /// What a person types in a terminal to run `command` for `run`.
 pub fn typed(command: &str, run: &AgentRun) -> laravel::Result<String> {
+    typed_for(command, run.id)
+}
+
+/// The same, for whatever has the ID `id`.
+pub fn typed_for(command: &str, id: u64) -> laravel::Result<String> {
     let here = std::env::current_dir()?;
     let program = word(&program_here().map_or_else(std::env::current_exe, Ok)?);
-    Ok(format!("cd {} && {program} {command} {}", word(&here), run.id))
+    Ok(format!("cd {} && {program} {command} {id}", word(&here)))
 }
 
 /// Where the source with the change applied is while its guide is written.
 pub fn guide_folder(run: &AgentRun) -> laravel::Result<PathBuf> {
     Ok(own_dir()?.join(format!("{}-guide", folder_name(run)?)))
+}
+
+/// Where the projects of a study are while they are read.
+pub fn study_folder(study: &Study) -> laravel::Result<PathBuf> {
+    // Another Tollgate on this computer may have a study with the same number.
+    let asked = study.created_at.as_second();
+    Ok(own_dir()?.join(format!("study-{}-{asked}", study.id)))
 }
 
 /// Why Tollgate leaves the person's Claude Code alone now, if it does.
@@ -666,7 +689,7 @@ fn folder_name(run: &AgentRun) -> laravel::Result<String> {
     Ok(format!("{}-{}", run.id, seal_hash.chars().take(12).collect::<String>()))
 }
 
-fn plain_name(name: &str) -> String {
+pub fn plain_name(name: &str) -> String {
     let plain: String = name
         .chars()
         .map(|c| {

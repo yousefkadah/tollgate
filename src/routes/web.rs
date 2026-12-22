@@ -10,7 +10,7 @@ use crate::http::handlers::{
     organization_retention, organization_rule_packs, policy_repository_checks, project_uses, projects,
     rule_draft_proposals, rule_drafts, rule_sets, rule_version_approvals, rule_version_files, rule_version_replays,
     rule_versions, run_approvals, run_declines, run_evidence, run_follows, run_own_computers, run_send_backs, runs,
-    sessions, setups, single_sign_on, ticket_watch_checks, ticket_watches,
+    sessions, setups, single_sign_on, studies, suggestion_dismissals, ticket_watch_checks, ticket_watches,
 };
 use crate::http::middleware::require_browser_session;
 
@@ -121,6 +121,9 @@ pub fn routes(route: &mut Router) {
             route.get("/projects", projects::index);
             route.post("/project-uses", project_uses::store);
             route.delete("/project-uses/{project_use}", project_uses::destroy);
+            route.get("/structure", studies::index);
+            route.post("/studies", studies::store);
+            route.post("/suggestions/{suggestion}/dismissal", suggestion_dismissals::store);
             route.get("/organizations/{organization}/projects/create", projects::create);
             route.post("/organizations/{organization}/projects", projects::store);
             route.post(

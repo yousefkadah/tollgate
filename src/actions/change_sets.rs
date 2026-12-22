@@ -23,7 +23,7 @@ const MAX_CHANGES: usize = 50;
 const MAX_ATTEMPTS: usize = 50;
 
 /// Every attempt at the change `run` is one of, first to last.
-async fn attempts(run: &AgentRun) -> laravel::Result<Vec<AgentRun>> {
+pub async fn attempts(run: &AgentRun) -> laravel::Result<Vec<AgentRun>> {
     let mut chain = vec![run.clone()];
     while let Some(previous) = chain[0].previous_run_id
         && chain.len() < MAX_ATTEMPTS

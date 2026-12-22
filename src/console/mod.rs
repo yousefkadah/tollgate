@@ -2,6 +2,7 @@ mod claude;
 mod guide;
 mod quickstart;
 mod setup;
+mod study;
 mod tollgate;
 
 use laravel::prelude::*;

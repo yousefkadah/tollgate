@@ -484,40 +484,16 @@ pub async fn seal(run_id: u64) -> laravel::Result<()> {
     .await?;
 
     let dirs = RunDirs::of(run_id);
-    let sealed = dirs.sealed.clone();
     // A later attempt is recorded with the commit the attempt it answers sealed, so both
     // start from the same source even if the branch has moved since.
-    let pinned = run.base_commit.clone();
-    let seal = match project.code_host.provider() {
-        None => {
-            let repo = PathBuf::from(&project.repo);
-            let base = pinned.unwrap_or_else(|| run.base_ref.clone());
-            task::spawn_blocking(move || -> laravel::Result<Seal> {
-                fresh(&dirs.root)?;
-                Ok(Seal::create(&repo, &base, &[], &sealed)?)
-            })
-            .await??
-        }
-        Some(provider) => {
-            let connection = Connection::for_organization(project.organization_id, provider).await?;
-            let commit = match pinned {
-                Some(commit) => commit,
-                None => code_host::resolve(&connection, &project, &run.base_ref).await?,
-            };
-            let remote = code_host::remote_url(&connection, &project);
-            let authorization = connection.git_authorization();
-            let protocols = settings().git_protocols.clone();
-            task::spawn_blocking(move || -> laravel::Result<Seal> {
-                fresh(&dirs.root)?;
-                let origin = dirs.root.join("origin.git");
-                fetch_commit(&origin, &remote, &commit, authorization.as_deref(), &protocols)?;
-                let seal = Seal::create(&origin, &commit, &[], &sealed);
-                remove(&origin)?;
-                Ok(seal?)
-            })
-            .await??
-        }
-    };
+    let seal = seal_source(
+        &project,
+        &run.base_ref,
+        run.base_commit.clone(),
+        dirs.root.clone(),
+        dirs.sealed.clone(),
+    )
+    .await?;
 
     let seal_hash = seal.tree_hash().to_hex();
     update!(run {
@@ -533,6 +509,43 @@ pub async fn seal(run_id: u64) -> laravel::Result<()> {
     .await?;
 
     Ok(())
+}
+
+/// Seals `project`'s source into `sealed`, inside `root`, which is emptied first: the commit
+/// `pinned`, or else where `base` is now.
+pub async fn seal_source(
+    project: &Project,
+    base: &str,
+    pinned: Option<String>,
+    root: PathBuf,
+    sealed: PathBuf,
+) -> laravel::Result<Seal> {
+    let Some(provider) = project.code_host.provider() else {
+        let repo = PathBuf::from(&project.repo);
+        let base = pinned.unwrap_or_else(|| base.to_string());
+        return task::spawn_blocking(move || -> laravel::Result<Seal> {
+            fresh(&root)?;
+            Ok(Seal::create(&repo, &base, &[], &sealed)?)
+        })
+        .await?;
+    };
+    let connection = Connection::for_organization(project.organization_id, provider).await?;
+    let commit = match pinned {
+        Some(commit) => commit,
+        None => code_host::resolve(&connection, project, base).await?,
+    };
+    let remote = code_host::remote_url(&connection, project);
+    let authorization = connection.git_authorization();
+    let protocols = settings().git_protocols.clone();
+    task::spawn_blocking(move || -> laravel::Result<Seal> {
+        fresh(&root)?;
+        let origin = root.join("origin.git");
+        fetch_commit(&origin, &remote, &commit, authorization.as_deref(), &protocols)?;
+        let seal = Seal::create(&origin, &commit, &[], &sealed);
+        remove(&origin)?;
+        Ok(seal?)
+    })
+    .await?
 }
 
 /// Runs the agent once on a fresh copy of the seal. Returns whether it finished cleanly.
