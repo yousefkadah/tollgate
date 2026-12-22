@@ -179,6 +179,12 @@ export function settings(document: Partial<RuleDocument>): Setting[] {
             unset: document.automatic?.retry_checks == null,
         },
         {
+            key: 'automatic.follow_requests',
+            label: 'Follow up on pull requests by itself',
+            value: saying(document.automatic?.follow_requests),
+            unset: document.automatic?.follow_requests == null,
+        },
+        {
             key: 'automatic.start_marked',
             label: 'Start marked tickets by itself',
             value:

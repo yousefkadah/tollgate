@@ -14,16 +14,18 @@ interface LoopStep {
 }
 
 /**
- * The loop from a marked ticket to a change waiting for a person, as the rules set it. With `ownComputer`,
+ * The loop from a marked ticket to an answered pull request, as the rules set it. With `ownComputer`,
  * marked tickets wait for a person to open Claude Code.
  */
 export function LoopStrip({
     marked,
     retries,
+    follows,
     ownComputer,
 }: {
     marked: boolean;
     retries: boolean;
+    follows: boolean;
     ownComputer: boolean;
 }) {
     const steps: LoopStep[] = [
@@ -44,6 +46,12 @@ export function LoopStrip({
             who: retries ? 'self' : 'person',
         },
         { icon: 'people', label: 'You approve', note: 'Always a person', who: 'person' },
+        {
+            icon: 'branch',
+            label: 'Request answered?',
+            note: follows ? 'Tries again, told how' : 'A person looks at it',
+            who: follows ? 'self' : 'person',
+        },
     ];
     const tone = {
         self: 'bg-sign text-white',
@@ -51,7 +59,7 @@ export function LoopStrip({
         always: 'bg-paper text-ink border border-rule',
     };
     return (
-        <ol className="grid gap-2 sm:grid-cols-5">
+        <ol className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
             {steps.map((step, index) => (
                 <li
                     key={step.label}
@@ -69,7 +77,7 @@ export function LoopStrip({
                     </span>
                     {index < steps.length - 1 && (
                         <span
-                            className="absolute top-1/2 -right-2 z-10 hidden -translate-y-1/2 text-muted sm:block"
+                            className="absolute top-1/2 -right-2 z-10 hidden -translate-y-1/2 text-muted lg:block"
                             aria-hidden="true"
                         >
                             <Icon name="arrow" className="size-3.5" />

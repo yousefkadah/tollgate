@@ -404,6 +404,18 @@ Acceptance tests:
 
 - [x] Going there and coming back connects; a forged, late, reused or other person's answer doesn't. Access is renewed once when two runs need it. A refused token is explained and the earlier connection stays. Repositories are listed and read on every code host (`tests/connect_services.rs`)
 
+### V15 Follow up on pull requests
+
+The loop goes on after delivery, and a person still approves every change.
+
+- [x] Where the rules say so, a failed check or a team member's comment on a delivered pull request starts another attempt that is told so, also with Claude Code on a person's own computer (0070)
+- [x] Once approved, that attempt goes to the same pull request as one more exact commit, on every code host (0070)
+- [ ] Tried with a real pull request on each host
+
+Acceptance tests:
+
+- [x] Off by default, and then the host isn't asked. One attempt starts, told the failed checks and the team's comments; outsiders, bots and hidden text are held, and nothing is told twice. It waits for running checks and unfinished reviews, stops at the attempts allowed, and never writes over commits someone added. The approved attempt lands on the same request and the earlier run ends as updated (`tests/request_follow_ups.rs`, `crates/tollgate-core/tests/automatic.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

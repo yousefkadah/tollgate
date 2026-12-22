@@ -146,6 +146,8 @@ async fn describe(
         "name": project.name,
         "can_start": user.can(ProjectPolicy::start_run, project).await?,
         "retries": rules.as_ref().is_some_and(|rules| rules.automatic.retries_checks()),
+        "follows": rules.as_ref().is_some_and(|rules| rules.automatic.follows_requests()),
+        "on_host": project.code_host.provider(),
         "attempts": rules.as_ref().map(|rules| rules.review.attempts()),
         "marked": marked.map(|marked| json!({ "labels": marked.labels(), "at_once": marked.at_once() })),
         "rules_problem": rules_problem,

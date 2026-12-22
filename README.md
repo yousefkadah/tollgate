@@ -13,7 +13,7 @@ What it does today:
 - **For a team.** Roles, single sign-on, rules that ask for more approvals as risk rises, AI reviewers, budgets and model routes, notifications, and rules from a Git repository.
 - **Where it works.** GitHub, GitLab, Bitbucket and Azure DevOps for code, and tickets from GitHub, GitLab, Jira and Linear. Runs can go to your own workers, gVisor or E2B.
 - **Proof.** Signed evidence for each delivered change, a hash-chained journal you can export, audits of what became of each merged change, and scorecards for each agent.
-- **Autopilot.** Where your rules say so, tickets your team labelled start by themselves, and a change whose checks failed goes back to its agent, told what failed. A person still approves every change.
+- **Autopilot.** Where your rules say so, tickets your team labelled start by themselves, a change whose checks failed goes back to its agent, told what failed, and so does one whose pull request got a failed check or a comment from your team. A person still approves every change.
 - **Follow-up from production.** Proposals from Sentry, PagerDuty and Datadog for a test, an alert or a runbook, each started by a person.
 
 Tried for real, and not yet: a run has gone from an issue on GitHub, through Claude Code on a Claude plan, to a draft pull request there. Codex on a ChatGPT plan and the setup helper's chat haven't met the real services yet, and the other integrations and model providers are tested against faked ones. An outside review of the threat model and a tested disclosure process are still to come. [CHANGELOG.md](CHANGELOG.md) says what is new, and [docs/PLAN.md](docs/PLAN.md) what is left.
@@ -114,12 +114,15 @@ Then name `my-app-checks` as the image. Tollgate copies your source to `/work`, 
 
 ### Let it start work by itself
 
-Open **Autopilot** in the menu. It shows two switches for each project, both off until your rules turn them on:
+Open **Autopilot** in the menu. It shows three switches for each project, both off until your rules turn them on:
 
 - **Retry failed checks.** When a required check fails, the agent tries again from the same source, told the end of what the check printed, within the attempts a change gets (three unless your rules say otherwise). A change that broke a scope rule, or the same change handed in again, isn't retried.
 - **Start marked tickets.** Label an issue `tollgate` on GitHub or GitLab, or a ticket on Jira or Linear, and Tollgate starts it as a build run, one at a time unless your rules allow more. Tickets written by someone outside your team, by a bot, or hiding text wait for you, on this page and the dashboard. Each ticket starts once.
+- **Follow up on pull requests.** When a check fails on a pull request Tollgate delivered, or someone on your team comments on its code, the agent tries again, told so. You approve the new change, and it goes to the same pull request as one more commit. This works on GitHub, GitLab, Azure DevOps and Bitbucket. Comments from outside your team, from bots or hiding text are left out, and the run's page says which and why. If someone added commits to the pull request, Tollgate leaves it alone.
 
-"Turn it on in the rules" opens the rules form with the switch already set. For marked tickets you then name the tracker and the agent, and runs start in your name: your budget pays, and where the rules say so, someone else approves. `./tollgate serve` looks for marked tickets every minute, with no cron entry needed; `./tollgate tollgate:start-marked` does it once.
+"Turn it on in the rules" opens the rules form with the switch already set. For marked tickets you then name the tracker and the agent, and runs start in your name: your budget pays, and where the rules say so, someone else approves. `./tollgate serve` looks for marked tickets every minute, with no cron entry needed; `./tollgate tollgate:start-marked` does it once. It looks at open pull requests every five minutes; `./tollgate tollgate:follow-up-requests` does that once.
+
+**If you connected GitHub before this version,** allow the app to read Checks and Actions in its settings on GitHub, then accept the change where it is installed. With a token instead of the app, allow it to read Actions. Without that, Tollgate still answers comments, and says on the run's page that it can't read the checks.
 
 **With your own Claude plan, no API key needed.** Choose "Claude Code on your computer" as the agent, where your rules allow it. Tollgate prepares each run, shows it on your dashboard under "Waiting for you", and sends you a message if you set up email, Slack or Teams. Read the task on the run's page, then open Claude Code with the one command it shows. If a check fails, the same terminal offers the next attempt, told what failed. Tollgate never starts Claude Code by itself, and a run nobody opens ends after seven days ([DECISIONS.md](docs/DECISIONS.md), 0068).
 

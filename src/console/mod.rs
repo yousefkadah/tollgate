@@ -23,6 +23,11 @@ fn schedule(schedule: &mut Schedule) {
         .every_fifteen_minutes()
         .on_one_runner();
     schedule
+        .command("tollgate:follow-up-requests")
+        .every_five_minutes()
+        .on_one_runner()
+        .without_overlapping_for(1.hours());
+    schedule
         .command("tollgate:audit-deliveries")
         .hourly()
         .on_one_runner()

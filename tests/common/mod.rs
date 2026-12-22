@@ -344,6 +344,13 @@ pub async fn verify_fix(run_id: u64) -> laravel::Result<AgentRun> {
     Ok(run)
 }
 
+/// [`verify_fix`], for an "agent" that writes `source` instead.
+pub async fn verify_source(run_id: u64, source: &str) -> laravel::Result<AgentRun> {
+    let (run, passed) = checked(run_id, source, Exit::Code(0), "").await?;
+    assert!(passed);
+    Ok(run)
+}
+
 /// The same with an "agent" that writes `source`, whose check then fails and prints `said`.
 pub async fn fail_checks(run_id: u64, source: &str, said: &str) -> laravel::Result<AgentRun> {
     let (run, passed) = checked(run_id, source, Exit::Code(1), said).await?;

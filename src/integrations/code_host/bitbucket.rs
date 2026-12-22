@@ -20,9 +20,9 @@ const REPOSITORY: &str = "/repositories/{workspace}/{repo}";
 const DIFFSTAT_PAGE: usize = 5000;
 const RESTRICTION_PAGES: usize = 50;
 
-type Names<'a> = [(&'static str, &'a str); 2];
+pub(super) type Names<'a> = [(&'static str, &'a str); 2];
 
-fn names(project: &Project) -> laravel::Result<Names<'_>> {
+pub(super) fn names(project: &Project) -> laravel::Result<Names<'_>> {
     project
         .repo
         .split_once('/')
@@ -31,7 +31,7 @@ fn names(project: &Project) -> laravel::Result<Names<'_>> {
         .ok_or_else(|| laravel::Error::msg(format!("`{}` is not a workspace/repository on Bitbucket", project.repo)))
 }
 
-fn path(suffix: &str) -> String {
+pub(super) fn path(suffix: &str) -> String {
     format!("{REPOSITORY}{suffix}")
 }
 
@@ -215,14 +215,20 @@ pub(super) async fn deliver(
     let commit = match checked {
         Ok(commit) => commit,
         Err(error) => {
-            let _ = connection
-                .api()
-                .delete(path("/refs/branches/{name}"))
-                .url_parameters([names[0], names[1], ("name", branch)])
-                .await;
+            // An open request keeps its branch, and the run says what went wrong.
+            if proposal.onto.is_none() {
+                let _ = connection
+                    .api()
+                    .delete(path("/refs/branches/{name}"))
+                    .url_parameters([names[0], names[1], ("name", branch)])
+                    .await;
+            }
             return Err(error);
         }
     };
+    if let Some(onto) = proposal.onto {
+        return Ok(onto.at(commit));
+    }
 
     let response = connection
         .api()

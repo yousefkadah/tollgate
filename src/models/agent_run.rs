@@ -84,6 +84,10 @@ pub struct AgentRun {
     /// What the agent is told about the checks that failed on the previous attempt's
     /// change. It holds what they printed, so no reviewer and no journal gets it.
     pub failed_checks: Option<String>,
+    /// What the delivered change's request was answered with, as Tollgate last read it.
+    pub answers: Option<Json<RequestAnswers>>,
+    /// The delivered run whose open request this attempt goes to, instead of a new one.
+    pub updates_run_id: Option<u64>,
     /// What the run drew when its rules named a challenger.
     pub challenger: Option<Json<ChallengerDraw>>,
     pub created_at: Timestamp,
@@ -123,6 +127,43 @@ pub enum ByItself {
     MarkedTicket,
     /// The previous attempt's required checks failed.
     FailedChecks,
+    /// The delivered change's pull or merge request was answered.
+    AnsweredRequest,
+}
+
+/// What a delivered change's pull or merge request was answered with.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestAnswers {
+    /// The checks that failed there.
+    pub failed: Vec<AnsweredCheck>,
+    /// Comments on its code no earlier attempt was told.
+    pub comments: Vec<RequestComment>,
+    /// Whether some checks hadn't ended.
+    pub running: bool,
+    /// Why no attempt answers them, or not yet.
+    pub waiting: Option<String>,
+    /// Why the checks couldn't be read.
+    pub unread: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnsweredCheck {
+    pub name: String,
+    pub url: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestComment {
+    /// Which comment it is on its host.
+    pub id: String,
+    pub by: String,
+    /// The file and line it is about.
+    pub place: Option<String>,
+    pub url: Option<String>,
+    /// What it says, unless it was held.
+    pub text: Option<String>,
+    /// Why the agent isn't told it.
+    pub held: Option<String>,
 }
 
 /// What a build run drew when its rules named a challenger. Every attempt of a change

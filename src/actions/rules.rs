@@ -631,6 +631,7 @@ fn automatic_level(document: &RuleDocument) -> laravel::Result<automatic::Level>
     Ok(automatic::Level {
         retry_checks: automatic.retry_checks,
         start_marked: automatic.start_marked,
+        follow_requests: automatic.follow_requests,
         label: automatic
             .label
             .as_deref()

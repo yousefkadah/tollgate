@@ -28,10 +28,10 @@ const MINIMUM_APPROVERS: &str = "fa4e907d-c16b-4a4c-9dfa-4906e5d171dd";
 const REQUIRED_REVIEWERS: &str = "fd2167ab-b0be-447a-8ec8-39368250530e";
 const PAGE: usize = 1000;
 
-type Names<'a> = [(&'static str, &'a str); 2];
+pub(super) type Names<'a> = [(&'static str, &'a str); 2];
 
 /// The Azure DevOps project and repository a Tollgate project names as `project/repository`.
-fn names(project: &Project) -> laravel::Result<Names<'_>> {
+pub(super) fn names(project: &Project) -> laravel::Result<Names<'_>> {
     project
         .repo
         .split_once('/')
@@ -51,7 +51,7 @@ pub(super) fn remote_url(connection: &Connection, repo: &str) -> String {
     format!("{}/{}/_git/{}", connection.web_url, segment(name), segment(repo))
 }
 
-fn path(suffix: &str) -> String {
+pub(super) fn path(suffix: &str) -> String {
     format!("{REPOSITORY}{suffix}")
 }
 
@@ -217,9 +217,16 @@ pub(super) async fn deliver(
             .api()
             .post(path("/refs"))
             .url_parameters(names)
-            .json(json!([{ "name": ref_name, "oldObjectId": commit, "newObjectId": NO_COMMIT }]))
+            .json(json!([{
+                "name": ref_name,
+                "oldObjectId": commit,
+                "newObjectId": proposal.onto.map_or(NO_COMMIT, |onto| onto.commit.as_str()),
+            }]))
             .await;
         return Err(error);
+    }
+    if let Some(onto) = proposal.onto {
+        return Ok(onto.at(commit));
     }
 
     let response = connection

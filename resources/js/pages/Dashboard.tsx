@@ -40,7 +40,7 @@ type Delivered = Shown & {
     provider: Provider | null;
     url: string | null;
     number: number | null;
-    outcome: 'merged' | 'closed' | null;
+    outcome: 'merged' | 'closed' | 'updated' | null;
 };
 
 /** Runs that ended in the quarter hour from `at`. */
@@ -510,6 +510,7 @@ function TwoWeeks({ history }: { history: Quarter[] }) {
 const fates = {
     merged: { icon: 'merged', says: 'Merged', style: 'bg-sign text-white' },
     closed: { icon: 'stop', says: 'Closed without merging', style: 'bg-rule/60 text-muted' },
+    updated: { icon: 'retry', says: 'Updated by a later attempt', style: 'bg-good/60 text-ink' },
     open: { icon: 'branch', says: 'Open for review', style: 'bg-good/60 text-ink' },
     local: { icon: 'check', says: 'Delivered', style: 'bg-sign text-white' },
 } as const;

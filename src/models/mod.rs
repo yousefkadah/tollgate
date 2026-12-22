@@ -20,7 +20,8 @@ mod user;
 mod worker;
 
 pub use agent_run::{
-    AgentRun, AgentRunFactory, AgentRunPolicy, Approval, ByItself, ChallengerDraw, RunEvent, RunMode, RunStatus,
+    AgentRun, AgentRunFactory, AgentRunPolicy, AnsweredCheck, Approval, ByItself, ChallengerDraw, RequestAnswers,
+    RequestComment, RunEvent, RunMode, RunStatus,
 };
 pub use api_token::{ApiToken, Scope, TokenScopes};
 pub use budget::{Budget, GatewayRequest};

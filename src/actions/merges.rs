@@ -13,7 +13,7 @@ use crate::integrations::{Connection, OutcomeState, code_host};
 use crate::models::{AgentRun, Project, RunStatus};
 
 /// Requests delivered longer ago than this are no longer asked about.
-const DAYS: i64 = 90;
+pub(crate) const DAYS: i64 = 90;
 
 /// What one check found.
 #[derive(Debug, Default)]
@@ -74,7 +74,7 @@ pub async fn check() -> laravel::Result<Checked> {
                     json!({ "at": outcome.at, "head": outcome.head, "as_delivered": as_delivered }),
                 )
             }
-            OutcomeState::Closed => {
+            _ => {
                 checked.closed += 1;
                 ("delivery.closed", json!({ "at": outcome.at, "head": outcome.head }))
             }

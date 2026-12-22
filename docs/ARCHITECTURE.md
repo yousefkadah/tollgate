@@ -84,6 +84,7 @@ flowchart TB
 | Deliver | Candidate and approvals recomputed from stored artifacts; must match and still meet the review rules; draft PR or MR opened | PR link, commit |
 | Settle | Actual spend recorded; evidence statement signed | Spend, evidence digest |
 | Merge | The code host merges or closes the request; a scheduled check asks it which | Merge time, head commit, whether it was the delivered one |
+| Follow up on the request (optional) | Where the rules say so, every five minutes Tollgate reads the checks that failed on a delivered request and the comments on its code. The trust core decides whether the next attempt starts and which comments it is told; that attempt goes through the same steps, and its delivery is one more commit on the same request (`automatic`, 0070) | Which checks and comments, the next attempt, or why none; the commit that updated the request |
 | Audit | Two weeks after the merge, the trust core reads the approved patch against the merged branch, file by file: kept, reworked or reverted. The metrics page sets that against the change's risk for the chief engineer; audits change no rule | Fate, files not kept, commit read |
 
 ## Running an agent

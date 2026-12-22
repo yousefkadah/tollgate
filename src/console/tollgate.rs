@@ -6,7 +6,8 @@ use crate::actions::evidence::{self, SigningKey};
 use crate::actions::projects::{self, NewProject};
 use crate::actions::runs::{self, NewRun};
 use crate::actions::{
-    audits, connections, exports, improvements, journal, marked_tickets, merges, policy_repository, tokens,
+    audits, connections, exports, improvements, journal, marked_tickets, merges, policy_repository, request_follow_ups,
+    tokens,
 };
 use crate::integrations::{datadog, pagerduty, sentry};
 use crate::models::{
@@ -346,6 +347,24 @@ pub async fn check_merges(console: &mut Console) -> laravel::Result<u8> {
         checked.merged,
         checked.closed,
         checked.failed.len()
+    ));
+    Ok(0)
+}
+
+/// Look at open pull and merge requests: where the rules allow it, a check that failed there
+/// or a comment from the team starts another attempt. The scheduler runs this every five
+/// minutes.
+#[command("tollgate:follow-up-requests")]
+pub async fn follow_up_requests(console: &mut Console) -> laravel::Result<u8> {
+    let looked = request_follow_ups::check().await?;
+    for (run, error) in &looked.failed {
+        console.error(format!("run {run}: {error}"));
+    }
+    console.line(format!(
+        "Looked at {} open requests: {} attempts started, {} could not be read.",
+        looked.asked,
+        looked.started,
+        looked.failed.len()
     ));
     Ok(0)
 }

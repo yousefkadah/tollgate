@@ -87,6 +87,7 @@ export const services: Record<string, Service> = {
                         pull_requests: 'write',
                         statuses: 'write',
                         issues: 'write',
+                        actions: 'read',
                     })}`,
             },
         ],

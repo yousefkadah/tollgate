@@ -35,12 +35,14 @@ use crate::actions::agents::{Agent, Gateway};
 use crate::actions::own_computer::word;
 use crate::actions::{budgets, evidence, journal, notifications, reviewers, rules};
 use crate::config::tollgate::Tollgate;
-use crate::integrations::code_host::{self, Proposal};
+use crate::integrations::code_host::{self, Earlier, Proposal};
 use crate::integrations::repository::fetch_commit;
-use crate::integrations::{BranchRules, Connection, OwnedPath, Review, TicketSource, tickets};
+use crate::integrations::{
+    BranchRules, Connection, DeliveryRecord, OutcomeState, OwnedPath, Review, TicketSource, tickets,
+};
 use crate::models::{
-    AgentRun, Approval, ByItself, ChallengerDraw, CodeHost, ImprovementKind, JobKind, Membership, ModelProvider,
-    ModelRoute, Project, ProjectPolicy, Role, RunMode, RunStatus, ServiceSpec, User, Worker,
+    AgentRun, Approval, ByItself, ChallengerDraw, CodeHost, Improvement, ImprovementKind, JobKind, Membership,
+    ModelProvider, ModelRoute, Project, ProjectPolicy, Role, RunMode, RunStatus, ServiceSpec, User, Worker,
 };
 use crate::support::artifacts::{
     StoredAssessment, StoredChange, StoredReport, StoredRequirement, digest, exit_code, parse_exit,
@@ -145,6 +147,8 @@ struct NextAttempt {
     /// What the agent is told about the checks that failed.
     failed_checks: Option<String>,
     base_commit: String,
+    /// The delivered run whose open request the change goes to.
+    updates: Option<u64>,
 }
 
 /// Records a run under the rules in force now and starts its workflow. Callers authorize.
@@ -252,6 +256,7 @@ async fn record(
         by_itself: new.by_itself,
         failed_checks: attempt.as_ref().and_then(|next| next.failed_checks.clone()),
         base_commit: attempt.as_ref().map(|next| next.base_commit.clone()),
+        updates_run_id: attempt.as_ref().and_then(|next| next.updates),
     })
     .await;
     let mut run = match created {
@@ -442,7 +447,7 @@ async fn launch(mut run: AgentRun, on_workers: bool) -> laravel::Result<AgentRun
 /// there it starts beside whatever asked for it. One that waits for its person's own computer
 /// is ready as soon as its source is sealed, so that is waited for: the terminal that handed
 /// the last attempt over offers it next.
-async fn launch_beside(run: AgentRun, on_workers: bool) -> laravel::Result<()> {
+pub(crate) async fn launch_beside(run: AgentRun, on_workers: bool) -> laravel::Result<()> {
     if laravel::config().queue.default != "sync" {
         return launch(run, on_workers).await.map(drop);
     }
@@ -615,6 +620,7 @@ pub async fn agent_task(run: &AgentRun) -> laravel::Result<String> {
         && patch.len() <= PREVIOUS_CHANGE_LIMIT
     {
         let which = match run.failed_checks {
+            _ if run.by_itself == Some(ByItself::AnsweredRequest) => "The change on the pull request",
             Some(_) => "The change that failed them",
             None => "The change that was sent back",
         };
@@ -631,6 +637,9 @@ pub async fn agent_task(run: &AgentRun) -> laravel::Result<String> {
 /// printed: code an agent wrote had a hand in that.
 pub fn task_with_notes(run: &AgentRun) -> String {
     let sent_back = match run.failed_checks {
+        _ if run.by_itself == Some(ByItself::AnsweredRequest) => {
+            "The team wrote these notes about the change so far, and they hold"
+        }
         Some(_) => "A reviewer sent an earlier attempt back with these notes, which still hold",
         None => "A reviewer sent the previous attempt back with these notes",
     };
@@ -1184,7 +1193,7 @@ pub async fn retry(run_id: u64) -> laravel::Result<()> {
         return Ok(());
     }
     let refused = match may_retry(&run).await {
-        Ok(Ok(())) => match next_after(&run, &report).await {
+        Ok(Ok(())) => match Box::pin(next_after(&run, &report)).await {
             Ok((next, on_workers)) => {
                 journal::record(
                     &run,
@@ -1192,7 +1201,7 @@ pub async fn retry(run_id: u64) -> laravel::Result<()> {
                     json!({ "next": next.id, "attempt": next.attempt, "report": run.report_hash }),
                 )
                 .await?;
-                return launch_beside(next, on_workers).await;
+                return Box::pin(launch_beside(next, on_workers)).await;
             }
             Err(error) => Some(error.to_string()),
         },
@@ -1237,6 +1246,52 @@ async fn may_retry(run: &AgentRun) -> laravel::Result<Result<(), NoRetry>> {
 
 /// Records the attempt after `run`, whose required checks failed with `report`.
 async fn next_after(run: &AgentRun, report: &Report) -> laravel::Result<(AgentRun, bool)> {
+    let mut failed = automatic::failed_checks(report);
+    // What failed on the pull request still has to pass.
+    if run.by_itself == Some(ByItself::AnsweredRequest)
+        && let (Some(failed), Some(there)) = (&mut failed, &run.failed_checks)
+    {
+        failed.push_str(&format!("\n{there}"));
+    }
+    let notes = run.notes.clone();
+    Box::pin(attempt_after(
+        run,
+        ByItself::FailedChecks,
+        notes,
+        failed,
+        run.updates_run_id,
+    ))
+    .await
+}
+
+/// Records the attempt after `run`, whose delivered change was answered on its pull request
+/// with comments, in `notes`, or `failed` checks. Notes from before hold until new ones.
+/// Returns it with whether workers run it, for [`launch_beside`].
+pub(crate) async fn follow_up(
+    run: &AgentRun,
+    notes: Option<String>,
+    failed: Option<String>,
+) -> laravel::Result<(AgentRun, bool)> {
+    let notes = notes.or_else(|| run.notes.clone());
+    Box::pin(attempt_after(
+        run,
+        ByItself::AnsweredRequest,
+        notes,
+        failed,
+        Some(run.id),
+    ))
+    .await
+}
+
+/// Records the attempt after `run` that Tollgate starts by itself, for the person who asked
+/// for the change, if they still may start runs.
+async fn attempt_after(
+    run: &AgentRun,
+    why: ByItself,
+    notes: Option<String>,
+    failed_checks: Option<String>,
+    updates: Option<u64>,
+) -> laravel::Result<(AgentRun, bool)> {
     let project = Project::find_or_fail(run.project_id).await?;
     let requester = User::find_or_fail(run.requested_by_id).await?;
     if !requester.can(ProjectPolicy::start_run, &project).await? {
@@ -1249,12 +1304,13 @@ async fn next_after(run: &AgentRun, report: &Report) -> laravel::Result<(AgentRu
     let next = NextAttempt {
         previous: run.id,
         number: run.attempt + 1,
-        notes: run.notes.clone(),
-        failed_checks: automatic::failed_checks(report),
+        notes,
+        failed_checks,
         base_commit,
+        updates,
     };
     let again = NewRun {
-        by_itself: Some(ByItself::FailedChecks),
+        by_itself: Some(why),
         ..same_again(run)
     };
     record(&project, &requester, again, Some(next)).await
@@ -1409,6 +1465,16 @@ async fn attempt_of(run: &AgentRun) -> laravel::Result<Option<Attempt>> {
     };
     let previous = AgentRun::find_or_fail(previous).await?;
     let number = u32::try_from(run.attempt).unwrap_or_default();
+    if run.by_itself == Some(ByItself::AnsweredRequest) {
+        let Some(delivered) = previous.candidate_hash.as_deref().and_then(Digest::from_hex) else {
+            return Err(laravel::abort_with(
+                409,
+                "The attempt this one answers has no candidate.",
+            ));
+        };
+        let (notes, failed) = (run.notes.as_deref(), run.failed_checks.as_deref());
+        return Ok(Some(Attempt::after_delivery(delivered, number, notes, failed)?));
+    }
     if let Some(told) = &run.failed_checks {
         let Some(report) = failed_report(&previous)? else {
             return Err(laravel::abort_with(
@@ -1702,6 +1768,7 @@ pub async fn send_back(run: &AgentRun, by: &User, notes: &str) -> laravel::Resul
         notes: Some(notes.to_string()),
         failed_checks: None,
         base_commit,
+        updates: run.updates_run_id,
     };
     let (next, on_workers) = match record(&project, &requester, same_again(run), Some(next)).await {
         Ok(recorded) => recorded,
@@ -1830,6 +1897,9 @@ pub async fn deliver(run_id: u64, approval_id: u64) -> laravel::Result<bool> {
         }),
     )
     .await?;
+    if let (Some(earlier), Some(delivered)) = (run.updates_run_id, &record) {
+        Box::pin(replace(&run, earlier, delivered)).await?;
+    }
     // The change is delivered either way; a run without evidence says why.
     if let Err(error) = evidence::issue(run_id, &approval, &approvals, &assessment).await {
         journal::record(&run, "evidence.failed", json!({ "reason": error.to_string() })).await?;
@@ -1847,6 +1917,32 @@ pub async fn deliver(run_id: u64, approval_id: u64) -> laravel::Result<bool> {
     }
 
     Ok(true)
+}
+
+/// Marks the delivered run `earlier` as gone on in `run`, whose change its request holds now,
+/// so the request's end is counted once. The proposal it answers goes on with it.
+async fn replace(run: &AgentRun, earlier: u64, delivered: &DeliveryRecord) -> laravel::Result<()> {
+    let mut earlier = AgentRun::find_or_fail(earlier).await?;
+    update!(earlier {
+        outcome: Some(laravel::db::Json(crate::integrations::Outcome {
+            state: OutcomeState::Updated,
+            at: laravel::now().timestamp(),
+            head: Some(delivered.commit.clone()),
+        }))
+    })
+    .await?;
+    let proposals = Improvement::query().filter(Improvement::agent_run_id.eq(earlier.id));
+    update!(proposals {
+        agent_run_id: Some(run.id)
+    })
+    .await?;
+    journal::record(
+        &earlier,
+        "delivery.updated",
+        json!({ "by": run.id, "commit": delivered.commit }),
+    )
+    .await?;
+    Ok(())
 }
 
 /// Every approval of the current candidate, checked again by the core, once together
@@ -1907,19 +2003,38 @@ async fn deliver_to_code_host(
         run_url(run.id)
     ));
 
-    let delivered = code_host::deliver(
-        &connection,
-        project,
-        &Proposal {
-            run_id: run.id,
-            base_commit,
-            title: &title,
-            body: &body,
-        },
-        &changes,
-        patched,
-    )
-    .await?;
+    let proposal = Proposal {
+        run_id: run.id,
+        base_commit,
+        title: &title,
+        body: &body,
+        onto: None,
+    };
+    let earlier = match run.updates_run_id {
+        Some(id) => Some(AgentRun::find_or_fail(id).await?),
+        None => None,
+    };
+    let delivered = match &earlier {
+        None => Box::pin(code_host::deliver(&connection, project, &proposal, &changes, patched)).await?,
+        Some(earlier) => {
+            let (Some(delivery), Some(before)) = (&earlier.delivery, &earlier.changes) else {
+                return Err(laravel::Error::msg("the run it goes on from has no delivery"));
+            };
+            let before = Earlier {
+                delivery: &delivery.0,
+                changes: &before.0,
+            };
+            Box::pin(code_host::update(
+                &connection,
+                project,
+                &proposal,
+                &before,
+                &changes,
+                patched,
+            ))
+            .await?
+        }
+    };
     let short: String = candidate.chars().take(8).collect();
     if let Err(error) = code_host::report_status(
         &connection,

@@ -275,6 +275,10 @@ pub struct AutomaticDocument {
     /// Whether tickets someone marked start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_marked: Option<bool>,
+    /// Whether a delivered change gets another attempt once a check failed on its pull
+    /// request, or the team commented on its code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_requests: Option<bool>,
     /// The label that marks a ticket: `tollgate` when no level says. A ticket must carry
     /// every level's.
     #[serde(default, skip_serializing_if = "Option::is_none")]

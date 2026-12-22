@@ -122,6 +122,8 @@ pub fn manifest(here: &str) -> Value {
             "contents": "write",
             "pull_requests": "write",
             "statuses": "write",
+            "checks": "read",
+            "actions": "read",
             "issues": "write",
         },
     })
