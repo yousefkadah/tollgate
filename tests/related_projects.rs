@@ -88,6 +88,8 @@ echo '{"guide": {"summary": "Adding adds now.", "before": [], "after": [{"text":
         assert!(task.contains(part), "{part}: {task}");
     }
     assert!(!task.contains("Start me."), "{task}");
+    // The first line becomes the request's title, and its repository may be public.
+    assert!(!task.lines().next().unwrap().contains(&*changed.name), "{task}");
 
     // Not for a project that doesn't use it, and not for someone who can't see the run.
     assert_eq!(project_uses::follow_on(&fixture.run, &changed).await?, None);

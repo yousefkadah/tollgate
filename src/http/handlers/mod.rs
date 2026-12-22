@@ -41,6 +41,7 @@ pub mod rule_versions;
 pub mod run_approvals;
 pub mod run_declines;
 pub mod run_evidence;
+pub mod run_follows;
 pub mod run_own_computers;
 pub mod run_send_backs;
 pub mod runs;

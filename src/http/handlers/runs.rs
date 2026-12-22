@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::actions::live_map::LoopRules;
 use crate::actions::runs::{self as stages, NewRun};
-use crate::actions::{guides, own_computer, plans, progress, project_uses, rules};
+use crate::actions::{change_sets, guides, own_computer, plans, progress, project_uses, rules};
 use crate::integrations::{Connection, TicketSource, tickets};
 use crate::models::{
     AgentRun, AgentRunPolicy, Approval, CodeHost, GatewayRequest, Membership, Organization, OrganizationPolicy,
@@ -49,6 +49,8 @@ pub struct StartRun {
     ticket_digest: Option<String>,
     #[serde(default)]
     acknowledge_hidden: bool,
+    /// The run whose change this one waits for, in a project this one uses.
+    follows: Option<u64>,
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
@@ -257,7 +259,19 @@ pub async fn store(
         }
     };
 
-    let submitted = stages::submit(
+    // Only a build makes a change that could wait for another.
+    let follows = form.follows.filter(|_| form.mode == RunMode::Build);
+    if let Some(id) = follows {
+        let followed = match AgentRun::find(id).await? {
+            Some(run) if user.can(AgentRunPolicy::view, &run).await? => project_uses::follow_on(&run, &project).await?,
+            _ => None,
+        };
+        if followed.is_none() {
+            invalid!(follows => "This change can't wait for that one. Only one in a project that uses the other project can.");
+        }
+    }
+
+    let submitted = stages::submit_after(
         &project,
         &user,
         NewRun {
@@ -269,6 +283,7 @@ pub async fn store(
             improvement: None,
             by_itself: None,
         },
+        follows,
     )
     .await;
     let run = match submitted {
@@ -397,6 +412,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             }));
         }
     }
+    let may_let_go = agent_run.follows_run_id.is_some() && user.can(AgentRunPolicy::approve, &agent_run).await?;
     let take_home = match agent_run.requested_by_id == user.id {
         true => stages::take_home(&agent_run, &project),
         false => None,
@@ -426,6 +442,8 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             takeHome => take_home,
             guide,
             usedBy => used_by,
+            changeSet => change_sets::of(&agent_run).await?,
+            mayLetGo => may_let_go,
             steps,
             loopRules => in_force.as_ref().map(LoopRules::of),
             week,

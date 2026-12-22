@@ -155,13 +155,23 @@ struct NextAttempt {
 
 /// Records a run under the rules in force now and starts its workflow. Callers authorize.
 pub async fn submit(project: &Project, requester: &User, new: NewRun) -> laravel::Result<AgentRun> {
-    let (run, on_workers) = record(project, requester, new, None).await?;
+    submit_after(project, requester, new, None).await
+}
+
+/// [`submit`], for a change that waits for the one `follows` is an attempt at.
+pub async fn submit_after(
+    project: &Project,
+    requester: &User,
+    new: NewRun,
+    follows: Option<u64>,
+) -> laravel::Result<AgentRun> {
+    let (run, on_workers) = record(project, requester, new, None, follows).await?;
     launch(run, on_workers).await
 }
 
 /// [`submit`], for a run no request waits for: it goes on beside whatever started it.
 pub async fn submit_beside(project: &Project, requester: &User, new: NewRun) -> laravel::Result<AgentRun> {
-    let (run, on_workers) = record(project, requester, new, None).await?;
+    let (run, on_workers) = record(project, requester, new, None, None).await?;
     launch_beside(run.clone(), on_workers).await?;
     Ok(run)
 }
@@ -173,6 +183,7 @@ async fn record(
     requester: &User,
     new: NewRun,
     attempt: Option<NextAttempt>,
+    follows: Option<u64>,
 ) -> laravel::Result<(AgentRun, bool)> {
     let Some(agent) = Agent::named(&new.agent) else {
         return Err(laravel::abort_with(
@@ -259,6 +270,7 @@ async fn record(
         failed_checks: attempt.as_ref().and_then(|next| next.failed_checks.clone()),
         base_commit: attempt.as_ref().map(|next| next.base_commit.clone()),
         updates_run_id: attempt.as_ref().and_then(|next| next.updates),
+        follows_run_id: follows,
     })
     .await;
     let mut run = match created {
@@ -295,6 +307,9 @@ async fn record(
     });
     if let Some(limit) = run.plan_token_limit {
         submitted["own_plan"] = json!({ "token_limit": limit });
+    }
+    if let Some(follows) = run.follows_run_id {
+        submitted["follows"] = json!(follows);
     }
     if let Some(kind) = run.improvement {
         submitted["improvement"] = json!(kind);
@@ -1315,7 +1330,7 @@ async fn attempt_after(
         by_itself: Some(why),
         ..same_again(run)
     };
-    record(&project, &requester, again, Some(next)).await
+    record(&project, &requester, again, Some(next), run.follows_run_id).await
 }
 
 /// Another run for `run`'s change, asked for as it was.
@@ -1772,7 +1787,7 @@ pub async fn send_back(run: &AgentRun, by: &User, notes: &str) -> laravel::Resul
         base_commit,
         updates: run.updates_run_id,
     };
-    let (next, on_workers) = match record(&project, &requester, same_again(run), Some(next)).await {
+    let (next, on_workers) = match record(&project, &requester, same_again(run), Some(next), run.follows_run_id).await {
         Ok(recorded) => recorded,
         Err(error) => {
             // The next attempt can't start, so nothing has moved on: the change waits for
@@ -2010,6 +2025,11 @@ async fn deliver_to_code_host(
         run.id,
         run_url(run.id)
     ));
+
+    // Only its number: the other project may be one the people here can't see.
+    if let Some(follows) = run.follows_run_id {
+        body.push_str(&format!("\n\nMerge this after the change in Tollgate run #{follows}."));
+    }
 
     let ready = Box::pin(opens_ready(run, project)).await?;
     let proposal = Proposal {

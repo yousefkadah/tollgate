@@ -11,7 +11,7 @@ import type { Project, Provider, TicketSource } from '../../types';
 
 interface Props {
     projects: Project[];
-    preview: { project_id: number | null; provider: Provider | null; reference: string | null };
+    preview: { project_id: number | null; provider: Provider | null; reference: string | null; after: number | null };
     ticket: TicketSource | null;
     agentText: string | null;
     /** The task that follows from a change to a project this one uses. */
@@ -341,6 +341,25 @@ export default function Create({
                                 />
                             </>
                         )}
+                        {followOn && preview.after && (
+                            <label className="mt-3 flex items-start gap-2 rounded-lg bg-paper p-3 text-sm">
+                                <input
+                                    type="checkbox"
+                                    name="follows"
+                                    value={preview.after}
+                                    defaultChecked
+                                    className="mt-1"
+                                />
+                                <span>
+                                    <span className="font-medium">Merge it after run #{preview.after}</span>
+                                    <span className="block text-muted">
+                                        Tollgate’s check on this change’s pull request waits until that change is
+                                        merged.
+                                    </span>
+                                </span>
+                            </label>
+                        )}
+                        {errors.follows && <p className="text-sm text-stop">{errors.follows}</p>}
                         {errors.ticket && <p className="text-sm text-stop">{errors.ticket}</p>}
                         {errors.ticket_reference && <p className="text-sm text-stop">{errors.ticket_reference}</p>}
 

@@ -194,6 +194,8 @@ export interface OutsideChecks {
     /** Checks the rules name that nothing reported yet. */
     missing: string[];
     standing: 'passed' | 'waiting' | 'failed' | null;
+    /** How the change this one follows stood, if it follows one. */
+    followed?: 'merged' | 'open' | 'stopped' | null;
     unread: string | null;
     read_at: string;
 }

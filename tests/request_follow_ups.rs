@@ -837,6 +837,36 @@ async fn tollgates_status_waits_for_the_checks_the_rules_name(app: Application) 
     Ok(())
 }
 
+// The pull request says to merge it second, and its status waits from the start.
+#[laravel::test(app = common::app_with_local_remotes)]
+async fn a_change_that_follows_another_is_delivered_waiting_for_it(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let organization = Organization::factory().create().await?;
+    let (project, head) = github_project(&organization, &mut scratch).await?;
+    let http = github::fake(Github {
+        head,
+        request: Arc::new(Mutex::new(open_at(DELIVERED))),
+        ..Github::default()
+    });
+    let mut fixture = Box::pin(awaiting_approval_in(organization, project, org_rules())).await?;
+    let first = AgentRun::factory().create().await?;
+    update!(fixture.run {
+        follows_run_id: Some(first.id)
+    })
+    .await?;
+    let run = Box::pin(approve(&app, &fixture.engineer, fixture.run)).await?;
+    assert_eq!(run.status, RunStatus::Delivered, "{:?}", run.failure);
+    let order = format!("Merge this after the change in Tollgate run #{}.", first.id);
+    http.assert_sent(|request| {
+        request.url().ends_with("/pulls")
+            && request.data()["body"]
+                .as_str()
+                .is_some_and(|body| body.contains(&order))
+    });
+    assert_eq!(statuses(&http), ["pending"]);
+    Ok(())
+}
+
 // Nothing to set up: the checks a code host already runs show on the run's page, and one
 // person's change opens ready, so services that skip drafts run too.
 #[laravel::test(app = common::app_with_local_remotes)]

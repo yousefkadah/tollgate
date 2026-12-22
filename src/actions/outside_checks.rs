@@ -12,10 +12,10 @@ use laravel::db::Json;
 use laravel::model::update;
 use laravel::time::ToSpan;
 use serde_json::json;
-use tollgate_core::request::{CheckName, Reported, RequestRules, Standing, State};
+use tollgate_core::request::{self, CheckName, Followed, Reported, RequestRules, Standing, State};
 
 use crate::actions::merges::DAYS;
-use crate::actions::{journal, rules, runs};
+use crate::actions::{change_sets, journal, rules, runs};
 use crate::integrations::code_host::{self, answers};
 use crate::integrations::{Connection, DeliveryRecord};
 use crate::models::{AgentRun, OutsideCheck, OutsideChecks, Project, RunStatus};
@@ -26,6 +26,7 @@ const FRESH_HOURS: i64 = 2;
 const LATER_MINUTES: i64 = 30;
 /// The longest description every host takes.
 const DESCRIPTION: usize = 140;
+const STOPPED: &str = "Approved, but the change it follows stopped before it merged";
 
 /// What one look at the open requests found.
 #[derive(Debug, Default)]
@@ -51,11 +52,12 @@ pub async fn check() -> laravel::Result<Looked> {
     let mut looked = Looked::default();
     for run in open {
         let id = run.id;
-        if !due(run.outside.as_deref()) {
+        let followed = change_sets::followed(&run).await?;
+        if !due(run.outside.as_deref(), followed) {
             continue;
         }
         looked.asked += 1;
-        if let Err(error) = Box::pin(look(run)).await {
+        if let Err(error) = Box::pin(look(run, followed)).await {
             tracing::warn!(run = id, %error, "could not read a delivered request's checks");
             looked.failed.push((id, error.to_string()));
         }
@@ -63,14 +65,15 @@ pub async fn check() -> laravel::Result<Looked> {
     Ok(looked)
 }
 
-fn due(seen: Option<&OutsideChecks>) -> bool {
+fn due(seen: Option<&OutsideChecks>, followed: Option<Followed>) -> bool {
     seen.is_none_or(|seen| {
-        seen.since >= (laravel::now() - FRESH_HOURS.hours()).timestamp()
+        seen.followed.as_deref() != followed.map(Followed::as_str)
+            || seen.since >= (laravel::now() - FRESH_HOURS.hours()).timestamp()
             || seen.read_at <= (laravel::now() - LATER_MINUTES.minutes()).timestamp()
     })
 }
 
-async fn look(mut run: AgentRun) -> laravel::Result<()> {
+async fn look(mut run: AgentRun, followed: Option<Followed>) -> laravel::Result<()> {
     let Some(delivery) = run.delivery.as_ref().map(|delivery| delivery.0.clone()) else {
         return Ok(());
     };
@@ -91,7 +94,7 @@ async fn look(mut run: AgentRun) -> laravel::Result<()> {
         })
         .collect();
     let complete = found.unread.is_none() && !found.cut_short;
-    let standing = rules.standing(&reported, complete);
+    let standing = request::together(rules.standing(&reported, complete), followed);
     let missing = names(&rules.missing(&reported));
     let checks: Vec<OutsideCheck> = found
         .checks
@@ -110,11 +113,13 @@ async fn look(mut run: AgentRun) -> laravel::Result<()> {
         })
         .collect();
 
-    // The delivery set the status to waiting, so only a change from there is reported.
+    // The delivery mostly set the status to waiting, so only a change from there is reported.
     let before = run.outside.as_ref().and_then(|seen| seen.standing.clone());
     let mut told = before
         .clone()
         .or_else(|| standing.map(|_| Standing::Waiting.as_str().into()));
+    // A change that waited for another and no longer does has nothing left to wait for.
+    let standing = standing.or(told.as_ref().map(|_| Standing::Passed));
     if let Some(standing) = standing
         && told.as_deref() != Some(standing.as_str())
     {
@@ -124,8 +129,9 @@ async fn look(mut run: AgentRun) -> laravel::Result<()> {
             .map(|check| check.name.as_str())
             .collect();
         let said = match standing {
-            Standing::Passed => "Approved, and the checks its rules name passed".to_string(),
-            Standing::Waiting => waiting(&rules),
+            Standing::Passed => "Approved, and nothing is left to wait for".to_string(),
+            Standing::Waiting => waiting(&rules, &run, followed),
+            Standing::Failed if short.is_empty() => STOPPED.to_string(),
             Standing::Failed => format!("Approved, but failed: {}", short.join(", ")),
         };
         report(&connection, &project, &run, &delivery, standing, &said).await?;
@@ -137,6 +143,7 @@ async fn look(mut run: AgentRun) -> laravel::Result<()> {
                 "commit": delivery.commit,
                 "checks": checks.iter().filter(|check| check.needed).collect::<Vec<_>>(),
                 "missing": missing,
+                "followed": followed.map(Followed::as_str),
             }),
         )
         .await?;
@@ -149,6 +156,7 @@ async fn look(mut run: AgentRun) -> laravel::Result<()> {
             checks,
             missing,
             standing: told,
+            followed: followed.map(|followed| followed.as_str().into()),
             unread: found.unread,
             since,
             read_at: now,
@@ -184,13 +192,18 @@ fn names(checks: &[&CheckName]) -> Vec<String> {
     checks.iter().map(|check| check.as_str().to_string()).collect()
 }
 
-fn waiting(rules: &RequestRules) -> String {
+fn waiting(rules: &RequestRules, run: &AgentRun, followed: Option<Followed>) -> String {
     let named: Vec<&CheckName> = rules.checks().iter().collect();
-    format!("Approved. Waiting for {}", names(&named).join(", "))
+    let mut needed = names(&named);
+    // By its number only: the other project may be one the people here can't see.
+    if let Some(follows) = run.follows_run_id.filter(|_| followed == Some(Followed::Open)) {
+        needed.insert(0, format!("the change in run #{follows} to merge"));
+    }
+    format!("Approved. Waiting for {}", needed.join(", "))
 }
 
 /// Sets Tollgate's status on a change just delivered: passed, or waiting for the checks its
-/// rules name.
+/// rules name and the change it follows.
 pub async fn delivered(
     connection: &Connection,
     project: &Project,
@@ -199,12 +212,15 @@ pub async fn delivered(
     candidate: &str,
 ) -> laravel::Result<()> {
     let rules = rules::for_run(run).await?.request;
-    let (standing, said) = match rules.checks().is_empty() {
-        true => {
+    let followed = change_sets::followed(run).await?;
+    let checks = (!rules.checks().is_empty()).then_some(Standing::Waiting);
+    let (standing, said) = match request::together(checks, followed) {
+        None | Some(Standing::Passed) => {
             let short: String = candidate.chars().take(8).collect();
             (Standing::Passed, format!("Verified and approved (candidate {short})"))
         }
-        false => (Standing::Waiting, waiting(&rules)),
+        Some(Standing::Waiting) => (Standing::Waiting, waiting(&rules, run, followed)),
+        Some(Standing::Failed) => (Standing::Failed, STOPPED.to_string()),
     };
     report(connection, project, run, delivery, standing, &said).await
 }

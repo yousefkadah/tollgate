@@ -76,3 +76,30 @@ fn names_that_cannot_be_checks_are_refused() {
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     assert!(RequestRules::resolve(&[level(None, &names)]).is_err());
 }
+
+#[test]
+fn a_change_that_follows_another_passes_only_once_that_one_merged() {
+    use tollgate_core::request::{Attempt, Followed, together};
+
+    assert_eq!(Followed::by(&[Attempt::Stopped, Attempt::Open]), Followed::Open);
+    assert_eq!(Followed::by(&[Attempt::Merged, Attempt::Stopped]), Followed::Merged);
+    assert_eq!(Followed::by(&[Attempt::Stopped]), Followed::Stopped);
+    assert_eq!(Followed::by(&[]), Followed::Stopped);
+
+    let (passed, waiting, failed) = (Some(Standing::Passed), Some(Standing::Waiting), Some(Standing::Failed));
+    assert_eq!(together(None, None), None);
+    assert_eq!(together(passed, None), passed);
+    for (checks, followed, stands) in [
+        (None, Followed::Merged, passed),
+        (None, Followed::Open, waiting),
+        (None, Followed::Stopped, failed),
+        (passed, Followed::Merged, passed),
+        (passed, Followed::Open, waiting),
+        (waiting, Followed::Merged, waiting),
+        (failed, Followed::Merged, failed),
+        (failed, Followed::Open, failed),
+        (waiting, Followed::Stopped, failed),
+    ] {
+        assert_eq!(together(checks, Some(followed)), stands, "{checks:?} {followed:?}");
+    }
+}

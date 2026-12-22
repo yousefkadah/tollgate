@@ -1014,7 +1014,22 @@ Projects depend on each other, for one person as much as for a company: a site c
 - **People draw the links.** Whoever may propose rules says which project uses which, and for what, on the Projects page. A link stays inside one organization. Nothing is guessed from the code, because a wrong guess would look like a fact.
 - **The page draws them as a map**, with what is used on the left and what uses it on the right. Projects may use each other in a circle; the map cuts it where it closes.
 - **A change names the projects that use the changed one**, on its run's page. The guide's writer (0072) is told their names and what they use this one for, and says what the change may mean for each. It can't see their code, so it says "may". When nobody asked it about a project, the page doesn't say there is nothing to change.
-- **A person starts the run that follows.** Once the change is delivered, one click opens the start page with a task written from the change, for them to read and edit. It is an ordinary run: the other project's own rules, checks and approval apply.
+- **A person starts the run that follows.** One click opens the start page with a task written from the change, for them to read and edit. It is an ordinary run: the other project's own rules, checks and approval apply.
 - **Links decide nothing.** They add no approval and lift none, and no run starts because of one.
 
-**Trade-off:** links people don't keep up to date go stale. Changes to several projects are still approved and delivered one at a time, not together.
+**Trade-off:** links people don't keep up to date go stale. Changes to several projects are approved one at a time (0075).
+
+## 0075 Changes to several projects merge in order, not at once
+
+**Decided:** December 2026. Goes on from 0073 and 0074.
+
+A change to an API and the one to the site that calls it belong together. The plan was to approve and deliver such changes as one set. But a code host merges one repository at a time, and Tollgate doesn't merge at all (0011), so a set delivered "at once" would only look safe: what breaks things is the order they merge in.
+
+- **A change can follow another.** A run started from a change to a project this one uses waits for that change, unless the person starting it unticks that. It can start as soon as the first change waits for approval, so people can read both before approving either.
+- **Tollgate's own status keeps the order.** On the follower's request it passes only once the other change merged, beside the checks the rules name (0073). A code host that requires `tollgate` then can't merge them the wrong way round. The trust core decides.
+- **A change is all its attempts.** If the first one is sent back or tried again, the follower waits for the attempt that merges. If none can merge any more, the follower's status fails and says why.
+- **A person can let go.** Whoever may approve the follower can have it stop waiting, and the journal says who did.
+- **Each change is still approved by itself**, under its own project's rules. There is no button that approves them all.
+- **The run's page draws the set** in merge order. The other project's name stays inside Tollgate: requests and statuses give only the run's number, because the follower's repository may be public. The task Tollgate writes names it below its first line, which becomes the request's title.
+
+**Trade-off:** where a code host doesn't require `tollgate`, the order is only shown. Merges are looked for every fifteen minutes, so the follower can wait that long, and only for 90 days after a delivery. A change handed over as a patch counts as merged once delivered, since there is no request to look at.

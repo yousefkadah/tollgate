@@ -446,12 +446,14 @@ Acceptance tests:
 - [x] People link projects of one organization, and the Projects page draws how they fit together (0074)
 - [x] A change's page names the projects that use the changed one, and its guide says what the change may mean for each
 - [x] One click starts the run that follows there, with the task written for a person to read and edit
-- [ ] Changes to several projects that belong together, approved and delivered as one set
+- [x] Changes to several projects that belong together merge in order, each approved by itself (0075, instead of one approval for the set)
+- [ ] Tried with two real projects
 
 Acceptance tests:
 
 - [x] The writer is told the projects by name, and an answer that says more than it may is refused (`crates/tollgate-core/tests/guide.rs`)
 - [x] A change names the projects that use it and offers the task; only whoever may propose rules links projects, and never across organizations (`tests/related_projects.rs`)
+- [x] The status of a change waits until the one it follows merged, through its attempts, fails when that one stops, and passes once a person lets go (`crates/tollgate-core/tests/request.rs`, `tests/change_sets.rs`)
 - [x] Every project has one place on the map, also in a circle (`resources/js/components/projects/columns.test.ts`)
 
 ## Open questions
