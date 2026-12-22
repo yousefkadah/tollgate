@@ -1,4 +1,4 @@
-import { Link } from '@inertiajs/react';
+import { Link, router } from '@inertiajs/react';
 import { type FormEvent, type ReactNode, useState } from 'react';
 
 import { send, words } from '../api';
@@ -171,6 +171,7 @@ export default function GitHubCard({
 }) {
     const working = row?.has_token ?? false;
     const account = row?.settings.account;
+    const problem = working ? row?.settings.problem : null;
     const manual = (
         <button type="button" onClick={byHand} className="text-sm text-muted hover:text-sign hover:underline">
             {working && !account ? 'Change the token' : 'Use a token, or GitHub Enterprise'}
@@ -180,7 +181,7 @@ export default function GitHubCard({
         <section
             aria-label="GitHub"
             className={`rounded-2xl border bg-white p-5 shadow-sm sm:p-6 ${
-                working && !setup ? 'border-good ring-1 ring-good/50' : 'border-rule'
+                working && !setup && !problem ? 'border-good ring-1 ring-good/50' : 'border-rule'
             }`}
         >
             <div className="flex flex-wrap items-center gap-4">
@@ -200,12 +201,21 @@ export default function GitHubCard({
                     </p>
                 </div>
                 {working && !setup && (
-                    <span className="flex items-center gap-1.5 rounded-full bg-tint px-3 py-1 text-sm font-medium text-sign">
-                        <Icon name="connected" className="size-4" />
-                        Connected
+                    <span
+                        className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-medium ${
+                            problem ? 'bg-stop/10 text-stop' : 'bg-tint text-sign'
+                        }`}
+                    >
+                        <Icon name={problem ? 'warning' : 'connected'} className="size-4" />
+                        {problem ? 'Stopped' : 'Connected'}
                     </span>
                 )}
             </div>
+            {problem && !setup && (
+                <p role="alert" className="mt-3 text-sm text-stop">
+                    {problem}
+                </p>
+            )}
 
             {setup ? (
                 <div className="mt-5 space-y-5">
@@ -256,6 +266,15 @@ export default function GitHubCard({
                                 <Connect organization={organization} label="Connect GitHub" />
                             </div>
                         </details>
+                    )}
+                    {row && (
+                        <button
+                            type="button"
+                            onClick={() => router.post(`/integrations/${row.id}/check`, {}, { preserveScroll: true })}
+                            className="rounded-lg border border-rule px-4 py-2 text-sm hover:bg-paper"
+                        >
+                            Check<span className="sr-only"> GitHub</span>
+                        </button>
                     )}
                     <span className="ml-auto flex flex-wrap gap-x-5 gap-y-2">
                         {manual}

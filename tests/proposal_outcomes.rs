@@ -33,7 +33,7 @@ struct Watched {
 }
 
 /// A project reading Sentry, PagerDuty and Datadog, with the integrations saved.
-async fn watched(app: &Application, scratch: &mut Scratch) -> laravel::Result<Watched> {
+async fn watched(scratch: &mut Scratch) -> laravel::Result<Watched> {
     let organization = Organization::factory().create().await?;
     let repo = demo_repo(scratch);
     let mut project = project(&organization, &repo, &["true"]).await?;
@@ -51,28 +51,21 @@ async fn watched(app: &Application, scratch: &mut Scratch) -> laravel::Result<Wa
     })
     .await?;
     let chief = member(&organization, Role::ChiefEngineer).await?;
-    let organization_id = organization.id.to_string();
-    for fields in [
-        vec![
-            ("provider", "pagerduty"),
-            ("url", pagerduty::URL),
-            ("token", pagerduty::TOKEN),
-        ],
-        vec![
-            ("provider", "datadog"),
-            ("url", datadog::URL),
-            ("token", datadog::API_KEY),
-            ("application_key", datadog::APPLICATION_KEY),
-        ],
+    for (provider, url, token) in [
+        (Provider::Pagerduty, pagerduty::URL, pagerduty::TOKEN.to_string()),
+        (
+            Provider::Datadog,
+            datadog::URL,
+            format!("{}:{}", datadog::API_KEY, datadog::APPLICATION_KEY),
+        ),
     ] {
-        let mut form = vec![("organization_id", organization_id.as_str())];
-        form.extend(fields);
-        app.post("/integrations")
-            .acting_as(&chief)
-            .from("/integrations")
-            .form(form)
-            .await
-            .assert_redirect_back_without_errors();
+        create!(Integration {
+            organization_id: organization.id,
+            provider,
+            settings: json!({ "url": url }),
+            token,
+        })
+        .await?;
     }
     let engineer = member(&organization, Role::Engineer).await?;
     Ok(Watched {
@@ -146,7 +139,7 @@ async fn each_signal_is_followed_up_once_two_weeks_after_its_merge(app: Applicat
     let mut scratch = Scratch::new();
     let (sentry_fake, pager, dog) = (Sentry::default(), PagerDuty::default(), Datadog::default());
     let http = signals::fake(sentry_fake.clone(), pager.clone(), dog.clone());
-    let watched = watched(&app, &mut scratch).await?;
+    let watched = watched(&mut scratch).await?;
 
     let error_back = started(&watched, Test, Provider::Sentry, "1001", Some(15), Delivered).await?;
     let error_quiet = started(&watched, Test, Provider::Sentry, "1002", Some(15), Delivered).await?;

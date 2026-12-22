@@ -1,6 +1,7 @@
 pub mod agents;
 pub mod audits;
 pub mod budgets;
+pub mod connections;
 pub mod evidence;
 pub mod exports;
 pub mod github_connection;

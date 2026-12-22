@@ -54,6 +54,10 @@ pub fn respond(datadog: &Datadog, request: &Request) -> FakeResponse {
             "metadata": { "page": 0, "page_count": 1, "per_page": 100, "total_count": 5 },
             "counts": {},
         })),
+        "/api/v1/monitor/search" => client::response().json(json!({
+            "monitors": [],
+            "metadata": { "total_count": 5 },
+        })),
         _ => client::response().status(404),
     }
 }

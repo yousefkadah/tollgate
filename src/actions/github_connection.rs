@@ -15,7 +15,7 @@ use crate::models::{GithubAppSetup, Integration, Organization, Provider, User};
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Attempt {
     user_id: u64,
-    organization_id: u64,
+    pub organization_id: u64,
     pub state: String,
     started_at: i64,
 }

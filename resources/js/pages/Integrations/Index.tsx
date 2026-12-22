@@ -1,12 +1,15 @@
+import { Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 
 import Layout from '../../components/Layout';
+import { words } from '../../components/api';
 import DraftNote from '../../components/helper/DraftNote';
 import { useDraft } from '../../components/helper/store';
 import { Icon } from '../../components/icons';
 import Disconnect from '../../components/integrations/Disconnect';
 import GitHubCard from '../../components/integrations/GitHubCard';
 import ServiceSheet from '../../components/integrations/ServiceSheet';
+import { signIn } from '../../components/integrations/SignIn';
 import {
     type GithubSetup,
     type IntegrationRow,
@@ -15,57 +18,127 @@ import {
     services,
 } from '../../components/integrations/services';
 import { Logo } from '../../components/logos';
-import { Dot } from '../../components/overview';
 
+/** One service: whose connection it is and what it reaches, or the way to connect it. */
 function Tile({
     provider,
+    organization,
     row,
+    registered,
+    addsProjects,
     open,
 }: {
     provider: string;
+    organization: number;
     row: IntegrationRow | undefined;
+    /** Whether Tollgate has an app there, so one press goes straight to it. */
+    registered: boolean;
+    addsProjects: boolean;
     open: (provider: string) => void;
 }) {
     const service = services[provider];
-    const state = !row ? 'off' : row.has_token ? 'on' : 'broken';
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const problem = row && !row.has_token ? 'Its token is missing.' : (row?.settings.problem ?? null);
+    const state = !row ? 'off' : problem ? 'broken' : 'on';
+    const straight = service.app && registered && !service.address?.everyone && !service.app.code && !row?.settings.url;
+    const connect = async () => {
+        if (!straight) return open(provider);
+        setBusy(true);
+        setError(null);
+        try {
+            await signIn(organization, provider);
+        } catch (failed) {
+            setError(words(failed));
+        }
+        setBusy(false);
+    };
+    const check = () =>
+        row &&
+        router.post(
+            `/integrations/${row.id}/check`,
+            {},
+            { preserveScroll: true, onStart: () => setBusy(true), onFinish: () => setBusy(false) },
+        );
+    const about = [row?.settings.who, row?.settings.reaches].filter(Boolean).join(' · ');
+    const host = families[0].services.includes(provider);
     return (
         <li
-            className={`flex flex-col rounded-xl border bg-white p-4 shadow-sm ${
-                state === 'on' ? 'border-good ring-1 ring-good/50' : 'border-rule'
+            className={`flex flex-col rounded-2xl border bg-white p-5 shadow-sm ${
+                { on: 'border-good ring-1 ring-good/50', off: 'border-rule', broken: 'border-stop/60' }[state]
             }`}
         >
-            <div className="flex items-center gap-3">
-                <Logo service={provider} name={service.name} size="size-10" />
-                <div className="min-w-0">
-                    <h3 className="font-medium">{service.name}</h3>
+            <div className="flex items-start gap-3">
+                <Logo service={provider} name={service.name} size="size-11" />
+                <div className="min-w-0 flex-1">
+                    <h3 className="font-semibold">{service.name}</h3>
+                    <p className="mt-0.5 text-xs break-words text-muted">
+                        {row ? about || row.settings.url || 'With a token' : service.purpose}
+                    </p>
+                </div>
+                {row && (
                     <span
-                        className={`mt-0.5 flex items-center gap-1.5 text-xs ${
-                            { off: 'text-muted', on: 'text-sign', broken: 'text-stop' }[state]
+                        className={`flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
+                            problem ? 'bg-stop/10 text-stop' : 'bg-tint text-sign'
                         }`}
                     >
-                        {state === 'off' ? (
-                            <Dot color="bg-rule" size="size-2" />
-                        ) : (
-                            <Icon name={state === 'on' ? 'connected' : 'warning'} className="size-3.5" />
-                        )}
-                        {{ off: 'Not connected', on: 'Connected', broken: 'No token' }[state]}
+                        <Icon name={problem ? 'warning' : 'connected'} className="size-3.5" />
+                        {problem ? 'Stopped' : 'Connected'}
                     </span>
-                </div>
+                )}
             </div>
-            <p className="mt-2 text-xs text-muted">{service.purpose}</p>
-            {row?.settings.url && <p className="mt-2 truncate text-xs text-muted">{row.settings.url}</p>}
-            <div className="mt-auto flex items-center justify-between gap-3 pt-3">
-                <button
-                    type="button"
-                    onClick={() => open(provider)}
-                    className={`rounded-md px-3 py-1 text-sm ${
-                        row ? 'border border-rule hover:bg-paper' : 'bg-sign text-white hover:bg-sign-deep'
-                    }`}
-                >
-                    {row ? 'Update' : 'Connect'}
-                    <span className="sr-only"> {service.name}</span>
-                </button>
-                {row && <Disconnect row={row} name={service.name} />}
+            {(problem ?? error) && (
+                <p role="alert" className="mt-3 text-xs text-stop">
+                    {problem ?? error}
+                </p>
+            )}
+            <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-2 pt-4">
+                {state === 'on' ? (
+                    <>
+                        {host && addsProjects && (
+                            <Link
+                                href={`/organizations/${organization}/projects/create?host=${provider}`}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-sign px-3 py-1.5 text-sm font-medium text-white hover:bg-sign-deep"
+                            >
+                                <Icon name="plus" className="size-3.5" />
+                                Add a project
+                            </Link>
+                        )}
+                        <button
+                            type="button"
+                            onClick={check}
+                            disabled={busy}
+                            className="rounded-lg border border-rule px-3 py-1.5 text-sm hover:bg-paper disabled:opacity-60"
+                        >
+                            {busy ? 'Checking…' : 'Check'}
+                            <span className="sr-only"> {service.name}</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => open(provider)}
+                            className="text-sm text-muted hover:text-sign hover:underline"
+                        >
+                            Change
+                            <span className="sr-only"> {service.name}</span>
+                        </button>
+                    </>
+                ) : (
+                    <button
+                        type="button"
+                        onClick={() => void connect()}
+                        disabled={busy}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-sign px-4 py-1.5 text-sm font-medium text-white hover:bg-sign-deep disabled:opacity-60"
+                    >
+                        {busy ? 'Opening…' : row ? 'Connect again' : 'Connect'}
+                        <span className="sr-only"> {service.name}</span>
+                        {service.app && !busy && <Icon name="arrow" className="size-3.5" />}
+                    </button>
+                )}
+                {row && (
+                    <span className="ml-auto">
+                        <Disconnect row={row} name={service.name} />
+                    </span>
+                )}
             </div>
         </li>
     );
@@ -76,12 +149,15 @@ export default function Index({
     integrations,
     github_setups,
     adds_projects,
+    registered,
 }: {
     organizations: Organization[];
     integrations: IntegrationRow[];
     github_setups: GithubSetup[];
     /** The organizations this person may add a project to. */
     adds_projects: number[];
+    /** The services Tollgate has an app with. */
+    registered: string[];
 }) {
     const draft = useDraft('integration');
     const [chosen, setChosen] = useState(draft?.organization_id ?? organizations[0]?.id);
@@ -96,7 +172,8 @@ export default function Index({
                 <div>
                     <h1 className="text-2xl font-semibold">Integrations</h1>
                     <p className="mt-1 max-w-2xl text-sm text-muted">
-                        Connect a service once, and every project can use it. Keys are encrypted and never shown again.
+                        Connect a service once, and every project can use it. You allow Tollgate there, and can take it
+                        back at any time.
                     </p>
                 </div>
                 {organizations.length > 1 && (
@@ -142,7 +219,15 @@ export default function Index({
                                 </div>
                                 <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                                     {family.services.map((provider) => (
-                                        <Tile key={provider} provider={provider} row={row(provider)} open={setOpen} />
+                                        <Tile
+                                            key={`${provider}-${chosen}`}
+                                            provider={provider}
+                                            organization={chosen}
+                                            row={row(provider)}
+                                            registered={registered.includes(provider)}
+                                            addsProjects={adds_projects.includes(chosen)}
+                                            open={setOpen}
+                                        />
                                     ))}
                                 </ul>
                             </section>
@@ -154,6 +239,7 @@ export default function Index({
                             provider={open}
                             organization={chosen}
                             row={row(open)}
+                            registered={registered.includes(open)}
                             drafted={draft?.fields.provider === open ? draft.fields : null}
                             close={() => setOpen(null)}
                         />

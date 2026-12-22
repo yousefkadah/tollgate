@@ -348,7 +348,7 @@ Pasting tokens is the slowest and riskiest part of the setup. V10 connects a ser
 - [x] A project on GitHub is picked from the repositories the connection reaches, with its branch filled in (0062)
 - [x] Tollgate looks inside a repository on GitHub before adding it, as in a folder, so the check and the protected paths fit what is there. The live run showed why: the form suggested `tests/**` for a repository whose tests are in `test/` (0062)
 - [x] The one click tried with the real GitHub, from a Tollgate on `localhost`: it made the app, handed over the key and came back connected (2026-12-21)
-- [ ] One click for Linear, GitLab and Sentry. The owner has to register Tollgate with each of them first.
+- [ ] One click for GitLab, Linear, Sentry and Azure DevOps, with no setup first. Connecting by going there is built (V14); the owner has to register Tollgate once with each, and add the public IDs to `BUILT_IN`
 
 Acceptance tests:
 
@@ -392,6 +392,17 @@ Acceptance tests:
 - [x] A marked ticket starts once, as a build run in the name of whoever switched it on, and the next only once the first change has ended. Tickets from outside the team, from bots, from an unknown author or hiding text wait for a person, also on their dashboard; one a person already ran is not started again. Only someone who may start runs, in a browser, may switch it on, with an agent the rules allow; anyone with the role may switch it off. GitHub, GitLab, Jira Cloud and Linear say who wrote each ticket. `serve` looks every minute, and `tollgate:start-marked` does the same (`tests/marked_tickets.rs`)
 - [x] With Claude Code on a person's own computer, a marked ticket becomes a run that waits for whoever switched it on and tells only them. The terminal names the ticket before Claude Code opens. Failed checks offer the next attempt in the same terminal, or leave it waiting, and the change still waits for approval. Rules that stop allowing people's own computers stop further attempts (`tests/own_computer.rs`)
 - [x] `serve` starts the scheduler once at the start of each minute, and every job is marked to run on one runner a minute, so a cron entry or a second server beside it runs nothing twice. No job runs less often than hourly, so a computer asleep at midnight catches up within an hour of use (`tests/scheduler.rs`)
+
+### V14 Every service like GitHub
+
+- [x] GitLab, Linear, Azure DevOps and Sentry connect by allowing Tollgate there and coming back, with no token to copy (0069)
+- [x] Every connection is tried before it is kept, shows whose it is and what it reaches, and is asked again daily (0069)
+- [x] Repositories on GitLab, Azure DevOps and Bitbucket are picked from a list and read before they are added (0069)
+- [ ] Each sign-in tried with the real service
+
+Acceptance tests:
+
+- [x] Going there and coming back connects; a forged, late, reused or other person's answer doesn't. Access is renewed once when two runs need it. A refused token is explained and the earlier connection stays. Repositories are listed and read on every code host (`tests/connect_services.rs`)
 
 ## Open questions
 

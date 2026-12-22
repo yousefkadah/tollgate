@@ -7,6 +7,7 @@
 
 mod azure_devops;
 mod bitbucket;
+pub mod browse;
 
 use std::collections::BTreeMap;
 use std::fs;

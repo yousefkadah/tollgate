@@ -1,0 +1,133 @@
+use laravel::prelude::*;
+use laravel::validation::ValidRequest;
+use laravel::validation::invalid;
+use serde_json::{Value, json};
+
+use crate::actions::connections::{Attempt, Next};
+use crate::http::handlers::integrations;
+use crate::integrations::sign_in::{self, Service};
+use crate::models::{IntegrationPolicy, Organization, Provider, User};
+
+/// Where a person's session keeps the sign-in under way.
+const SESSION_KEY: &str = "integration_sign_in";
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct StartSignIn {
+    #[validate(required)]
+    organization_id: u64,
+    #[validate(required)]
+    provider: Provider,
+    /// Azure DevOps' organization, or a server of their own.
+    #[validate(max_length(2048))]
+    url: Option<String>,
+    /// The ID of the app they made for Tollgate, where Tollgate has none.
+    #[validate(max_length(200))]
+    client_id: Option<String>,
+}
+
+/// What the service adds to the address it sends the person back to.
+#[laravel::query]
+pub struct Answered {
+    code: Option<String>,
+    state: Option<String>,
+    error: Option<String>,
+}
+
+/// Starts connecting a service: the page there where the person allows Tollgate.
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    session: Session,
+    form: ValidRequest<StartSignIn>,
+) -> laravel::Result<Json<Next>> {
+    let organization = Organization::find_or_fail(form.organization_id).await?;
+    user.authorize(IntegrationPolicy::manage, &organization).await?;
+    let url = form.url.as_deref().map(str::trim).filter(|url| !url.is_empty());
+    if url.is_some_and(|url| !url.starts_with("https://")) {
+        invalid!(url => "Use an https:// address.");
+    }
+    if form.provider == Provider::AzureDevops && !url.is_some_and(integrations::names_an_organization) {
+        invalid!(url => integrations::AZURE_DEVOPS_ADDRESS);
+    }
+    let Some(service) = Service::of(form.provider, url) else {
+        invalid!(provider => format!("{} takes only a token.", form.provider.label()));
+    };
+    let Some(client_id) = service.client_id(form.client_id.as_deref()) else {
+        invalid!(client_id => format!("Give the ID of the app you made on {}.", form.provider.label()));
+    };
+    if !sign_in::is_client_id(&client_id) {
+        invalid!(client_id => "That isn't an app's ID: it is letters and digits.");
+    }
+    let origin = form.request().origin();
+    let started = Attempt::begin(&user, &organization, &service, client_id, &origin).await?;
+    let (attempt, next) = match started {
+        Ok(started) => started,
+        Err(problem) => invalid!(provider => problem),
+    };
+    session.put(SESSION_KEY, &attempt);
+    Ok(Json(next))
+}
+
+/// Asks whether the person allowed the code they were shown.
+pub async fn update(Authenticated(user): Authenticated<User>, session: Session) -> laravel::Result<Json<Value>> {
+    let Some((attempt, organization)) = under_way(&session).await? else {
+        invalid!(provider => "No sign-in is under way. Connect it again.");
+    };
+    user.authorize(IntegrationPolicy::manage, &organization).await?;
+    if !attempt.is_from(&user, &organization) {
+        invalid!(provider => "That took too long. Connect it again.");
+    }
+    match attempt.ask(&organization).await? {
+        Ok(connected) => {
+            if connected {
+                session.forget(SESSION_KEY);
+            }
+            Ok(Json(json!({ "connected": connected })))
+        }
+        Err(problem) => {
+            session.forget(SESSION_KEY);
+            invalid!(provider => problem)
+        }
+    }
+}
+
+/// Where the service sends the person once they allowed it, or didn't.
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    session: Session,
+    Query(answer): Query<Answered>,
+) -> laravel::Result<Redirect> {
+    let back = Redirect::route(integrations::index, ());
+    let asked = under_way(&session)
+        .await?
+        .filter(|(attempt, organization)| attempt.answered_by(answer.state.as_deref(), &user, organization));
+    let Some((attempt, organization)) = asked else {
+        return Ok(back.with(
+            "problem",
+            "That answer is not from a connection you started. Start again.",
+        ));
+    };
+    user.authorize(IntegrationPolicy::manage, &organization).await?;
+    // It works once, whatever comes of it.
+    session.forget(SESSION_KEY);
+    let name = attempt.provider.label();
+    let finished = match answer.code.filter(|code| !code.is_empty()) {
+        Some(code) => attempt.exchange(&organization, &code).await?,
+        None if answer.error.as_deref() == Some("access_denied") => {
+            Err(format!("Nothing was connected, because it wasn't allowed at {name}."))
+        }
+        None => Err(format!("{name} didn't accept the sign-in. Connect it again.")),
+    };
+    Ok(match finished {
+        Ok(()) => back.with("status", format!("{name} is connected.")),
+        Err(problem) => back.with("problem", problem),
+    })
+}
+
+async fn under_way(session: &Session) -> laravel::Result<Option<(Attempt, Organization)>> {
+    let Some(attempt) = session.get::<Attempt>(SESSION_KEY) else {
+        return Ok(None);
+    };
+    let organization = Organization::find(attempt.organization_id()).await?;
+    Ok(organization.map(|organization| (attempt, organization)))
+}

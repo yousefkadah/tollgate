@@ -4,8 +4,9 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 use tollgate_core::solo::Source;
 
-use crate::actions::github_connection;
-use crate::integrations::{datadog, sentry};
+use crate::actions::{connections, github_connection};
+use crate::integrations::reach::{self, About};
+use crate::integrations::{datadog, sentry, sign_in};
 use crate::models::{
     GithubAppSetup, Integration, IntegrationPolicy, Membership, Organization, OrganizationPolicy, Provider, User,
 };
@@ -30,7 +31,7 @@ pub struct SaveIntegration {
     app_id: Option<String>,
     #[validate(max_length(32))]
     installation_id: Option<String>,
-    /// Sentry puts the organization's slug in every path.
+    /// Sentry puts the organization's slug in every path, and Bitbucket the workspace's.
     #[validate(max_length(100))]
     organization: Option<String>,
     /// Left empty to keep the stored token.
@@ -39,6 +40,17 @@ pub struct SaveIntegration {
     /// Datadog signs in with an API key, given as the token, and an application key.
     #[validate(max_length(128))]
     application_key: Option<String>,
+}
+
+pub const AZURE_DEVOPS_ADDRESS: &str = "Give your organization's address, such as https://dev.azure.com/contoso.";
+
+/// Whether an Azure DevOps address says whose it is.
+pub fn names_an_organization(url: &str) -> bool {
+    let url = url.trim().trim_end_matches('/');
+    url.trim_start_matches("https://")
+        .split_once('/')
+        .is_some_and(|(host, organization)| !host.is_empty() && !organization.is_empty())
+        || url.ends_with(".visualstudio.com")
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
@@ -78,7 +90,14 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 
     Ok(inertia::render(
         "Integrations/Index",
-        props! { organizations => managed, integrations, github_setups, adds_projects },
+        props! {
+            organizations => managed,
+            integrations,
+            github_setups,
+            adds_projects,
+            // The services Tollgate has an app with, so connecting them is one press.
+            registered => sign_in::registered(),
+        },
     ))
 }
 
@@ -95,16 +114,8 @@ pub async fn store(
         }
     }
     // Azure DevOps has no default address: every organization has its own.
-    let names_an_organization = form.url.as_deref().is_some_and(|url| {
-        url.trim()
-            .trim_start_matches("https://")
-            .trim_end_matches('/')
-            .split_once('/')
-            .is_some_and(|(host, organization)| !host.is_empty() && !organization.is_empty())
-            || url.trim().trim_end_matches('/').ends_with(".visualstudio.com")
-    });
-    if form.provider == Provider::AzureDevops && !names_an_organization {
-        laravel::validation::invalid!(url => "Give your organization's address, such as https://dev.azure.com/contoso.");
+    if form.provider == Provider::AzureDevops && !form.url.as_deref().is_some_and(names_an_organization) {
+        laravel::validation::invalid!(url => AZURE_DEVOPS_ADDRESS);
     }
     let cloud = |url: &Option<String>| {
         url.as_deref()
@@ -114,13 +125,17 @@ pub async fn store(
     if form.provider == Provider::Bitbucket && !cloud(&form.url) {
         laravel::validation::invalid!(url => "Tollgate supports Bitbucket Cloud only: leave the address empty.");
     }
-    let sentry_organization = form
+    let named = form
         .organization
         .as_deref()
         .map(str::trim)
         .filter(|slug| !slug.is_empty());
-    if form.provider == Provider::Sentry && !sentry_organization.is_some_and(sentry::is_slug) {
+    if form.provider == Provider::Sentry && !named.is_some_and(sentry::is_slug) {
         laravel::validation::invalid!(organization => "Give your Sentry organization's slug, such as acme.");
+    }
+    // Bitbucket lists repositories a workspace at a time.
+    if form.provider == Provider::Bitbucket && !named.is_some_and(sentry::is_slug) {
+        laravel::validation::invalid!(organization => "Give your workspace's short name, such as acme.");
     }
     let token = if form.provider == Provider::Datadog {
         let given = |value: &Option<String>| {
@@ -159,12 +174,9 @@ pub async fn store(
         "email": form.email,
         "app_id": form.app_id,
         "installation_id": form.installation_id,
-        "organization": sentry_organization,
+        "organization": named,
     });
     if form.provider == Provider::Github {
-        if token.is_some() {
-            github_connection::give_up(&organization).await?;
-        }
         match (&token, &existing) {
             // An app's settings only mean something next to its key.
             (Some(token), _) if !token.contains("PRIVATE KEY") => {
@@ -176,6 +188,30 @@ pub async fn store(
             }
             _ => {}
         }
+    }
+
+    // A connection is kept only once its service said yes, so what worked before stays.
+    let secret = token.clone().or_else(|| {
+        // A sign-in isn't a token to keep: a pasted one takes its place.
+        let existing = existing.as_ref().filter(|kept| !sign_in::is_one(&kept.settings))?;
+        existing.token.as_ref().map(|token| token.to_string())
+    });
+    let Some(secret) = secret else {
+        laravel::validation::invalid!(token => "Paste the token here.");
+    };
+    match reach::ask_with(form.provider, &settings, &secret).await {
+        Ok(reach) => {
+            connections::note(&mut settings, &reach);
+            connections::made(&mut settings);
+        }
+        Err(problem) => match problem.about {
+            About::Token => laravel::validation::invalid!(token => problem.says),
+            About::Address => laravel::validation::invalid!(url => problem.says),
+            About::Organization => laravel::validation::invalid!(organization => problem.says),
+        },
+    }
+    if form.provider == Provider::Github && token.is_some() {
+        github_connection::give_up(&organization).await?;
     }
 
     match existing {
@@ -196,7 +232,7 @@ pub async fn store(
         }
     }
 
-    Ok(Redirect::back().with("status", "Integration saved."))
+    Ok(Redirect::back().with("status", format!("{} is connected.", form.provider.label())))
 }
 
 /// Forgets a connection and its token. Projects on that host stay, and need it again.

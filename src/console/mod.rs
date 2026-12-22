@@ -27,6 +27,7 @@ fn schedule(schedule: &mut Schedule) {
         .hourly()
         .on_one_runner()
         .without_overlapping_for(3.hours());
+    schedule.command("tollgate:check-connections").hourly().on_one_runner();
     schedule.command("tollgate:collect-signals").hourly().on_one_runner();
     schedule
         .command("tollgate:check-policy-repositories")

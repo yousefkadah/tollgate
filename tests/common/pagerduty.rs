@@ -49,6 +49,7 @@ pub fn respond(pagerduty: &PagerDuty, request: &Request) -> FakeResponse {
         incidents.extend([incident(9), incident(8), incident(4), incident(7), incident(10)]);
     }
     match path {
+        "/services" => client::response().json(json!({ "services": [], "more": false })),
         "/incidents" if url.contains(SERVICE) => client::response().json(json!({
             "incidents": incidents,
             "limit": 25,

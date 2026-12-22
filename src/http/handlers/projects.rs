@@ -1,18 +1,21 @@
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::invalid;
+use serde::Serialize;
 use tollgate_core::solo::Source;
 
 use crate::actions::projects::{self, Found, NewProject};
-use crate::integrations::{Connection, github_app};
-use crate::models::{CodeHost, Integration, Organization, OrganizationPolicy, Project, Provider, User};
+use crate::integrations::Connection;
+use crate::integrations::code_host::browse::{self, Repository};
+use crate::models::{CodeHost, Integration, Organization, OrganizationPolicy, Project, User};
 
 /// What to read on the page that adds a project.
 #[laravel::query]
 pub struct Look {
     #[validate(max_length(1024))]
     folder: Option<String>,
-    /// A repository on GitHub.
+    /// The code host a repository is on: GitHub, unless it says so.
+    host: Option<CodeHost>,
     #[validate(max_length(255))]
     repository: Option<String>,
 }
@@ -47,13 +50,14 @@ pub async fn create(
     user.authorize(OrganizationPolicy::add_projects, &organization).await?;
     let folders = organization.may_add_project(Source::Folder).await?.is_ok();
     let hosts = connected(&organization).await?;
+    let host = look.host.unwrap_or(CodeHost::Github);
     let given = |asked: &Option<String>| asked.clone().filter(|asked| !asked.trim().is_empty());
     let looked = if folders && let Some(folder) = given(&look.folder) {
         Some(projects::look(&folder).await?)
-    } else if hosts.contains(&CodeHost::Github)
+    } else if hosts.contains(&host)
         && let Some(repository) = given(&look.repository)
     {
-        Some(look_on_github(organization.id, &repository).await)
+        Some(look_on(organization.id, host, &repository).await)
     } else {
         None
     };
@@ -71,11 +75,12 @@ pub async fn create(
             folders,
             folder => look.folder,
             repository => look.repository,
+            host,
             found,
             // Said beside the field, unlike the `problem` every page shares.
             unread => problem,
             hosts,
-            repositories => inertia::optional(async move || offered(id).await),
+            offered => inertia::optional(async move || offered(id, host).await),
         },
     ))
 }
@@ -162,27 +167,39 @@ pub async fn store(
     ))
 }
 
-/// Reads a repository on GitHub. One that doesn't answer is a problem like any other, so
-/// the page still opens.
-async fn look_on_github(organization_id: u64, repository: &str) -> Result<Found, String> {
+/// Reads a repository on its code host. One that doesn't answer is a problem like any
+/// other, so the page still opens.
+async fn look_on(organization_id: u64, host: CodeHost, repository: &str) -> Result<Found, String> {
+    let Some(provider) = host.provider() else {
+        return Err("That isn't a code host.".to_string());
+    };
     let looked = async {
-        let connection = Connection::for_organization(organization_id, Provider::Github).await?;
-        projects::look_on_github(&connection, repository).await
+        let connection = Connection::for_organization(organization_id, provider).await?;
+        projects::look_on(host, &connection, repository).await
     };
     looked.await.unwrap_or_else(|error: laravel::Error| {
-        tracing::warn!(%error, "a repository on GitHub could not be read");
-        Err("GitHub didn't answer. Try again in a moment.".to_string())
+        tracing::warn!(%error, "a repository on a code host could not be read");
+        Err(format!("{} didn't answer. Try again in a moment.", provider.label()))
     })
 }
 
-/// The GitHub repositories to pick from. The path can always be typed instead, so a
-/// GitHub that doesn't answer offers none.
-async fn offered(organization_id: u64) -> laravel::Result<Vec<github_app::Repository>> {
-    let connection = Connection::for_organization(organization_id, Provider::Github).await;
-    Ok(match connection {
-        Ok(connection) => github_app::repositories(&connection).await.unwrap_or_default(),
-        Err(_) => Vec::new(),
-    })
+/// The repositories on `host` to pick from.
+#[derive(Serialize)]
+struct Offered {
+    host: CodeHost,
+    repositories: Vec<Repository>,
+}
+
+/// The path can always be typed instead, so a host that doesn't answer offers none.
+async fn offered(organization_id: u64, host: CodeHost) -> laravel::Result<Offered> {
+    let mut repositories = Vec::new();
+    if let Some(provider) = host.provider()
+        && let Ok(connection) = Connection::for_organization(organization_id, provider).await
+    {
+        repositories = browse::repositories(&connection).await.unwrap_or_default();
+        repositories.retain(|repository| projects::hosted_repository(&repository.name, host));
+    }
+    Ok(Offered { host, repositories })
 }
 
 /// The code hosts the organization has a credential for.

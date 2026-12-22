@@ -24,22 +24,25 @@ interface Found {
     build: { image: string; command: string } | null;
     protected: string[];
     files: number;
+    /** Whether that is all of them. */
+    complete: boolean;
 }
 
 interface Props {
     organization: Organization;
     /** Whether folders on this computer may be used: only while no one else has an account here. */
     folders: boolean;
-    /** What `found` or `unread` is about: a folder, or else a repository on GitHub. */
+    /** What `found` or `unread` is about: a folder, or else a repository on `host`. */
     folder: string | null;
     repository: string | null;
+    host: Host;
     found: Found | null;
     /** Why it couldn't be read. */
     unread: string | null;
     /** The code hosts connected on the Integrations page. */
     hosts: Host[];
-    /** The GitHub repositories Tollgate may use, read once GitHub is picked. */
-    repositories?: { name: string; branch: string }[];
+    /** The repositories Tollgate may use on a code host, read once it is picked. */
+    offered?: { host: Host; repositories: { name: string; branch: string }[] };
 }
 
 const hostNames: Record<Host, { name: string; example: string }> = {
@@ -48,14 +51,6 @@ const hostNames: Record<Host, { name: string; example: string }> = {
     gitlab: { name: 'GitLab', example: 'group/project' },
     azure_devops: { name: 'Azure DevOps', example: 'project/repository' },
     bitbucket: { name: 'Bitbucket', example: 'workspace/repository' },
-};
-
-/** Where tests and pipelines usually are, for the hosts Tollgate can't look inside. */
-const usualTests = ['tests/**', 'test/**', '**/*.test.*', '**/*.spec.*'];
-const usualPlaces: Partial<Record<Host, string[]>> = {
-    gitlab: ['.gitlab-ci.yml', ...usualTests],
-    azure_devops: ['azure-pipelines.yml', ...usualTests],
-    bitbucket: ['bitbucket-pipelines.yml', ...usualTests],
 };
 
 const stackNames: Record<string, string> = {
@@ -209,40 +204,35 @@ export default function Create({
     found: read,
     unread,
     hosts,
-    repositories,
+    host: about,
+    offered,
 }: Props) {
     const { url } = usePage();
     const choices: Host[] = [...(folders ? (['local'] as const) : []), ...hosts];
     const draft = useDraft('project')?.fields;
     const asked = draft?.host ?? new URLSearchParams(url.split('?')[1]).get('host');
     const [host, setHost] = useState<Host | undefined>(choices.find((choice) => choice === asked) ?? choices[0]);
+    const local = host === 'local';
+    const repositories = offered?.host === host ? offered?.repositories : undefined;
     const listed = repositories !== undefined;
     useEffect(() => {
-        if (host === 'github' && !listed) router.reload({ only: ['repositories'] });
-    }, [host, listed]);
+        if (host && !local && !listed) router.reload({ only: ['offered'], data: { host } });
+    }, [host, local, listed]);
     const [path, setPath] = useState(folder ?? draft?.folder ?? '');
-    const [name, setName] = useState(repository ?? (draft?.host === 'github' ? draft.repo : undefined) ?? '');
+    const [name, setName] = useState(repository ?? (draft?.host === 'local' ? undefined : draft?.repo) ?? '');
     const [looking, setLooking] = useState(false);
     const base = `/organizations/${organization.id}/projects`;
-    const local = host === 'local';
-    const github = host === 'github';
-    const looks = local || github;
-    // The answer may be about the other one, from before the person switched.
-    const answered = (local && folder !== null) || (github && folder === null && repository !== null);
+    // The answer may be about another place, from before the person switched.
+    const answered = local ? folder !== null : folder === null && repository !== null && about === host;
     const found = answered ? read : null;
-    const ready = looks ? found !== null : host !== undefined;
+    const ready = found !== null;
     const drafted = draft?.host === host ? draft : undefined;
     // What the helper asks for comes on top of the paths Tollgate found worth protecting.
-    const guarded = [
-        ...new Set([
-            ...(found?.protected ?? (host && usualPlaces[host]) ?? []),
-            ...(drafted?.protected?.split('\n') ?? []),
-        ]),
-    ];
+    const guarded = [...new Set([...(found?.protected ?? []), ...(drafted?.protected?.split('\n') ?? [])])];
 
-    const look = (what: { folder: string } | { host: 'github'; repository: string }) =>
+    const look = (what: { folder: string } | { host: Host; repository: string }) =>
         router.get(`${base}/create`, what, {
-            only: ['folder', 'repository', 'found', 'unread'],
+            only: ['folder', 'repository', 'host', 'found', 'unread'],
             preserveScroll: true,
             preserveState: true,
             onStart: () => setLooking(true),
@@ -250,13 +240,13 @@ export default function Create({
         });
     const submit = (event: FormEvent) => {
         event.preventDefault();
-        look(local ? { folder: path } : { host: 'github', repository: name });
+        if (host) look(local ? { folder: path } : { host, repository: name });
     };
     const type = (value: string) => {
         if (local) return setPath(value);
         setName(value);
         // Picked from the list, so there is nothing left to type.
-        if (repositories?.some((listed) => listed.name === value)) look({ host: 'github', repository: value });
+        if (host && repositories?.some((listed) => listed.name === value)) look({ host, repository: value });
     };
 
     return (
@@ -305,7 +295,10 @@ export default function Create({
                                 key={choice}
                                 type="button"
                                 aria-pressed={host === choice}
-                                onClick={() => setHost(choice)}
+                                onClick={() => {
+                                    if (choice !== host) setName('');
+                                    setHost(choice);
+                                }}
                                 className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm ${
                                     host === choice
                                         ? 'border-sign bg-tint font-medium text-sign'
@@ -331,7 +324,7 @@ export default function Create({
                         )}
                     </div>
                 )}
-                {looks && host && (
+                {host && (
                     <form onSubmit={submit}>
                         <label htmlFor="where" className="mb-1 block text-sm font-medium">
                             {local ? 'Folder' : 'Repository'}
@@ -341,7 +334,7 @@ export default function Create({
                                 id="where"
                                 value={local ? path : name}
                                 onChange={(event) => type(event.target.value)}
-                                list={github ? 'repositories' : undefined}
+                                list={local ? undefined : 'repositories'}
                                 placeholder={hostNames[host].example}
                                 required
                                 spellCheck={false}
@@ -356,7 +349,7 @@ export default function Create({
                                 {looking ? 'Looking…' : 'Look inside'}
                             </button>
                         </div>
-                        {github && (
+                        {!local && (
                             <>
                                 <datalist id="repositories">
                                     {repositories?.map((repository) => (
@@ -365,10 +358,10 @@ export default function Create({
                                 </datalist>
                                 <p className="mt-1 text-xs text-muted">
                                     {!listed
-                                        ? 'Asking GitHub for your repositories…'
+                                        ? `Asking ${hostNames[host].name} for your repositories…`
                                         : repositories.length > 0
                                           ? `Pick one of ${repositories.length}, or type its path.`
-                                          : 'Type its path. GitHub listed none for Tollgate.'}
+                                          : `Type its path. ${hostNames[host].name} listed none for Tollgate.`}
                                 </p>
                             </>
                         )}
@@ -381,7 +374,11 @@ export default function Create({
                             <ul className="mt-4 grid grid-cols-2 gap-2 lg:grid-cols-4" aria-label="What is there">
                                 <Tile icon="folder" label="Repository" value={found.name} />
                                 <Tile icon="branch" label="Branch" value={found.branch} />
-                                <Tile icon="commit" label="Files" value={found.files.toLocaleString()} />
+                                <Tile
+                                    icon="commit"
+                                    label="Files"
+                                    value={`${found.files.toLocaleString()}${found.complete ? '' : '+'}`}
+                                />
                                 <Tile
                                     icon="build"
                                     label="Written with"
@@ -404,25 +401,13 @@ export default function Create({
                     {({ errors, processing }) => (
                         <>
                             <input type="hidden" name="host" value={host} />
-                            {looks && <input type="hidden" name="repo" value={found?.repo ?? ''} />}
+                            <input type="hidden" name="repo" value={found?.repo ?? ''} />
                             <Step
                                 number={2}
                                 title="What must every change pass?"
                                 note="Tollgate runs this itself on each change, in a fresh sandbox with no internet."
                             >
                                 <div className="space-y-4">
-                                    {!looks && (
-                                        <Field name="repo" label="Repository" error={errors.repo}>
-                                            <input
-                                                id="repo"
-                                                name="repo"
-                                                required
-                                                placeholder={hostNames[host].example}
-                                                defaultValue={drafted?.repo}
-                                                className={`${input} font-mono text-sm`}
-                                            />
-                                        </Field>
-                                    )}
                                     <div className="grid gap-4 sm:grid-cols-2">
                                         <Field name="name" label="Name" error={errors.name}>
                                             <input
@@ -463,16 +448,7 @@ export default function Create({
                                 note="One pattern per line. An agent that could edit the tests could make anything pass."
                                 last
                             >
-                                <Field
-                                    name="protected"
-                                    label="Protected paths"
-                                    error={errors.protected}
-                                    hint={
-                                        looks
-                                            ? undefined
-                                            : `Tollgate can't look inside ${hostNames[host].name}, so these are only the usual places. Make sure they name the folders you have.`
-                                    }
-                                >
+                                <Field name="protected" label="Protected paths" error={errors.protected}>
                                     <textarea
                                         id="protected"
                                         name="protected"
@@ -497,7 +473,7 @@ export default function Create({
                                     </p>
                                 </div>
                                 {errors.host && <p className="mt-2 text-sm text-stop">{errors.host}</p>}
-                                {looks && errors.repo && <p className="mt-2 text-sm text-stop">{errors.repo}</p>}
+                                {errors.repo && <p className="mt-2 text-sm text-stop">{errors.repo}</p>}
                             </Step>
                         </>
                     )}

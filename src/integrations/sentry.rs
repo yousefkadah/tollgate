@@ -75,6 +75,16 @@ pub async fn resolved_errors(connection: &Connection, project: &str) -> laravel:
         .collect())
 }
 
+/// The slug of the one organization a sign-in is for, if it is for exactly one.
+pub async fn only_organization(connection: &Connection) -> Option<String> {
+    let response = connection.api().get("/organizations/").await.ok()?;
+    let listed: Value = response.json().ok()?;
+    match listed.as_array()?.as_slice() {
+        [only] => only["slug"].as_str().filter(|slug| is_slug(slug)).map(String::from),
+        _ => None,
+    }
+}
+
 /// What a proposal may read of `error`: its issue and its latest event's stack.
 pub async fn signal(connection: &Connection, error: &ResolvedError) -> laravel::Result<ProductionError> {
     let organization = organization(connection)?;
