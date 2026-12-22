@@ -1,3 +1,5 @@
+import { begin } from './busy';
+
 /**
  * Asks this server, as Inertia does: with the session, and the token that proves the page is ours.
  * Throws what went wrong in words for the person, or `failed` when the server doesn't say.
@@ -8,6 +10,15 @@ export async function send(
     failed: string,
     body?: unknown,
 ): Promise<Record<string, unknown>> {
+    const done = begin();
+    try {
+        return await ask(method, path, failed, body);
+    } finally {
+        done();
+    }
+}
+
+async function ask(method: string, path: string, failed: string, body?: unknown): Promise<Record<string, unknown>> {
     const token = /(?:^|; )XSRF-TOKEN=([^;]*)/.exec(document.cookie)?.[1] ?? '';
     const response = await fetch(path, {
         method,
