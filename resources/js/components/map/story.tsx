@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 
 import type { AgentRun, GatewayRequest, LoopRules, Project, RunEvent, RunStep } from '../../types';
 import { Hash } from '../Layout';
+import { readPatch } from '../changes/patch';
 import { agentLogos } from '../logos';
 import { OWN_COMPUTER, agentLabels } from '../rules/summary';
 import { tokens } from '../tokens';
@@ -91,10 +92,10 @@ function entry(events: RunEvent[], kind: string): Record<string, unknown> {
 /** The change's size, from the lines its patch adds and removes. */
 export function lines(patch: string | null): { added: number; removed: number } | null {
     if (patch === null) return null;
-    const all = patch.split('\n');
+    const files = readPatch(patch);
     return {
-        added: all.filter((line) => line.startsWith('+') && !line.startsWith('+++')).length,
-        removed: all.filter((line) => line.startsWith('-') && !line.startsWith('---')).length,
+        added: files.reduce((sum, file) => sum + file.added, 0),
+        removed: files.reduce((sum, file) => sum + file.removed, 0),
     };
 }
 
@@ -398,7 +399,7 @@ function decision(step: RunStep, told: Told, now: boolean, failed: boolean, why:
         };
     }
     const decide = (
-        <a href="#approve" className={button}>
+        <a href={told.canApprove ? '#changes' : '#approve'} className={button}>
             {told.canApprove ? 'Read it and decide' : 'See what it needs'}
         </a>
     );

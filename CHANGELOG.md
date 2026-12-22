@@ -4,6 +4,7 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 ## Not released yet
 
+- **Changes you can read.** A run's change is now a list of files, code first, with line numbers, the exact words that changed, and long lines that wrap. Tick each file as you read it. Characters that hide or reorder text are shown by their code. It sits right above the approval, and Git's own text is one click away.
 - **A live map.** Each run's page now draws the run: where its agent is in the loop, what happened at every step, and the rules you set for it. Pick a step to go back to it, or play the run from its start.
 - **Your whole system on the dashboard.** One map of everything Tollgate connects, which of its ten steps run by themselves, which need you, and what is at each now. A second view shows every agent at once.
 - While AI reviewers read a change, its run says so instead of "Waiting for approval".
