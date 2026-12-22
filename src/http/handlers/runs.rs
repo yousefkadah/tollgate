@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::actions::live_map::LoopRules;
 use crate::actions::runs::{self as stages, NewRun};
-use crate::actions::{own_computer, plans, progress, rules};
+use crate::actions::{guides, own_computer, plans, progress, rules};
 use crate::integrations::{Connection, TicketSource, tickets};
 use crate::models::{
     AgentRun, AgentRunPolicy, Approval, CodeHost, GatewayRequest, Membership, Organization, OrganizationPolicy,
@@ -364,6 +364,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
         }),
         false => None,
     };
+    let guide = guides::shown(&agent_run, &user).await?;
     let take_home = match agent_run.requested_by_id == user.id {
         true => stages::take_home(&agent_run, &project),
         false => None,
@@ -391,6 +392,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             planTokens => plan_tokens,
             ownComputer => own_computer,
             takeHome => take_home,
+            guide,
             steps,
             loopRules => in_force.as_ref().map(LoopRules::of),
             week,

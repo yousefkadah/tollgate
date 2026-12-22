@@ -8,8 +8,8 @@ use std::path::Path;
 use app::actions::runs::{self, RunDirs, approval_token};
 use app::actions::{budgets, reviewers};
 use app::models::{
-    AgentRun, Approval, Budget, GatewayRequest, ModelProvider, ModelRoute, Organization, ReviewDocument, ReviewerRun,
-    ReviewerSpec, Role, RuleDocument, RunEvent, RunMode, RunStatus, User,
+    AgentRun, Approval, Budget, GatewayRequest, GuideSpec, ModelProvider, ModelRoute, Organization, ReviewDocument,
+    ReviewerRun, ReviewerSpec, Role, RuleDocument, RunEvent, RunMode, RunStatus, User,
 };
 use app::workflows::RunAgent;
 use laravel::http::client::{self, Request};
@@ -477,6 +477,9 @@ async fn reviewer_rules_tollgate_cannot_run_are_refused(app: Application) -> lar
         json!({ "reviewers": [reviewer(json!({ "name": "Security Team" }))] }),
         json!({ "reviewers": [reviewer(json!({ "says": "approve" }))] }),
         json!({ "reviewers": [reviewer(json!({})), reviewer(json!({ "agent": "gemini" }))] }),
+        json!({ "guide": { "agent": "claude-code-local" } }),
+        json!({ "guide": { "agent": "acp" } }),
+        json!({ "guide": { "agent": "codex", "image": "busybox:latest" } }),
     ] {
         let document = json!({ "review": bad });
         let response = app
@@ -520,5 +523,58 @@ async fn reviewer_rules_tollgate_cannot_run_are_refused(app: Application) -> lar
         .await
         .assert_redirect();
     assert_eq!(app::models::RuleVersion::query().count().await?, 1);
+    Ok(())
+}
+
+fn guided(script: &str) -> RuleDocument {
+    let mut rules = rules(Vec::new());
+    rules.review.as_mut().unwrap().guide = Some(GuideSpec {
+        agent: "command".into(),
+        image: None,
+        command: vec!["sh".into(), "-c".into(), script.into()],
+    });
+    rules
+}
+
+// The agent the rules name explains the change after it is verified. Neither its guide nor
+// its failure changes the score, what is still needed, or what an approval is for.
+#[laravel::test(app = common::app)]
+async fn a_guide_explains_the_change_and_counts_for_nothing(app: Application) -> laravel::Result<()> {
+    if !docker_ready() {
+        return Ok(());
+    }
+    let mut scratch = Scratch::new();
+    let writes = r#"
+grep -q 'a + b' src/lib.rs || exit 1
+echo '{"guide": {"summary": "Adding adds now.", "before": [], "after": [{"text": "Return the sum"}], "speed": {"effect": "same", "summary": "One addition.", "parts": []}}}'
+"#;
+    for (script, summary) in [
+        (writes, json!("Adding adds now.")),
+        ("echo '{\"findings\": []}'", Value::Null),
+    ] {
+        let verified = verified_under(&mut scratch, guided(script)).await?;
+        let (_, before) = runs::assess(&verified.run).await?;
+        assert!(reviewers::needed(verified.run.id).await?);
+        assert!(reviewers::review(verified.run.id).await?);
+        let fixture = verified.propose().await?;
+        let (_, after) = runs::assess(&fixture.run).await?;
+        assert_eq!((before.score, before.verdicts()), (after.score, after.verdicts()));
+
+        let page = app
+            .get(format!("/runs/{}", fixture.run.id))
+            .acting_as(&fixture.engineer)
+            .await;
+        let page = page.assert_inertia();
+        assert_eq!(page.prop("guide.guide.summary").cloned().unwrap_or_default(), summary);
+        assert_eq!(
+            page.prop("guide.why_not").is_some_and(Value::is_string),
+            summary.is_null()
+        );
+        assert_eq!(
+            page.prop("run.review.risk.verdicts").cloned().unwrap_or(json!([])),
+            json!([])
+        );
+        assert_eq!(page.prop("guide.command"), Some(&Value::Null));
+    }
     Ok(())
 }

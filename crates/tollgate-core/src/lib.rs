@@ -61,6 +61,7 @@ pub mod evidence;
 pub mod gateway;
 mod git;
 pub mod glob;
+pub mod guide;
 pub mod hash;
 pub mod helper;
 pub mod improvement;

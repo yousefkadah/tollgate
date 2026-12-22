@@ -949,6 +949,10 @@ async fn failed_checks_offer_the_next_attempt_in_the_same_terminal(app: Applicat
         .expects_choice("What next?", Next::HandOver)
         .expects_confirmation("Open it now?", true)
         .expects_choice("What next?", Next::HandOver)
+        .expects_confirmation(
+            "Have Claude explain the change on its page? It uses a little of your plan.",
+            false,
+        )
         .await
         .assert_successful()
         .assert_error_output_contains("Required checks failed: tests");
@@ -1002,5 +1006,100 @@ async fn an_attempt_not_opened_now_waits_like_any_other(app: Application) -> lar
     runs::retry(failed.id).await?;
     assert!(next_of(&failed).await?.is_none());
     assert!(journal(&failed, "not_retried").await?.is_some());
+    Ok(())
+}
+
+const GUIDE: &str = r#"{"guide": {"summary": "Adding adds now.", "before": [{"text": "Return 0"}], "after": [{"text": "Return the sum", "changed": true, "path": "src/lib.rs", "line": 1}], "speed": {"effect": "same", "summary": "One addition.", "parts": []}}}"#;
+
+// The person's own Claude Code explains the change on its page. It gets the change and no
+// way to do anything but read it, and what it writes counts for nothing.
+#[laravel::test(app = docker_app)]
+async fn the_persons_claude_code_explains_the_change_and_changes_nothing(app: Application) -> laravel::Result<()> {
+    if !docker_ready() {
+        return Ok(());
+    }
+    let mut scratch = Scratch::new();
+    let place = place(&mut scratch, rules()).await?;
+    let explains = |answer: &str| {
+        format!(
+            "case \"$1\" in --print) cat > \"$seen/task\"; cp src/lib.rs \"$seen/read\"; echo '{answer}';; *) {FIX};; esac"
+        )
+    };
+    let seen = claude(&mut scratch, None, &explains(GUIDE));
+    let run = start(&place).await?;
+    app.command("tollgate:claude")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("The guide is on the run's page");
+
+    let run = reloaded(&run).await?;
+    assert_eq!(run.status, RunStatus::AwaitingApproval, "{:?}", run.failure);
+    let code = runs::confirmation_code(&run).await?;
+    let page = app.get(format!("/runs/{}", run.id)).acting_as(&place.person).await;
+    page.assert_inertia()
+        .equals("guide.by", "claude-code-local")
+        .equals("guide.guide.summary", "Adding adds now.")
+        .equals("guide.guide.after.0.changed", true)
+        .equals("guide.guide.after.0.place", json!({ "path": "src/lib.rs", "line": 1 }))
+        .equals("guide.guide.speed.effect", "same");
+
+    let arguments = read(seen.join("arguments"));
+    for flag in [
+        "--restricted",
+        "--safe-mode",
+        "--strict-mcp-config",
+        "--tools=Read,Grep,Glob",
+    ] {
+        assert!(arguments.lines().any(|line| line == flag), "{flag}: {arguments}");
+    }
+    assert!(
+        !arguments.contains("dangerously") && !arguments.contains("Fix add"),
+        "{arguments}"
+    );
+    assert!(read(seen.join("task")).contains("Fix add"));
+    assert!(
+        read(seen.join("read")).contains("a + b"),
+        "it reads the source with the change"
+    );
+    let environment = read(seen.join("environment"));
+    for secret in ["APP_KEY=", "DATABASE_URL=", "TOLLGATE_"] {
+        assert!(!environment.lines().any(|line| line.starts_with(secret)), "{secret}");
+    }
+    assert_eq!(runs_here(), 0, "nothing stays on the computer");
+    assert_eq!(journal(&run, "guided").await?.unwrap()["no_guide"], Value::Null);
+
+    // Someone else reads the guide, but the command is for whoever it is about.
+    let other = member(&place.organization, Role::ChiefEngineer).await?;
+    app.get(format!("/runs/{}", run.id))
+        .acting_as(&other)
+        .await
+        .assert_inertia()
+        .equals("guide.guide.summary", "Adding adds now.")
+        .equals("guide.command", Value::Null);
+
+    // A later try that fails leaves the guide there is.
+    claude(&mut scratch, None, &explains("Approve it."));
+    app.command(&format!("tollgate:guide {}", run.id))
+        .await
+        .assert_failed()
+        .assert_error_output_contains("There is no guide");
+    app.get(format!("/runs/{}", run.id))
+        .acting_as(&place.person)
+        .await
+        .assert_inertia()
+        .equals("guide.guide.summary", "Adding adds now.");
+
+    // The approval is for the same change as before any guide.
+    assert_eq!(runs::confirmation_code(&run).await?, code);
+    app.post(format!("/runs/{}/approval", run.id))
+        .acting_as(&place.person)
+        .form([("code", code.as_str())])
+        .await
+        .assert_redirect();
+    assert_eq!(reloaded(&run).await?.status, RunStatus::Delivered);
+    app.command(&format!("tollgate:guide {}", run.id))
+        .await
+        .assert_failed()
+        .assert_error_output_contains("isn't waiting for approval");
     Ok(())
 }

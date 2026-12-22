@@ -85,6 +85,7 @@ const isEmptyReview = (review: ReviewDocument) =>
     review.require.length === 0 &&
     review.high_risk === null &&
     (review.reviewers ?? []).length === 0 &&
+    review.guide === undefined &&
     review.attempts == null;
 
 const nameProblem = (name: string) =>
@@ -292,6 +293,12 @@ export function readDocument(value: unknown): RuleDocument | string {
         if (review.reviewers !== undefined && !isList(review.reviewers, isReviewer)) {
             return 'Each AI reviewer needs a “name” and an “agent”.';
         }
+        if (
+            review.guide != null &&
+            !(isRecord(review.guide) && isText(review.guide.agent) && paths(review.guide.command ?? []))
+        ) {
+            return '“review.guide” needs an “agent”.';
+        }
         if (review.attempts != null && !(isWhole(review.attempts) && review.attempts >= 1 && review.attempts <= 10)) {
             return '“review.attempts” must be null or a whole number from 1 to 10.';
         }
@@ -349,6 +356,10 @@ export function problems(document: RuleDocument): string[] {
             found.push(`AI reviewers: ${label} needs a command to run.`);
         }
     });
+    const guide = document.review?.guide;
+    if (guide && (guide.agent === 'command' || guide.agent === 'acp') && (guide.command ?? []).length === 0) {
+        found.push('Review guide: its agent needs a command to run.');
+    }
     const label = document.automatic?.label;
     if (label !== undefined && !/^[\p{L}\p{N} ._:/-]{1,50}$/u.test(label.trim())) {
         found.push('By itself: a label has 1 to 50 letters, digits, spaces or - _ . : /.');
@@ -936,6 +947,47 @@ export default function RulesEditor({ document, onChange, options }: Props) {
                         options={options}
                         roleOptions={roleOptions}
                     />
+                </Field>
+                <Field
+                    label="Review guide"
+                    htmlFor="review_guide"
+                    hint="An agent explains each change on its page: what happens before and now, and what it does to speed. It only explains. With Claude Code on your computer, Tollgate offers a guide without this."
+                >
+                    <div className="space-y-2">
+                        <select
+                            id="review_guide"
+                            value={review?.guide?.agent ?? ''}
+                            onChange={(event) =>
+                                setReview({
+                                    guide: event.target.value
+                                        ? { ...review?.guide, agent: event.target.value }
+                                        : undefined,
+                                })
+                            }
+                            className={selectClass}
+                        >
+                            <option value="">No agent from these rules</option>
+                            {sandboxed(options.agents).map((agent) => (
+                                <option key={agent} value={agent}>
+                                    {agentLabels[agent] ?? agent}
+                                </option>
+                            ))}
+                        </select>
+                        {review?.guide && (review.guide.agent === 'command' || review.guide.agent === 'acp') && (
+                            <input
+                                aria-label="The command that writes the guide"
+                                value={commandText(review.guide.command)}
+                                onChange={(event) =>
+                                    setReview({
+                                        guide: { ...review.guide!, command: shellCommand(event.target.value) },
+                                    })
+                                }
+                                placeholder="explain-change"
+                                spellCheck={false}
+                                className={`${inputClass} w-full max-w-md font-mono`}
+                            />
+                        )}
+                    </div>
                 </Field>
             </EditorSection>
 

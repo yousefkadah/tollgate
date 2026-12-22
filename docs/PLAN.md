@@ -416,6 +416,19 @@ Acceptance tests:
 
 - [x] Off by default, and then the host isn't asked. One attempt starts, told the failed checks and the team's comments; outsiders, bots and hidden text are held, and nothing is told twice. It waits for running checks and unfinished reviews, stops at the attempts allowed, and never writes over commits someone added. The approved attempt lands on the same request and the earlier run ends as updated (`tests/request_follow_ups.rs`, `crates/tollgate-core/tests/automatic.rs`)
 
+### V16 A guide to each change
+
+- [x] An agent explains each verified change as a simple flow and a performance flow, above its files (0072)
+- [x] It works by rule in the sandbox, and with a person's own Claude plan without one
+- [x] The command was tried with the real Claude Code on a delivered change
+- [ ] Say which related projects a change may affect
+
+Acceptance tests:
+
+- [x] A guide out of format is no guide, and no reviewer can take its writer's name (`crates/tollgate-core/tests/guide.rs`)
+- [x] A guide, or its failure, leaves the score, the requirements and the confirmation code as they were (`tests/reviewers.rs`, `tests/own_computer.rs`)
+- [x] The person's Claude Code gets only reading tools and none of Tollgate's secrets, leaves nothing behind, and only the requester sees the command (`tests/own_computer.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

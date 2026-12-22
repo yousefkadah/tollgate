@@ -1011,10 +1011,11 @@
                     <li>
                         <h3>Approve</h3>
                         <p>
-                            Read the change file by file, with the words that changed marked. The rules and the change's
-                            risk score say who must approve. Each person types the code of one hash covering source,
-                            patch, checks and rules. Or sends it back to the agent with notes for another attempt, or
-                            declines it.
+                            Read the change file by file, with the words that changed marked. An agent can explain it
+                            above the files: what happens before and now, and what gets slower. The rules and the
+                            change's risk score say who must approve. Each person types the code of one hash covering
+                            source, patch, checks and rules. Or sends it back to the agent with notes for another
+                            attempt, or declines it.
                         </p>
                     </li>
                     <li>
@@ -1272,6 +1273,13 @@
                         <dd>
                             Every change is scored from what it touches, with a reason for every point. AI reviewers
                             read it in a sandbox and can add approvals, never remove one.
+                        </dd>
+                    </div>
+                    <div>
+                        <dt>A guide to each change</dt>
+                        <dd>
+                            An agent draws what the change does as a simple flow and a performance flow, also on your
+                            own Claude plan. It only explains; you decide.
                         </dd>
                     </div>
                     <div>

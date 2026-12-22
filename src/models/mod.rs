@@ -42,9 +42,9 @@ pub use policy_repository::{PolicyProblem, PolicyRepository};
 pub use project::{CodeHost, Project, ProjectFactory, ProjectPolicy};
 pub use reviewer_run::ReviewerRun;
 pub use rule::{
-    AutomaticDocument, ChallengerDocument, CheckSpec, HighRiskReview, ImprovementsDocument, PathReview, ReviewDocument,
-    ReviewerSpec, RuleDocument, RuleDraft, RuleDraftPolicy, RuleDraftStatus, RuleLevel, RuleSet, RuleSetFactory,
-    RuleSetPolicy, RuleStatus, RuleVersion, RuleVersionFactory, RuleVersionPolicy, ServiceSpec,
+    AutomaticDocument, ChallengerDocument, CheckSpec, GuideSpec, HighRiskReview, ImprovementsDocument, PathReview,
+    ReviewDocument, ReviewerSpec, RuleDocument, RuleDraft, RuleDraftPolicy, RuleDraftStatus, RuleLevel, RuleSet,
+    RuleSetFactory, RuleSetPolicy, RuleStatus, RuleVersion, RuleVersionFactory, RuleVersionPolicy, ServiceSpec,
 };
 pub use user::{User, UserFactory};
 pub use worker::{JobKind, JobStatus, Worker, WorkerJob, WorkerLocation};

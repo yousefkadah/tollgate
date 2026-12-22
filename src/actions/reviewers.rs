@@ -7,6 +7,9 @@
 //! whenever the run's approvals are counted, and nothing it says can do more than add to
 //! what the change needs. A reviewer that can't run, fails or answers out of format gives
 //! no verdict, which counts against the change, never for it.
+//!
+//! The agent that writes the review guide runs the same way, last, under a name no reviewer
+//! can have. It explains the change and counts for nothing (`guides`).
 
 use std::path::Path;
 
@@ -14,6 +17,7 @@ use laravel::model::{create, update};
 use laravel::task;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use tollgate_core::guide::{Guide, WRITER, guide_task};
 use tollgate_core::hash::{Digest, sha256};
 use tollgate_core::patch::Patch;
 use tollgate_core::review::{MAX_ANSWER, Verdict, reviewer_task};
@@ -24,7 +28,7 @@ use crate::actions::agents::Agent;
 use crate::actions::rules::Rules;
 use crate::actions::runs::{self, AgentJob, AgentRan, GatewayGrant, Machine, RunDirs};
 use crate::actions::{budgets, journal, rules};
-use crate::models::{AgentRun, ModelRoute, Project, ReviewerRun, RunMode, RunStatus, Worker};
+use crate::models::{AgentRun, ModelRoute, Project, ReviewerRun, ReviewerSpec, RunMode, RunStatus, Worker};
 
 /// What one reviewer is given, wherever it runs. Not `Debug`: it holds the reviewer's
 /// gateway token.
@@ -47,18 +51,19 @@ pub struct Reviewed {
     pub failure: Option<String>,
 }
 
-/// Whether the run's rules ask for any reviewer.
+/// Whether the run's rules ask for any reviewer, or for a guide.
 pub async fn needed(run_id: u64) -> laravel::Result<bool> {
     let run = AgentRun::find_or_fail(run_id).await?;
-    Ok(!rules::for_run(&run).await?.reviewers.is_empty())
+    let rules = rules::for_run(&run).await?;
+    Ok(!rules.reviewers.is_empty() || rules.guide.is_some())
 }
 
-/// Runs every reviewer the rules ask for, here, one after another. Reviewers never stop
+/// Runs every reviewer the rules ask for, and then the guide's writer, here, one after another. Reviewers never stop
 /// a run; returns whether it is still running.
 pub async fn review(run_id: u64) -> laravel::Result<bool> {
     let mut run = AgentRun::find_or_fail(run_id).await?;
     let rules = rules::for_run(&run).await?;
-    if rules.reviewers.is_empty() {
+    if rules.reviewers.is_empty() && rules.guide.is_none() {
         return Ok(true);
     }
     if run.status != RunStatus::Running {
@@ -87,9 +92,22 @@ pub async fn jobs(run: &mut AgentRun, rules: &Rules, sandbox: &str) -> laravel::
     let project = Project::find_or_fail(run.project_id).await?;
     let patch = runs::stored_patch(run)?;
     let changes = rules::stored_changes(run)?;
-    let task = reviewer_task(&runs::task_with_notes(run), &patch, &changes);
+    let ticket = runs::task_with_notes(run);
+    let writer = rules.guide.as_ref().map(|guide| ReviewerSpec {
+        name: WRITER.into(),
+        agent: guide.agent.clone(),
+        image: guide.image.clone(),
+        command: guide.command.clone(),
+        on: None,
+        approvals: 1,
+        role: None,
+    });
     let mut jobs = Vec::new();
-    for spec in &rules.reviewers {
+    for spec in rules.reviewers.iter().chain(&writer) {
+        let task = match spec.name.as_str() {
+            WRITER => guide_task(&ticket, &patch, &changes),
+            name => reviewer_task(name, &ticket, &patch, &changes),
+        };
         let existing =
             ReviewerRun::first_where(ReviewerRun::agent_run_id.eq(run.id) & ReviewerRun::name.eq(&spec.name)).await?;
         let reviewer = match existing {
@@ -150,7 +168,7 @@ pub async fn jobs(run: &mut AgentRun, rules: &Rules, sandbox: &str) -> laravel::
                 agent: spec.agent.clone(),
                 image: spec.image.clone().unwrap_or_else(|| project.image.clone()),
                 command: spec.command.clone(),
-                ticket: task.clone(),
+                ticket: task,
                 mode: RunMode::Analyze,
                 read_only: Vec::new(),
                 timeout_seconds: runs::settings().agent_timeout_seconds,
@@ -223,20 +241,28 @@ pub async fn finish(
     })
     .await?;
 
-    let verdict = Verdict::read(
-        &reviewer.name,
-        tree_of(&reviewer)?,
-        answer.as_deref(),
-        failure.as_deref(),
-    );
-    let mut entry = json!({
-        "reviewer": reviewer.name,
-        "agent": reviewer.agent,
-        "verdict": verdict.hash().to_hex(),
-        "findings": verdict.findings().len(),
-        "no_verdict": verdict.failure(),
-        "answer": answer.as_deref().map(|answer| sha256(answer.as_bytes()).to_hex()),
-    });
+    let hash = answer.as_deref().map(|answer| sha256(answer.as_bytes()).to_hex());
+    let (kind, mut entry) = if reviewer.name == WRITER {
+        let read = guide_of(&reviewer);
+        let entry = json!({ "agent": reviewer.agent, "no_guide": read.err(), "answer": hash });
+        ("guided", entry)
+    } else {
+        let verdict = Verdict::read(
+            &reviewer.name,
+            tree_of(&reviewer)?,
+            answer.as_deref(),
+            failure.as_deref(),
+        );
+        let entry = json!({
+            "reviewer": reviewer.name,
+            "agent": reviewer.agent,
+            "verdict": verdict.hash().to_hex(),
+            "findings": verdict.findings().len(),
+            "no_verdict": verdict.failure(),
+            "answer": hash,
+        });
+        ("reviewed", entry)
+    };
     if let Some(ran) = &ran {
         entry["sandbox"] = json!(ran.sandbox);
         entry["exit"] = json!(ran.exit);
@@ -246,8 +272,17 @@ pub async fn finish(
         entry["worker"] = json!(worker.name);
         entry["location"] = json!(worker.location);
     }
-    journal::record(run, "reviewed", entry).await?;
+    journal::record(run, kind, entry).await?;
     Ok(())
+}
+
+/// The guide a finished writer's answer holds, or why there is none.
+pub fn guide_of(writer: &ReviewerRun) -> Result<Guide, String> {
+    match (&writer.failure, &writer.answer) {
+        (Some(failure), _) => Err(failure.clone()),
+        (None, None) => Err("it gave no answer".into()),
+        (None, Some(answer)) => Guide::read(answer),
+    }
 }
 
 /// The verdict of every reviewer of `run` that finished, as the trust core reads the
@@ -255,7 +290,11 @@ pub async fn finish(
 /// verdict.
 pub async fn verdicts(run: &AgentRun) -> laravel::Result<Vec<Verdict>> {
     let finished = ReviewerRun::query()
-        .filter(ReviewerRun::agent_run_id.eq(run.id) & ReviewerRun::finished_at.is_not_null())
+        .filter(
+            ReviewerRun::agent_run_id.eq(run.id)
+                & ReviewerRun::name.ne(WRITER)
+                & ReviewerRun::finished_at.is_not_null(),
+        )
         .order_by(ReviewerRun::id.asc())
         .get()
         .await?;
