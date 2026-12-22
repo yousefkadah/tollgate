@@ -9,6 +9,7 @@ pub mod code_host;
 pub mod datadog;
 pub mod exports;
 pub mod github_app;
+pub mod marked;
 pub mod pagerduty;
 pub mod repository;
 pub mod sentry;

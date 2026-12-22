@@ -91,6 +91,7 @@ fn build(agent: &str) -> NewRun {
         base_ref: None,
         ticket_source: None,
         improvement: None,
+        by_itself: None,
     }
 }
 

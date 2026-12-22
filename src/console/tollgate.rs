@@ -5,7 +5,7 @@ use laravel::prelude::*;
 use crate::actions::evidence::{self, SigningKey};
 use crate::actions::projects::{self, NewProject};
 use crate::actions::runs::{self, NewRun};
-use crate::actions::{audits, exports, improvements, journal, merges, policy_repository, tokens};
+use crate::actions::{audits, exports, improvements, journal, marked_tickets, merges, policy_repository, tokens};
 use crate::integrations::{datadog, pagerduty, sentry};
 use crate::models::{
     AgentRun, CodeHost, Organization, Project, ProjectPolicy, RunMode, RunStatus, Scope, User, Worker, WorkerLocation,
@@ -60,6 +60,7 @@ pub async fn run(
             base_ref: base,
             ticket_source: None,
             improvement: None,
+            by_itself: None,
         },
     )
     .await?;
@@ -310,6 +311,22 @@ pub async fn verify_journal(
         return Ok(1);
     }
     console.success(format!("{} journals verified.", ids.len()));
+    Ok(0)
+}
+
+/// Start the tickets people marked, for each project whose rules let Tollgate do that and
+/// where someone switched it on. `serve` does this every minute by itself.
+#[command("tollgate:start-marked")]
+pub async fn start_marked(console: &mut Console) -> laravel::Result<u8> {
+    let checked = marked_tickets::check_all().await?;
+    for failure in &checked.failed {
+        console.error(failure);
+    }
+    console.line(format!(
+        "Started {} marked tickets; {} projects' tickets could not be read.",
+        checked.started,
+        checked.failed.len()
+    ));
     Ok(0)
 }
 

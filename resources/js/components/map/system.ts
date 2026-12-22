@@ -34,12 +34,14 @@ export interface SystemMapData {
     agents: string[];
     /** How many proposals nobody has started or dismissed. */
     proposals: number;
+    /** What Tollgate starts by itself in some project. */
+    autopilot: { starts: boolean; retries: boolean };
     runs: PlacedRun[];
 }
 
 /** What waits for the person reading the page, by what it is. */
 export interface WaitingRef {
-    kind: 'change' | 'own_computer' | 'rules' | 'proposal';
+    kind: 'change' | 'own_computer' | 'rules' | 'proposal' | 'ticket';
     id: number;
 }
 

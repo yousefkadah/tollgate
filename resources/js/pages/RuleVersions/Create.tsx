@@ -1,4 +1,4 @@
-import { Form, Link } from '@inertiajs/react';
+import { Form, Link, usePage } from '@inertiajs/react';
 import { useMemo, useState } from 'react';
 
 import Layout from '../../components/Layout';
@@ -27,12 +27,25 @@ const levelNotes: Record<RuleSet['level'], string> = {
 
 const pretty = (document: RuleDocument) => JSON.stringify(document, null, 2);
 
+/** What the Autopilot page asked to turn on, if it sent the person here. */
+const turnOn = (url: string): 'retry_checks' | 'start_marked' | null => {
+    const asked = new URLSearchParams(url.split('?')[1] ?? '').get('turn_on');
+    return asked === 'retry_checks' || asked === 'start_marked' ? asked : null;
+};
+
+const switchedOn = { retry_checks: 'Retry failed checks', start_marked: 'Start marked tickets' };
+
 export default function Create({ ruleSet, document: original, basedOn, options, alone }: Props) {
     const opened = useDraft('rules');
     const draft = opened?.fields.rule_set === ruleSet.id ? opened.fields : null;
     // A draft adds to the rules it was made from, so it isn't laid over newer ones.
     const outdated = draft !== null && (draft.based_on ?? null) !== basedOn;
-    const [document, setDocument] = useState<RuleDocument>(draft && !outdated ? draft.document : original);
+    const asked = draft ? null : turnOn(usePage().url);
+    const [document, setDocument] = useState<RuleDocument>(() => {
+        if (draft && !outdated) return draft.document;
+        if (asked) return { ...original, automatic: { ...original.automatic, [asked]: true } };
+        return original;
+    });
     const [view, setView] = useState<'form' | 'json'>('form');
     const [json, setJson] = useState(() => pretty(document));
     const [jsonError, setJsonError] = useState<string | null>(null);
@@ -113,6 +126,15 @@ export default function Create({ ruleSet, document: original, basedOn, options, 
                             {jsonError && (
                                 <p className="mb-4 rounded-lg border border-amber/60 bg-amber/10 px-4 py-3 text-sm">
                                     The JSON had a mistake, so the form shows the last version of it that could be read.
+                                </p>
+                            )}
+                            {asked && (
+                                <p className="mb-4 flex items-start gap-2 rounded-xl border border-sign/40 bg-sign/5 p-4 text-sm">
+                                    <Icon name="autopilot" className="mt-0.5 size-4 shrink-0 text-sign" />
+                                    <span>
+                                        “{switchedOn[asked]}” is switched on in the By itself section below. Look it
+                                        over, then propose the change. It applies once it is approved.
+                                    </span>
                                 </p>
                             )}
                             <RulesEditor document={document} onChange={setDocument} options={options} />

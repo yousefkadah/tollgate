@@ -376,6 +376,19 @@ Acceptance tests:
 
 - [x] A run shows the loop of the rules it started under, also after they changed, and still opens when they no longer read. Only the person whose Claude plan pays sees how much of their week is used. The dashboard places each run where its journal says it is, tells an agent nobody has opened yet from one at work, and shows only the person's own organizations and never a token or an address of a connected system (`tests/live_map.rs`)
 
+### V13 Autopilot
+
+A step toward development that runs by itself: Tollgate starts the work people marked, and sends failed checks back to the agent, while a person still approves every change. Shipping a change with nobody approving it is not part of this; it changes Tollgate's promise and needs its own decision.
+
+- [x] The rules can let Tollgate try a change again when its required checks failed, told what failed, within the attempts a change gets. Off unless some level turns it on, and any level can say never (0066)
+- [x] The rules can let tickets marked with a label start by themselves, in the name of the person who switched it on for a project, a few at a time (0066)
+- [x] An Autopilot page shows both switches for each project, what was found and why a ticket waits, and links to the rules with the switch already set. The live map and each run's page show what started by itself (0066)
+
+Acceptance tests:
+
+- [x] Nothing is retried, read or started until the rules allow it. A failed check starts the next attempt from the same commit, for the same person, told what the check printed, which never reaches an AI reviewer or the journal, and nobody is called to the attempt that failed. A change the gate refused, the same change handed in again, the last attempt the rules allow, rules turned off since and a person who lost the right to start runs all stop it, with the reason in the journal and the person told. The next attempt still waits for a person and its candidate binds what it was told (`tests/automatic.rs`)
+- [x] A marked ticket starts once, as a build run in the name of whoever switched it on, and the next only once the first change has ended. Tickets from outside the team, from bots, from an unknown author or hiding text wait for a person, also on their dashboard; one a person already ran is not started again. Only someone who may start runs, in a browser, may switch it on, never for the agent on a person's own computer; anyone with the role may switch it off. GitHub, GitLab, Jira Cloud and Linear say who wrote each ticket. `serve` looks every minute, and `tollgate:start-marked` does the same (`tests/marked_tickets.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

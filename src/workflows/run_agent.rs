@@ -68,7 +68,8 @@ impl RunAgent {
             run.step("verify", heap(|| runs::verify(id))).await?
         };
         if !verified {
-            return Ok(());
+            // Starts another attempt where the rules say so. That one is a run of its own.
+            return run.step("retry", heap(|| runs::retry(id))).tries(1).await;
         }
 
         if self.mode == RunMode::Assist {

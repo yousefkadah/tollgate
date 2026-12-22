@@ -93,6 +93,7 @@ async fn start(fleet: &Fleet) -> laravel::Result<AgentRun> {
             base_ref: None,
             ticket_source: None,
             improvement: None,
+            by_itself: None,
         },
     )
     .await
@@ -180,6 +181,7 @@ fn report(assignment: &Assignment, sandbox: &str, check: (&str, &[&str])) -> Job
                 stderr: sha256(b"").to_hex(),
                 truncated: false,
                 passed: true,
+                printed: String::new(),
             }],
             services: Vec::new(),
         },

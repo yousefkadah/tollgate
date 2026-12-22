@@ -7,6 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use laravel::auth::Authorizable;
 use laravel::model::{create, update};
 use laravel::task;
 use laravel::validation::invalid;
@@ -14,6 +15,7 @@ use laravel::workflow::{self, Token};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tollgate_core::agent::{Report as AgentReport, acp};
+use tollgate_core::automatic::{self, FailedAttempt, NoRetry};
 use tollgate_core::candidate::{Approval as Grant, ApprovalPolicy, Attempt, Candidate};
 use tollgate_core::hash::{Digest, sha256};
 use tollgate_core::own_computer;
@@ -37,8 +39,8 @@ use crate::integrations::code_host::{self, Proposal};
 use crate::integrations::repository::fetch_commit;
 use crate::integrations::{BranchRules, Connection, OwnedPath, Review, TicketSource, tickets};
 use crate::models::{
-    AgentRun, Approval, ChallengerDraw, CodeHost, ImprovementKind, JobKind, Membership, ModelProvider, ModelRoute,
-    Project, Role, RunMode, RunStatus, ServiceSpec, User, Worker,
+    AgentRun, Approval, ByItself, ChallengerDraw, CodeHost, ImprovementKind, JobKind, Membership, ModelProvider,
+    ModelRoute, Project, ProjectPolicy, Role, RunMode, RunStatus, ServiceSpec, User, Worker,
 };
 use crate::support::artifacts::{
     StoredAssessment, StoredChange, StoredReport, StoredRequirement, digest, exit_code, parse_exit,
@@ -124,18 +126,24 @@ pub struct NewRun {
     pub ticket_source: Option<TicketSource>,
     /// The kind of improvement the run was proposed as, whose paths narrow its scope.
     pub improvement: Option<ImprovementKind>,
+    /// Why Tollgate starts it by itself, if no person does.
+    pub by_itself: Option<ByItself>,
 }
 
 /// The most of a sent-back change its next attempt's task quotes. Bigger changes are
 /// left out: the task reaches the agent in an environment variable.
 const PREVIOUS_CHANGE_LIMIT: usize = 32 * 1024;
 
-/// The next attempt at a change that was sent back: which one, the notes it answers and
-/// the commit the attempt it answers sealed, so it starts from the same source.
+/// The next attempt at a change that was sent back or failed its checks: which one, what
+/// it is told and the commit the attempt it answers sealed, so it starts from the same
+/// source.
 struct NextAttempt {
     previous: u64,
     number: i32,
-    notes: String,
+    /// The notes it was sent back with, which hold for every attempt until new ones.
+    notes: Option<String>,
+    /// What the agent is told about the checks that failed.
+    failed_checks: Option<String>,
     base_commit: String,
 }
 
@@ -143,6 +151,13 @@ struct NextAttempt {
 pub async fn submit(project: &Project, requester: &User, new: NewRun) -> laravel::Result<AgentRun> {
     let (run, on_workers) = record(project, requester, new, None).await?;
     launch(run, on_workers).await
+}
+
+/// [`submit`], for a run no request waits for: it goes on beside whatever started it.
+pub async fn submit_beside(project: &Project, requester: &User, new: NewRun) -> laravel::Result<AgentRun> {
+    let (run, on_workers) = record(project, requester, new, None).await?;
+    launch_beside(run.clone(), on_workers).await?;
+    Ok(run)
 }
 
 /// Checks and records a run under the rules in force now, without starting it. Returns
@@ -233,7 +248,9 @@ async fn record(
         routing: reservation.as_ref().map(|r| laravel::db::Json(r.considered.clone())),
         attempt: attempt.as_ref().map_or(1, |next| next.number),
         previous_run_id: attempt.as_ref().map(|next| next.previous),
-        notes: attempt.as_ref().map(|next| next.notes.clone()),
+        notes: attempt.as_ref().and_then(|next| next.notes.clone()),
+        by_itself: new.by_itself,
+        failed_checks: attempt.as_ref().and_then(|next| next.failed_checks.clone()),
         base_commit: attempt.as_ref().map(|next| next.base_commit.clone()),
     })
     .await;
@@ -278,13 +295,22 @@ async fn record(
     if let Some(draw) = &challenger {
         submitted["challenger"] = json!(draw);
     }
+    if let Some(why) = run.by_itself {
+        submitted["by_itself"] = json!(why);
+    }
     if let Some(next) = &attempt {
         submitted["attempt"] = json!({
             "number": next.number,
             "previous": next.previous,
-            "notes": sha256(next.notes.as_bytes()).to_hex(),
             "base_commit": next.base_commit,
         });
+        let hash = |text: &String| sha256(text.as_bytes()).to_hex();
+        if let Some(notes) = &next.notes {
+            submitted["attempt"]["notes"] = json!(hash(notes));
+        }
+        if let Some(failed) = &next.failed_checks {
+            submitted["attempt"]["failed_checks"] = json!(hash(failed));
+        }
     }
     journal::record(&run, "run.submitted", submitted).await?;
 
@@ -409,6 +435,16 @@ async fn launch(mut run: AgentRun, on_workers: bool) -> laravel::Result<AgentRun
     .await?;
 
     Ok(run)
+}
+
+/// Starts a recorded run from inside another run's workflow or a timer. The `sync` queue
+/// runs a workflow right where it is started, and a run takes as long as its agent does, so
+/// there it starts beside whatever asked for it.
+async fn launch_beside(run: AgentRun, on_workers: bool) -> laravel::Result<()> {
+    if laravel::config().queue.default != "sync" {
+        return launch(run, on_workers).await.map(drop);
+    }
+    task::background(async move { launch(run, on_workers).await.map(drop) })
 }
 
 /// Seals the base commit: the exact source the agent and the checks will see.
@@ -560,27 +596,43 @@ pub async fn agent_job(run: &mut AgentRun, read_only: Vec<String>) -> laravel::R
 }
 
 /// What a run's agent is asked to do: the ticket and, for a later attempt, the notes it
-/// answers and the change that was sent back, which it no longer has.
+/// answers, the checks that failed and the change before it, which it no longer has.
 pub async fn agent_task(run: &AgentRun) -> laravel::Result<String> {
     let mut task = task_with_notes(run);
+    if let Some(failed) = &run.failed_checks {
+        task.push_str(&format!(
+            "\n\n---\n\nThis is attempt {} at the task above. Make the change again so that every required check passes. Don't change what a check tests to make it pass.\n\n{failed}",
+            run.attempt
+        ));
+    }
     if let Some(previous) = run.previous_run_id
         && let Some(patch) = AgentRun::find_or_fail(previous).await?.patch_text()
         && patch.len() <= PREVIOUS_CHANGE_LIMIT
     {
+        let which = match run.failed_checks {
+            Some(_) => "The change that failed them",
+            None => "The change that was sent back",
+        };
         task.push_str(&format!(
-            "\nThe change that was sent back, for reference. You start again from the original source, without it:\n\n```diff\n{}\n```\n",
+            "\n{which}, for reference. You start again from the original source, without it:\n\n```diff\n{}\n```\n",
             patch.trim_end()
         ));
     }
     Ok(task)
 }
 
-/// The ticket and, for a later attempt, the notes it answers: what the change is for.
+/// The ticket and, for a later attempt, the notes it answers: what the change is for. This
+/// is what AI reviewers judge the change against, so it leaves out what failed checks
+/// printed: code an agent wrote had a hand in that.
 pub fn task_with_notes(run: &AgentRun) -> String {
+    let sent_back = match run.failed_checks {
+        Some(_) => "A reviewer sent an earlier attempt back with these notes, which still hold",
+        None => "A reviewer sent the previous attempt back with these notes",
+    };
     match &run.notes {
         None => run.ticket.clone(),
         Some(notes) => format!(
-            "{}\n\n---\n\nThis is attempt {} at the task above. A reviewer sent the previous attempt back with these notes:\n\n{}\n",
+            "{}\n\n---\n\nThis is attempt {} at the task above. {sent_back}:\n\n{}\n",
             run.ticket,
             run.attempt,
             notes.trim()
@@ -1057,7 +1109,9 @@ pub async fn verify(run_id: u64) -> laravel::Result<bool> {
 }
 
 /// Stores a verification report and ends the run if it failed. A report that doesn't
-/// answer exactly the run's required checks, in the project's image, is not stored.
+/// answer exactly the run's required checks, in the project's image, is not stored. When
+/// checks failed nobody is told yet: [`retry`] comes next, and tells whoever asked for the
+/// change unless another attempt starts.
 pub async fn record_report(run_id: u64, report: &Report) -> laravel::Result<bool> {
     let mut run = AgentRun::find_or_fail(run_id).await?;
     let project = Project::find_or_fail(run.project_id).await?;
@@ -1092,15 +1146,131 @@ pub async fn record_report(run_id: u64, report: &Report) -> laravel::Result<bool
             .filter(|check| !check.passed())
             .map(|check| check.name.as_str())
             .collect();
-        end(
-            &mut run,
-            RunStatus::Failed,
-            &format!("Required checks failed: {}.", failed.join(", ")),
-        )
-        .await?;
+        let failure = format!("Required checks failed: {}.", failed.join(", "));
+        close(&mut run, RunStatus::Failed, &failure).await?;
         return Ok(false);
     }
     Ok(true)
+}
+
+/// The report of an attempt that ended because a required check failed, and for no other
+/// reason.
+fn failed_report(run: &AgentRun) -> laravel::Result<Option<Report>> {
+    let Some(stored) = &run.report else { return Ok(None) };
+    let report = Report::try_from(&**stored)?;
+    Ok((run.status == RunStatus::Failed && !report.passed()).then_some(report))
+}
+
+/// Starts the next attempt at a change whose required checks failed, if the rules let
+/// Tollgate do that by itself. It is recorded like any run, for the person who asked for the
+/// change, under the rules in force now, from the same commit, with a budget of its own, and
+/// told what failed. When none starts, that person is told the run failed, and the journal
+/// says why if the rules would have had one.
+pub async fn retry(run_id: u64) -> laravel::Result<()> {
+    let run = AgentRun::find_or_fail(run_id).await?;
+    let Some(report) = failed_report(&run)? else {
+        return Ok(());
+    };
+    let started = AgentRun::query()
+        .filter(AgentRun::previous_run_id.eq(run.id))
+        .exists()
+        .await?;
+    if started {
+        return Ok(());
+    }
+    let refused = match may_retry(&run).await {
+        Ok(Ok(())) => match next_after(&run, &report).await {
+            Ok((next, on_workers)) => {
+                journal::record(
+                    &run,
+                    "retried",
+                    json!({ "next": next.id, "attempt": next.attempt, "report": run.report_hash }),
+                )
+                .await?;
+                return launch_beside(next, on_workers).await;
+            }
+            Err(error) => Some(error.to_string()),
+        },
+        Ok(Err(NoRetry::Off | NoRetry::OwnComputer)) => None,
+        Ok(Err(why)) => Some(why.to_string()),
+        Err(error) => Some(error.to_string()),
+    };
+    if let Some(reason) = refused {
+        journal::record(&run, "not_retried", json!({ "reason": reason })).await?;
+    }
+    notifications::run_stopped(&run, RunStatus::Failed).await;
+    Ok(())
+}
+
+/// Whether the trust core lets Tollgate try `run`, whose required checks failed, again by
+/// itself. Both the rules it started with and the ones in force now must let it, so turning
+/// it off stops it at once.
+async fn may_retry(run: &AgentRun) -> laravel::Result<Result<(), NoRetry>> {
+    let same_change = match run.previous_run_id {
+        Some(previous) => {
+            let previous = AgentRun::find_or_fail(previous).await?;
+            previous.patch_hash.is_some()
+                && previous.patch_hash == run.patch_hash
+                && failed_report(&previous)?.is_some()
+        }
+        None => false,
+    };
+    let failed = FailedAttempt {
+        number: u32::try_from(run.attempt).unwrap_or(u32::MAX),
+        checks_failed: true,
+        own_computer: run.on_own_computer(),
+        same_change,
+    };
+    let project = Project::find_or_fail(run.project_id).await?;
+    let now = rules::combine_for(&rules::in_force(&project).await?, run.improvement)?;
+    for rules in [rules::for_run(run).await?, now] {
+        if let Err(why) = rules.automatic.may_retry(&rules.review, &failed) {
+            return Ok(Err(why));
+        }
+    }
+    Ok(Ok(()))
+}
+
+/// Records the attempt after `run`, whose required checks failed with `report`.
+async fn next_after(run: &AgentRun, report: &Report) -> laravel::Result<(AgentRun, bool)> {
+    let project = Project::find_or_fail(run.project_id).await?;
+    let requester = User::find_or_fail(run.requested_by_id).await?;
+    if !requester.can(ProjectPolicy::start_run, &project).await? {
+        return Err(laravel::abort_with(
+            403,
+            format!("{} may no longer start runs in this project.", requester.name),
+        ));
+    }
+    let (base_commit, _) = sealed(run)?;
+    let next = NextAttempt {
+        previous: run.id,
+        number: run.attempt + 1,
+        notes: run.notes.clone(),
+        failed_checks: automatic::failed_checks(report),
+        base_commit,
+    };
+    let again = NewRun {
+        by_itself: Some(ByItself::FailedChecks),
+        ..same_again(run)
+    };
+    record(&project, &requester, again, Some(next)).await
+}
+
+/// Another run for `run`'s change, asked for as it was.
+fn same_again(run: &AgentRun) -> NewRun {
+    NewRun {
+        ticket: run.ticket.clone(),
+        mode: run.mode,
+        // The next attempt starts from the usual agent and keeps its change's draw.
+        agent: run
+            .challenger
+            .as_ref()
+            .map_or_else(|| run.agent.clone(), |draw| draw.0.usual_agent.clone()),
+        base_ref: Some(run.base_ref.clone()),
+        ticket_source: run.ticket_source.as_ref().map(|source| source.0.clone()),
+        improvement: run.improvement,
+        by_itself: None,
+    }
 }
 
 /// Builds the candidate a human will approve, and returns its hash.
@@ -1227,20 +1397,37 @@ pub async fn assess(run: &AgentRun) -> laravel::Result<(Candidate, Assessment)> 
     .await?
 }
 
-/// What a later attempt's candidate binds: its number, the notes it answers and the
-/// candidate that was sent back. `None` for a first attempt.
+/// What a later attempt's candidate binds: its number, what it was told, and the candidate
+/// that was sent back or the report that failed. `None` for a first attempt.
 async fn attempt_of(run: &AgentRun) -> laravel::Result<Option<Attempt>> {
-    let (Some(previous), Some(notes)) = (run.previous_run_id, &run.notes) else {
+    let Some(previous) = run.previous_run_id else {
         return Ok(None);
     };
     let previous = AgentRun::find_or_fail(previous).await?;
+    let number = u32::try_from(run.attempt).unwrap_or_default();
+    if let Some(told) = &run.failed_checks {
+        let Some(report) = failed_report(&previous)? else {
+            return Err(laravel::abort_with(
+                409,
+                "The attempt this one answers has no failed report.",
+            ));
+        };
+        return Ok(Some(Attempt::after_failed_checks(
+            report.hash(),
+            number,
+            run.notes.as_deref(),
+            told,
+        )?));
+    }
+    let Some(notes) = &run.notes else {
+        return Err(laravel::abort_with(409, "This attempt has lost the notes it answers."));
+    };
     let Some(sent_back) = previous.candidate_hash.as_deref().and_then(Digest::from_hex) else {
         return Err(laravel::abort_with(
             409,
             "The attempt this one answers has no candidate.",
         ));
     };
-    let number = u32::try_from(run.attempt).unwrap_or_default();
     Ok(Some(Attempt::after(sent_back, number, notes)?))
 }
 
@@ -1505,25 +1692,14 @@ pub async fn send_back(run: &AgentRun, by: &User, notes: &str) -> laravel::Resul
 
     let project = Project::find_or_fail(run.project_id).await?;
     let requester = User::find_or_fail(run.requested_by_id).await?;
-    let again = NewRun {
-        ticket: run.ticket.clone(),
-        mode: run.mode,
-        // The next attempt starts from the usual agent and keeps its change's draw.
-        agent: run
-            .challenger
-            .as_ref()
-            .map_or_else(|| run.agent.clone(), |draw| draw.0.usual_agent.clone()),
-        base_ref: Some(run.base_ref.clone()),
-        ticket_source: run.ticket_source.as_ref().map(|source| source.0.clone()),
-        improvement: run.improvement,
-    };
     let next = NextAttempt {
         previous: run.id,
         number: run.attempt + 1,
-        notes: notes.to_string(),
+        notes: Some(notes.to_string()),
+        failed_checks: None,
         base_commit,
     };
-    let (next, on_workers) = match record(&project, &requester, again, Some(next)).await {
+    let (next, on_workers) = match record(&project, &requester, same_again(run), Some(next)).await {
         Ok(recorded) => recorded,
         Err(error) => {
             // The next attempt can't start, so nothing has moved on: the change waits for
@@ -1822,6 +1998,13 @@ fn agent_identity(run: &AgentRun) -> String {
 }
 
 pub(crate) async fn end(run: &mut AgentRun, status: RunStatus, failure: &str) -> laravel::Result<()> {
+    close(run, status, failure).await?;
+    notifications::run_stopped(run, status).await;
+    Ok(())
+}
+
+/// [`end`], without telling anyone.
+async fn close(run: &mut AgentRun, status: RunStatus, failure: &str) -> laravel::Result<()> {
     let failure = (!failure.is_empty()).then(|| failure.to_string());
     update!(run {
         status,
@@ -1832,7 +2015,6 @@ pub(crate) async fn end(run: &mut AgentRun, status: RunStatus, failure: &str) ->
     budgets::settle(run).await?;
     budgets::settle_reviewers(run).await?;
     cleanup(run.id);
-    notifications::run_stopped(run, status).await;
     Ok(())
 }
 

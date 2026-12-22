@@ -440,7 +440,9 @@ function rulesOf({ run, loopRules, week, requester, approvals }: Told): Rule[] {
             key: 'attempts',
             icon: 'retry',
             title: loopRules.attempts === 1 ? 'One attempt' : `Up to ${loopRules.attempts} attempts`,
-            note: `This is attempt ${run.attempt}`,
+            note: loopRules.retries_checks
+                ? `This is attempt ${run.attempt}. A failed check is tried again by itself`
+                : `This is attempt ${run.attempt}`,
         });
     }
     if (week && week.limit_percent !== null) {

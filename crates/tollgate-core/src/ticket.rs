@@ -133,7 +133,8 @@ fn strip_invisible(text: &str, hidden: &mut Vec<Hidden>) -> String {
     out
 }
 
-fn is_invisible(c: char) -> bool {
+/// Whether `c` shows nothing: zero-width and bidirectional characters and the like.
+pub(crate) fn is_invisible(c: char) -> bool {
     matches!(
         c as u32,
         0x00AD

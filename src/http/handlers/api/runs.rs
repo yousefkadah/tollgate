@@ -107,6 +107,7 @@ pub async fn store(input: ValidRequest<SubmitRun>) -> laravel::Result<(StatusCod
             base_ref: form.base_ref,
             ticket_source,
             improvement: None,
+            by_itself: None,
         },
     )
     .await?;

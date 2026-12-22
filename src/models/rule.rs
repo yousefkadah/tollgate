@@ -257,6 +257,32 @@ pub struct RuleDocument {
     /// one decides. Left out of the fingerprint when absent, like `sandboxes`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub challenger: Option<ChallengerDocument>,
+    /// What Tollgate may start by itself. Left out of the fingerprint when absent, like
+    /// `sandboxes`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automatic: Option<AutomaticDocument>,
+}
+
+/// What a level says about work Tollgate starts by itself. Any level saying no wins, and
+/// saying nothing anywhere means no. People approve the changes either way.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AutomaticDocument {
+    /// Whether a change whose required checks failed gets another attempt, told what
+    /// failed, within the attempts a change gets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_checks: Option<bool>,
+    /// Whether tickets someone marked start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_marked: Option<bool>,
+    /// The label that marks a ticket: `tollgate` when no level says. A ticket must carry
+    /// every level's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// How many changes started from marked tickets a project may have under way, the ones
+    /// waiting for approval included. One when no level says; the fewest wins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_once: Option<u32>,
 }
 
 /// A challenger as a level of the rules names it.

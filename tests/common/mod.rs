@@ -338,10 +338,24 @@ pub async fn verified_in(
 /// Seals a queued run, has its "agent" fix `add`, and records a passing report for the
 /// fix, without Docker: the run is ready for its candidate.
 pub async fn verify_fix(run_id: u64) -> laravel::Result<AgentRun> {
+    let fix = "pub fn add(a: i32, b: i32) -> i32 { a + b }\n";
+    let (run, passed) = checked(run_id, fix, Exit::Code(0), "").await?;
+    assert!(passed);
+    Ok(run)
+}
+
+/// The same with an "agent" that writes `source`, whose check then fails and prints `said`.
+pub async fn fail_checks(run_id: u64, source: &str, said: &str) -> laravel::Result<AgentRun> {
+    let (run, passed) = checked(run_id, source, Exit::Code(1), said).await?;
+    assert!(!passed);
+    Ok(run)
+}
+
+async fn checked(run_id: u64, source: &str, exit: Exit, said: &str) -> laravel::Result<(AgentRun, bool)> {
     runs::seal(run_id).await?;
     let mut run = AgentRun::find_or_fail(run_id).await?;
     let work = runs::prepare_work_tree(&run).await?;
-    fs::write(work.join("src/lib.rs"), "pub fn add(a: i32, b: i32) -> i32 { a + b }\n").unwrap();
+    fs::write(work.join("src/lib.rs"), source).unwrap();
     if !runs::inspect(run.id).await? {
         panic!("inspection failed: {:?}", AgentRun::find_or_fail(run.id).await?.failure);
     }
@@ -358,16 +372,17 @@ pub async fn verify_fix(run_id: u64) -> laravel::Result<AgentRun> {
         checks: vec![CheckResult {
             name: "tests".into(),
             command: org_rules().checks[0].command.clone(),
-            exit: Exit::Code(0),
+            exit,
             duration: Duration::from_millis(40),
-            stdout: tollgate_core::hash::sha256(b""),
+            stdout: tollgate_core::hash::sha256(said.as_bytes()),
             stderr: tollgate_core::hash::sha256(b""),
             truncated: false,
+            printed: tollgate_core::verify::printed(said.as_bytes(), b""),
         }],
         services: Vec::new(),
     };
-    assert!(runs::record_report(run.id, &report).await?);
-    AgentRun::find_or_fail(run.id).await
+    let passed = runs::record_report(run.id, &report).await?;
+    Ok((AgentRun::find_or_fail(run.id).await?, passed))
 }
 
 /// Rewrites one byte of a stored patch, as someone with database access might.

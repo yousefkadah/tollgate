@@ -8,6 +8,7 @@ mod github_app_setup;
 mod helper;
 mod improvement;
 mod integration;
+mod marked_ticket;
 mod model_route;
 mod notification;
 pub(crate) mod organization;
@@ -19,7 +20,7 @@ mod user;
 mod worker;
 
 pub use agent_run::{
-    AgentRun, AgentRunFactory, AgentRunPolicy, Approval, ChallengerDraw, RunEvent, RunMode, RunStatus,
+    AgentRun, AgentRunFactory, AgentRunPolicy, Approval, ByItself, ChallengerDraw, RunEvent, RunMode, RunStatus,
 };
 pub use api_token::{ApiToken, Scope, TokenScopes};
 pub use budget::{Budget, GatewayRequest};
@@ -30,6 +31,7 @@ pub use github_app_setup::GithubAppSetup;
 pub use helper::{HelperCall, HelperMessage};
 pub use improvement::{Improvement, ImprovementKind, ImprovementOutcome, ImprovementPolicy, ImprovementState};
 pub use integration::{Integration, IntegrationPolicy, Provider};
+pub use marked_ticket::{MarkedTicket, MarkedTicketState, TicketWatch, TicketWatchPolicy};
 pub use model_route::{ModelProvider, ModelRoute, ModelRoutePolicy, RouteConsidered};
 pub use notification::{
     ChannelKind, Choices, NotificationChannel, NotificationChannelPolicy, NotificationEvent, NotificationSetting,
@@ -39,9 +41,9 @@ pub use policy_repository::{PolicyProblem, PolicyRepository};
 pub use project::{CodeHost, Project, ProjectFactory, ProjectPolicy};
 pub use reviewer_run::ReviewerRun;
 pub use rule::{
-    ChallengerDocument, CheckSpec, HighRiskReview, ImprovementsDocument, PathReview, ReviewDocument, ReviewerSpec,
-    RuleDocument, RuleDraft, RuleDraftPolicy, RuleDraftStatus, RuleLevel, RuleSet, RuleSetFactory, RuleSetPolicy,
-    RuleStatus, RuleVersion, RuleVersionFactory, RuleVersionPolicy, ServiceSpec,
+    AutomaticDocument, ChallengerDocument, CheckSpec, HighRiskReview, ImprovementsDocument, PathReview, ReviewDocument,
+    ReviewerSpec, RuleDocument, RuleDraft, RuleDraftPolicy, RuleDraftStatus, RuleLevel, RuleSet, RuleSetFactory,
+    RuleSetPolicy, RuleStatus, RuleVersion, RuleVersionFactory, RuleVersionPolicy, ServiceSpec,
 };
 pub use user::{User, UserFactory};
 pub use worker::{JobKind, JobStatus, Worker, WorkerJob, WorkerLocation};

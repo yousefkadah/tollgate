@@ -9,6 +9,7 @@ pub mod helper;
 pub mod improvements;
 pub mod journal;
 pub mod live_map;
+pub mod marked_tickets;
 pub mod merges;
 pub mod metrics;
 pub mod notifications;

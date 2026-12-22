@@ -34,20 +34,22 @@ pub struct Candidate {
     /// The digest of the reviewers' verdicts (`review::Assessment::verdicts`), when the
     /// rules ask for reviewers.
     pub reviews: Option<Digest>,
-    /// Which later attempt this is, when someone sent an earlier one back.
+    /// Which later attempt this is, when an earlier one was sent back or failed its checks.
     pub attempt: Option<Attempt>,
 }
 
-/// A later attempt at a change someone sent back to its agent: its number, the notes it
-/// answers and the candidate those notes were written about. Bound in the candidate, so
-/// no approval of an earlier attempt applies to it, even when the patch is the same.
+/// A later attempt at a change someone sent back to its agent, or whose required checks
+/// failed: its number, what it was told and what it answers. Bound in the candidate, so no
+/// approval of an earlier attempt applies to it, even when the patch is the same.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attempt {
     /// 2 for the first attempt after one was sent back, and so on.
     pub number: u32,
-    /// SHA-256 of the notes the attempt answers.
+    /// SHA-256 of the notes the attempt answers, or for one after failed checks, the digest
+    /// of everything it was told.
     pub notes: Digest,
-    /// The hash of the candidate that was sent back.
+    /// The hash of the candidate that was sent back, or the digest of the attempt whose
+    /// checks failed.
     pub previous: Digest,
 }
 
@@ -69,6 +71,34 @@ impl Attempt {
             number,
             notes: sha256(notes.as_bytes()),
             previous,
+        })
+    }
+
+    /// The attempt numbered `number` after one whose required checks failed with the report
+    /// hashed `report`. `failed` is what its agent was told about them, and `notes` the
+    /// reviewer's notes an earlier attempt was sent back with, which still hold. Its digests
+    /// have domains of their own, so it can't pass for the answer to a candidate.
+    pub fn after_failed_checks(report: Digest, number: u32, notes: Option<&str>, failed: &str) -> Result<Attempt> {
+        if number < 2 {
+            return Err(Error::InvalidAttempt {
+                reason: "only a change whose checks failed has a later attempt, numbered from 2",
+            });
+        }
+        if failed.trim().is_empty() {
+            return Err(Error::InvalidAttempt {
+                reason: "another attempt is told which checks failed",
+            });
+        }
+        let mut told = FieldHasher::new("tollgate.failed-checks.v1");
+        told.text(if notes.is_some() { "with notes" } else { "without notes" })
+            .text(notes.unwrap_or_default())
+            .text(failed);
+        let mut previous = FieldHasher::new("tollgate.failed-attempt.v1");
+        previous.digest(&report);
+        Ok(Attempt {
+            number,
+            notes: told.finish(),
+            previous: previous.finish(),
         })
     }
 }
