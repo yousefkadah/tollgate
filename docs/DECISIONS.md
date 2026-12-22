@@ -1048,3 +1048,17 @@ The owner asked for an agent that learns the system and suggests better structur
 - **The trust core reads the answer** (`structure::Structure`), refuses anything out of format and any project the agent wasn't given. Files that aren't there are left out.
 
 **Trade-off:** where rules keep code in the sandbox there is no study yet. Running it there, named by a rule as reviewers are, is left for later. A study is an opinion: the page says an agent wrote it and can be wrong.
+
+## 0077 A study in the sandbox is a run that analyzes, under the rules of every project it reads
+
+**Decided:** December 2026.
+
+Studies (0076) worked only where rules let code onto a person's computer. Organizations that keep it in the sandbox had none.
+
+- **The rules name the agent,** in `study`, as they name the one that writes guides. The nearest level that names one decides. Naming none means no study in the sandbox.
+- **It is an ordinary analyze run.** It gets the budget, the model gateway, the sandbox, workers, the journal and the read-only tree of any other run, and changing a file ends it. Nothing new had to be trusted. Its source is sealed as one tree with a folder for each project.
+- **Every project's rules hold for the whole run,** since one agent reads them all at once. Agents, models and sandboxes are only those every project allows, and the lowest budget and data class count. Each project's rule versions are kept with the study and read again wherever the run's rules are. Projects that name different agents aren't read together.
+- **It is a run of the most sensitive project,** so a model route or worker that may not see that one sees none of them. It gets no services.
+- **One at a time for each person,** in each organization.
+
+**Trade-off:** a study of many projects can be refused because of one strict project. The page says so, and a person can leave that one out.

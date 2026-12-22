@@ -87,6 +87,8 @@ interface Props {
     planTokens: number | null;
     /** Set while the run waits for its requester to run Claude Code themselves. */
     ownComputer: OwnComputer | null;
+    /** Whether the run studied how projects are built. */
+    study: boolean;
     /** The command that puts a delivered change on a branch in the requester's own folder. */
     takeHome: string | null;
     /** An agent's explanation of the change, or how to get one. */
@@ -140,6 +142,7 @@ export default function Show({
     changeSet,
     mayLetGo,
     steps,
+    study,
     loopRules,
     week,
 }: Props) {
@@ -605,7 +608,18 @@ export default function Show({
                 </Section>
             )}
 
-            {run.findings && (
+            {study && run.findings && (
+                <Section title="Findings">
+                    <p className="rounded-lg border border-rule bg-white p-4 text-sm">
+                        This run studied how projects are built.{' '}
+                        <Link href="/structure" className="text-sign hover:underline">
+                            See what it found
+                        </Link>
+                    </p>
+                </Section>
+            )}
+
+            {!study && run.findings && (
                 <Section title="Findings">
                     <pre className="overflow-x-auto rounded-lg border border-rule bg-white p-4 font-mono text-xs whitespace-pre-wrap">
                         {run.findings}

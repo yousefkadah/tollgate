@@ -1,5 +1,6 @@
-//! Studies of how projects are built. A person asks for one, and their own Claude Code
-//! reads the projects together, on their plan, with no way to change anything. It is told
+//! Studies of how projects are built. A person asks for one, and an agent reads the projects
+//! together with no way to change anything: their own Claude Code on their plan, or in the
+//! sandbox the agent the rules name, as a run that only analyzes. It is told
 //! how people linked them and what became of what it suggested before. The trust core reads
 //! what it found (`structure::Structure`).
 //!
@@ -16,13 +17,16 @@ use laravel::db::Json;
 use laravel::model::{create, update};
 use laravel::task;
 use serde_json::{Value, json};
+use tollgate_core::rules::DataClass;
+use tollgate_core::seal::Seal;
 use tollgate_core::structure::{Earlier, MAX_PROJECTS, Structure, Studied, Suggestion as Suggested, structure_task};
-use tollgate_core::tree::remove_tree;
+use tollgate_core::tree::{Manifest, remove_tree};
 
-use crate::actions::{change_sets, guides, own_computer, rules, runs};
+use crate::actions::runs::{NewRun, RunDirs};
+use crate::actions::{change_sets, guides, journal, own_computer, rules, runs};
 use crate::integrations::OutcomeState;
 use crate::models::{
-    AgentRun, Organization, Project, ProjectUse, RunStatus, StudiedProject, Study, SuggestedPlace, Suggestion,
+    AgentRun, Organization, Project, ProjectUse, RunMode, RunStatus, StudiedProject, Study, SuggestedPlace, Suggestion,
     SuggestionState, User,
 };
 
@@ -54,9 +58,91 @@ async fn allowed(project: &Project) -> laravel::Result<bool> {
     Ok(rules::combine(&levels).is_ok_and(|rules| rules.own_computer))
 }
 
-/// Asks for a study of `projects`, in place of one `person` asked for and didn't run.
-/// Callers authorize.
+/// The projects of `organization` whose rules name an agent that studies them in the
+/// sandbox.
+pub async fn sandboxed(organization: &Organization) -> laravel::Result<Vec<Project>> {
+    let projects = Project::query()
+        .filter(Project::organization_id.eq(organization.id))
+        .order_by(Project::name.asc())
+        .get()
+        .await?;
+    let mut named = Vec::new();
+    for project in projects {
+        let levels = rules::in_force(&project).await?;
+        if rules::combine(&levels).is_ok_and(|rules| rules.study.is_some()) {
+            named.push(project);
+        }
+    }
+    Ok(named)
+}
+
+/// Asks for a study of `projects` on `person`'s own computer, in place of one they asked
+/// for and didn't run. Callers authorize.
 pub async fn ask_for(organization: &Organization, person: &User, projects: &[Project]) -> laravel::Result<Study> {
+    let folders = folders(projects)?;
+    keep(organization, person, folders, None).await
+}
+
+/// Has the agent the rules name study `projects` in the sandbox, now. Callers authorize.
+pub async fn start(organization: &Organization, person: &User, projects: &[Project]) -> laravel::Result<Study> {
+    let mut studied = folders(projects)?;
+    for (one, project) in studied.iter_mut().zip(projects) {
+        let levels = rules::in_force(project).await?;
+        one.rule_version_ids = levels.iter().map(|(_, version)| version.id).collect();
+    }
+    // It is a run of the most sensitive project, so nothing sees them all that may not see
+    // that one: not a model route and not a worker.
+    let class = |project: &Project| DataClass::parse(&project.data_class).unwrap_or(DataClass::Restricted);
+    let most = projects.iter().map(class).max();
+    let Some(project) = projects.iter().find(|project| Some(class(project)) == most) else {
+        return Err(laravel::Error::msg("a study reads at least one project"));
+    };
+    let Some(named) = rules::combine(&rules::in_force(project).await?)?.study else {
+        return Err(laravel::abort_with(
+            422,
+            format!("The rules name no agent that studies {}.", project.name),
+        ));
+    };
+    refuse_second(organization.id, person).await?;
+    let names: Vec<&str> = projects.iter().map(|project| project.name.as_str()).collect();
+    let (run, on_workers) = runs::record_study(
+        project,
+        person,
+        NewRun {
+            ticket: format!("Study the structure of {}", names.join(", ")),
+            mode: RunMode::Analyze,
+            agent: named.agent,
+            base_ref: None,
+            ticket_source: None,
+            improvement: None,
+            by_itself: None,
+        },
+        &studied,
+    )
+    .await?;
+    let read: Vec<Value> = studied
+        .iter()
+        .map(|one| json!({ "project": one.id, "rule_versions": one.rule_version_ids }))
+        .collect();
+    let study = keep(organization, person, studied, Some(run.id)).await?;
+    journal::record(&run, "study", json!({ "study": study.id, "reads": read })).await?;
+    runs::launch(run, on_workers).await?;
+    Ok(study)
+}
+
+/// Refuses a study while an agent still does the one `person` asked for before.
+async fn refuse_second(organization_id: u64, person: &User) -> laravel::Result<()> {
+    match waiting(organization_id, person).await? {
+        Some(study) if study.agent_run_id.is_some() => Err(laravel::abort_with(
+            422,
+            "An agent still does the study you asked for before. Wait until it is done.",
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// The folder each of `projects` is read in.
+fn folders(projects: &[Project]) -> laravel::Result<Vec<StudiedProject>> {
     if projects.is_empty() || projects.len() > MAX_PROJECTS {
         return Err(laravel::abort_with(
             422,
@@ -64,7 +150,7 @@ pub async fn ask_for(organization: &Organization, person: &User, projects: &[Pro
         ));
     }
     let mut taken = BTreeSet::new();
-    let folders: Vec<StudiedProject> = projects
+    Ok(projects
         .iter()
         .map(|project| {
             let plain = own_computer::plain_name(&project.name);
@@ -77,12 +163,24 @@ pub async fn ask_for(organization: &Organization, person: &User, projects: &[Pro
                 id: project.id,
                 folder,
                 commit: None,
+                rule_version_ids: Vec::new(),
             }
         })
-        .collect();
+        .collect())
+}
+
+/// Keeps what `person` asked for, in place of what they asked for before and didn't run.
+async fn keep(
+    organization: &Organization,
+    person: &User,
+    folders: Vec<StudiedProject>,
+    run: Option<u64>,
+) -> laravel::Result<Study> {
+    refuse_second(organization.id, person).await?;
     if let Some(mut waiting) = waiting(organization.id, person).await? {
         update!(waiting {
-            projects: Json(folders)
+            projects: Json(folders),
+            agent_run_id: run,
         })
         .await?;
         return Ok(waiting);
@@ -91,8 +189,17 @@ pub async fn ask_for(organization: &Organization, person: &User, projects: &[Pro
         organization_id: organization.id,
         requested_by_id: person.id,
         projects: Json(folders),
+        agent_run_id: run,
     })
     .await
+}
+
+/// The study `run` does, if it does one.
+pub async fn done_by(run: &AgentRun) -> laravel::Result<Option<Study>> {
+    if run.mode != RunMode::Analyze {
+        return Ok(None);
+    }
+    Study::first_where(Study::agent_run_id.eq(run.id)).await
 }
 
 /// The study `person` asked for and hasn't run yet.
@@ -110,6 +217,12 @@ pub async fn refusal(study: &Study) -> laravel::Result<Option<String>> {
     if study.finished_at.is_some() {
         return Ok(Some(format!(
             "Study {} is done. Ask for a new one on the Structure page.",
+            study.id
+        )));
+    }
+    if let Some(run) = study.agent_run_id {
+        return Ok(Some(format!(
+            "Study {} is done in the sandbox, by run #{run}.",
             study.id
         )));
     }
@@ -140,8 +253,50 @@ pub async fn run_here(mut study: Study) -> laravel::Result<Result<usize, String>
     remove_tree(&root)?;
     let answered = read_projects(&mut study, &root).await;
     remove_tree(&root)?;
-    let answered = answered?;
+    conclude(study, answered?).await
+}
 
+/// Keeps what `run` found once it ended, if it did a study.
+pub async fn run_ended(run: &AgentRun) -> laravel::Result<()> {
+    let Some(study) = done_by(run).await? else {
+        return Ok(());
+    };
+    if study.finished_at.is_some() {
+        return Ok(());
+    }
+    let answered = match (&run.failure, run.status) {
+        (None, RunStatus::Completed) => read_by(&study, run).await.map_err(|error| error.to_string()),
+        (Some(why), _) => Err(why.trim_end_matches('.').to_string()),
+        (None, _) => Err("its run stopped".into()),
+    };
+    conclude(study, answered).await.map(drop)
+}
+
+/// What a finished run answered, with the files it was given.
+async fn read_by(study: &Study, run: &AgentRun) -> laravel::Result<(String, Files)> {
+    let dirs = RunDirs::of(run.id);
+    let (base_commit, seal_hash) = runs::sealed(run)?;
+    let seal = task::spawn_blocking(move || runs::load_seal(&dirs, &base_commit, &seal_hash)).await??;
+    let inside = |path: &str| {
+        study
+            .projects
+            .iter()
+            .any(|one| path.starts_with(&format!("{}/", one.folder)))
+    };
+    let files = seal
+        .manifest
+        .iter()
+        .map(|(path, _)| path.to_string())
+        .filter(|path| inside(path))
+        .collect();
+    Ok((run.findings.clone().unwrap_or_default(), files))
+}
+
+/// Reads an answer and keeps what it suggests, or why there is no study.
+async fn conclude(
+    mut study: Study,
+    answered: Result<(String, Files), String>,
+) -> laravel::Result<Result<usize, String>> {
     let folders: Vec<&str> = study.projects.iter().map(|studied| studied.folder.as_str()).collect();
     let read = match &answered {
         Ok((answer, _)) => Structure::read(answer, &folders),
@@ -177,7 +332,27 @@ async fn read_projects(study: &mut Study, root: &Path) -> laravel::Result<Result
     fs::DirBuilder::new().recursive(true).mode(0o700).create(root)?;
     let source = root.join("source");
     fs::create_dir(&source)?;
-    let mut studied = study.projects.0.clone();
+    let (studied, files) = lay_out(&study.projects, root, &source).await?;
+    let task = brief(&studied).await?;
+    let at = root.join("task");
+    task::spawn_blocking(move || fs::write(at, task)).await??;
+    update!(study {
+        projects: Json(studied)
+    })
+    .await?;
+    Ok(guides::ask(root, &source, PATIENCE)
+        .await?
+        .map(|answer| (answer, files)))
+}
+
+/// Lays each project's source out in its own folder of `source`, at the commit its default
+/// branch is at, by way of `root`. Returns them with those commits, and every file.
+async fn lay_out(
+    projects: &[StudiedProject],
+    root: &Path,
+    source: &Path,
+) -> laravel::Result<(Vec<StudiedProject>, Files)> {
+    let mut studied = projects.to_vec();
     let mut files = Files::new();
     for one in &mut studied {
         let project = Project::find_or_fail(one.id).await?;
@@ -192,16 +367,44 @@ async fn read_projects(study: &mut Study, root: &Path) -> laravel::Result<Result
         files.extend(seal.manifest.iter().map(|(path, _)| format!("{}/{path}", one.folder)));
         one.commit = Some(seal.base_commit);
     }
-    let task = structure_task(&told(&studied).await?, &earlier(&studied).await?);
-    let at = root.join("task");
-    task::spawn_blocking(move || fs::write(at, task)).await??;
+    Ok((studied, files))
+}
+
+/// Seals the source of every project `study` reads as one tree, for `run` to do it. The
+/// seal carries the commit of the run's own project; the study keeps every one's.
+pub async fn seal(mut study: Study, run: &AgentRun, dirs: &RunDirs) -> laravel::Result<Seal> {
+    let (root, sealed) = (dirs.root.clone(), dirs.sealed.clone());
+    task::spawn_blocking(move || -> laravel::Result<()> {
+        runs::fresh(&root)?;
+        Ok(fs::create_dir(&sealed)?)
+    })
+    .await??;
+    let (studied, _) = lay_out(&study.projects, &dirs.root, &dirs.sealed).await?;
+    let base_commit = studied
+        .iter()
+        .find(|one| one.id == run.project_id)
+        .and_then(|one| one.commit.clone())
+        .ok_or_else(|| laravel::Error::msg("the study leaves out its run's own project"))?;
     update!(study {
         projects: Json(studied)
     })
     .await?;
-    Ok(guides::ask(root, &source, PATIENCE)
-        .await?
-        .map(|answer| (answer, files)))
+    let (fetched, sealed) = (dirs.root.join("fetched"), dirs.sealed.clone());
+    task::spawn_blocking(move || -> laravel::Result<Seal> {
+        runs::remove(&fetched)?;
+        Ok(Seal {
+            base_commit,
+            included: Vec::new(),
+            manifest: Manifest::scan(&sealed)?,
+            dir: sealed,
+        })
+    })
+    .await?
+}
+
+/// What an agent that studies `studied` is asked.
+pub async fn brief(studied: &[StudiedProject]) -> laravel::Result<String> {
+    Ok(structure_task(&told(studied).await?, &earlier(studied).await?))
 }
 
 /// The projects with the links people drew between them.

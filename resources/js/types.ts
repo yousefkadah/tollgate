@@ -533,6 +533,8 @@ export interface RuleDocument {
     challenger?: ChallengerDocument | null;
     automatic?: AutomaticDocument | null;
     request?: RequestDocument | null;
+    /** The agent that studies how projects are built, in the sandbox. */
+    study?: GuideSpec | null;
     [field: string]: unknown;
 }
 
