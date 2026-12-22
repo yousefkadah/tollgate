@@ -363,3 +363,51 @@ async fn rules_that_keep_code_in_the_sandbox_allow_no_study(app: Application) ->
         .assert_forbidden();
     Ok(())
 }
+
+#[laravel::test(app = local_app)]
+async fn a_change_to_files_the_rules_keep_from_agents_is_for_a_person(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    // The rules protect tests/**.
+    let place = place(&mut scratch, true).await?;
+    let answer = found(&place).replacen(
+        r#""places": []"#,
+        r#""places": [{"path": "src/lib.rs"}, {"path": "tests"}]"#,
+        1,
+    );
+    let seen = claude(&mut scratch, &answer);
+    let asked = study(&app, &place).await?;
+    app.command(&format!("tollgate:study {}", asked.id))
+        .await
+        .assert_successful();
+    let told = fs::read_to_string(seen.join("task")).unwrap();
+    assert!(told.contains("An agent may not change tests/**."), "{told}");
+
+    let page = app.get("/structure").acting_as(&place.person).await;
+    page.assert_inertia()
+        .equals("organizations.0.suggestions.0.startable", true)
+        .equals("organizations.0.suggestions.0.kept_from_agents", json!([]))
+        .equals("organizations.0.suggestions.1.startable", false)
+        .equals("organizations.0.suggestions.1.kept_from_agents", json!(["tests"]));
+
+    let by_hand = suggested(&format!("Ask {} for the sum", place.api.name)).await?;
+    app.get(format!(
+        "/runs/create?project_id={}&suggestion={}",
+        place.web.id, by_hand.id
+    ))
+    .acting_as(&place.person)
+    .await
+    .assert_inertia()
+    .equals("suggested", Value::Null);
+    app.post("/runs")
+        .acting_as(&place.person)
+        .form([
+            ("project_id", place.web.id.to_string()),
+            ("mode", "build".into()),
+            ("agent", "claude-code-local".into()),
+            ("ticket", "Ask for the sum".into()),
+            ("suggestion", by_hand.id.to_string()),
+        ])
+        .await;
+    assert_eq!(AgentRun::query().count().await?, 0);
+    Ok(())
+}

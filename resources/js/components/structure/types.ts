@@ -27,6 +27,8 @@ export interface Suggestion {
     reason: string | null;
     decided_by: string | null;
     startable: boolean;
+    /** The places the rules in force keep from agents. With any, a person has to make the change. */
+    kept_from_agents: string[];
     run: { id: number; status: RunStatus; merged: boolean } | null;
 }
 

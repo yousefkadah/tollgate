@@ -7,7 +7,7 @@
 //! A study decides nothing. A person starts a suggestion as an ordinary run, or turns it
 //! down and says why.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
@@ -17,9 +17,11 @@ use laravel::db::Json;
 use laravel::model::{create, update};
 use laravel::task;
 use serde_json::{Value, json};
-use tollgate_core::rules::DataClass;
+use tollgate_core::rules::{DataClass, EffectiveScope};
 use tollgate_core::seal::Seal;
-use tollgate_core::structure::{Earlier, MAX_PROJECTS, Structure, Studied, Suggestion as Suggested, structure_task};
+use tollgate_core::structure::{
+    Earlier, MAX_PROJECTS, Structure, Studied, Suggestion as Suggested, kept_from_agents, structure_task,
+};
 use tollgate_core::tree::{Manifest, remove_tree};
 
 use crate::actions::runs::{NewRun, RunDirs};
@@ -416,17 +418,20 @@ async fn told(studied: &[StudiedProject]) -> laravel::Result<Vec<Studied>> {
         .get()
         .await?;
     let folder = |id: u64| studied.iter().find(|one| one.id == id).map(|one| one.folder.clone());
-    Ok(studied
-        .iter()
-        .map(|one| Studied {
+    let mut told = Vec::new();
+    for one in studied {
+        let project = Project::find_or_fail(one.id).await?;
+        told.push(Studied {
             name: one.folder.clone(),
+            scope: rules::combine(&rules::in_force(&project).await?)?.scope,
             uses: links
                 .iter()
                 .filter(|link| link.project_id == one.id)
                 .filter_map(|link| Some((folder(link.used_project_id)?, link.how.clone())))
                 .collect(),
-        })
-        .collect())
+        });
+    }
+    Ok(told)
 }
 
 /// What became of the latest suggestions for these projects.
@@ -489,13 +494,13 @@ async fn keep_suggestions(study: &Study, suggestions: &[Suggested], files: &File
                 let inside = place.path.strip_prefix(&format!("{}/", project.folder));
                 let path = inside.unwrap_or(&place.path);
                 let whole = format!("{}/{path}", project.folder);
-                files
-                    .iter()
-                    .any(|file| *file == whole || file.starts_with(&format!("{whole}/")))
-                    .then(|| SuggestedPlace {
-                        path: path.to_string(),
-                        line: place.line,
-                    })
+                let folder = !files.contains(&whole);
+                let there = !folder || files.iter().any(|file| file.starts_with(&format!("{whole}/")));
+                there.then(|| SuggestedPlace {
+                    path: path.to_string(),
+                    line: place.line,
+                    folder,
+                })
             })
             .collect();
         create!(Suggestion {
@@ -541,9 +546,33 @@ fn stopped(run: &AgentRun) -> bool {
         .is_some_and(|outcome| outcome.0.state == OutcomeState::Closed)
 }
 
-/// Whether a person may still start `suggestion`: it is open, or what it was started as
-/// came to nothing.
+/// Whether a person may still start `suggestion` as a run: it is undecided, and the rules
+/// in force let an agent change every file it would edit.
 pub async fn startable(suggestion: &Suggestion) -> laravel::Result<bool> {
+    let project = Project::find_or_fail(suggestion.project_id).await?;
+    Ok(undecided(suggestion).await? && kept(suggestion, scope_of(&project).await?.as_ref()).is_empty())
+}
+
+/// What the rules in force let an agent change in `project`, if they can be read.
+async fn scope_of(project: &Project) -> laravel::Result<Option<EffectiveScope>> {
+    let levels = rules::in_force(project).await?;
+    Ok(rules::combine(&levels).ok().map(|rules| rules.scope))
+}
+
+/// The places of `suggestion` that `scope` keeps from agents, so a person has to make the
+/// change.
+fn kept(suggestion: &Suggestion, scope: Option<&EffectiveScope>) -> Vec<String> {
+    let Some(scope) = scope else { return Vec::new() };
+    suggestion
+        .places
+        .iter()
+        .filter(|place| kept_from_agents(scope, &place.path, place.folder))
+        .map(|place| place.path.clone())
+        .collect()
+}
+
+/// Whether `suggestion` is open, or what it was started as came to nothing.
+async fn undecided(suggestion: &Suggestion) -> laravel::Result<bool> {
     Ok(match suggestion.state {
         SuggestionState::Open => true,
         SuggestionState::Started => latest_run(suggestion).await?.is_none_or(|run| stopped(&run)),
@@ -570,7 +599,7 @@ pub async fn task(suggestion: &Suggestion) -> laravel::Result<String> {
         suggestion.why, suggestion.change
     ));
     if !suggestion.places.is_empty() {
-        task.push_str("\nWhere it shows:\n");
+        task.push_str("\nFiles it would change:\n");
         for place in suggestion.places.iter() {
             match place.line {
                 Some(line) => task.push_str(&format!("- {}, line {line}\n", place.path)),
@@ -662,10 +691,16 @@ pub async fn suggestions(projects: &[Project]) -> laravel::Result<Vec<Value>> {
         .get()
         .await?;
     suggestions.sort_by_key(|one| (one.state != SuggestionState::Open, one.id));
+    let mut scopes = BTreeMap::new();
+    for project in projects {
+        scopes.insert(project.id, scope_of(project).await?);
+    }
     let mut shown = Vec::new();
     for suggestion in suggestions {
         let run = latest_run(&suggestion).await?;
-        let startable = startable(&suggestion).await?;
+        let scope = scopes.get(&suggestion.project_id).and_then(Option::as_ref);
+        let kept = kept(&suggestion, scope);
+        let startable = kept.is_empty() && undecided(&suggestion).await?;
         let decided_by = match suggestion.decided_by_id {
             Some(id) => User::find(id).await?.map(|user| user.name),
             None => None,
@@ -682,6 +717,7 @@ pub async fn suggestions(projects: &[Project]) -> laravel::Result<Vec<Value>> {
             "reason": suggestion.reason,
             "decided_by": decided_by,
             "startable": startable,
+            "kept_from_agents": kept,
             "run": run.as_ref().map(|run| json!({ "id": run.id, "status": run.status, "merged": merged(run) })),
         }));
     }

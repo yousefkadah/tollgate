@@ -246,6 +246,11 @@ impl EffectiveScope {
         self.protected.iter().map(|(l, p)| (l.as_str(), p))
     }
 
+    /// The writable patterns of each level that limits them. A path needs one from every level.
+    pub fn writable(&self) -> impl Iterator<Item = &[Pattern]> {
+        self.writable_layers.iter().map(|(_, patterns)| patterns.as_slice())
+    }
+
     /// A stable hash of the resolved rules.
     ///
     /// Two scopes that enforce the same rules get the same fingerprint, whatever the

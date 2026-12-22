@@ -462,7 +462,9 @@ Acceptance tests:
 - [x] The next study is told the links between projects and what became of earlier suggestions
 - [x] One click opens the start page with the task written, for a person to read, change and start
 - [x] Studies in the sandbox with an agent the rules name, for organizations that keep code off people's computers (0077)
-- [ ] Tried on real projects
+- [x] The agent knows which files the rules keep from agents, and a change that needs them is marked for a person (0078)
+- [x] Tried on three real projects with the real Claude Code, on a person's computer
+- [ ] Tried in the sandbox with a real model
 
 Acceptance tests:
 
@@ -471,6 +473,7 @@ Acceptance tests:
 - [x] Only someone who may start runs asks for a study or decides on a suggestion, one suggestion is one run, and a reason for turning one down reaches the next study (`tests/studies.rs`)
 - [x] Rules that keep code in the sandbox allow no study on a person's computer (`tests/studies.rs`)
 - [x] In the sandbox, the agent gets every project read-only, under the strictest of their rules, and one that changes a file or answers badly leaves no study (`tests/sandbox_studies.rs`)
+- [x] No run starts from a suggestion whose files the rules keep from agents (`tests/studies.rs`)
 
 ## Open questions
 
