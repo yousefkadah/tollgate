@@ -12,6 +12,11 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - **Two letters and a color mark each project** on every run, proposal, ticket and rule set, the same for everyone in your organization.
 - **The project filter on Metrics is gone,** since the switcher now narrows the whole page.
 
+**Integrations at a glance**
+
+- **What is connected stands first,** apart from what isn't, with its account, the projects that use it and when it was last checked. One that stopped working comes before the rest, in red.
+- **Disconnect is a button of its own.** Before anything happens, it names what stops and in which projects, and what stays.
+
 **A team on one task**
 
 - **Several agents share a big task, and you approve one change.** When you start a run, choose **A team** instead of **One agent**. One agent, the lead, reads the code and plans who does what. You read the plan, change what you like, and start it. The agents work at the same time where they can, each in its own copy, and each may change only its part. Tollgate puts the parts together into one change, holds all of it to your rules, runs your checks on all of it, and asks you once.

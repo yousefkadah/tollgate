@@ -351,6 +351,17 @@ const logos: Record<string, () => ReactNode> = {
     ),
 };
 
+/** Tollgate's own: a gate across the road. */
+export function TollgateLogo({ size = 'size-7' }: { size?: string }) {
+    return (
+        <svg viewBox="0 0 32 32" aria-hidden="true" className={`shrink-0 ${size}`}>
+            <rect width="32" height="32" rx="7" fill="#1B2CC1" />
+            <rect x="5" y="20" width="4" height="8" fill="#fff" />
+            <rect x="7" y="15" width="22" height="5" rx="1" fill="#F2B705" />
+        </svg>
+    );
+}
+
 /** A service's logo as a drawing alone, for use inside another one. */
 export function LogoMark({ service }: { service: string }) {
     const Drawing = logos[service];

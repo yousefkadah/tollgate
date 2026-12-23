@@ -75,15 +75,19 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         }
         let rows = Integration::query()
             .filter(Integration::organization_id.eq(organization.id))
+            .order_by(Integration::id.asc())
             .get()
             .await?;
-        integrations.extend(rows.iter().map(|row| {
+        let providers: Vec<Provider> = rows.iter().map(|row| row.provider).collect();
+        let uses = connections::uses(organization, &providers).await?;
+        integrations.extend(rows.iter().zip(uses).map(|(row, uses)| {
             json!({
                 "id": row.id,
                 "organization_id": row.organization_id,
                 "provider": row.provider,
                 "settings": row.settings,
                 "has_token": row.token.is_some(),
+                "uses": uses,
             })
         }));
     }

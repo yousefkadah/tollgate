@@ -1,0 +1,47 @@
+import type { IntegrationRow, Uses } from './services';
+
+export type State = 'on' | 'stopped' | 'off';
+
+/** Why a connection doesn't work, if it doesn't. */
+export function problemOf(row: IntegrationRow | undefined): string | null {
+    if (!row) return null;
+    return row.has_token ? (row.settings.problem ?? null) : 'Its token is missing.';
+}
+
+export function stateOf(row: IntegrationRow | undefined): State {
+    if (!row) return 'off';
+    return problemOf(row) ? 'stopped' : 'on';
+}
+
+/** Whose connection it is and what it reaches, in one line. */
+export function reached({ settings }: IntegrationRow): string {
+    const chosen =
+        settings.repositories && (settings.repositories === 'all' ? 'all repositories' : 'the repositories you chose');
+    // GitHub's own count says more than how they were picked.
+    const said = [settings.account ?? settings.who, settings.reaches ?? chosen, settings.url];
+    return said.filter(Boolean).join(' · ') || 'With a token';
+}
+
+/** The connected ones, with those that stopped first, since they need someone. */
+export function inOrder(rows: IntegrationRow[], order: string[]): IntegrationRow[] {
+    const rank = (row: IntegrationRow) => (stateOf(row) === 'stopped' ? 0 : order.length) + order.indexOf(row.provider);
+    return rows.toSorted((a, b) => rank(a) - rank(b));
+}
+
+/** What no longer works without `service`, and in which projects. */
+export function losses(service: string, uses: Uses): { ids: number[]; says: string }[] {
+    const using = (purpose: Uses['projects'][number]['for'][number]) =>
+        uses.projects.filter((project) => project.for.includes(purpose)).map((project) => project.id);
+    const said = [
+        {
+            ids: using('code'),
+            says: `No run starts from the code on ${service}, and no approved change is delivered there.`,
+        },
+        { ids: using('tickets'), says: `Marked tickets on ${service} start no runs.` },
+        { ids: using('signals'), says: `${service} leads to no new proposals.` },
+    ].filter(({ ids }) => ids.length > 0);
+    if (uses.rules) {
+        said.push({ ids: [], says: `Rules are no longer read from ${uses.rules}. Those in force stay in force.` });
+    }
+    return said;
+}

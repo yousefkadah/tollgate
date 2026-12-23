@@ -1,22 +1,131 @@
 import { router } from '@inertiajs/react';
+import { useEffect, useRef, useState } from 'react';
 
-import type { IntegrationRow } from './services';
+import { Icon } from '../icons';
+import { Logo, TollgateLogo } from '../logos';
+import { ProjectName } from '../projects/Mark';
+import { type IntegrationRow, services } from './services';
+import { losses } from './state';
 
-/** Forgets a connection, once the person is sure. */
-export default function Disconnect({ row, name }: { row: IntegrationRow; name: string }) {
-    const disconnect = () => {
-        const app = row.settings.manage_url
-            ? ' The app itself stays on GitHub until you delete it there.'
-            : row.settings.signed_in
-              ? ` ${name} still lists Tollgate as allowed until you remove it there.`
-              : '';
-        const sure = `Disconnect ${name}? Tollgate deletes its token, and projects there stop working until you connect it again.${app}`;
-        if (window.confirm(sure)) router.delete(`/integrations/${row.id}`, { preserveScroll: true });
-    };
+/** Forgets a connection, once the person saw what stops without it. */
+export default function Disconnect({ row }: { row: IntegrationRow }) {
+    const [asking, setAsking] = useState(false);
+    const { name } = services[row.provider];
     return (
-        <button type="button" onClick={disconnect} className="text-sm text-muted hover:text-stop hover:underline">
-            Disconnect
-            <span className="sr-only"> {name}</span>
-        </button>
+        <>
+            <button
+                type="button"
+                onClick={() => setAsking(true)}
+                className="inline-flex items-center gap-2 rounded-lg border border-stop/50 bg-white px-4 py-2 text-sm font-medium text-stop hover:border-stop hover:bg-stop hover:text-white"
+            >
+                <Icon name="unplug" />
+                Disconnect
+                <span className="sr-only"> {name}</span>
+            </button>
+            {asking && <Sure row={row} close={() => setAsking(false)} />}
+        </>
+    );
+}
+
+function Sure({ row, close }: { row: IntegrationRow; close: () => void }) {
+    const { name } = services[row.provider];
+    const dialog = useRef<HTMLDialogElement>(null);
+    const stops = losses(name, row.uses);
+    useEffect(() => {
+        const shown = dialog.current;
+        shown?.showModal();
+        return () => shown?.close();
+    }, []);
+    return (
+        <dialog
+            ref={dialog}
+            aria-labelledby="disconnect-title"
+            onClose={close}
+            onClick={(event) => {
+                if (event.target === dialog.current) dialog.current.close();
+            }}
+            className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-2xl bg-white p-0 text-ink shadow-2xl backdrop:bg-ink/40"
+        >
+            <div className="p-6">
+                <div aria-hidden="true" className="mb-5 flex items-center justify-center gap-3 rounded-xl bg-paper p-5">
+                    <TollgateLogo size="size-12" />
+                    <span className="w-10 border-t-2 border-dashed border-stop/60 sm:w-16" />
+                    <span className="grid size-9 place-items-center rounded-full bg-stop text-white">
+                        <Icon name="unplug" />
+                    </span>
+                    <span className="w-10 border-t-2 border-dashed border-stop/60 sm:w-16" />
+                    <Logo service={row.provider} name={name} size="size-12" />
+                </div>
+                <h2 id="disconnect-title" className="text-lg font-semibold">
+                    Disconnect {name}?
+                </h2>
+                <h3 className="mt-4 text-sm font-medium">What stops</h3>
+                {stops.length > 0 ? (
+                    <ul className="mt-2 space-y-3 text-sm">
+                        {stops.map(({ ids, says }) => (
+                            <li key={says} className="flex gap-2.5">
+                                <Icon name="stop" className="mt-0.5 size-4 text-stop" />
+                                <div className="min-w-0">
+                                    {says}
+                                    {ids.length > 0 && (
+                                        <span className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                                            {ids.map((id) => (
+                                                <ProjectName key={id} id={id} />
+                                            ))}
+                                        </span>
+                                    )}
+                                </div>
+                            </li>
+                        ))}
+                    </ul>
+                ) : (
+                    <p className="mt-2 text-sm text-muted">Nothing. No project uses it.</p>
+                )}
+                <h3 className="mt-4 text-sm font-medium">What stays</h3>
+                <p className="mt-2 flex gap-2.5 text-sm">
+                    <Icon name="check" className="mt-0.5 size-4 text-sign" />
+                    <span>
+                        Your projects, runs and rules here, and everything on {name}. Tollgate deletes only its key, and
+                        you can connect again at any time.
+                    </span>
+                </p>
+                {(row.settings.manage_url || row.settings.signed_in) && (
+                    <p className="mt-3 text-xs text-muted">
+                        {name} keeps listing Tollgate as allowed until you{' '}
+                        {row.settings.manage_url ? (
+                            <a
+                                href={row.settings.manage_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-sign hover:underline"
+                            >
+                                remove it there
+                            </a>
+                        ) : (
+                            'remove it there'
+                        )}
+                        .
+                    </p>
+                )}
+            </div>
+            <div className="flex flex-col-reverse gap-3 border-t border-rule bg-paper p-5 sm:flex-row sm:justify-end">
+                <button
+                    type="button"
+                    autoFocus
+                    onClick={() => dialog.current?.close()}
+                    className="rounded-lg border border-rule bg-white px-5 py-2.5 text-sm font-medium hover:border-sign hover:text-sign"
+                >
+                    Keep it connected
+                </button>
+                <button
+                    type="button"
+                    onClick={() => router.delete(`/integrations/${row.id}`, { preserveScroll: true, onFinish: close })}
+                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-stop px-5 py-2.5 text-sm font-medium text-white hover:bg-stop/90"
+                >
+                    <Icon name="unplug" />
+                    Disconnect {name}
+                </button>
+            </div>
+        </dialog>
     );
 }

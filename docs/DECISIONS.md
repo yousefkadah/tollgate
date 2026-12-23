@@ -1316,3 +1316,16 @@ No dependency was added.
 **Trade-off:** each kept lesson makes every later task a little longer, and keeping them takes a person's minute. Lessons that a model kept by itself would need no one, but then words planted in one ticket could reach every run after it.
 
 See THREAT-MODEL.md, T52.
+
+## 0092 Integrations show what is connected first, and what stops without it
+
+**Decided:** December 2026. Changes 0047 and 0062.
+
+Every service had the same tile, and a connected one differed by a pale label. The owner couldn't tell which services were connected, nor find Disconnect, a grey word among other links. The question it asked said that "projects there stop working", and not which.
+
+- **Two groups instead of one list.** Connected services come first, each on a wide card. The others are dashed tiles with grey logos. The words Connected, Stopped working and Not connected say it too, never the color alone.
+- **One that stopped comes first**, and isn't counted among the connected ones.
+- **Each connection names the projects that use it**: for their code, for the marked tickets that start their runs, or for the production signals that lead to proposals. It names the repository the rules are read from as well. The server works this out from what is set up, not from past runs.
+- **Disconnect is a button, and asks first.** The question lists what stops, by project, and what stays. Keeping the connection is the choice already selected.
+
+No dependency was added.

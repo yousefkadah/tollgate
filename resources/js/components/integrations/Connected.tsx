@@ -1,0 +1,151 @@
+import { Link, router } from '@inertiajs/react';
+
+import { Icon } from '../icons';
+import { Logo } from '../logos';
+import { ProjectLink } from '../projects/Mark';
+import { ago } from '../progress';
+import Disconnect from './Disconnect';
+import { Connect } from './GitHubCard';
+import { type IntegrationRow, families, services } from './services';
+import { problemOf, reached } from './state';
+import { useConnect } from './useConnect';
+
+const NAMED = 6;
+
+const plain =
+    'inline-flex items-center gap-2 rounded-lg border border-rule bg-white px-4 py-2 text-sm hover:border-sign hover:text-sign';
+const strong =
+    'inline-flex items-center gap-2 rounded-lg bg-sign px-4 py-2 text-sm font-medium text-white hover:bg-sign-deep';
+
+/** One connected service: whose it is, which projects use it, and everything to do with it. */
+export default function Connected({
+    row,
+    registered,
+    addsProjects,
+    open,
+}: {
+    row: IntegrationRow;
+    registered: boolean;
+    addsProjects: boolean;
+    /** Opens the panel that connects a service. */
+    open: (provider: string) => void;
+}) {
+    const { provider, settings, uses, organization_id: organization } = row;
+    const { name } = services[provider];
+    const problem = problemOf(row);
+    const { connect, error } = useConnect({ provider, organization, row, registered, open });
+    const github = provider === 'github';
+    const host = github || families[0].services.includes(provider);
+    // GitHub's app has no token, and signs in with its own key.
+    const byApp = Boolean(settings.account);
+    return (
+        <li
+            className={`rounded-2xl border border-l-8 bg-white p-5 shadow-sm ${problem ? 'border-stop' : 'border-sign'}`}
+        >
+            <div className="flex flex-wrap items-start gap-4">
+                <span className="relative">
+                    <Logo service={provider} name={name} size="size-14" />
+                    <span
+                        aria-hidden="true"
+                        className={`absolute -right-2 -bottom-2 grid size-6 place-items-center rounded-full text-white ring-2 ring-white ${problem ? 'bg-stop' : 'bg-sign'}`}
+                    >
+                        <Icon name={problem ? 'warning' : 'check'} className="size-3.5" />
+                    </span>
+                </span>
+                <div className="min-w-0 flex-1 basis-56">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <h3 className="text-lg font-semibold">{name}</h3>
+                        <span
+                            className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${problem ? 'bg-stop text-white' : 'bg-good text-ink'}`}
+                        >
+                            {problem ? 'Stopped working' : 'Connected'}
+                        </span>
+                    </div>
+                    <p className="mt-0.5 text-sm break-words">{reached(row)}</p>
+                </div>
+                {host && addsProjects && !problem && (
+                    <Link href={`/organizations/${organization}/projects/create?host=${provider}`} className={strong}>
+                        <Icon name="plus" />
+                        Add a project
+                    </Link>
+                )}
+            </div>
+            {(problem ?? error) && (
+                <p role="alert" className="mt-4 text-sm text-stop">
+                    {problem ?? error}
+                </p>
+            )}
+            <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
+                {uses.projects.length > 0 ? (
+                    <>
+                        <span className="text-muted">Used by</span>
+                        {uses.projects.slice(0, NAMED).map((project) => (
+                            <ProjectLink key={project.id} id={project.id} name={project.name} />
+                        ))}
+                        {uses.projects.length > NAMED && (
+                            <span className="text-muted">and {uses.projects.length - NAMED} more</span>
+                        )}
+                    </>
+                ) : (
+                    <span className="text-muted">
+                        {uses.rules ? `Your rules are read from ${uses.rules}.` : 'No project uses it yet.'}
+                    </span>
+                )}
+            </div>
+            <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-rule pt-4">
+                {problem &&
+                    (github ? (
+                        <Connect organization={organization} label="Connect again" />
+                    ) : (
+                        <button type="button" onClick={() => void connect()} className={strong}>
+                            Connect again
+                            <span className="sr-only"> {name}</span>
+                        </button>
+                    ))}
+                {settings.manage_url && (
+                    <a href={settings.manage_url} className={plain}>
+                        Change repositories
+                    </a>
+                )}
+                {!problem && !github && (
+                    <button type="button" onClick={() => open(provider)} className={plain}>
+                        <Icon name="edit" />
+                        Change
+                        <span className="sr-only"> {name}</span>
+                    </button>
+                )}
+                {github && (
+                    <button type="button" onClick={() => open('github')} className={plain}>
+                        <Icon name="key" />
+                        {byApp ? 'Use a token instead' : 'Change the token'}
+                    </button>
+                )}
+                {row.has_token && (
+                    <button
+                        type="button"
+                        onClick={() => router.post(`/integrations/${row.id}/check`, {}, { preserveScroll: true })}
+                        className={plain}
+                    >
+                        <Icon name="retry" />
+                        Check now
+                        <span className="sr-only"> {name}</span>
+                    </button>
+                )}
+                {settings.checked_at && (
+                    <span className="text-xs text-muted">Last checked {ago(settings.checked_at)}</span>
+                )}
+                <span className="sm:ml-auto">
+                    <Disconnect row={row} />
+                </span>
+            </div>
+            {github && !byApp && !problem && !settings.url && (
+                <details className="mt-4 text-sm">
+                    <summary className="cursor-pointer text-sign">Connect GitHub without a token</summary>
+                    <div className="mt-3">
+                        <Connect organization={organization} label="Connect GitHub" />
+                    </div>
+                </details>
+            )}
+        </li>
+    );
+}

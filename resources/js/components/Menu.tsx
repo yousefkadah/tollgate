@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { SharedProps } from '../types';
 import { GuideBar } from './guide';
 import { Icon, type IconName } from './icons';
+import { TollgateLogo } from './logos';
 import { Switcher } from './projects/Switcher';
 import { useChoice } from './projects/choice';
 
@@ -60,11 +61,7 @@ const row: Record<Look, string> = {
 export function Brand({ look = 'whole' }: { look?: Look }) {
     return (
         <Link href="/dashboard" className="flex items-center gap-2.5 font-semibold tracking-tight text-sign">
-            <svg viewBox="0 0 32 32" aria-hidden="true" className="size-7 shrink-0">
-                <rect width="32" height="32" rx="7" fill="#1B2CC1" />
-                <rect x="5" y="20" width="4" height="8" fill="#fff" />
-                <rect x="7" y="15" width="22" height="5" rx="1" fill="#F2B705" />
-            </svg>
+            <TollgateLogo />
             <span className={words[look]}>Tollgate</span>
         </Link>
     );

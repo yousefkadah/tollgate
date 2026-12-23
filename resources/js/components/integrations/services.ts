@@ -28,6 +28,14 @@ export interface IntegrationRow {
         problem?: string | null;
     };
     has_token: boolean;
+    uses: Uses;
+}
+
+/** What works only while a service is connected. */
+export interface Uses {
+    projects: { id: number; name: string; for: ('code' | 'tickets' | 'signals')[] }[];
+    /** The repository the rules are read from. */
+    rules: string | null;
 }
 
 /** A GitHub App that was made, but is on no repository yet. */
