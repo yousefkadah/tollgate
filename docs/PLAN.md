@@ -465,6 +465,7 @@ Acceptance tests:
 - [x] The agent knows which files the rules keep from agents, and a change that needs them is marked for a person (0078)
 - [x] Tried on three real projects with the real Claude Code, on a person's computer
 - [ ] Tried in the sandbox with a real model
+- [x] A release with V9 to V19: [v1.0.0-beta.2](https://github.com/yousefkadah/tollgate/releases/tag/v1.0.0-beta.2)
 
 Acceptance tests:
 
