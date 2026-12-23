@@ -10,6 +10,7 @@ use std::time::Duration;
 use laravel::auth::Authorizable;
 use laravel::model::{create, update};
 use laravel::task;
+use laravel::time::ToSpan;
 use laravel::validation::invalid;
 use laravel::workflow::{self, Token};
 use serde::{Deserialize, Serialize};
@@ -25,7 +26,7 @@ use tollgate_core::review::{Approver, Assessment, Shortfall};
 use tollgate_core::routing::{self, Challenge};
 use tollgate_core::sandbox::{
     DockerSandbox, Exit, GATEWAY_HOST, GATEWAY_PORT, Image, LocalSandbox, Outcome, RunSpec, RunningServices, Runtime,
-    Sandbox, Services,
+    Sandbox, Services, Stop,
 };
 use tollgate_core::scope;
 use tollgate_core::seal::Seal;
@@ -44,12 +45,12 @@ use crate::integrations::{
 use crate::models::{
     AgentRun, Approval, ByItself, ChallengerDraw, CodeHost, Improvement, ImprovementKind, JobKind, Membership,
     ModelProvider, ModelRoute, Organization, Project, ProjectPolicy, Role, RunMode, RunStatus, ServiceSpec,
-    StudiedProject, User, Worker,
+    StudiedProject, User, Worker, project::REMOVED,
 };
 use crate::support::artifacts::{
     StoredAssessment, StoredChange, StoredReport, StoredRequirement, digest, exit_code, parse_exit,
 };
-use crate::support::e2b;
+use crate::support::{docker, e2b};
 use crate::telemetry;
 use crate::workers::{self, coordinator};
 use crate::workflows::RunAgent;
@@ -214,6 +215,9 @@ async fn record(
             "The project has no command that starts an agent. Choose another agent.",
         ));
     }
+    if Project::find_or_fail(project.id).await?.removed_at.is_some() {
+        return Err(laravel::abort_with(409, REMOVED));
+    }
     let levels = rules::in_force(project).await?;
     let mut rules = rules::combine_for(&levels, new.improvement)?;
     rules::narrow_to(&mut rules, studied).await?;
@@ -234,7 +238,7 @@ async fn record(
         coordinator::require_worker(project).await?;
         None
     } else {
-        Some(sandbox()?.name().to_string())
+        Some(sandbox(&Stop::new())?.name().to_string())
     };
     if let Some(refusal) = local_sandbox.as_deref().and_then(|name| rules.sandbox_refusal(name)) {
         return Err(laravel::abort_with(422, refusal));
@@ -264,6 +268,7 @@ async fn record(
         status: RunStatus::Queued,
         rule_version_ids,
         agent: new.agent,
+        image: Some(project.image.clone()),
         base_ref,
         ticket_source: new.ticket_source.map(laravel::db::Json),
         improvement: new.improvement,
@@ -492,10 +497,15 @@ pub(crate) async fn launch_beside(run: AgentRun, on_workers: bool) -> laravel::R
 pub async fn seal(run_id: u64) -> laravel::Result<()> {
     let mut run = AgentRun::find_or_fail(run_id).await?;
     let project = Project::find_or_fail(run.project_id).await?;
-    update!(run {
+    let going = AgentRun::query().filter(AgentRun::id.eq(run_id) & AgentRun::status.is_in(STOPPABLE));
+    if update!(going {
         status: RunStatus::Running
     })
-    .await?;
+    .await?
+        == 0
+    {
+        return Ok(());
+    }
 
     let dirs = RunDirs::of(run_id);
     let seal = match studies::done_by(&run).await? {
@@ -527,7 +537,7 @@ pub async fn seal(run_id: u64) -> laravel::Result<()> {
     )
     .await?;
 
-    Ok(())
+    is_over(run_id).await.map(drop)
 }
 
 /// Seals `project`'s source into `sealed`, inside `root`, which is emptied first: the commit
@@ -569,12 +579,19 @@ pub async fn seal_source(
 
 /// Runs the agent once on a fresh copy of the seal. Returns whether it finished cleanly.
 pub async fn run_agent(run_id: u64) -> laravel::Result<bool> {
+    if is_over(run_id).await? {
+        return Ok(false);
+    }
     let mut run = AgentRun::find_or_fail(run_id).await?;
     let rules = rules::for_run(&run).await?;
-    let machine = Machine::here()?;
+    let stop = Stop::new();
+    let machine = Machine::here(&stop)?;
     // A worker may be set up differently from the one that accepted the run.
     if let Some(refusal) = rules.sandbox_refusal(machine.sandbox.name()) {
         end(&mut run, RunStatus::Failed, &refusal).await?;
+        return Ok(false);
+    }
+    if ends_without_docker(&mut run).await? {
         return Ok(false);
     }
     let work = prepare_work_tree(&run).await?;
@@ -594,21 +611,32 @@ pub async fn run_agent(run_id: u64) -> laravel::Result<bool> {
     let model = task.gateway.as_ref().map(|gateway| gateway.model.clone());
     let span = telemetry::invoke_agent(run.id, &run.agent, model.as_deref());
     let (dispatch, traced) = (tracing::dispatcher::get_default(Clone::clone), span.clone());
-    let ran = task::spawn_blocking(move || -> laravel::Result<AgentRan> {
+    let used = machine.sandbox.name();
+    let working = task::spawn_blocking(move || -> laravel::Result<AgentRan> {
         let _dispatch = tracing::dispatcher::set_default(&dispatch);
         let _span = traced.enter();
         machine.run_agent(&task, spec)
-    })
-    .await?;
+    });
+    let ran = until_over(run_id, &stop, working).await?;
     // Whatever happened, the agent can't spend any more.
     budgets::settle(&run).await?;
     let (input_tokens, output_tokens) = budgets::usage(run.id).await?;
     telemetry::record_usage(&span, input_tokens, output_tokens);
+    if is_over(run_id).await? {
+        telemetry::failed(&span, "stopped");
+        return Ok(false);
+    }
     let ran = match ran {
         Ok(ran) => ran,
         Err(error) => {
             telemetry::failed(&span, "sandbox");
-            return Err(error);
+            let Some(problem) = error.downcast_ref::<tollgate_core::Error>() else {
+                return Err(error);
+            };
+            let reason = shortened(&format!("The sandbox could not run the agent: {problem}."));
+            journal::record(&run, "agent.failed", json!({ "sandbox": used, "reason": reason })).await?;
+            end(&mut run, RunStatus::Failed, &reason).await?;
+            return Ok(false);
         }
     };
     match ran.exit().and_then(telemetry::exit_error) {
@@ -644,12 +672,15 @@ pub async fn agent_job(run: &mut AgentRun, read_only: Vec<String>) -> laravel::R
     let study = studies::done_by(run).await?;
     let (image, command, ticket) = match (&study, &rules.study) {
         (Some(study), Some(named)) => (
-            named.image.clone().unwrap_or_else(|| project.image.clone()),
+            named
+                .image
+                .clone()
+                .unwrap_or_else(|| run.image_in(&project).to_string()),
             named.command.clone(),
             studies::brief(&study.projects).await?,
         ),
         _ => (
-            project.image.clone(),
+            run.image_in(&project).to_string(),
             project.agent_command.0.clone(),
             agent_task(run).await?,
         ),
@@ -899,10 +930,11 @@ pub struct Machine {
 }
 
 impl Machine {
-    pub fn here() -> laravel::Result<Machine> {
+    /// This machine, whose sandbox ends what it runs once `stop` is asked for.
+    pub fn here(stop: &Stop) -> laravel::Result<Machine> {
         let settings = settings();
         Ok(Machine {
-            sandbox: sandbox()?,
+            sandbox: sandbox(stop)?,
             docker: uses_docker(),
             public_gateway: e2b::gateway_url(&settings),
             relay_image: settings.relay_image,
@@ -1065,6 +1097,9 @@ pub async fn prepare_work_tree(run: &AgentRun) -> laravel::Result<PathBuf> {
 /// Checks what the agent changed against the rules and, if they allow it, builds the
 /// exact patch. Returns whether the run may go on.
 pub async fn inspect(run_id: u64) -> laravel::Result<bool> {
+    if is_over(run_id).await? {
+        return Ok(false);
+    }
     let mut run = AgentRun::find_or_fail(run_id).await?;
     let project = Project::find_or_fail(run.project_id).await?;
     let rules = rules::for_run(&run).await?;
@@ -1131,15 +1166,23 @@ pub async fn inspect(run_id: u64) -> laravel::Result<bool> {
 
 /// Reruns the required checks on the patched seal in a fresh, offline sandbox.
 pub async fn verify(run_id: u64) -> laravel::Result<bool> {
+    if is_over(run_id).await? {
+        return Ok(false);
+    }
     let mut run = AgentRun::find_or_fail(run_id).await?;
     let project = Project::find_or_fail(run.project_id).await?;
     let rules = rules::for_run(&run).await?;
-    if let Some(refusal) = rules.sandbox_refusal(sandbox()?.name()) {
+    let stop = Stop::new();
+    let sandbox = sandbox(&stop)?;
+    if let Some(refusal) = rules.sandbox_refusal(sandbox.name()) {
         end(&mut run, RunStatus::Failed, &refusal).await?;
         return Ok(false);
     }
+    if ends_without_docker(&mut run).await? {
+        return Ok(false);
+    }
     let patch = stored_patch(&run)?;
-    let image = Image::pinned(&project.image)?;
+    let image = Image::pinned(run.image_in(&project))?;
     let timeout = Duration::from_secs(settings().check_timeout_seconds);
     let dirs = RunDirs::of(run_id);
     let (base_commit, seal_hash) = sealed(&run)?;
@@ -1149,10 +1192,10 @@ pub async fn verify(run_id: u64) -> laravel::Result<bool> {
         .iter()
         .map(|check| (check.command.clone(), check.name.clone()))
         .collect();
-    let sandbox = telemetry::TracedChecks::new(sandbox()?, named);
+    let sandbox = telemetry::TracedChecks::new(sandbox, named);
     let (dispatch, current) = (tracing::dispatcher::get_default(Clone::clone), tracing::Span::current());
 
-    let report = task::spawn_blocking(move || -> laravel::Result<tollgate_core::Result<Report>> {
+    let working = task::spawn_blocking(move || -> laravel::Result<tollgate_core::Result<Report>> {
         let _dispatch = tracing::dispatcher::set_default(&dispatch);
         let _span = current.enter();
         let seal = load_seal(&dirs, &base_commit, &seal_hash)?;
@@ -1169,9 +1212,12 @@ pub async fn verify(run_id: u64) -> laravel::Result<bool> {
         );
         remove(&dirs.verify)?;
         Ok(report)
-    })
-    .await??;
-    let report = match report {
+    });
+    let report = until_over(run_id, &stop, working).await?;
+    if is_over(run_id).await? {
+        return Ok(false);
+    }
+    let report = match report? {
         Ok(report) => report,
         Err(tollgate_core::Error::SandboxRefused { reason }) => {
             let failure = format!("The checks need services, and {reason}.");
@@ -1193,7 +1239,7 @@ pub async fn record_report(run_id: u64, report: &Report) -> laravel::Result<bool
     let project = Project::find_or_fail(run.project_id).await?;
     let rules = rules::for_run(&run).await?;
     if report
-        .answers(&rules.checks, &rules.services, &Image::pinned(&project.image)?)
+        .answers(&rules.checks, &rules.services, &Image::pinned(run.image_in(&project))?)
         .is_err()
     {
         let failure =
@@ -1405,13 +1451,23 @@ pub async fn propose_candidate(run_id: u64) -> laravel::Result<String> {
         ..review(&run).await?
     };
 
-    update!(run {
-        candidate_hash: &hash,
-        rules_fingerprint: candidate.rules.to_hex(),
-        review: laravel::db::Json(review),
+    // The step may run twice, and has proposed the change already the second time.
+    let open = [RunStatus::Running, RunStatus::AwaitingApproval];
+    let going = AgentRun::query().filter(AgentRun::id.eq(run_id) & AgentRun::status.is_in(open));
+    let proposed = update!(going {
+        candidate_hash: Some(hash.clone()),
+        rules_fingerprint: Some(candidate.rules.to_hex()),
+        review: Some(laravel::db::Json(review)),
         status: RunStatus::AwaitingApproval,
     })
     .await?;
+    if proposed == 0 {
+        return Err(laravel::abort_with(
+            409,
+            "This run ended before its change could be proposed.",
+        ));
+    }
+    run = AgentRun::find_or_fail(run_id).await?;
     journal::record(&run, "candidate.proposed", json!({ "candidate": hash })).await?;
     notifications::change_waiting(&run, &assessment).await;
 
@@ -2167,17 +2223,89 @@ pub async fn fail(run_id: u64, message: &str) -> laravel::Result<()> {
     end(&mut run, RunStatus::Failed, message).await
 }
 
+/// What a run may be when a person stops it. One that waits for approval is declined
+/// instead, and an approved one is already on its way.
+const STOPPABLE: [RunStatus; 2] = [RunStatus::Queued, RunStatus::Running];
+
+const FINISHED: [RunStatus; 8] = [
+    RunStatus::Rejected,
+    RunStatus::Failed,
+    RunStatus::Completed,
+    RunStatus::Delivered,
+    RunStatus::Blocked,
+    RunStatus::Declined,
+    RunStatus::SentBack,
+    RunStatus::Stopped,
+];
+
 pub fn is_finished(status: RunStatus) -> bool {
-    matches!(
-        status,
-        RunStatus::Rejected
-            | RunStatus::Failed
-            | RunStatus::Completed
-            | RunStatus::Delivered
-            | RunStatus::Blocked
-            | RunStatus::Declined
-            | RunStatus::SentBack
-    )
+    FINISHED.contains(&status)
+}
+
+/// Whether a person may stop a run that is at `status`.
+pub fn may_stop(status: RunStatus) -> bool {
+    STOPPABLE.contains(&status)
+}
+
+/// How often a stage at work looks whether its run was stopped.
+const LOOK_AGAIN_SECONDS: i64 = 2;
+
+/// Stops a run that is queued or at work. It ends at once: its budget settles, so its
+/// agent can spend nothing more, a worker's job for it is called off, and nothing after the
+/// stage under way runs. That stage notices within a few seconds and kills what it runs.
+/// Callers authorize.
+pub async fn stop(run: &AgentRun, by: &User) -> laravel::Result<()> {
+    let going = AgentRun::query().filter(AgentRun::id.eq(run.id) & AgentRun::status.is_in(STOPPABLE));
+    if update!(going {
+        status: RunStatus::Stopped
+    })
+    .await?
+        == 0
+    {
+        return Err(laravel::abort_with(
+            409,
+            "This run isn't at work any more, so there is nothing to stop.",
+        ));
+    }
+    let mut run = AgentRun::find_or_fail(run.id).await?;
+    journal::record(&run, "stopped", json!({ "by": user_identity(by.id) })).await?;
+    coordinator::call_off(&run).await?;
+    end(&mut run, RunStatus::Stopped, &format!("{} stopped this run.", by.name)).await?;
+    if let Some(workflow_run) = run.workflow_run_id {
+        workflow::cancel(workflow_run)
+            .reason("a person stopped the run")
+            .await?;
+    }
+    Ok(())
+}
+
+/// Whether a run ended while one of its stages was at work or about to start: a person
+/// stopped it. Whatever the stage left on disk goes, because the run's own cleanup may
+/// have been before it.
+pub(crate) async fn is_over(run_id: u64) -> laravel::Result<bool> {
+    let over = is_finished(AgentRun::find_or_fail(run_id).await?.status);
+    if over {
+        cleanup(run_id);
+    }
+    Ok(over)
+}
+
+/// Waits for `working`, and asks `stop` once the run ends some other way. The run is read
+/// again every couple of seconds, since it may be stopped from another process.
+pub(crate) async fn until_over<T>(run_id: u64, stop: &Stop, working: impl Future<Output = T>) -> T {
+    let mut working = std::pin::pin!(working);
+    loop {
+        task::select! {
+            done = &mut working => return done,
+            () = task::sleep(LOOK_AGAIN_SECONDS.seconds()) => {
+                match AgentRun::find(run_id).await {
+                    Ok(Some(run)) if is_finished(run.status) => stop.ask(),
+                    Ok(_) => {}
+                    Err(error) => tracing::warn!(%error, run = run_id, "could not look whether a run was stopped"),
+                }
+            }
+        }
+    }
 }
 
 pub fn stored_patch(run: &AgentRun) -> laravel::Result<Patch> {
@@ -2199,27 +2327,38 @@ fn agent_identity(run: &AgentRun) -> String {
     format!("agent:{}", run.agent)
 }
 
+/// Ends a run with `status`, and why if it failed. A run that ended some other way
+/// meanwhile, because a person stopped it, stays as it is.
 pub(crate) async fn end(run: &mut AgentRun, status: RunStatus, failure: &str) -> laravel::Result<()> {
-    close(run, status, failure).await?;
-    notifications::run_stopped(run, status).await;
+    if close(run, status, failure).await? {
+        notifications::run_stopped(run, status).await;
+    }
     Ok(())
 }
 
-/// [`end`], without telling anyone.
-async fn close(run: &mut AgentRun, status: RunStatus, failure: &str) -> laravel::Result<()> {
+/// [`end`], without telling anyone. Returns whether the run ended this way.
+async fn close(run: &mut AgentRun, status: RunStatus, failure: &str) -> laravel::Result<bool> {
     let failure = (!failure.is_empty()).then(|| failure.to_string());
-    update!(run {
+    // A decision claims its status before it ends the run, so that one may be there already.
+    let others = FINISHED.into_iter().filter(|finished| *finished != status);
+    let open = AgentRun::query().filter(AgentRun::id.eq(run.id) & AgentRun::status.is_not_in(others));
+    let ended = update!(open {
         status,
         failure: failure.clone(),
     })
     .await?;
+    *run = AgentRun::find_or_fail(run.id).await?;
+    if ended == 0 {
+        cleanup(run.id);
+        return Ok(false);
+    }
     journal::record(run, "run.ended", json!({ "status": status, "reason": failure })).await?;
     budgets::settle(run).await?;
     budgets::settle_reviewers(run).await?;
     // Reads the sealed source, so before it goes.
     studies::run_ended(run).await?;
     cleanup(run.id);
-    Ok(())
+    Ok(true)
 }
 
 async fn record_shadows(
@@ -2282,13 +2421,15 @@ pub(crate) fn load_seal(dirs: &RunDirs, base_commit: &str, seal_hash: &str) -> l
     })
 }
 
-fn sandbox() -> laravel::Result<Box<dyn Sandbox + Send + Sync>> {
+/// The sandbox this deployment is set up with, which ends what it runs once `stop` is
+/// asked for.
+fn sandbox(stop: &Stop) -> laravel::Result<Box<dyn Sandbox + Send + Sync>> {
     let settings = settings();
     if settings.sandbox == "local" {
-        return Ok(Box::new(LocalSandbox::new(Some("local"))?));
+        return Ok(Box::new(LocalSandbox::new(Some("local"))?.with_stop(stop)));
     }
     if settings.sandbox == tollgate_core::sandbox::e2b::NAME {
-        return Ok(Box::new(e2b::sandbox(&settings)?));
+        return Ok(Box::new(e2b::sandbox(&settings)?.with_stop(stop)));
     }
     let Some(runtime) = Runtime::parse(&settings.sandbox) else {
         return Err(laravel::Error::msg(format!(
@@ -2304,13 +2445,34 @@ fn sandbox() -> laravel::Result<Box<dyn Sandbox + Send + Sync>> {
     Ok(Box::new(
         DockerSandbox::new()
             .with_runtime(runtime, registered)?
-            .with_helper(Image::pinned(&settings.relay_image)?),
+            .with_helper(Image::pinned(&settings.relay_image)?)
+            .with_stop(stop),
     ))
 }
 
 /// Whether agents run in Docker, whatever its runtime.
 fn uses_docker() -> bool {
     Runtime::parse(&settings().sandbox).is_some()
+}
+
+/// Why this machine's sandbox can't start anything now, if it is Docker and Docker isn't
+/// there.
+pub async fn docker_missing() -> Option<String> {
+    if uses_docker() {
+        docker::unavailable().await
+    } else {
+        None
+    }
+}
+
+/// Ends a run that needs Docker here while Docker isn't there, and says so in plain words.
+async fn ends_without_docker(run: &mut AgentRun) -> laravel::Result<bool> {
+    let Some(problem) = docker_missing().await else {
+        return Ok(false);
+    };
+    let failure = format!("{problem} Start it on the computer that runs your agents, then start this run again.");
+    end(run, RunStatus::Failed, &failure).await?;
+    Ok(true)
 }
 
 pub fn exit_text(exit: Exit) -> String {

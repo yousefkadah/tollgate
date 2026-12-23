@@ -6,9 +6,10 @@
 //! Tollgate's own secrets. What comes back is worth no more than a worker's answer: the
 //! control plane rebuilds it on its own seal, checks its scope and verifies it.
 //!
-//! While it runs, Claude Code's status line says how much of the person's week is used.
-//! Its hooks stop it once that reaches the share the person set. Both only move files in
-//! a folder beside the source; the decision is the trust core's.
+//! While it runs, Claude Code's status line says how much of the person's five hours and
+//! week is used. Its hooks stop it once either reaches the share the person set. Both only
+//! move files in a folder beside the source; the decision is the trust core's. The person
+//! is told when a limit is reached, and when it has reset.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -24,15 +25,16 @@ use laravel::time::Timestamp;
 use serde_json::{Value, json};
 use tollgate_core::bundle::Bundle;
 use tollgate_core::hash::sha256;
-use tollgate_core::own_computer::{self as core, WeekUse};
+use tollgate_core::own_computer::{self as core, PlanUse, Window};
 use tollgate_core::sandbox::Exit;
 use tollgate_core::scope::{self, Inspection};
 use tollgate_core::tree::{Manifest, remove_tree};
 
 use crate::actions::runs::{self, AgentRan, RunDirs};
-use crate::actions::{journal, rules};
+use crate::actions::{journal, notifications, rules};
 use crate::models::{
     AgentRun, ByItself, ClaudeAccount, JobKind, JobStatus, ModelRoute, Project, RunStatus, Study, User, WorkerJob,
+    resets_in,
 };
 use crate::support::artifacts::exit_code;
 use crate::support::program_here;
@@ -121,7 +123,7 @@ pub fn version() -> Option<String> {
 }
 
 /// Lays the run's source out for its person, or finds it as they left it. Refuses a run
-/// that isn't waiting for them. Once their week has reached its limit, it opens only a run
+/// that isn't waiting for them. Once a share they set is reached, it opens only a run
 /// with a change to hand over.
 pub async fn open(run_id: u64, claude_version: &str) -> laravel::Result<Session> {
     let run = AgentRun::find(run_id)
@@ -211,8 +213,8 @@ impl Session {
         Ok(())
     }
 
-    /// What Tollgate asks of this session, on top of the person's own settings: report the
-    /// week, stop at their limit, keep to the paths the rules allow, stay out of Tollgate's
+    /// What Tollgate asks of this session, on top of the person's own settings: report what is
+    /// used, stop at their limits, keep to the paths the rules allow, stay out of Tollgate's
     /// own files, and use Claude Code's own sandbox for commands. None of it is what the
     /// change is judged by.
     fn settings(&self, read_only: &[String]) -> laravel::Result<Value> {
@@ -288,9 +290,7 @@ impl Session {
     /// Reads what Claude Code last reported, keeps it, and tells it whether to stop.
     pub async fn watch(&self) -> laravel::Result<()> {
         let user_id = self.run.requested_by_id;
-        if let Some(week) = reported(&self.control.join("status.json")) {
-            record_week(user_id, week).await?;
-        }
+        record(user_id, &reported(&self.control.join("status.json"))).await?;
         let account = account(user_id).await?;
         let stopped = account.as_ref().filter(|account| account.stopped());
         let reason = stopped.map(stop_reason);
@@ -314,7 +314,11 @@ impl Session {
                 answer.map(|answer| answer.to_string()).as_deref(),
             )?;
         }
-        put(&self.control.join("line"), Some(&line(self.run.id, account.as_ref())))
+        put(&self.control.join("line"), Some(&line(self.run.id, account.as_ref())))?;
+        match account {
+            Some(account) => tell_reached(&account).await,
+            None => Ok(()),
+        }
     }
 
     /// What the person made: every file but the ones the folder's own `.gitignore` hides,
@@ -359,19 +363,15 @@ impl Session {
             answer: None,
             failure: None,
         };
-        coordinator::accept_from_person(&self.run, &self.job, Ok((ran, made.changes))).await?;
+        coordinator::accept_from_person(&self.run, &self.job, ran, made.changes).await?;
         remove_tree(&self.root)?;
         AgentRun::find_or_fail(self.run.id).await
     }
 }
 
-/// Stops a run that waits for its person, and removes it from this computer.
-pub async fn give_up(run: &AgentRun, by: &str) -> laravel::Result<()> {
-    let job = coordinator::persons_job(run)
-        .await?
-        .ok_or_else(|| laravel::abort_with(409, "This run is no longer waiting for you."))?;
-    let reason = format!("{by} gave this run up before handing a change over.");
-    coordinator::accept_from_person(run, &job, Err(reason)).await?;
+/// Stops a run whose agent runs on its person's computer, and removes it from this one.
+pub async fn give_up(run: &AgentRun, by: &User) -> laravel::Result<()> {
+    runs::stop(run, by).await?;
     tidy().await
 }
 
@@ -418,7 +418,6 @@ pub async fn standing(run: &AgentRun) -> laravel::Result<Option<Value>> {
     };
     Ok(Some(json!({
         "command": typed("tollgate:claude", run)?,
-        "can_stop": true,
         "opened_at": job.claimed_at,
         "waits_until": job.created_at + coordinator::patience(JobKind::Person),
     })))
@@ -466,53 +465,169 @@ pub async fn account_of(user_id: u64) -> laravel::Result<ClaudeAccount> {
     }
 }
 
-async fn record_week(user_id: u64, week: WeekUse) -> laravel::Result<()> {
-    let mut account = account_of(user_id).await?;
-    if account.week() == Some(week) {
+async fn record(user_id: u64, reported: &[PlanUse]) -> laravel::Result<()> {
+    if reported.is_empty() {
         return Ok(());
     }
-    let resets_at = i64::try_from(week.resets_at())
-        .ok()
-        .and_then(|seconds| Timestamp::from_second(seconds).ok());
-    update!(account {
-        week_used_percent: Some(i32::from(week.percent())),
-        week_resets_at: resets_at,
-        reported_at: Some(laravel::now()),
-    })
-    .await
+    let mut account = account_of(user_id).await?;
+    if reported.iter().all(|used| account.used(used.window()) == Some(*used)) {
+        return Ok(());
+    }
+    for used in reported {
+        let resets_at = i64::try_from(used.resets_at())
+            .ok()
+            .and_then(|seconds| Timestamp::from_second(seconds).ok());
+        let percent = Some(i32::from(used.percent()));
+        match used.window() {
+            Window::FiveHours => {
+                update!(account {
+                    five_hour_used_percent: percent,
+                    five_hour_resets_at: resets_at,
+                    reported_at: Some(laravel::now()),
+                })
+                .await?;
+            }
+            Window::Week => {
+                update!(account {
+                    week_used_percent: percent,
+                    week_resets_at: resets_at,
+                    reported_at: Some(laravel::now()),
+                })
+                .await?;
+            }
+        }
+    }
+    Ok(())
 }
 
-/// The week in what Claude Code gave its status line, if it said. It says so only for a
-/// plan, and only after its first answer.
-fn reported(status: &Path) -> Option<WeekUse> {
-    let status: Value = serde_json::from_slice(&fs::read(status).ok()?).ok()?;
-    let week = &status["rate_limits"]["seven_day"];
-    let now = u64::try_from(laravel::now().timestamp().as_second()).ok()?;
-    WeekUse::reported(week["used_percentage"].as_f64()?, week["resets_at"].as_u64()?, now)
+/// The limits in what Claude Code gave its status line, if it said. It says so only for a
+/// plan, only after its first answer, and may leave either out.
+fn reported(status: &Path) -> Vec<PlanUse> {
+    let read = || -> Option<Value> { serde_json::from_slice(&fs::read(status).ok()?).ok() };
+    let Some(status) = read() else { return Vec::new() };
+    let now = u64::try_from(laravel::now().timestamp().as_second()).unwrap_or_default();
+    Window::ALL
+        .into_iter()
+        .filter_map(|window| {
+            let limit = &status["rate_limits"][window.field()];
+            PlanUse::reported(
+                window,
+                limit["used_percentage"].as_f64()?,
+                limit["resets_at"].as_u64()?,
+                now,
+            )
+        })
+        .collect()
+}
+
+/// Two reports of one window may differ by seconds in when it resets. Another window's is
+/// further away than this.
+const SAME_RESET: i64 = 60 * 60;
+
+/// Tells the person once that a limit is reached. Whoever marks the account first tells
+/// them, since several of their sessions may be open.
+async fn tell_reached(account: &ClaudeAccount) -> laravel::Result<()> {
+    let Some(reached) = account.reached() else {
+        return Ok(());
+    };
+    let until = i64::try_from(reached.used.resets_at()).unwrap_or(i64::MAX);
+    let (Ok(until), Ok(earlier)) = (
+        Timestamp::from_second(until),
+        Timestamp::from_second(until.saturating_sub(SAME_RESET)),
+    ) else {
+        return Ok(());
+    };
+    let untold = ClaudeAccount::query().filter(
+        ClaudeAccount::id.eq(account.id)
+            & (ClaudeAccount::told_until.is_null() | ClaudeAccount::told_until.lt(earlier)),
+    );
+    if update!(untold {
+        told_until: Some(until)
+    })
+    .await?
+        == 1
+    {
+        let person = User::find_or_fail(account.user_id).await?;
+        notifications::plan_limit_reached(&person, reached).await;
+    }
+    Ok(())
+}
+
+/// Tells people whose limit has reset since they were told it was reached. Returns how many.
+pub async fn tell_resets() -> laravel::Result<usize> {
+    let over = ClaudeAccount::query()
+        .filter(ClaudeAccount::told_until.le(laravel::now().timestamp()))
+        .get()
+        .await?;
+    let mut told = 0;
+    for account in over {
+        let still =
+            ClaudeAccount::query().filter(ClaudeAccount::id.eq(account.id) & ClaudeAccount::told_until.is_not_null());
+        if update!(still { told_until: None }).await? != 1 {
+            continue;
+        }
+        // The other limit is reached too, so nothing goes on yet.
+        if account.reached().is_some() {
+            tell_reached(&ClaudeAccount::find_or_fail(account.id).await?).await?;
+            continue;
+        }
+        let person = User::find_or_fail(account.user_id).await?;
+        notifications::plan_limit_reset(&person, &waiting_for(&person).await?).await;
+        told += 1;
+    }
+    Ok(told)
+}
+
+/// Sets the shares at which the person's Claude Code stops. Whoever raised one past what is
+/// used knows they can go on, so nobody tells them later.
+pub async fn save_shares(user_id: u64, week: Option<i32>, five_hours: Option<i32>) -> laravel::Result<()> {
+    let mut account = account_of(user_id).await?;
+    update!(account {
+        week_limit_percent: week,
+        five_hour_limit_percent: five_hours,
+    })
+    .await?;
+    if account.reached().is_none() && account.told_until.is_some() {
+        update!(account { told_until: None }).await?;
+    }
+    Ok(())
 }
 
 fn stop_reason(account: &ClaudeAccount) -> String {
-    let limit = account.limit().unwrap_or_default();
-    match account.week() {
-        Some(week) => format!(
-            "{}% of your Claude week is used, and you set Tollgate to stop at {limit}%. Raise the limit under Your accounts, or go on after the week resets.",
-            week.percent()
+    let window = account.stopped_in().unwrap_or(Window::Week);
+    let limit = account.share(window).unwrap_or_default();
+    let name = match window {
+        Window::FiveHours => "Claude 5-hour limit",
+        Window::Week => "Claude week",
+    };
+    match account.used(window) {
+        Some(used) => format!(
+            "{}% of your {name} is used, and you set Tollgate to stop at {limit}%. Raise the limit under Your accounts, or go on after it resets {}.",
+            used.percent(),
+            resets_in(used)
         ),
         None => {
-            format!("You set Tollgate to stop at {limit}% of your Claude week. Raise the limit under Your accounts.")
+            format!("You set Tollgate to stop at {limit}% of your {name}. Raise the limit under Your accounts.")
         }
     }
 }
 
 /// What the status line shows.
 fn line(run_id: u64, account: Option<&ClaudeAccount>) -> String {
-    let week = account.and_then(|account| account.week().map(|week| (week, account.limit())));
-    let week = match week {
-        Some((week, Some(limit))) => format!(" · {}% of your week used, stops at {limit}%", week.percent()),
-        Some((week, None)) => format!(" · {}% of your week used", week.percent()),
-        None => String::new(),
-    };
-    format!("Tollgate run {run_id}{week} · /exit to hand the change over\n")
+    let mut line = format!("Tollgate run {run_id}");
+    for (window, name) in [(Window::Week, "week"), (Window::FiveHours, "5 hours")] {
+        let Some((account, used)) = account.and_then(|account| Some((account, account.used(window)?))) else {
+            continue;
+        };
+        line.push_str(&format!(" · {}% of your {name} used", used.percent()));
+        match account.share(window) {
+            Some(share) => line.push_str(&format!(", stops at {share}%")),
+            None if used.percent() >= 100 => line.push_str(&format!(", resets {}", resets_in(used))),
+            None => {}
+        }
+    }
+    line.push_str(" · /exit to hand the change over\n");
+    line
 }
 
 /// The task as Claude Code gets it. It never starts with the ticket's own words, so a

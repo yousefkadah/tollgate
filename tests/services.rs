@@ -20,7 +20,7 @@ use laravel::task;
 use laravel::testing::prelude::*;
 use serde_json::json;
 use tollgate_core::rules::DataClass;
-use tollgate_core::sandbox::{DockerSandbox, Image, Sandbox, Service, Services};
+use tollgate_core::sandbox::{DockerSandbox, Image, Sandbox, Service, Services, Stop};
 
 use common::spans::Spans;
 use common::{IMAGE, Scratch, active_rules, demo_repo, docker_ready, member, org_rules, project, unique_dir};
@@ -501,7 +501,7 @@ async fn a_worker_runs_the_checks_with_their_services_and_must_say_so(app: Appli
                 .bytes()
                 .to_vec();
             let dir = scratch.keep(unique_dir("worker"));
-            let machine = Machine::here()?;
+            let machine = Machine::here(&Stop::new())?;
             let job = assignment.clone();
             let mut result = task::spawn_blocking(move || runner::execute(&job, &sealed, &dir, &machine)).await?;
             if let (false, JobResult::Checks { report }) = (honest, &mut result) {

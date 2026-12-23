@@ -124,7 +124,12 @@ pub fn of(run: &AgentRun, host: CodeHost, events: &[RunEvent]) -> Vec<Step> {
 
     let stopped = matches!(
         run.status,
-        RunStatus::Rejected | RunStatus::Failed | RunStatus::Blocked | RunStatus::Declined | RunStatus::SentBack
+        RunStatus::Rejected
+            | RunStatus::Failed
+            | RunStatus::Blocked
+            | RunStatus::Declined
+            | RunStatus::SentBack
+            | RunStatus::Stopped
     );
     let mut reached_end = false;
     plan(run.mode, host)
@@ -177,11 +182,12 @@ pub async fn of_each(runs: &[AgentRun], hosts: &BTreeMap<u64, CodeHost>) -> lara
 /// The runs that need nobody now: queued, at work, or approved and being delivered.
 pub const IN_PROGRESS: [RunStatus; 3] = [RunStatus::Queued, RunStatus::Running, RunStatus::Approved];
 const DONE: [RunStatus; 2] = [RunStatus::Delivered, RunStatus::Completed];
-const STOPPED: [RunStatus; 4] = [
+const STOPPED: [RunStatus; 5] = [
     RunStatus::Rejected,
     RunStatus::Failed,
     RunStatus::Blocked,
     RunStatus::Declined,
+    RunStatus::Stopped,
 ];
 
 /// What is in progress and waiting now, and what was done or stopped in the last week.

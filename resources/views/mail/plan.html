@@ -1,0 +1,16 @@
+{% extends "laravel::mail.message" %}
+{% import "laravel::mail.components" as mail %}
+
+{% block content %}
+    <h1>{{ heading }}</h1>
+
+    <p>{{ detail }}</p>
+
+    {{ mail.button(action, url) }}
+{% endblock %}
+
+{% block subcopy %}
+    {% call mail.subcopy() %}
+        Only you get this: how much of your plan is used is yours to know. Choose what reaches you at {{ settings_url }}.
+    {% endcall %}
+{% endblock %}

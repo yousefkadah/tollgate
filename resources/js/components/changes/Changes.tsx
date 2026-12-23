@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 
-import type { GuidePlace, ShownGuide } from '../../types';
+import type { AttemptBefore, GuidePlace, ShownGuide } from '../../types';
 import { Icon } from '../icons';
+import { type Note, NoteCount, Notes } from './Findings';
 import Guide from './Guide';
+import SinceLast, { SinceBadge } from './SinceLast';
 import { Text } from './Text';
-import { type DiffFile, type DiffLine, type Group, type Hunk, groupOf, marked, readPatch } from './patch';
+import { type DiffFile, type DiffLine, type Group, type Hunk, groupOf, marked, readPatch, since } from './patch';
 
 const groups: { key: Group; title: string }[] = [
     { key: 'code', title: 'Code' },
@@ -24,27 +26,44 @@ const count = (number: number, one: string) => `${number.toLocaleString()} ${one
 /** The change a person approves: which files, and what happens to each line. */
 export default function Changes({
     patch,
+    files: plain,
     hash,
     guide,
+    before,
+    notes,
+    place,
 }: {
     patch: string;
+    /** `patch`, read. */
+    files: DiffFile[];
     hash: string | null;
     guide: ShownGuide | null;
+    /** The last attempt at this change, if this isn't the first. */
+    before: AttemptBefore | null;
+    notes: Note[];
+    /** Where another part of the page asks to go. A new object goes there again. */
+    place: { at: GuidePlace } | null;
 }) {
-    const files = useMemo(
-        () =>
-            readPatch(patch)
+    const { files, dropped } = useMemo(() => {
+        const compared = before ? since(plain, readPatch(before.patch)) : { files: plain, dropped: [] };
+        return {
+            files: compared.files
                 .map((file) => ({ file, group: groupOf(file.path) }))
                 .sort((a, b) => order(a.group) - order(b.group)),
-        [patch],
-    );
-    const { read, mark } = useRead(hash);
+            dropped: compared.dropped,
+        };
+    }, [plain, before?.patch]);
+    const same = files.filter(({ file }) => file.since?.state === 'same').map(({ file }) => file.path);
+    const { read, mark } = useRead(hash, before?.hash ?? null, same);
+    const [only, setOnly] = useState(false);
+    const about = (path: string) => notes.filter((note) => note.path === path);
     const [raw, setRaw] = useState(false);
     const [folded, setFolded] = useState<Record<string, boolean>>(() => {
         let room = OPEN_LINES;
         return Object.fromEntries(
             files.map(({ file, group }) => {
-                const fits = group !== 'generated' && size(file) <= room;
+                const known = file.since?.state === 'same' && about(file.path).length === 0;
+                const fits = group !== 'generated' && !known && size(file) <= room;
                 if (fits) room -= size(file);
                 return [file.path, !fits];
             }),
@@ -58,6 +77,7 @@ export default function Changes({
         if (index < 0) return null;
         return () => {
             setRaw(false);
+            setOnly(false);
             fold(path, false);
             requestAnimationFrame(() => {
                 const at = line ? document.getElementById(`file-${index}-${line}`) : null;
@@ -70,6 +90,11 @@ export default function Changes({
         };
     };
 
+    useEffect(() => {
+        if (place) goTo(place.at)?.();
+    }, [place]);
+
+    const shown = files.filter(({ file }) => !only || file.since?.state !== 'same');
     const added = files.reduce((sum, { file }) => sum + file.added, 0);
     const removed = files.reduce((sum, { file }) => sum + file.removed, 0);
     const done = files.filter(({ file }) => read.includes(file.path)).length;
@@ -97,6 +122,16 @@ export default function Changes({
 
             {guide && <Guide shown={guide} goTo={goTo} />}
 
+            {before && (
+                <SinceLast
+                    number={before.number}
+                    files={files.map(({ file }) => file)}
+                    dropped={dropped}
+                    only={only}
+                    setOnly={setOnly}
+                />
+            )}
+
             {raw ? (
                 <pre className="overflow-x-auto rounded-xl border border-rule bg-white p-4 font-mono text-xs leading-5">
                     {patch.split('\n').map((line, index) => (
@@ -121,7 +156,7 @@ export default function Changes({
                             </p>
                         </div>
                         {groups.map(({ key, title }) => {
-                            const own = files.filter(({ group }) => group === key);
+                            const own = shown.filter(({ group }) => group === key);
                             if (own.length === 0) return null;
                             return (
                                 <div key={key} className="mt-2">
@@ -135,6 +170,7 @@ export default function Changes({
                                                     read={read.includes(file.path)}
                                                     most={most}
                                                     narrow={beside}
+                                                    notes={about(file.path)}
                                                     open={() => fold(file.path, false)}
                                                 />
                                             </li>
@@ -145,11 +181,13 @@ export default function Changes({
                         })}
                     </nav>
                     <div className="min-w-0 space-y-4">
-                        {files.map(({ file }, index) => (
+                        {shown.map(({ file }) => (
                             <FileCard
                                 key={file.path}
-                                id={`file-${index}`}
+                                id={`file-${files.findIndex((one) => one.file === file)}`}
                                 file={file}
+                                notes={about(file.path)}
+                                before={before?.number ?? 0}
                                 read={read.includes(file.path)}
                                 folded={folded[file.path] ?? false}
                                 fold={(closed) => fold(file.path, closed)}
@@ -168,13 +206,20 @@ export default function Changes({
 
 const order = (group: Group) => groups.findIndex(({ key }) => key === group);
 
-/** Which files this browser's reader ticked off, for this exact change. It is a reading aid, not an approval. */
-function useRead(hash: string | null) {
+/**
+ * Which files this browser's reader ticked off, for this exact change. It is a reading aid, not an approval.
+ * A file they read in the attempt before stays ticked while its change is exactly the same.
+ */
+function useRead(hash: string | null, before: string | null, same: string[]) {
     const key = `tollgate:read:${hash}`;
     const [read, setRead] = useState<string[]>([]);
     useEffect(() => {
+        const stored = (of: string) => JSON.parse(localStorage.getItem(of) ?? 'null') as string[] | null;
         try {
-            setRead(JSON.parse(localStorage.getItem(key) ?? '[]') as string[]);
+            const own = stored(key);
+            const kept = own ?? (stored(`tollgate:read:${before}`) ?? []).filter((path) => same.includes(path));
+            setRead(kept);
+            if (!own && hash && kept.length > 0) localStorage.setItem(key, JSON.stringify(kept));
         } catch {
             setRead([]);
         }
@@ -236,6 +281,7 @@ function FileRow({
     read,
     most,
     narrow,
+    notes,
     open,
 }: {
     file: DiffFile;
@@ -243,6 +289,7 @@ function FileRow({
     read: boolean;
     most: number;
     narrow: boolean;
+    notes: Note[];
     open: () => void;
 }) {
     const cut = file.path.lastIndexOf('/') + 1;
@@ -275,6 +322,12 @@ function FileRow({
                     <Path path={file.path} />
                 </span>
             )}
+            {(file.since?.state === 'changed' || file.since?.state === 'new') && (
+                <span className="size-2.5 shrink-0 rounded-full bg-amber" title="New since the last attempt">
+                    <span className="sr-only">New since the last attempt</span>
+                </span>
+            )}
+            <NoteCount notes={notes} />
             {file.kind !== 'modified' && <Kind kind={file.kind} />}
             <Counts file={file} />
             <span className={narrow ? 'hidden' : 'hidden sm:block'}>
@@ -297,6 +350,8 @@ function Kind({ kind }: { kind: DiffFile['kind'] }) {
 function FileCard({
     id,
     file,
+    notes,
+    before,
     read,
     folded,
     fold,
@@ -304,6 +359,9 @@ function FileCard({
 }: {
     id: string;
     file: DiffFile;
+    notes: Note[];
+    /** The last attempt's number, where there is one. */
+    before: number;
     read: boolean;
     folded: boolean;
     fold: (closed: boolean) => void;
@@ -316,6 +374,12 @@ function FileCard({
         const windows = all.filter((line) => line.text.endsWith('\r')).length;
         return windows > 0 && windows < all.length;
     }, [file]);
+    // A finding about a line that isn't shown stands above the lines.
+    const placed = useMemo(() => {
+        const lines = new Set(file.hunks.flatMap((hunk) => hunk.lines.map((line) => line.after)));
+        return notes.filter((note) => note.line !== null && lines.has(note.line));
+    }, [file, notes]);
+    const loose = notes.filter((note) => folded || !placed.includes(note));
     return (
         <article id={id} className="scroll-mt-20 rounded-xl border border-rule bg-white shadow-sm lg:scroll-mt-4">
             <header className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
@@ -335,6 +399,7 @@ function FileCard({
                         </span>
                     </button>
                 </h3>
+                <SinceBadge since={file.since} number={before} />
                 {file.kind !== 'modified' && <Kind kind={file.kind} />}
                 <Counts file={file} />
                 <label className="flex min-h-8 cursor-pointer items-center gap-2 text-sm">
@@ -361,6 +426,7 @@ function FileCard({
                     )}
                 </div>
             )}
+            {loose.length > 0 && <Notes notes={loose} loose />}
             {folded && lines > 0 && (
                 <button
                     type="button"
@@ -373,7 +439,7 @@ function FileCard({
             {!folded && lines > 0 && (
                 <div className="overflow-hidden rounded-b-xl border-t border-rule pb-1 font-mono text-[13px] leading-6">
                     {file.hunks.map((hunk, index) => (
-                        <HunkLines key={index} id={id} hunk={hunk} ends={ends} />
+                        <HunkLines key={index} id={id} hunk={hunk} ends={ends} notes={placed} />
                     ))}
                 </div>
             )}
@@ -381,7 +447,7 @@ function FileCard({
     );
 }
 
-function HunkLines({ id, hunk, ends }: { id: string; hunk: Hunk; ends: boolean }) {
+function HunkLines({ id, hunk, ends, notes }: { id: string; hunk: Hunk; ends: boolean; notes: Note[] }) {
     const lines = useMemo(() => marked(hunk.lines), [hunk]);
     return (
         <>
@@ -395,9 +461,15 @@ function HunkLines({ id, hunk, ends }: { id: string; hunk: Hunk; ends: boolean }
                     )}
                 </div>
             )}
-            {lines.map((line, index) => (
-                <Line key={index} id={line.after ? `${id}-${line.after}` : undefined} line={line} ends={ends} />
-            ))}
+            {lines.map((line, index) => {
+                const here = line.after ? notes.filter((note) => note.line === line.after) : [];
+                return (
+                    <Fragment key={index}>
+                        <Line id={line.after ? `${id}-${line.after}` : undefined} line={line} ends={ends} />
+                        {here.length > 0 && <Notes notes={here} />}
+                    </Fragment>
+                );
+            })}
         </>
     );
 }
@@ -413,7 +485,10 @@ function Line({ id, line, ends }: { id?: string; line: DiffLine; ends: boolean }
     const number = 'w-9 shrink-0 pr-2 text-right text-[11px] text-muted tabular-nums select-none sm:w-11';
     const tidy = (text: string) => (ends ? text : text.replace(/\r$/, ''));
     return (
-        <div id={id} className={`flex border-l-4 ${look.edge} ${look.row}`}>
+        <div
+            id={id}
+            className={`flex border-l-4 ${look.edge} ${look.row} ${line.fresh ? 'shadow-[inset_-4px_0_0_var(--color-amber)]' : ''}`}
+        >
             <span className={`hidden sm:block ${number}`} aria-hidden="true">
                 {line.before}
             </span>
@@ -425,7 +500,12 @@ function Line({ id, line, ends }: { id?: string; line: DiffLine; ends: boolean }
                 {line.op === '-' ? '−' : line.op}
             </span>
             <span className="min-w-0 flex-1 pr-3 [overflow-wrap:anywhere] whitespace-pre-wrap [tab-size:4]">
-                {look.says && <span className="sr-only select-none">{look.says}</span>}
+                {look.says && (
+                    <span className="sr-only select-none">
+                        {line.fresh && 'New since the last attempt. '}
+                        {look.says}
+                    </span>
+                )}
                 {line.words ? (
                     line.words.map((part, index) =>
                         part.changed ? (

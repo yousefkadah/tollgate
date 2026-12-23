@@ -43,6 +43,12 @@ pub async fn quickstart(console: &mut Console) -> laravel::Result<u8> {
         console.error("The quickstart creates people with the password `password`: set APP_ENV=local to run it.");
         return Ok(1);
     }
+    if let Some(problem) = runs::docker_missing().await {
+        console.error(format!(
+            "{problem} Agents run in it, so start Docker and run the quickstart again. `docker info` shows whether it runs."
+        ));
+        return Ok(1);
+    }
     let repo = match repository() {
         Ok(repo) => repo,
         Err(error) => {

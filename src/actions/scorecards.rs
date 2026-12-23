@@ -138,7 +138,11 @@ impl Tally {
             RunStatus::Delivered => self.delivered += 1,
             RunStatus::SentBack => self.sent_back += 1,
             RunStatus::Declined => self.declined += 1,
-            RunStatus::Rejected | RunStatus::Failed | RunStatus::Blocked | RunStatus::Completed => self.stopped += 1,
+            RunStatus::Rejected
+            | RunStatus::Failed
+            | RunStatus::Blocked
+            | RunStatus::Completed
+            | RunStatus::Stopped => self.stopped += 1,
             RunStatus::Queued | RunStatus::Running | RunStatus::AwaitingApproval | RunStatus::Approved => {
                 self.going += 1
             }

@@ -270,7 +270,7 @@ async fn statement(
 
 /// The agent, the command it ran and where, as the journal recorded it when the agent
 /// finished. Runs from before the command was recorded fall back to the project's.
-async fn agent(run: &AgentRun, project: &Project) -> laravel::Result<Value> {
+pub async fn agent(run: &AgentRun, project: &Project) -> laravel::Result<Value> {
     let finished = RunEvent::query()
         .filter(RunEvent::agent_run_id.eq(run.id) & RunEvent::kind.eq("agent.finished"))
         .order_by(RunEvent::seq.desc())
@@ -286,7 +286,7 @@ async fn agent(run: &AgentRun, project: &Project) -> laravel::Result<Value> {
     Ok(json!({
         "name": run.agent,
         // The person's own computer has no image: only the checks ran in one.
-        "image": (!run.on_own_computer()).then_some(&project.image),
+        "image": (!run.on_own_computer()).then_some(run.image_in(project)),
         "command": command,
         "sandbox": recorded["sandbox"],
         "isolated": recorded["isolated"],

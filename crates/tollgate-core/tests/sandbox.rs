@@ -11,8 +11,12 @@ use std::process::Command;
 use std::time::Duration;
 
 use common::{TEST_IMAGE, TempDir, docker, docker_ready, read, write};
+use tollgate_core::Error;
 use tollgate_core::rules::{EffectiveScope, ScopeRules};
-use tollgate_core::sandbox::{DockerSandbox, Exit, Image, LocalSandbox, RunSpec, Runtime, Sandbox, Secret};
+use tollgate_core::sandbox::{
+    Channel, Conversation, DockerSandbox, Exit, Image, LocalSandbox, Received, RunSpec, Runtime, Sandbox, Secret, Stop,
+    THIS_MACHINE,
+};
 use tollgate_core::scope::{self, Violation};
 use tollgate_core::tree::Manifest;
 
@@ -151,6 +155,24 @@ fn a_docker_run_past_its_timeout_is_killed_and_removed() {
     tollgate_core::tree::remove_tree(work.path()).unwrap();
 }
 
+/// Whether the process `id` ends within a few seconds.
+#[cfg(unix)]
+fn gone(id: &str) -> bool {
+    let alive = || {
+        Command::new("kill")
+            .args(["-0", id.trim()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while alive() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    !alive()
+}
+
 #[cfg(unix)]
 #[test]
 fn a_local_run_past_its_timeout_is_killed_with_its_children() {
@@ -162,20 +184,145 @@ fn a_local_run_past_its_timeout_is_killed_with_its_children() {
     assert_eq!(outcome.exit, Exit::TimedOut);
     assert!(outcome.duration < Duration::from_secs(30), "{:?}", outcome.duration);
 
-    let child = read(work.path(), "child.pid").trim().to_string();
-    let alive = || {
-        Command::new("kill")
-            .args(["-0", &child])
-            .stderr(std::process::Stdio::null())
-            .status()
-            .unwrap()
-            .success()
-    };
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while alive() && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
+    assert!(
+        gone(&read(work.path(), "child.pid")),
+        "the agent's child process survived the timeout"
+    );
+}
+
+/// Asks `stop` from another thread after a moment, as a person would while the run goes on.
+fn asked_soon(stop: &Stop) -> std::thread::JoinHandle<()> {
+    let stop = stop.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1500));
+        stop.ask();
+    })
+}
+
+// Acceptance (V20): a person can stop a run at any time, and nothing of it is left behind.
+#[test]
+fn a_docker_run_that_is_stopped_is_killed_and_removed() {
+    if !docker_ready() {
+        return;
     }
-    assert!(!alive(), "the agent's child process {child} survived the timeout");
+    let work = work_tree();
+    let stop = Stop::new();
+    let asking = asked_soon(&stop);
+    let started = std::time::Instant::now();
+    let error = docker()
+        .with_stop(&stop)
+        .run(&spec(&work, &["sleep", "300"]))
+        .unwrap_err();
+    asking.join().unwrap();
+    assert!(matches!(error, Error::Stopped), "{error}");
+    assert!(started.elapsed() < Duration::from_secs(45), "{:?}", started.elapsed());
+
+    let mounted = Command::new("docker")
+        .args(["ps", "--all", "--quiet", "--filter"])
+        .arg(format!("volume={}", work.path().canonicalize().unwrap().display()))
+        .output()
+        .unwrap();
+    assert!(mounted.status.success());
+    assert_eq!(text(&mounted.stdout), "", "the work tree is still mounted");
+    tollgate_core::tree::remove_tree(work.path()).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_local_run_that_is_stopped_is_killed_with_its_children() {
+    let work = work_tree();
+    let stop = Stop::new();
+    let asking = asked_soon(&stop);
+    let error = local()
+        .with_stop(&stop)
+        .run(&sh(&work, "sleep 300 & echo $! > child.pid; wait"))
+        .unwrap_err();
+    asking.join().unwrap();
+    assert!(matches!(error, Error::Stopped), "{error}");
+    assert!(
+        gone(&read(work.path(), "child.pid")),
+        "the agent's child process survived"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_starts_once_a_run_is_stopped() {
+    let work = work_tree();
+    let stop = Stop::new();
+    stop.ask();
+    let error = local()
+        .with_stop(&stop)
+        .run(&sh(&work, "echo started > src/lib.rs"))
+        .unwrap_err();
+    assert!(matches!(error, Error::Stopped), "{error}");
+    assert!(!read(work.path(), "src/lib.rs").contains("started"));
+}
+
+/// A stand-in for the `docker` client that prints `says` on standard error and exits with
+/// `status`.
+#[cfg(unix)]
+fn stand_in(dir: &TempDir, says: &str, status: u8) -> DockerSandbox {
+    use std::os::unix::fs::PermissionsExt;
+    write(
+        dir.path(),
+        "docker",
+        &format!("#!/bin/sh\n[ \"$1\" = run ] || exit 0\ncat >&2 <<'EOF'\n{says}\nEOF\nexit {status}\n"),
+    );
+    let program = dir.path().join("docker");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    DockerSandbox::with_program(program)
+}
+
+// Acceptance (V20): when Docker itself can't start the container, the run says what Docker
+// said, rather than that the agent exited with status 125.
+#[cfg(unix)]
+#[test]
+fn a_container_docker_could_not_start_says_why() {
+    let bin = TempDir::new("bin");
+    let work = work_tree();
+    for (says, why) in [
+        (
+            "docker: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?.\nSee 'docker run --help'.",
+            "docker run failed: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
+        ),
+        (
+            "Unable to find image 'nope' locally\ndocker: Error response from daemon: pull access denied for nope.",
+            "docker run failed: Error response from daemon: pull access denied for nope",
+        ),
+    ] {
+        let error = stand_in(&bin, says, 125).run(&sh(&work, "true")).unwrap_err();
+        assert_eq!(error.to_string(), why);
+    }
+    // An agent that exits with 125 by itself is reported as any other that failed.
+    let outcome = stand_in(&bin, "tests failed", 125).run(&sh(&work, "true")).unwrap();
+    assert_eq!(outcome.exit, Exit::Code(125));
+}
+
+/// Waits for an answer that never comes.
+struct Waiting(Option<Received>);
+
+impl Conversation for Waiting {
+    fn talk(&mut self, channel: &mut Channel) {
+        self.0 = Some(channel.receive());
+    }
+}
+
+// An agent is talked to over its input and output, and that wait ends too.
+#[cfg(unix)]
+#[test]
+fn a_conversation_ends_when_its_run_is_stopped() {
+    let work = work_tree();
+    let stop = Stop::new();
+    let asking = asked_soon(&stop);
+    let mut waiting = Waiting(None);
+    let error = local()
+        .with_stop(&stop)
+        .converse(&spec(&work, &["sleep", "300"]), &mut waiting)
+        .unwrap_err();
+    asking.join().unwrap();
+    assert!(matches!(error, Error::Stopped), "{error}");
+    assert_eq!(waiting.0, Some(Received::TimedOut));
 }
 
 /// Prints what a locked-down sandbox must look like from inside, one `key=value` per line.
@@ -245,14 +392,9 @@ fn a_runtime_docker_lacks_never_falls_back_to_runc() {
         .with_runtime(Runtime::Gvisor, Some("tollgate-no-such-runtime"))
         .unwrap();
     let work = work_tree();
-    let outcome = sandbox.run(&sh(&work, "echo AGENT-RAN")).unwrap();
-    assert!(!outcome.succeeded());
-    assert!(!text(&outcome.stdout).contains("AGENT-RAN"), "the agent ran anyway");
-    assert!(
-        text(&outcome.stderr).contains("tollgate-no-such-runtime"),
-        "{}",
-        text(&outcome.stderr)
-    );
+    let refused = sandbox.run(&sh(&work, "touch AGENT-RAN")).unwrap_err();
+    assert!(refused.to_string().contains("tollgate-no-such-runtime"), "{refused}");
+    assert!(!work.path().join("AGENT-RAN").exists(), "the agent ran anyway");
 }
 
 // Acceptance (V2): under gVisor or Kata the agent is just as locked down, and sees
@@ -375,10 +517,11 @@ fn an_egress_network_reaches_only_the_gateway() {
     if !docker_ready() {
         return;
     }
-    let listener = TcpListener::bind("0.0.0.0:0").unwrap();
+    // On loopback only, as Tollgate's own server is unless told otherwise.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
-        for stream in listener.incoming().flatten().take(4) {
+        for stream in listener.incoming().flatten() {
             let mut stream = stream;
             let mut request = [0u8; 1024];
             let _ = stream.read(&mut request);
@@ -388,7 +531,7 @@ fn an_egress_network_reaches_only_the_gateway() {
 
     let docker = docker();
     let image = Image::pinned(TEST_IMAGE).unwrap();
-    let egress = docker.egress_network(&image, "host.docker.internal", port).unwrap();
+    let egress = docker.egress_network(&image, THIS_MACHINE, port).unwrap();
     let name = egress.name().to_string();
     let work = work_tree();
     let run = |script: &str| {
@@ -420,4 +563,19 @@ fn an_egress_network_reaches_only_the_gateway() {
         .output()
         .unwrap();
     assert!(!gone.status.success(), "the network is removed");
+}
+
+// Acceptance (V20): an agent isn't started when its gateway can't be reached, and the reason
+// says what to look at.
+#[test]
+fn a_gateway_no_container_can_reach_is_refused_before_the_agent_starts() {
+    if !docker_ready() {
+        return;
+    }
+    let unused = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = unused.local_addr().unwrap().port();
+    drop(unused);
+    let image = Image::pinned(TEST_IMAGE).unwrap();
+    let error = docker().egress_network(&image, THIS_MACHINE, port).unwrap_err();
+    assert!(error.to_string().contains("firewall"), "{error}");
 }

@@ -115,7 +115,7 @@ async fn take_on(console: &mut Console, id: u64, version: &str) -> laravel::Resu
             }
             Next::GiveUp => {
                 let person = User::find_or_fail(session.run.requested_by_id).await?;
-                own_computer::give_up(&session.run, &person.name).await?;
+                own_computer::give_up(&session.run, &person).await?;
                 console.info(format!(
                     "Run {id} is stopped, and its files are removed from this computer."
                 ));

@@ -62,6 +62,8 @@ pub enum Error {
         /// Why it refuses.
         reason: &'static str,
     },
+    /// The run was asked to [`Stop`](crate::sandbox::Stop), so it was killed or never started.
+    Stopped,
     /// A tree on disk does not match the manifest it must have.
     TreeMismatch {
         /// Which tree, such as `sealed tree`.
@@ -144,6 +146,7 @@ impl fmt::Display for Error {
             Error::Command { command, message } => write!(f, "{command} failed: {message}"),
             Error::InvalidRunSpec { reason } => write!(f, "invalid sandbox run: {reason}"),
             Error::SandboxRefused { reason } => write!(f, "sandbox refused to run: {reason}"),
+            Error::Stopped => write!(f, "the run was stopped"),
             Error::TreeMismatch { what, expected, actual } => {
                 write!(f, "{what} changed on disk: expected tree {expected}, found {actual}")
             }

@@ -13,7 +13,7 @@ use laravel::time::ToSpan;
 use tollgate_core::bundle::Bundle;
 use tollgate_core::hash::Digest;
 use tollgate_core::patch::Patch;
-use tollgate_core::sandbox::Image;
+use tollgate_core::sandbox::{Image, Stop};
 use tollgate_core::seal::Seal;
 use tollgate_core::verify::{self, Checks, RequiredCheck};
 
@@ -168,7 +168,14 @@ enum Turn {
 }
 
 async fn next(coordinator: &PendingRequest, settings: &Tollgate) -> laravel::Result<Turn> {
-    let machine = Machine::here()?;
+    // A job taken now could only fail, so it is left for a worker that can do it.
+    if let Some(problem) = runs::docker_missing().await {
+        return Err(laravel::Error::msg(format!(
+            "{problem} This worker takes no job until it is there."
+        )));
+    }
+    let stop = Stop::new();
+    let machine = Machine::here(&stop)?;
     let claim = Claim {
         sandbox: machine.sandbox.name().to_string(),
     };
@@ -198,7 +205,12 @@ async fn next(coordinator: &PendingRequest, settings: &Tollgate) -> laravel::Res
     }
     let seal = seal.bytes().to_vec();
     let dir = settings.work_dir().join("worker").join(job.to_string());
-    let result = task::spawn_blocking(move || execute(&assignment, &seal, &dir, &machine)).await?;
+    let working = task::spawn_blocking(move || execute(&assignment, &seal, &dir, &machine));
+    let result = until_called_off(coordinator, job, &stop, working).await?;
+    if stop.asked() {
+        tracing::info!(job, "a person stopped the run, so this job was called off");
+        return Ok(Turn::Did);
+    }
     let answered = coordinator
         .post(format!("/api/worker/jobs/{job}/result"))
         .json(&result)
@@ -211,6 +223,31 @@ async fn next(coordinator: &PendingRequest, settings: &Tollgate) -> laravel::Res
         )));
     }
     Ok(Turn::Did)
+}
+
+/// How often a worker at work asks whether its job is still wanted.
+const LOOK_AGAIN_SECONDS: i64 = 3;
+
+/// Waits for `working`, and asks `stop` once the control plane says this worker no longer
+/// holds `job`. Any other answer, or none, stops nothing: the job's own time limit holds.
+async fn until_called_off<T>(
+    coordinator: &PendingRequest,
+    job: u64,
+    stop: &Stop,
+    working: impl Future<Output = T>,
+) -> T {
+    let mut working = std::pin::pin!(working);
+    loop {
+        task::select! {
+            done = &mut working => return done,
+            () = task::sleep(LOOK_AGAIN_SECONDS.seconds()) => {
+                let asked = coordinator.get(format!("/api/worker/jobs/{job}")).await;
+                if asked.is_ok_and(|answer| answer.status().as_u16() == 409) {
+                    stop.ask();
+                }
+            }
+        }
+    }
 }
 
 /// The control plane, as this worker reaches it: over HTTPS, or plain HTTP to this

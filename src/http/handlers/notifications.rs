@@ -93,8 +93,16 @@ fn events() -> Vec<Value> {
                     "Your run was blocked",
                     "When a run you started breaks a scope rule or its delivery is refused.",
                 ),
+                NotificationEvent::PlanLimitReached => (
+                    "Your Claude limit is reached",
+                    "When Claude Code on your own computer reaches a limit of your plan, or the share you set.",
+                ),
+                NotificationEvent::PlanLimitReset => (
+                    "Your Claude limit has reset",
+                    "When you can go on after that, with the runs that wait for you.",
+                ),
             };
-            json!({ "key": event, "label": label, "detail": detail })
+            json!({ "key": event, "label": label, "detail": detail, "private": event.is_private() })
         })
         .collect()
 }
@@ -102,7 +110,7 @@ fn events() -> Vec<Value> {
 /// The teams the organization's projects and rule sets name, for a channel to follow.
 async fn teams_of(organization_id: u64) -> laravel::Result<Vec<String>> {
     let mut teams = BTreeSet::new();
-    for project in Project::query()
+    for project in Project::kept()
         .filter(Project::organization_id.eq(organization_id))
         .get()
         .await?

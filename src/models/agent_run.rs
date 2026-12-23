@@ -24,6 +24,8 @@ pub struct AgentRun {
     /// The rule versions in force when the run started, most general first.
     pub rule_version_ids: Json<Vec<u64>>,
     pub agent: String,
+    /// The project's pinned image when the run started, for its agent and its checks.
+    pub image: Option<String>,
     pub route: Option<String>,
     pub base_ref: String,
     pub base_commit: Option<String>,
@@ -104,6 +106,12 @@ pub struct AgentRun {
 }
 
 impl AgentRun {
+    /// The pinned image the run's agent and checks run in. `project` is the run's, and may
+    /// have another image by now.
+    pub fn image_in<'a>(&'a self, project: &'a Project) -> &'a str {
+        self.image.as_deref().unwrap_or(&project.image)
+    }
+
     /// Whether the person who started the run runs its agent, on their own computer.
     pub fn on_own_computer(&self) -> bool {
         self.agent == crate::actions::agents::Agent::OWN_COMPUTER
@@ -264,6 +272,8 @@ pub enum RunStatus {
     Declined,
     /// A person sent the change back to its agent with notes; the next attempt is another run.
     SentBack,
+    /// A person stopped the run while it was queued or at work.
+    Stopped,
 }
 
 /// One entry in a run's hash-chained journal.
@@ -312,6 +322,14 @@ impl AgentRunPolicy {
             Role::approves_changes,
         )
         .await
+    }
+
+    /// Whoever started a run may stop it, and so may anyone who could decline its change.
+    pub async fn stop(user: &User, run: &AgentRun) -> laravel::Result<Access> {
+        if run.requested_by_id == user.id {
+            return AgentRunPolicy::view(user, run).await;
+        }
+        AgentRunPolicy::approve(user, run).await
     }
 }
 

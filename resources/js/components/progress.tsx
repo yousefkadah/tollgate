@@ -151,6 +151,7 @@ export function whereItIs(run: Pick<AgentRun, 'status' | 'agent'>, steps: RunSte
     const failed = steps.find((step) => step.state === 'failed');
     if (failed) {
         if (run.status === 'declined') return 'Declined';
+        if (run.status === 'stopped') return 'Stopped by a person';
         if (run.status === 'sent_back') return 'Sent back for another attempt';
         if (failed.key === 'merged') return 'Closed without merging';
         if (failed.key === 'delivered') return 'Delivery refused';
@@ -207,6 +208,7 @@ export const groupOf: Record<RunStatus, RunGroup> = {
     blocked: 'stopped',
     declined: 'stopped',
     sent_back: 'stopped',
+    stopped: 'stopped',
 };
 
 export const groups: { key: RunGroup; label: string; icon: IconName; dot: string }[] = [

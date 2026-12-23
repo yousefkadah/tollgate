@@ -137,6 +137,13 @@ export function tell(step: RunStep, told: Told, patch: string | null): Story {
         tone: (failed ? 'bad' : now ? 'now' : 'done') as Tone,
     };
     const why = run.failure ?? 'The run’s journal says more, further down this page.';
+    if (failed && run.status === 'stopped') {
+        return {
+            ...said,
+            title: 'A person stopped the run',
+            text: `${why} Its agent was ended and nothing was delivered.`,
+        };
+    }
 
     switch (step.key) {
         case 'sealed':

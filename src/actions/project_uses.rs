@@ -15,7 +15,10 @@ pub async fn users_of(project_id: u64) -> laravel::Result<Vec<(Project, ProjectU
         .await?;
     let mut users = Vec::new();
     for link in links {
-        users.push((Project::find_or_fail(link.project_id).await?, link));
+        let project = Project::find_or_fail(link.project_id).await?;
+        if project.removed_at.is_none() {
+            users.push((project, link));
+        }
     }
     users.sort_by(|(a, _), (b, _)| a.name.cmp(&b.name));
     Ok(users)

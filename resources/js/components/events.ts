@@ -5,7 +5,9 @@ export type EventKey =
     | 'rule_version.awaiting_approval'
     | 'proposal.waiting'
     | 'run.failed'
-    | 'run.blocked';
+    | 'run.blocked'
+    | 'plan.limit_reached'
+    | 'plan.limit_reset';
 
 export const eventShort: Record<EventKey, string> = {
     'run.awaiting_approval': 'Change waits',
@@ -14,4 +16,6 @@ export const eventShort: Record<EventKey, string> = {
     'proposal.waiting': 'Proposal',
     'run.failed': 'Run failed',
     'run.blocked': 'Run blocked',
+    'plan.limit_reached': 'Limit reached',
+    'plan.limit_reset': 'Limit reset',
 };

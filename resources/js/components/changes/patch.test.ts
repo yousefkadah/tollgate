@@ -1,6 +1,6 @@
 import { expect, test } from 'vite-plus/test';
 
-import { groupOf, marked, readPatch, seen, words } from './patch';
+import { groupOf, marked, readPatch, seen, since, words } from './patch';
 
 const modified = `diff --git a/src/fees.js b/src/fees.js
 index a0bd9bb..07aebf7 100644
@@ -157,4 +157,64 @@ test('sorts files the way people read them', () => {
             'package.json',
         ].map(groupOf),
     ).toEqual(['code', 'tests', 'tests', 'tests', 'tests', 'docs', 'generated', 'code']);
+});
+
+// Acceptance (V20): what is new since the last attempt is exact, and in doubt it is shown as new.
+const change = (path: string, blob: string, body: string) =>
+    `diff --git a/${path} b/${path}\nindex 1111111..${blob} 100644\n--- a/${path}\n+++ b/${path}\n${body}`;
+const compare = (now: string, before: string) => {
+    const { files, dropped } = since(readPatch(now), readPatch(before));
+    return {
+        dropped,
+        files: files.map((file) => [file.path, file.since?.state, file.since?.fresh, file.since?.gone]),
+        fresh: files.flatMap((file) =>
+            file.hunks.flatMap((hunk) => hunk.lines.filter((line) => line.fresh).map((line) => line.op + line.text)),
+        ),
+    };
+};
+const first = change('a.js', '2222222', '@@ -1,3 +1,4 @@\n one\n-two\n+TWO\n+extra\n three\n');
+
+test('files with the very same change are the same, and the others say how they differ', () => {
+    const more = change('b.js', '3333333', '@@ -1 +1 @@\n-x\n+y\n');
+    expect(compare(first + more, first)).toEqual({
+        dropped: [],
+        files: [
+            ['a.js', 'same', 0, 0],
+            ['b.js', 'new', 0, 0],
+        ],
+        fresh: [],
+    });
+    expect(compare(first, first + more).dropped).toEqual(['b.js']);
+});
+
+test('only lines the last attempt did not have are new', () => {
+    const now = change('a.js', '4444444', '@@ -1,3 +1,5 @@\n one\n-two\n+TWO\n+other\n+more\n three\n');
+    expect(compare(now, first)).toMatchObject({
+        files: [['a.js', 'changed', 2, 1]],
+        fresh: ['+other', '+more'],
+    });
+    const wider = change('a.js', '5555555', '@@ -1,3 +1,3 @@\n one\n-two\n-three\n+TWO\n+extra\n');
+    expect(compare(wider, first)).toMatchObject({ files: [['a.js', 'changed', 1, 0]], fresh: ['-three'] });
+});
+
+test('the same line in another place is new', () => {
+    const at = (line: number, blob: string) =>
+        change('a.js', blob, `@@ -${line},2 +${line},3 @@\n before\n+check();\n after\n`);
+    expect(compare(at(40, '6666666'), at(10, '7777777'))).toMatchObject({
+        files: [['a.js', 'changed', 1, 1]],
+        fresh: ['+check();'],
+    });
+});
+
+test('a line of the last attempt counts once', () => {
+    const now = change('a.js', '8888888', '@@ -1,3 +1,5 @@\n one\n+check();\n two\n+check();\n three\n');
+    const before = change('a.js', '9999999', '@@ -1,3 +1,4 @@\n one\n+check();\n two\n three\n');
+    expect(compare(now, before)).toMatchObject({ files: [['a.js', 'changed', 1, 0]], fresh: ['+check();'] });
+});
+
+test('a change whose lines cannot be shown is never called the same', () => {
+    const binary = (blob: string) =>
+        `diff --git a/logo.png b/logo.png\nindex 1111111..${blob} 100644\nGIT binary patch\nliteral 3\n${blob}\n`;
+    expect(compare(binary('aaaaaaa'), binary('bbbbbbb')).files).toEqual([['logo.png', 'changed', 0, 0]]);
+    expect(compare(binary('aaaaaaa'), binary('aaaaaaa')).files).toEqual([['logo.png', 'same', 0, 0]]);
 });

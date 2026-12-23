@@ -476,6 +476,28 @@ Acceptance tests:
 - [x] In the sandbox, the agent gets every project read-only, under the strictest of their rules, and one that changes a file or answers badly leaves no study (`tests/sandbox_studies.rs`)
 - [x] No run starts from a suggestion whose files the rules keep from agents (`tests/studies.rs`)
 
+### V20 The first list from the research
+
+What developers and companies ask for that Tollgate lacked, and could have within days.
+
+- [x] A project's name, branch, image and data class can be changed, and a project removed and brought back (0079)
+- [x] A run that is queued or at work can be stopped, here or on a worker (0080)
+- [x] Without Docker, the quickstart, a run and a worker say so in plain words
+- [x] Agents in Docker Engine on Linux reach the model gateway with the server on loopback (0081)
+- [x] A later attempt shows what is new since the last one, and AI findings stand at their line (0082)
+- [x] Claude's 5-hour limit is watched beside the weekly one, and its person is told when a limit is reached or resets (0083)
+- [x] The first release's page points to the newest one, and GitHub takes private vulnerability reports
+- [ ] An agent tried through the gateway on a real Linux computer
+
+Acceptance tests:
+
+- [x] Only who may add projects may change or remove one, runs keep the image they started with, and nothing of a removed project is lost (`tests/project_changes.rs`)
+- [x] A stopped run ends at once and for good, its sandbox is gone within seconds, and it can't spend any more (`tests/stopping.rs`, `crates/tollgate-core/tests/sandbox.rs`, `crates/tollgate-core/tests/e2b.rs`)
+- [x] A container Docker couldn't start gives Docker's reason, and nothing is made or claimed without Docker (`tests/quickstart.rs`, `tests/runs.rs`, `tests/workers.rs`)
+- [x] A server on loopback is reached by a run's relay alone, and a gateway nobody can reach is refused before the agent starts (`crates/tollgate-core/src/sandbox/forward.rs`, `crates/tollgate-core/tests/sandbox.rs`)
+- [x] A file is the same only with the very same change, and a line is known only in the same place (`resources/js/components/changes/patch.test.ts`, `tests/attempts.rs`)
+- [x] Claude Code stops at the share of either limit, a used-up plan stops nobody, and only its person is told, once (`tests/own_computer.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

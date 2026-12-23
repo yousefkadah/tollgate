@@ -1,3 +1,4 @@
+use laravel::db;
 use laravel::model::create;
 use tollgate_core::journal::{self, Event, Journal};
 
@@ -5,8 +6,19 @@ use crate::models::{AgentRun, OrganizationEvent, RunEvent};
 use crate::support::artifacts::digest;
 
 /// Appends an event to a run's journal after checking every event before it, so a
-/// broken chain stops the run instead of being extended.
+/// broken chain stops the run instead of being extended. When something else appends at
+/// the same moment, as when a person stops a run at work, this one goes after it.
 pub async fn record(run: &AgentRun, kind: &str, payload: serde_json::Value) -> laravel::Result<RunEvent> {
+    for _ in 0..3 {
+        match append(run, kind, &payload).await {
+            Err(error) if db::is_unique_violation(&error) => {}
+            recorded => return recorded,
+        }
+    }
+    append(run, kind, &payload).await
+}
+
+async fn append(run: &AgentRun, kind: &str, payload: &serde_json::Value) -> laravel::Result<RunEvent> {
     let mut journal = Journal::resume(events(run.id).await?)?;
     let payload = payload.to_string();
     let event = journal.append(kind, &payload).clone();

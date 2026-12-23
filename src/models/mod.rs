@@ -13,7 +13,7 @@ mod model_route;
 mod notification;
 pub(crate) mod organization;
 mod policy_repository;
-mod project;
+pub mod project;
 mod project_use;
 mod reviewer_run;
 mod rule;
@@ -28,7 +28,7 @@ pub use agent_run::{
 pub use api_token::{ApiToken, Scope, TokenScopes};
 pub use budget::{Budget, GatewayRequest};
 pub use chatgpt_account::ChatgptAccount;
-pub use claude_account::ClaudeAccount;
+pub use claude_account::{ClaudeAccount, Reached, resets_in};
 pub use export::{ExportDestination, ExportDestinationPolicy, ExportKind, ExportSettings, ObjectLock};
 pub use github_app_setup::GithubAppSetup;
 pub use helper::{HelperCall, HelperMessage};

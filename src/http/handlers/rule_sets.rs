@@ -6,15 +6,21 @@ use serde_json::{Value, json};
 
 use crate::actions::rule_packs;
 use crate::models::{
-    CodeHost, Integration, Membership, Organization, PolicyRepository, RuleDraft, RuleDraftStatus, RuleSet,
+    CodeHost, Integration, Membership, Organization, PolicyRepository, Project, RuleDraft, RuleDraftStatus, RuleSet,
     RuleSetPolicy, RuleStatus, RuleVersion, User,
 };
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let memberships = Membership::of(&user).await?;
     let organizations: Vec<u64> = memberships.iter().map(|m| m.organization_id).collect();
+    let removed = Project::query()
+        .filter(Project::removed_at.is_not_null())
+        .select_column(Project::id);
     let rule_sets = RuleSet::query()
-        .filter(RuleSet::organization_id.is_in(organizations.clone()))
+        .filter(
+            RuleSet::organization_id.is_in(organizations.clone())
+                & (RuleSet::project_id.is_null() | RuleSet::project_id.is_not_in(removed)),
+        )
         .order_by(RuleSet::level.asc())
         .order_by(RuleSet::name.asc())
         .get()

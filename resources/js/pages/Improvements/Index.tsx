@@ -35,7 +35,7 @@ interface Listed {
 
 type Group = 'waiting' | 'in_progress' | 'merged' | 'closed';
 
-const stopped: (RunStatus | null)[] = ['rejected', 'failed', 'blocked'];
+const stopped: (RunStatus | null)[] = ['rejected', 'failed', 'blocked', 'stopped'];
 
 /** Where a proposal stands, for the tiles and tabs. */
 function groupOf(improvement: Listed): Group {

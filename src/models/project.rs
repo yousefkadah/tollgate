@@ -1,9 +1,10 @@
 use laravel::auth::{Access, policy};
-use laravel::db::Json;
+use laravel::db::{Builder, Json};
 use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
+use tollgate_core::solo::Source;
 
 use crate::models::organization::access;
 use crate::models::{Organization, Role, User};
@@ -34,6 +35,9 @@ pub struct Project {
     /// The tag, such as `service:api`, that marks the project's Datadog monitors, which
     /// Tollgate reads to propose runbooks for those that fired.
     pub datadog_monitor_tag: Option<String>,
+    /// When someone removed it. Nothing starts in it from then on, but its runs, rules and
+    /// journal stay, and it can be brought back.
+    pub removed_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -42,17 +46,56 @@ pub struct Project {
 }
 
 impl Project {
+    /// Every project nobody removed.
+    pub fn kept() -> Builder<Project> {
+        Project::query().filter(Project::removed_at.is_null())
+    }
+
     pub async fn load_organization(&self) -> laravel::Result<Organization> {
         Organization::find_or_fail(self.organization_id).await
     }
+
+    /// Where its repository is, as the trust core asks.
+    pub fn source(&self) -> Source {
+        match self.code_host {
+            CodeHost::Local => Source::Folder,
+            _ => Source::CodeHost,
+        }
+    }
 }
+
+/// Why nothing starts in a project someone removed.
+pub const REMOVED: &str = "This project was removed. Bring it back on the Projects page first.";
 
 pub struct ProjectPolicy;
 
 #[policy]
 impl ProjectPolicy {
     pub async fn start_run(user: &User, project: &Project) -> laravel::Result<Access> {
+        if project.removed_at.is_some() {
+            return Ok(Access::deny(REMOVED));
+        }
         access(user, project.organization_id, Role::starts_runs).await
+    }
+
+    /// Whether `user` may change what the project runs in and where its runs start: for
+    /// someone alone, like adding it.
+    pub async fn change(user: &User, project: &Project) -> laravel::Result<Access> {
+        let role = access(user, project.organization_id, Role::proposes_rules).await?;
+        if !role.allowed() {
+            return Ok(role);
+        }
+        let organization = project.load_organization().await?;
+        Ok(match organization.may_add_project(project.source()).await? {
+            Ok(()) => Access::allow(),
+            Err(refusal) => Access::deny(refusal.to_string()),
+        })
+    }
+
+    /// Removing a project, or bringing it back, changes nothing about how its changes are
+    /// judged, so it doesn't take someone alone.
+    pub async fn remove(user: &User, project: &Project) -> laravel::Result<Access> {
+        access(user, project.organization_id, Role::proposes_rules).await
     }
 }
 

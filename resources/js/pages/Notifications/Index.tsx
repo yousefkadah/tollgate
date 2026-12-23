@@ -17,6 +17,8 @@ interface EventInfo {
     key: EventKey;
     label: string;
     detail: string;
+    /** About their own plan, so no shared channel hears it. */
+    private: boolean;
 }
 
 interface Settings {
@@ -52,6 +54,8 @@ const eventIcon: Record<EventKey, IconName> = {
     'proposal.waiting': 'proposals',
     'run.failed': 'warning',
     'run.blocked': 'blocked',
+    'plan.limit_reached': 'gauge',
+    'plan.limit_reset': 'waiting',
 };
 
 const kinds: Record<Kind, { name: string; placeholder: string; help: string }> = {
@@ -722,7 +726,11 @@ export default function Index({
                 hidden text.
             </p>
             <YourChoices events={events} settings={settings} />
-            <SharedChannels events={events} organizations={organizations} channels={channels} />
+            <SharedChannels
+                events={events.filter((event) => !event.private)}
+                organizations={organizations}
+                channels={channels}
+            />
         </Layout>
     );
 }

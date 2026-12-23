@@ -3,11 +3,11 @@ use laravel::model::update;
 use laravel::prelude::*;
 
 use crate::actions::evidence::{self, SigningKey};
-use crate::actions::projects::{self, NewProject};
+use crate::actions::projects::{self, NewProject, Settings};
 use crate::actions::runs::{self, NewRun};
 use crate::actions::{
-    audits, connections, exports, improvements, journal, marked_tickets, merges, outside_checks, policy_repository,
-    request_follow_ups, tokens,
+    audits, connections, exports, improvements, journal, marked_tickets, merges, outside_checks, own_computer,
+    policy_repository, request_follow_ups, tokens,
 };
 use crate::integrations::{datadog, pagerduty, sentry};
 use crate::models::{
@@ -368,6 +368,18 @@ pub async fn check_requests(console: &mut Console) -> laravel::Result<u8> {
     Ok(0)
 }
 
+/// Tell people whose Claude limit has reset since they were told it was reached. The
+/// scheduler runs this every minute.
+#[command("tollgate:check-limits")]
+pub async fn check_limits(console: &mut Console) -> laravel::Result<u8> {
+    let told = own_computer::tell_resets().await?;
+    console.line(format!(
+        "Told {told} {} that their limit has reset.",
+        if told == 1 { "person" } else { "people" }
+    ));
+    Ok(0)
+}
+
 /// Look at open pull and merge requests: where the rules allow it, a check that failed there
 /// or a comment from the team starts another attempt. The scheduler runs this every five
 /// minutes.
@@ -434,6 +446,112 @@ pub async fn follow_up_proposals(console: &mut Console) -> laravel::Result<u8> {
     Ok(0)
 }
 
+/// The project `project` names in the organization with the slug `organization`.
+async fn named(organization: &str, project: &str, console: &mut Console) -> laravel::Result<Option<Project>> {
+    let Some(organization) = Organization::first_where(Organization::slug.eq(organization)).await? else {
+        console.error(format!("No organization has the slug `{organization}`."));
+        return Ok(None);
+    };
+    let found = Project::first_where(Project::organization_id.eq(organization.id) & Project::name.eq(project)).await?;
+    if found.is_none() {
+        console.error(format!("{} has no project named `{project}`.", organization.name));
+    }
+    Ok(found)
+}
+
+/// Change a project's name, branch, data class or image. What is left out stays as it is,
+/// and runs under way keep the image they started with.
+#[command("tollgate:change-project")]
+pub async fn change_project(
+    /// The organization's slug.
+    organization: String,
+    /// The project's name now.
+    project: String,
+    /// Its new name.
+    #[arg(long)]
+    name: Option<String>,
+    /// The branch runs start from.
+    #[arg(long)]
+    branch: Option<String>,
+    /// The container image agents and checks run in. Without a digest, it is pinned to the
+    /// one it has now.
+    #[arg(long)]
+    image: Option<String>,
+    /// public, internal, confidential or restricted.
+    #[arg(long)]
+    data_class: Option<String>,
+    console: &mut Console,
+) -> laravel::Result<u8> {
+    let Some(mut found) = named(&organization, &project, console).await? else {
+        return Ok(2);
+    };
+    if let Some(class) = data_class.as_deref().filter(|class| DataClass::parse(class).is_none()) {
+        console.error(format!(
+            "Unknown data class `{class}`: use public, internal, confidential or restricted."
+        ));
+        return Ok(2);
+    }
+    if let Some(branch) = branch.as_deref().filter(|branch| !projects::is_branch(branch)) {
+        console.error(format!("`{branch}` is not a branch's name."));
+        return Ok(2);
+    }
+    let image = match image {
+        Some(image) => match projects::pin(&image).await? {
+            Ok(image) => Some(image),
+            Err(problem) => {
+                console.error(problem);
+                return Ok(2);
+            }
+        },
+        None => None,
+    };
+    let now = Settings::of(&found);
+    let settings = Settings {
+        name: name.unwrap_or(now.name),
+        default_branch: branch.unwrap_or(now.default_branch),
+        data_class: data_class.unwrap_or(now.data_class),
+        image: image.unwrap_or(now.image),
+    };
+    match projects::change(&mut found, settings, None).await? {
+        Ok(true) => console.success(format!("{} is changed. It runs in {}.", found.name, found.image)),
+        Ok(false) => console.line("Nothing changed: it was set to that already."),
+        Err(refused) => {
+            console.error(refused.reason());
+            return Ok(1);
+        }
+    }
+    Ok(0)
+}
+
+/// Remove a project, or bring one back. Nothing starts in a removed project; its runs,
+/// rules and journal stay.
+#[command("tollgate:remove-project")]
+pub async fn remove_project(
+    /// The organization's slug.
+    organization: String,
+    /// The project's name.
+    project: String,
+    /// Bring it back instead.
+    #[arg(long)]
+    undo: bool,
+    console: &mut Console,
+) -> laravel::Result<u8> {
+    let Some(mut found) = named(&organization, &project, console).await? else {
+        return Ok(2);
+    };
+    if undo {
+        projects::restore(&mut found, None).await?;
+        console.success(format!("{project} is back."));
+        return Ok(0);
+    }
+    if let Err(problem) = projects::remove(&mut found, None).await? {
+        console.error(problem);
+        return Ok(1);
+    }
+    console.success(format!("{project} is removed. Bring it back with --undo."));
+    Ok(0)
+}
+
 /// Say where a project's production signals come from. A source left out is no longer
 /// read for the project. Proposals still need rules that give their kind paths.
 #[command("tollgate:signals")]
@@ -453,14 +571,7 @@ pub async fn signals(
     datadog: Option<String>,
     console: &mut Console,
 ) -> laravel::Result<u8> {
-    let Some(organization) = Organization::first_where(Organization::slug.eq(&organization)).await? else {
-        console.error(format!("No organization has the slug `{organization}`."));
-        return Ok(2);
-    };
-    let Some(mut found) =
-        Project::first_where(Project::organization_id.eq(organization.id) & Project::name.eq(&project)).await?
-    else {
-        console.error(format!("{} has no project named `{project}`.", organization.name));
+    let Some(mut found) = named(&organization, &project, console).await? else {
         return Ok(2);
     };
     if let Some(slug) = sentry.as_deref().filter(|slug| !sentry::is_slug(slug)) {

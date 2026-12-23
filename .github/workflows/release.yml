@@ -103,6 +103,10 @@ jobs:
               with:
                   toolchain: stable
 
+            # Docker Engine on Linux reaches this machine another way than Docker Desktop does.
+            - name: Try the sandbox and the way to the gateway
+              run: cargo test -p tollgate-core --locked --test sandbox
+
             - name: Run each CLI through the gateway
               run: cargo test -p tollgate --locked --test agent_images
 

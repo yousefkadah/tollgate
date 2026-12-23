@@ -22,6 +22,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use laravel::http::client::{self, Request};
 use laravel::model::create;
+use laravel::process;
 use laravel::task;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
@@ -29,6 +30,7 @@ use tollgate_core::bundle::Bundle;
 use tollgate_core::hash::{Digest, sha256};
 use tollgate_core::patch::Patch;
 use tollgate_core::rules::DataClass;
+use tollgate_core::sandbox::Stop;
 
 use common::{Scratch, active_rules, demo_repo, docker_ready, member, org_rules, project, unique_dir};
 
@@ -247,7 +249,7 @@ async fn two_workers_take_a_run_to_approval(app: Application) -> laravel::Result
         .assert_status(409);
 
     let sealed = seal(&app, &fleet.private, assignment.job).await;
-    let machine = Machine::here()?;
+    let machine = Machine::here(&Stop::new())?;
     let dir = scratch.keep(unique_dir("worker"));
     let result = task::spawn_blocking(move || runner::execute(&assignment, &sealed, &dir, &machine)).await?;
     let JobResult::Agent { ran, .. } = &result else {
@@ -271,7 +273,7 @@ async fn two_workers_take_a_run_to_approval(app: Application) -> laravel::Result
     let assignment = claim(&app, &fleet.cloud, "docker").await.expect("the checks job");
     assert!(matches!(assignment.work, Work::Checks(_)));
     let (job, sealed) = (assignment.job, seal(&app, &fleet.cloud, assignment.job).await);
-    let machine = Machine::here()?;
+    let machine = Machine::here(&Stop::new())?;
     let dir = scratch.keep(unique_dir("worker"));
     let result = task::spawn_blocking(move || runner::execute(&assignment, &sealed, &dir, &machine)).await?;
     assert!(matches!(result, JobResult::Checks { .. }), "{result:?}");
@@ -630,6 +632,7 @@ async fn an_unknown_execution_setting_is_refused(_app: Application) -> laravel::
 // talks to it only over HTTPS, or plain HTTP to its own machine.
 #[laravel::test(app = worker_machine)]
 async fn a_worker_asks_for_work_with_its_token(_app: Application) -> laravel::Result<()> {
+    let _docker = process::fake().with("docker version *", "29.1.0\n");
     let http = client::fake()
         .with("tollgate.test/api/worker/claims", |_: &Request| {
             client::response().status(204)
@@ -643,10 +646,22 @@ async fn a_worker_asks_for_work_with_its_token(_app: Application) -> laravel::Re
     Ok(())
 }
 
+// Acceptance (V20): a worker whose Docker isn't running takes no job it could only fail.
+#[laravel::test(app = worker_machine)]
+async fn a_worker_without_docker_takes_no_job(_app: Application) -> laravel::Result<()> {
+    let _docker = process::fake().with("docker version *", process::result().exit_code(1));
+    let http = client::fake().prevent_stray_requests();
+    let refused = runner::work(true).await.unwrap_err();
+    assert!(refused.to_string().contains("Docker isn't running."), "{refused}");
+    http.assert_sent_count(0);
+    Ok(())
+}
+
 // A worker rides out a control plane it can't reach for a moment, and stops for good
 // only when the control plane no longer knows its token.
 #[laravel::test(app = worker_machine)]
 async fn a_worker_keeps_asking_until_its_token_is_refused(_app: Application) -> laravel::Result<()> {
+    let _docker = process::fake().with("docker version *", "29.1.0\n");
     let http = client::fake()
         .with(
             "tollgate.test/api/worker/claims",
@@ -727,7 +742,7 @@ async fn a_review_job_goes_to_another_worker_and_counts_only_against_the_change(
     let names: Vec<&str> = job.reviewers.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(names, ["security", "style"]);
     let (id, sealed) = (assignment.job, seal(&app, &fleet.cloud, assignment.job).await);
-    let machine = Machine::here()?;
+    let machine = Machine::here(&Stop::new())?;
     let dir = scratch.keep(unique_dir("worker"));
     let mut result = task::spawn_blocking(move || runner::execute(&assignment, &sealed, &dir, &machine)).await?;
     let JobResult::Review { reviewed } = &mut result else {

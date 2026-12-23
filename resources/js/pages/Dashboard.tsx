@@ -55,6 +55,9 @@ interface Usage {
         week_used_percent: number | null;
         week_limit_percent: number | null;
         week_resets_at: string | null;
+        five_hour_used_percent: number | null;
+        five_hour_limit_percent: number | null;
+        five_hour_resets_at: string | null;
     } | null;
     chatgpt: { week_used: number; weekly_token_limit: number | null } | null;
     budgets: { organization: string; spent_cents: number; reserved_cents: number; limit_cents: number | null }[];
@@ -600,17 +603,38 @@ function Meter({
     );
 }
 
-/** How much of the person's plans is used this week, and of the budgets they manage this month. */
+/** How much of the person's plans is used, and of the budgets they manage this month. */
 function Used({ usage }: { usage: Usage }) {
     const { claude, chatgpt, budgets } = usage;
     if (!claude && !chatgpt && budgets.length === 0) return null;
     const used = claude?.week_used_percent ?? null;
+    const hours = claude?.five_hour_used_percent ?? null;
+    const resets =
+        claude?.five_hour_resets_at &&
+        new Date(claude.five_hour_resets_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     return (
         <Card title="Used so far">
             <ul className="grid gap-4 px-5 pb-5">
+                {claude && hours !== null && (
+                    <Meter
+                        name="Claude plan, 5 hours"
+                        logo="claude"
+                        value={`${hours}%`}
+                        note={[
+                            resets && `Resets at ${resets}`,
+                            claude.five_hour_limit_percent !== null &&
+                                `runs stop at ${claude.five_hour_limit_percent}%`,
+                        ]
+                            .filter(Boolean)
+                            .join(', ')}
+                        used={hours}
+                        limit={100}
+                        href="/accounts"
+                    />
+                )}
                 {claude && (
                     <Meter
-                        name="Claude plan"
+                        name={hours === null ? 'Claude plan' : 'Claude plan, week'}
                         logo="claude"
                         value={used === null ? '–' : `${used}%`}
                         note={

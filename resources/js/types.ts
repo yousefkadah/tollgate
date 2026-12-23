@@ -47,6 +47,7 @@ export type RunStatus =
     | 'delivered'
     | 'blocked'
     | 'declined'
+    | 'stopped'
     | 'sent_back';
 
 /** How far a run got on one step. */
@@ -307,6 +308,13 @@ export interface LoopRules {
     retries_checks: boolean;
 }
 
+/** The last attempt at a change before this one, from the same source. */
+export interface AttemptBefore {
+    number: number;
+    hash: string;
+    patch: string;
+}
+
 export interface GuidePlace {
     path: string;
     line: number | null;
@@ -389,6 +397,8 @@ export interface Project {
     image: string;
     /** The project's own agent command. Empty for one added from the console. */
     agent_command: string[];
+    /** When someone removed it: nothing starts in it until it is brought back. */
+    removed_at: string | null;
 }
 
 export interface RunEvent {

@@ -1074,3 +1074,71 @@ The first study with the real Claude Code suggested a sound change to files the 
 - **The trust core judges each place** with the same `EffectiveScope::denial` a run's change is checked by, against the rules in force when the page is shown, so a changed rule counts at once. If any place is refused, the page says a person has to make the change, and no run starts from the suggestion.
 
 This guards nothing: a run's own scope check still decides, whatever a suggestion says. It only saves people a run that can't end well.
+
+## 0079 A project can be changed, and is removed without losing its history
+
+**Decided:** December 2026.
+
+A project was fixed when it was added, including its image, so a new agent version meant a second project. Nothing could be removed.
+
+- **Its name, branch and image change on the Projects page,** and these and its data class with `tollgate:change-project`. Its source doesn't: another repository is another project. Whoever may propose rules may change it, by the same rule in the trust core that lets them add one (0060).
+- **A run keeps what it started with.** The image is copied onto the run, so a change never swaps the image under a run at work, and the evidence stays true. The branch can't change while changes are open, because their requests go to the old one.
+- **Removing hides it.** It leaves every list where work could start, and its history stays: runs, journals, evidence, metrics and outside checks. It can be brought back. It is refused while a run is queued, at work or waiting for approval.
+- **Each change is in the organization's journal,** with what it was before.
+
+**Trade-off:** nothing is ever deleted, so a removed project's name stays taken. An audit needs the history more than a person needs the name.
+
+## 0080 A person can stop a run at any time
+
+**Decided:** December 2026.
+
+Only a run on a person's own computer could be given up. One in the sandbox went on until it finished or reached its time limit, spending all the while.
+
+- **Whoever started a run may stop it, and so may anyone who may decline its change,** from its page. An API token can't. It covers a run that is queued or at work. One that waits for approval is declined instead, with a reason, and an approved one is already being delivered.
+- **It ends at once.** The status changes first, by a condition only one of two decisions can meet, then the budget settles. The gateway knows no token of a settled run, so its agent can't spend another cent even before it is killed.
+- **The machine at work finds out by itself.** Whichever process holds the sandbox reads the run again every two seconds and asks the trust core's `Stop`, which kills the container or hosted sandbox and refuses to start another. A worker asks the control plane about its job every three seconds, and only "you no longer hold this job" stops it: a control plane it can't reach stops nothing.
+- **Nothing brings it back.** Every stage looks whether its run ended before it starts and before it records anything, and no ending replaces another.
+- **It is its own status, `stopped`,** not a failure. Nobody is told that a run failed, and it is never tried again by itself. Giving up a run on a person's own computer is the same act now.
+
+**Trade-off:** what the agent did so far is thrown away. Services starting for a run can hold its container for up to a minute and a half after the stop, though the run itself has ended.
+
+## 0081 On Linux, the way to the gateway goes through a listener for the run's relay alone
+
+**Decided:** December 2026.
+
+`serve` listens on 127.0.0.1. Docker Desktop passes a container's connection to `host.docker.internal` on to it. Docker Engine on Linux doesn't: there the name means the bridge's address, where nothing listens. Agents that call their model through the gateway could reach it only if someone opened the server to every network.
+
+- **Tollgate listens on the bridge's address itself,** on a free port, for as long as one run's relay lives, and passes connections on to its own port on loopback. It takes connections from that relay's address alone and closes any other at once. Nothing has to be configured, and the console stays on loopback.
+- **It steps aside** where the bridge isn't an address of this machine, as with Docker Desktop, and where a server already answers there, so a deployment opened with a firewall rule for its port stays as it was.
+- **The way is tried before the agent starts.** If nothing answers, the run ends and says so, instead of an agent failing on its model after minutes.
+- **A release proves it.** The sandbox's tests run on Linux, on both architectures, before the images are published.
+
+**Trade-off:** a firewall that blocks containers from the host blocks this too, and has to let Docker's bridge in. Rootless Docker's bridge is in a network of its own, so `TOLLGATE_GATEWAY_HOST` still has to be set there.
+
+## 0082 A later attempt is shown against the last one, and in doubt a line is new
+
+**Decided:** December 2026.
+
+Sending a change back meant reading all of it again, and an AI reviewer's findings named a file and line somewhere else on the page.
+
+- **Two attempts can be compared exactly,** because every attempt starts from the same sealed source. The page compares this attempt with the last one that made a change, in the browser, from the two stored patches.
+- **A file is "the same" only if Git wrote the very same change for it,** which names the hash of the result. Such files are folded, and keep the tick of someone who read them in the attempt before. A tick was never an approval.
+- **A line counts as known only if the last attempt changed it in the same place.** Moved, repeated or unclear lines are marked new, so the marks can show too much and never too little. Lines the last attempt had and this one doesn't are counted, and files it no longer changes are named.
+- **The whole change stays one click away and is what is approved.** Showing only what's new is a choice the reader makes, never the start.
+- **A finding stands at its line** and its place in the list leads there. It still only adds points and approvals.
+
+**Trade-off:** a comparison with an attempt from another source, such as a new run for the same ticket, isn't made.
+
+## 0083 Both limits of a Claude plan are watched, and their person is told
+
+**Decided:** December 2026.
+
+Tollgate read the weekly limit of a person's Claude plan and not the one for each five hours, which people meet far more often. Nothing said that a limit was reached or had reset.
+
+- **Both are read** from what Claude Code gives its status line, each on its own, since either may be missing. A person can set a share of each at which Claude Code stops. The trust core decides, by the same rule for both.
+- **Only a share a person set stops Claude Code.** A plan that is used up is told and stops nobody: Claude Code decides that itself, and some plans go on past the limit for money.
+- **They are told once when a limit is reached and once when it has reset,** with the runs that wait for their Claude Code. If the other limit is still reached, they are told that instead. Whoever raises their share is told nothing later.
+- **Nobody else hears about it.** How much of a plan is used is its owner's to know, so these two messages never go to a shared channel or a webhook.
+- **`serve` looks every minute** for limits that have reset. After the computer slept, it says so when it wakes.
+
+**Trade-off:** the figures are as old as Claude Code's last answer in a run, so use elsewhere shows only after the next one. The ChatGPT plan has its own weekly limit, counted over the last seven days, which has no moment it resets, so nothing is said about it.

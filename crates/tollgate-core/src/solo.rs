@@ -7,7 +7,7 @@
 //! organization, and the caller records that it was their own approval. As soon as someone
 //! joins, two people are needed again, also for a change proposed before.
 //!
-//! The same holds for adding a project from the console ([`may_add_project`]). A project
+//! The same holds for adding or changing a project from the console ([`may_add_project`]). A project
 //! names the image its checks run in, and an image whose test command always succeeds
 //! would get past checks that took two people to agree on. In a team that stays with
 //! whoever runs Tollgate, on its command line.
@@ -48,7 +48,8 @@ pub enum Refusal {
     Nameless,
     /// They proposed the change, and aren't the only person in the organization.
     SecondPersonNeeded,
-    /// Others belong to the organization, so projects are added on the command line.
+    /// Others belong to the organization, so projects are added and changed on the command
+    /// line.
     ProjectsNeedTheCommand,
     /// Others have accounts on this Tollgate, so a folder on its computer may be theirs.
     FolderOnSharedComputer,
@@ -60,10 +61,10 @@ impl fmt::Display for Refusal {
             Refusal::Nameless => "An approval must name who proposed the change and who approves it.",
             Refusal::SecondPersonNeeded => "A second admin must approve a rule version you proposed.",
             Refusal::ProjectsNeedTheCommand => {
-                "Your organization has other people in it, so whoever runs Tollgate adds projects, with `tollgate:project`."
+                "Your organization has other people in it, so whoever runs Tollgate adds and changes projects, with `tollgate:project` and `tollgate:change-project`."
             }
             Refusal::FolderOnSharedComputer => {
-                "Other people have accounts on this Tollgate, so folders on its computer are added with `tollgate:project`."
+                "Other people have accounts on this Tollgate, so folders on its computer are added and changed with `tollgate:project` and `tollgate:change-project`."
             }
         })
     }
@@ -97,7 +98,7 @@ pub enum Source {
 }
 
 /// Whether someone may add a project from the console to an organization of these
-/// `people`, on a Tollgate where `accounts` people have an account in all.
+/// `people`, or change the image, the branch or the name of one there, on a Tollgate where `accounts` people have an account in all.
 pub fn may_add_project(people: People, source: Source, accounts: u64) -> Result<(), Refusal> {
     if !people.alone() {
         return Err(Refusal::ProjectsNeedTheCommand);

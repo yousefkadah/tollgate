@@ -65,6 +65,8 @@ impl Notice {
             NotificationEvent::ProposalWaiting => format!("A proposal waits to be started: {title}"),
             NotificationEvent::RunFailed => format!("{title} failed"),
             NotificationEvent::RunBlocked => format!("{title} was blocked"),
+            // These have a message of their own: [`PlanNotice`].
+            NotificationEvent::PlanLimitReached | NotificationEvent::PlanLimitReset => title.clone(),
         }
     }
 
@@ -80,9 +82,11 @@ impl Notice {
             NotificationEvent::RunAwaitingApproval => "Review the change",
             NotificationEvent::RuleVersionAwaitingApproval => "Review the rules",
             NotificationEvent::ProposalWaiting => "Open the proposal",
-            NotificationEvent::RunWaitingForPerson | NotificationEvent::RunFailed | NotificationEvent::RunBlocked => {
-                "Open the run"
-            }
+            NotificationEvent::RunWaitingForPerson
+            | NotificationEvent::RunFailed
+            | NotificationEvent::RunBlocked
+            | NotificationEvent::PlanLimitReached
+            | NotificationEvent::PlanLimitReset => "Open the run",
         }
     }
 
@@ -126,36 +130,27 @@ impl Notice {
             facts.push(json!({ "title": "Risk", "value": risk }));
         }
         facts.push(json!({ "title": self.needed_label(), "value": teams_text(&cut(&self.needed, 500)) }));
-        TeamsMessage(json!({
-            "type": "message",
-            "attachments": [{
-                "contentType": "application/vnd.microsoft.card.adaptive",
-                "contentUrl": null,
-                "content": {
-                    "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
-                    "type": "AdaptiveCard",
-                    "version": "1.4",
-                    "body": [
-                        {
-                            "type": "TextBlock",
-                            "text": teams_text(&self.heading(personal)),
-                            "weight": "Bolder",
-                            "size": "Medium",
-                            "wrap": true,
-                        },
-                        { "type": "FactSet", "facts": facts },
-                        {
-                            "type": "TextBlock",
-                            "text": "Approvals happen in the console, with the run's code.",
-                            "isSubtle": true,
-                            "size": "Small",
-                            "wrap": true,
-                        },
-                    ],
-                    "actions": [{ "type": "Action.OpenUrl", "title": self.action(), "url": self.url }],
-                },
-            }],
-        }))
+        TeamsMessage::card(
+            vec![
+                json!({
+                    "type": "TextBlock",
+                    "text": teams_text(&self.heading(personal)),
+                    "weight": "Bolder",
+                    "size": "Medium",
+                    "wrap": true,
+                }),
+                json!({ "type": "FactSet", "facts": facts }),
+                json!({
+                    "type": "TextBlock",
+                    "text": "Approvals happen in the console, with the run's code.",
+                    "isSubtle": true,
+                    "size": "Small",
+                    "wrap": true,
+                }),
+            ],
+            self.action(),
+            &self.url,
+        )
     }
 
     fn webhook_message(&self) -> laravel::Result<WebhookMessage> {
@@ -235,6 +230,78 @@ pub struct NoticeEmail {
     pub risk: Option<String>,
     pub needed_label: String,
     pub needed: String,
+    pub action: String,
+    pub url: String,
+    pub settings_url: String,
+}
+
+/// A limit of the person's own Claude plan, reached or reset. It goes to them alone.
+#[derive(Clone, Debug, Serialize)]
+pub struct PlanNotice {
+    pub event: NotificationEvent,
+    pub heading: String,
+    pub detail: String,
+    /// What the button says, and where it leads.
+    pub action: String,
+    pub url: String,
+}
+
+#[notification]
+impl PlanNotice {
+    fn mail(&self, _person: &Person) -> PlanEmail {
+        PlanEmail {
+            heading: self.heading.clone(),
+            detail: self.detail.clone(),
+            action: self.action.clone(),
+            url: self.url.clone(),
+            settings_url: format!("{}/notifications", app_url()),
+        }
+    }
+
+    fn slack(&self, _person: &Person) -> slack::Message {
+        slack::Message::new(&self.heading)
+            .section(Section::new(format!("*{}*\n{}", self.heading, self.detail)))
+            .actions([Button::link(&self.action, &self.url).primary()])
+            .unfurl_links(false)
+    }
+
+    #[via(Teams)]
+    fn teams(&self, _person: &Person) -> TeamsMessage {
+        TeamsMessage::card(
+            vec![
+                json!({
+                    "type": "TextBlock",
+                    "text": teams_text(&self.heading),
+                    "weight": "Bolder",
+                    "size": "Medium",
+                    "wrap": true,
+                }),
+                json!({ "type": "TextBlock", "text": teams_text(&self.detail), "wrap": true }),
+            ],
+            &self.action,
+            &self.url,
+        )
+    }
+
+    fn channels(&self, person: &Person, channels: &mut Selected<Self, Person>) {
+        if person.choices.email.contains(&self.event) {
+            channels.add(Mail);
+        }
+        if person.choices.slack.contains(&self.event) {
+            channels.add(Slack);
+        }
+        if person.choices.teams.contains(&self.event) {
+            channels.add(Teams);
+        }
+    }
+}
+
+/// The same by email, rendered from `resources/views/mail/plan.html`.
+#[derive(Mailable)]
+#[mail(subject = "{heading}", view = "mail.plan")]
+pub struct PlanEmail {
+    pub heading: String,
+    pub detail: String,
     pub action: String,
     pub url: String,
     pub settings_url: String,
@@ -343,6 +410,25 @@ pub struct Teams;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct TeamsMessage(pub Value);
+
+impl TeamsMessage {
+    fn card(body: Vec<Value>, action: &str, url: &str) -> TeamsMessage {
+        TeamsMessage(json!({
+            "type": "message",
+            "attachments": [{
+                "contentType": "application/vnd.microsoft.card.adaptive",
+                "contentUrl": null,
+                "content": {
+                    "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                    "type": "AdaptiveCard",
+                    "version": "1.4",
+                    "body": body,
+                    "actions": [{ "type": "Action.OpenUrl", "title": action, "url": url }],
+                },
+            }],
+        }))
+    }
+}
 
 #[notification::channel(name = "teams")]
 impl Teams {

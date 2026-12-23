@@ -70,5 +70,8 @@ jobs:
               with:
                   cache-on-failure: true
 
+            - name: Try the sandbox and the way to the gateway
+              run: cargo test -p tollgate-core --test sandbox
+
             - name: Run each CLI through the gateway
               run: cargo test -p tollgate --test agent_images

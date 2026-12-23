@@ -16,6 +16,7 @@ use crate::models::{
     User,
 };
 use crate::support::artifacts::StoredRequirement;
+use tollgate_core::own_computer::Window;
 use tollgate_core::review::DEFAULT_ATTEMPTS;
 
 /// Which tracker ticket to preview on the start-run page.
@@ -126,6 +127,27 @@ async fn attempts_of(run: &AgentRun) -> laravel::Result<Vec<serde_json::Value>> 
     Ok(attempts)
 }
 
+/// The last attempt before `run` that made a change to the same source, so that its reader
+/// can see what is new since.
+async fn attempt_before(run: &AgentRun) -> laravel::Result<Option<serde_json::Value>> {
+    if run.patch.is_none() {
+        return Ok(None);
+    }
+    let mut previous = run.previous_run_id;
+    for _ in 0..MAX_ATTEMPT_WALK {
+        let Some(id) = previous else { break };
+        let earlier = AgentRun::find_or_fail(id).await?;
+        if earlier.base_commit == run.base_commit
+            && earlier.project_id == run.project_id
+            && let (Some(patch), Some(hash)) = (earlier.patch_text(), &earlier.patch_hash)
+        {
+            return Ok(Some(json!({ "number": earlier.attempt, "hash": hash, "patch": patch })));
+        }
+        previous = earlier.previous_run_id;
+    }
+    Ok(None)
+}
+
 /// More attempts than any rules allow, so a damaged chain can't loop.
 const MAX_ATTEMPT_WALK: usize = 16;
 
@@ -159,7 +181,7 @@ pub async fn create(
         if !membership.role.starts_runs() {
             continue;
         }
-        let owned = Project::query()
+        let owned = Project::kept()
             .filter(Project::organization_id.eq(membership.organization_id))
             .order_by(Project::name.asc())
             .get()
@@ -368,6 +390,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
         && stages::may_approve(&agent_run, &user).await?;
     let may_decide = awaiting && user.can(AgentRunPolicy::approve, &agent_run).await?;
     let can_decline = may_decide;
+    let can_stop = stages::may_stop(agent_run.status) && user.can(AgentRunPolicy::stop, &agent_run).await?;
     // The page still shows a run whose rules no longer read; sending back checks them itself.
     let in_force = rules::for_run(&agent_run).await.ok();
     let review = in_force.as_ref().map(|rules| &rules.review);
@@ -413,13 +436,12 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
         && agent_run.requested_by_id != user.id
     {
         standing["command"] = json!(null);
-        standing["can_stop"] = json!(user.can(AgentRunPolicy::approve, &agent_run).await?);
     }
     // How much of a plan is used is its owner's to see.
     let week = match agent_run.on_own_computer() && agent_run.requested_by_id == user.id {
         true => own_computer::account(user.id).await?.map(|account| {
             json!({
-                "used_percent": account.week().map(|week| week.percent()),
+                "used_percent": account.used(Window::Week).map(|week| week.percent()),
                 "limit_percent": account.week_limit_percent,
             })
         }),
@@ -461,9 +483,11 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             approvals,
             rules,
             patch,
+            before => attempt_before(&agent_run).await?,
             code,
             canApprove => can_approve,
             canDecline => can_decline,
+            canStop => can_stop,
             canSendBack => can_send_back,
             declined,
             attempts,

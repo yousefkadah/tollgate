@@ -1,12 +1,12 @@
 import { Form, Link, router, usePage } from '@inertiajs/react';
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 
-import CommandBox from '../../components/CommandBox';
 import Layout from '../../components/Layout';
 import DraftNote from '../../components/helper/DraftNote';
 import { useDraft } from '../../components/helper/store';
 import { Icon, type IconName } from '../../components/icons';
 import { Logo } from '../../components/logos';
+import { type Build, Field, ImageField, input } from '../../components/projects/fields';
 import type { Organization } from '../../types';
 
 type Host = 'local' | 'github' | 'gitlab' | 'azure_devops' | 'bitbucket';
@@ -21,7 +21,7 @@ interface Found {
     image: string | null;
     check: string | null;
     /** An image with the project's packages: its name, and the command that builds it. */
-    build: { image: string; command: string } | null;
+    build: Build | null;
     protected: string[];
     files: number;
     /** Whether that is all of them. */
@@ -63,8 +63,6 @@ const stackNames: Record<string, string> = {
     make: 'Make',
 };
 
-const input = 'w-full rounded-lg border border-rule px-3 py-2 focus:border-sign';
-
 /** One numbered part of the form, joined to the next by a line. */
 function Step({
     number,
@@ -101,86 +99,6 @@ function Step({
                 {children}
             </div>
         </section>
-    );
-}
-
-function Field({
-    name,
-    label,
-    hint,
-    error,
-    children,
-}: {
-    name: string;
-    label: string;
-    hint?: ReactNode;
-    error?: string;
-    children: ReactNode;
-}) {
-    return (
-        <div>
-            <label htmlFor={name} className="mb-1 block text-sm font-medium">
-                {label}
-            </label>
-            {children}
-            {error && <p className="mt-1 text-sm text-stop">{error}</p>}
-            {hint && <p className="mt-1 text-xs text-muted">{hint}</p>}
-        </div>
-    );
-}
-
-/** The image, with how to build one that has the project's packages: the sandbox can't download any. */
-function ImageField({ found, asked, error }: { found: Found | null; asked?: string; error?: string }) {
-    const [image, setImage] = useState(asked ?? found?.image ?? '');
-    const build = found?.build;
-    return (
-        <>
-            <Field
-                name="image"
-                label="The Docker image it runs in"
-                error={error}
-                hint="Tollgate pins it to the version it has now, so every run uses the same one."
-            >
-                <input
-                    id="image"
-                    name="image"
-                    required
-                    placeholder="node:24-bookworm-slim"
-                    value={image}
-                    onChange={(event) => setImage(event.target.value)}
-                    className={`${input} font-mono text-sm`}
-                />
-            </Field>
-            <div className="rounded-lg bg-amber/10 p-4 text-sm ring-1 ring-amber/50">
-                <p className="flex items-start gap-2">
-                    <Icon name="warning" className="mt-0.5 size-4 shrink-0" />
-                    <span>
-                        <span className="font-medium">Does the command need installed packages?</span> The sandbox
-                        can&apos;t download them, so they must be in the image.{' '}
-                        {build ? 'Build one that has them:' : 'Build one that has them, and name it here.'}
-                    </span>
-                </p>
-                {build && (
-                    <div className="mt-3 space-y-3">
-                        <CommandBox command={build.command} />
-                        {image === build.image ? (
-                            <p className="flex items-center gap-1.5 font-medium text-sign">
-                                <Icon name="check" className="size-4" />
-                                Checks will run in {build.image}. Build it before you add the project.
-                            </p>
-                        ) : (
-                            <button
-                                type="button"
-                                onClick={() => setImage(build.image)}
-                                className="rounded-lg border border-rule bg-white px-3 py-1.5 font-medium text-sign hover:border-sign"
-                            >
-                                Use this image
-                            </button>
-                        )}
-                    </div>
-                )}
-            </div>
-        </>
     );
 }
 
@@ -439,7 +357,11 @@ export default function Create({
                                             className={`${input} font-mono text-sm`}
                                         />
                                     </Field>
-                                    <ImageField found={found} asked={drafted?.image} error={errors.image} />
+                                    <ImageField
+                                        given={drafted?.image ?? found?.image ?? ''}
+                                        build={found?.build ?? null}
+                                        error={errors.image}
+                                    />
                                 </div>
                             </Step>
                             <Step

@@ -212,7 +212,7 @@ async fn assign(job: &WorkerJob, mut run: AgentRun, sandbox: &str) -> laravel::R
             let rules = rules::for_run(&run).await?;
             let patch = runs::stored_patch(&run)?;
             Work::Checks(ChecksJob {
-                image: project.image.clone(),
+                image: run.image_in(&project).to_string(),
                 checks: rules
                     .checks
                     .iter()
@@ -318,28 +318,23 @@ pub async fn persons_job(run: &AgentRun) -> laravel::Result<Option<WorkerJob>> {
     .await
 }
 
-/// Takes what a person made of a run on their own computer, or why they gave it up, and
-/// wakes the run. Like [`accept`], it only stores it.
+/// Takes what a person made of a run on their own computer, and wakes the run. Like
+/// [`accept`], it only stores it.
 pub async fn accept_from_person(
     run: &AgentRun,
     job: &WorkerJob,
-    made: Result<(AgentRan, Vec<u8>), String>,
+    ran: AgentRan,
+    changes: Vec<u8>,
 ) -> laravel::Result<()> {
-    let stored = match made {
-        Ok((ran, changes)) => {
-            let path = RunDirs::of(run.id).root.join(CHANGES);
-            task::spawn_blocking(move || fs::write(path, changes)).await??;
-            json!({ "ran": ran })
-        }
-        Err(reason) => json!({ "error": reason }),
-    };
+    let path = RunDirs::of(run.id).root.join(CHANGES);
+    task::spawn_blocking(move || fs::write(path, changes)).await??;
     let answered = update!(WorkerJob::query().filter(
         WorkerJob::id.eq(job.id)
             & WorkerJob::kind.eq(JobKind::Person)
             & WorkerJob::status.is_in([JobStatus::Queued, JobStatus::Claimed])
     ) {
         status: JobStatus::Done,
-        result: Some(laravel::db::Json(stored)),
+        result: Some(laravel::db::Json(json!({ "ran": ran }))),
         finished_at: Some(laravel::now()),
     })
     .await?;
@@ -502,12 +497,29 @@ async fn close(job_id: u64) -> laravel::Result<WorkerJob> {
     WorkerJob::find_or_fail(job_id).await
 }
 
+/// Calls off the jobs of a run that a person stopped, so no worker takes one, and one at
+/// work is told so when it asks.
+pub async fn call_off(run: &AgentRun) -> laravel::Result<()> {
+    update!(WorkerJob::query().filter(
+        WorkerJob::agent_run_id.eq(run.id) & WorkerJob::status.is_in([JobStatus::Queued, JobStatus::Claimed])
+    ) {
+        status: JobStatus::Expired,
+        finished_at: Some(laravel::now()),
+    })
+    .await?;
+    Ok(())
+}
+
+/// Refuses unless `worker` still holds `job`: it was called off, or someone else's.
+pub fn still_held(worker: &Worker, job: &WorkerJob) -> laravel::Result<()> {
+    held_by(worker, job)
+}
+
 /// The worker's stored answer, or `None` with the run stopped if there is none to use.
 async fn answer(run: &mut AgentRun, job: &WorkerJob, task: &str) -> laravel::Result<Option<serde_json::Value>> {
-    let by_person = job.kind == JobKind::Person;
     if job.status == JobStatus::Expired {
         journal::record(run, "job.expired", json!({ "job": job.id, "kind": job.kind })).await?;
-        if by_person {
+        if job.kind == JobKind::Person {
             let failure = format!("Claude Code handed nothing back within {PERSON_DAYS} days.");
             runs::end(run, RunStatus::Failed, &failure).await?;
             return Ok(None);
@@ -520,11 +532,7 @@ async fn answer(run: &mut AgentRun, job: &WorkerJob, task: &str) -> laravel::Res
     }
     let answer = job.result.as_ref().map(|result| result.0.clone()).unwrap_or_default();
     if let Some(error) = answer.get("error").and_then(|error| error.as_str()) {
-        let failure = if by_person {
-            error.to_string()
-        } else {
-            format!("The worker could not {task}: {error}")
-        };
+        let failure = format!("The worker could not {task}: {error}");
         runs::end(run, RunStatus::Failed, &failure).await?;
         return Ok(None);
     }

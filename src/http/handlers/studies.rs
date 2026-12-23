@@ -35,7 +35,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     let mut organizations = Vec::new();
     for membership in Membership::of(&user).await? {
         let organization = Organization::find_or_fail(membership.organization_id).await?;
-        let projects = Project::query()
+        let projects = Project::kept()
             .filter(Project::organization_id.eq(organization.id))
             .order_by(Project::name.asc())
             .get()

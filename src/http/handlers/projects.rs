@@ -5,10 +5,12 @@ use serde::Serialize;
 use serde_json::json;
 use tollgate_core::solo::Source;
 
-use crate::actions::projects::{self, Found, NewProject};
+use crate::actions::projects::{self, Found, NewProject, Refused, Settings};
 use crate::integrations::Connection;
 use crate::integrations::code_host::browse::{self, Repository};
-use crate::models::{CodeHost, Integration, Membership, Organization, OrganizationPolicy, Project, ProjectUse, User};
+use crate::models::{
+    CodeHost, Integration, Membership, Organization, OrganizationPolicy, Project, ProjectPolicy, ProjectUse, User,
+};
 
 /// What to read on the page that adds a project.
 #[laravel::query]
@@ -43,6 +45,17 @@ pub struct AddProject {
     image: String,
 }
 
+#[laravel::input]
+#[validate(authorize(ProjectPolicy::change, route))]
+pub struct ChangeProject {
+    #[validate(required, max_length(100))]
+    name: String,
+    #[validate(required, max_length(255))]
+    branch: String,
+    #[validate(required, max_length(255))]
+    image: String,
+}
+
 /// Every project of the person's organizations, and which uses which.
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let mut organizations = Vec::new();
@@ -53,9 +66,11 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             .order_by(Project::name.asc())
             .get()
             .await?;
+        let (projects, removed): (Vec<Project>, Vec<Project>) =
+            projects.into_iter().partition(|project| project.removed_at.is_none());
         let ids: Vec<u64> = projects.iter().map(|project| project.id).collect();
         let uses = ProjectUse::query()
-            .filter(ProjectUse::project_id.is_in(ids))
+            .filter(ProjectUse::project_id.is_in(ids.clone()) & ProjectUse::used_project_id.is_in(ids))
             .order_by(ProjectUse::id.asc())
             .get()
             .await?;
@@ -63,6 +78,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             "id": organization.id,
             "name": organization.name,
             "projects": projects,
+            "removed": removed,
             "uses": uses,
             "may_link": user.can(OrganizationPolicy::propose_rules, &organization).await?,
             "may_add": user.can(OrganizationPolicy::add_projects, &organization).await?,
@@ -138,23 +154,15 @@ pub async fn store(
         if !projects::hosted_repository(form.repo.trim(), form.host) {
             invalid!(repo => format!("That isn't a repository's path: {}", projects::REPOSITORY_FORMS));
         }
-        // It becomes part of a Git command, like the path.
-        if form.branch.starts_with('-')
-            || form
-                .branch
-                .contains(|c: char| c.is_whitespace() || ":~^?*[\\".contains(c))
-        {
+        if !projects::is_branch(&form.branch) {
             invalid!(branch => "That isn't a branch's name.");
         }
         form.repo.trim().to_string()
     };
     let name = form.name.trim();
-    if Project::query()
-        .filter(Project::organization_id.eq(organization.id) & Project::name.eq(name))
-        .exists()
-        .await?
-    {
-        invalid!(name => format!("You already have a project named {name}."));
+    let taken = Project::first_where(Project::organization_id.eq(organization.id) & Project::name.eq(name)).await?;
+    if let Some(taken) = taken {
+        invalid!(name => projects::name_taken(&taken));
     }
     let check = form.check.trim();
     if check.is_empty() {
@@ -190,7 +198,7 @@ pub async fn store(
         added => added?,
     };
 
-    let others = Project::query()
+    let others = Project::kept()
         .filter(Project::organization_id.eq(project.organization_id) & Project::id.ne(project.id))
         .exists()
         .await?;
@@ -259,4 +267,81 @@ async fn connected(organization: &Organization) -> laravel::Result<Vec<CodeHost>
     .into_iter()
     .filter(|host| integrations.iter().any(|i| Some(i.provider) == host.provider()))
     .collect())
+}
+
+/// The project's settings, for someone who may change them, and how to remove it.
+pub async fn edit(user: Authenticated<User>, project: Project) -> laravel::Result<Page> {
+    user.authorize(ProjectPolicy::remove, &project).await?;
+    let organization = project.load_organization().await?;
+    let refusal = organization.may_add_project(project.source()).await?.err();
+    // An image with the packages the project has now, for a folder Tollgate can read.
+    let build = if refusal.is_none() && project.code_host == CodeHost::Local {
+        projects::look(&project.repo).await?.ok().and_then(|found| found.build)
+    } else {
+        None
+    };
+    Ok(inertia::render(
+        "Projects/Edit",
+        props! {
+            project,
+            // Why it takes the command line, where it does.
+            refusal => refusal.map(|refusal| refusal.to_string()),
+            build,
+        },
+    ))
+}
+
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    mut project: Project,
+    Valid(form): Valid<ChangeProject>,
+) -> laravel::Result<Redirect> {
+    let branch = form.branch.trim();
+    if !projects::is_branch(branch) {
+        invalid!(branch => "That isn't a branch's name.");
+    }
+    if project.code_host == CodeHost::Local
+        && branch != project.default_branch
+        && !projects::has_branch(&project.repo, branch).await?
+    {
+        invalid!(branch => format!("The repository has no branch named {branch}."));
+    }
+    let image = match projects::pin(&form.image).await? {
+        Ok(image) => image,
+        Err(problem) => invalid!(image => problem),
+    };
+    let settings = Settings {
+        name: form.name.trim().to_string(),
+        default_branch: branch.to_string(),
+        image,
+        ..Settings::of(&project)
+    };
+    let changed = match projects::change(&mut project, settings, Some(&user)).await? {
+        Ok(changed) => changed,
+        Err(Refused::Name(reason)) => invalid!(name => reason),
+        Err(Refused::Branch(reason)) => invalid!(branch => reason),
+    };
+    let said = match changed {
+        true => format!(
+            "{} is changed. Its next runs use what you set; those under way keep their image.",
+            project.name
+        ),
+        false => "Nothing changed: it was set to that already.".to_string(),
+    };
+    Ok(redirect!(edit, &project).with("status", said))
+}
+
+/// Removes the project from everything agents may work on. It can be brought back.
+pub async fn destroy(Authenticated(user): Authenticated<User>, mut project: Project) -> laravel::Result<Redirect> {
+    user.authorize(ProjectPolicy::remove, &project).await?;
+    if let Err(problem) = projects::remove(&mut project, Some(&user)).await? {
+        return Err(laravel::abort_with(409, problem));
+    }
+    Ok(Redirect::to("/projects").with(
+        "status",
+        format!(
+            "{} is removed. Its runs and records stay, and you can bring it back here.",
+            project.name
+        ),
+    ))
 }

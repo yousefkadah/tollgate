@@ -1,7 +1,7 @@
 //! Acceptance: Claude Code may run on a person's own computer only where the rules say so,
-//! and it stops at the share of their week the person set.
+//! and it stops at the share of their plan the person set.
 
-use tollgate_core::own_computer::{Level, Refusal, WEEK, WeekUse, allowed, may_run, week_reached};
+use tollgate_core::own_computer::{Level, PlanUse, Refusal, Window, allowed, may_run, share_reached};
 use tollgate_core::rules::Mode;
 
 const NOW: u64 = 1_800_000_000;
@@ -38,31 +38,54 @@ fn a_run_must_be_allowed_and_have_a_change_to_hand_back() {
 }
 
 #[test]
-fn a_week_is_read_only_when_it_makes_sense() {
-    let read = |percent: f64, resets_at: u64| WeekUse::reported(percent, resets_at, NOW);
-    let used = read(41.2, NOW + 60).unwrap();
-    // Rounded up, so a limit is never passed unnoticed.
-    assert_eq!((used.percent(), used.resets_at()), (42, NOW + 60));
-    assert_eq!(read(0.0, NOW + 60).unwrap().percent(), 0);
-    assert_eq!(read(100.0, NOW + WEEK).unwrap().percent(), 100);
-    assert_eq!(read(180.0, NOW + 60).unwrap().percent(), 100);
-    for nonsense in [f64::NAN, f64::INFINITY, -1.0] {
-        assert_eq!(read(nonsense, NOW + 60), None, "{nonsense}");
+fn a_limit_is_read_only_when_it_makes_sense() {
+    for window in Window::ALL {
+        let read = |percent: f64, resets_at: u64| PlanUse::reported(window, percent, resets_at, NOW);
+        let used = read(41.2, NOW + 60).unwrap();
+        // Rounded up, so a limit is never passed unnoticed.
+        assert_eq!(
+            (used.window(), used.percent(), used.resets_at()),
+            (window, 42, NOW + 60)
+        );
+        assert_eq!(read(0.0, NOW + 60).unwrap().percent(), 0);
+        assert_eq!(read(100.0, NOW + window.seconds()).unwrap().percent(), 100);
+        assert_eq!(read(180.0, NOW + 60).unwrap().percent(), 100);
+        // All of it is used only when all of it is.
+        assert_eq!(read(99.4, NOW + 60).unwrap().percent(), 99);
+        for nonsense in [f64::NAN, f64::INFINITY, -1.0] {
+            assert_eq!(read(nonsense, NOW + 60), None, "{nonsense}");
+        }
+        assert_eq!(read(41.2, NOW), None, "a window that is over");
+        let too_far = NOW + window.seconds() + 3601;
+        assert_eq!(read(41.2, too_far), None, "longer than the window away");
     }
-    assert_eq!(read(41.2, NOW), None, "a week that is over");
-    assert_eq!(read(41.2, NOW + WEEK + 3601), None, "longer than a week away");
+    assert!(Window::FiveHours.seconds() < Window::Week.seconds());
 }
 
 #[test]
-fn the_limit_holds_until_the_week_resets() {
-    let used = WeekUse::reported(80.0, NOW + 60, NOW);
-    assert!(week_reached(Some(80), used, NOW));
-    assert!(week_reached(Some(50), used, NOW));
-    assert!(!week_reached(Some(81), used, NOW));
-    assert!(!week_reached(None, used, NOW), "no limit set");
-    assert!(!week_reached(Some(80), None, NOW), "nothing reported yet");
-    assert!(!week_reached(Some(80), used, NOW + 60), "a new week began");
-    // Zero is a limit: use none of the plan here.
-    assert!(week_reached(Some(0), None, NOW));
-    assert!(week_reached(Some(0), used, NOW + 60));
+fn the_share_a_person_set_holds_until_the_window_resets() {
+    for window in Window::ALL {
+        let used = PlanUse::reported(window, 80.0, NOW + 60, NOW);
+        assert!(share_reached(Some(80), used, NOW));
+        assert!(share_reached(Some(50), used, NOW));
+        assert!(!share_reached(Some(81), used, NOW));
+        assert!(!share_reached(None, used, NOW), "no share set");
+        assert!(!share_reached(Some(80), None, NOW), "nothing reported yet");
+        assert!(!share_reached(Some(80), used, NOW + 60), "a new window began");
+        // Zero is a share: use none of the plan here.
+        assert!(share_reached(Some(0), None, NOW));
+        assert!(share_reached(Some(0), used, NOW + 60));
+    }
+}
+
+// Acceptance (V20): without a share of their own, a person whose plan is used up is told and
+// never stopped, since some plans go on past it for money.
+#[test]
+fn a_plan_that_is_used_up_is_not_a_share_that_was_set() {
+    let used = PlanUse::reported(Window::FiveHours, 100.0, NOW + 60, NOW);
+    assert!(!share_reached(None, used, NOW));
+    assert!(used.unwrap().used_up(NOW));
+    assert!(!used.unwrap().used_up(NOW + 60), "a new window began");
+    let nearly = PlanUse::reported(Window::FiveHours, 99.9, NOW + 60, NOW);
+    assert!(!nearly.unwrap().used_up(NOW));
 }

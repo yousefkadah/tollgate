@@ -37,7 +37,7 @@ pub struct Collected {
 /// improvement for each one not proposed before. A source that can't be read doesn't
 /// stop the others.
 pub async fn collect() -> laravel::Result<Collected> {
-    let projects = Project::query()
+    let projects = Project::kept()
         .filter(
             Project::sentry_project.is_not_null()
                 | Project::pagerduty_service.is_not_null()

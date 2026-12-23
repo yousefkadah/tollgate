@@ -130,7 +130,7 @@ async fn services(organization: &Organization) -> laravel::Result<Vec<Value>> {
 }
 
 async fn projects(organization: &Organization) -> laravel::Result<Vec<Value>> {
-    let projects = Project::query()
+    let projects = Project::kept()
         .filter(Project::organization_id.eq(organization.id))
         .order_by(Project::id.asc())
         .limit(LISTED)

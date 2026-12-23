@@ -2,6 +2,7 @@ mod common;
 
 use app::actions::runs::{self, NewRun, RunDirs};
 use app::models::{AgentRun, Organization, Role, RunMode, RunStatus};
+use laravel::process;
 use laravel::testing::prelude::*;
 
 use common::{Scratch, active_rules, demo_repo, docker_ready, member, org_rules, project};
@@ -137,4 +138,25 @@ fn build(ticket: &str) -> NewRun {
         improvement: None,
         by_itself: None,
     }
+}
+
+// Acceptance (V20): a run that needs Docker while it isn't running ends at once and says what to
+// do, instead of naming an exit status.
+#[laravel::test(app = common::app)]
+async fn a_run_says_when_docker_is_not_running(_app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let organization = Organization::factory().create().await?;
+    let engineer = member(&organization, Role::Engineer).await?;
+    let repo = demo_repo(&mut scratch);
+    let project = project(&organization, &repo, &["true"]).await?;
+    active_rules(&organization, org_rules()).await?;
+    let _docker = process::fake().with("docker version *", process::result().exit_code(1));
+
+    let run = runs::submit(&project, &engineer, build("Fix add")).await?;
+    let run = AgentRun::find_or_fail(run.id).await?;
+    assert_eq!(run.status, RunStatus::Failed);
+    let failure = run.failure.unwrap();
+    assert!(failure.starts_with("Docker isn't running."), "{failure}");
+    assert!(failure.contains("start this run again"), "{failure}");
+    Ok(())
 }
