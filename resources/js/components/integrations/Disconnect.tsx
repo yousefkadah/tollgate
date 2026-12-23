@@ -8,9 +8,9 @@ import { type IntegrationRow, services } from './services';
 import { losses } from './state';
 
 /** Forgets a connection, once the person saw what stops without it. */
-export default function Disconnect({ row }: { row: IntegrationRow }) {
+export default function Disconnect({ row, beside }: { row: IntegrationRow; beside: boolean }) {
     const [asking, setAsking] = useState(false);
-    const { name } = services[row.provider];
+    const name = nameOf(row, beside);
     return (
         <>
             <button
@@ -22,15 +22,20 @@ export default function Disconnect({ row }: { row: IntegrationRow }) {
                 Disconnect
                 <span className="sr-only"> {name}</span>
             </button>
-            {asking && <Sure row={row} close={() => setAsking(false)} />}
+            {asking && <Sure row={row} beside={beside} close={() => setAsking(false)} />}
         </>
     );
 }
 
-function Sure({ row, close }: { row: IntegrationRow; close: () => void }) {
-    const { name } = services[row.provider];
+/** The service, and whose account it is where others are connected `beside` it. */
+const nameOf = ({ provider, account }: IntegrationRow, beside: boolean) =>
+    beside && account ? `${account} on ${services[provider].name}` : services[provider].name;
+
+function Sure({ row, beside, close }: { row: IntegrationRow; beside: boolean; close: () => void }) {
+    const service = services[row.provider].name;
+    const name = nameOf(row, beside);
     const dialog = useRef<HTMLDialogElement>(null);
-    const stops = losses(name, row.uses);
+    const stops = losses(service, row.uses);
     useEffect(() => {
         const shown = dialog.current;
         shown?.showModal();
@@ -54,7 +59,7 @@ function Sure({ row, close }: { row: IntegrationRow; close: () => void }) {
                         <Icon name="unplug" />
                     </span>
                     <span className="w-10 border-t-2 border-dashed border-stop/60 sm:w-16" />
-                    <Logo service={row.provider} name={name} size="size-12" />
+                    <Logo service={row.provider} name={service} size="size-12" />
                 </div>
                 <h2 id="disconnect-title" className="text-lg font-semibold">
                     Disconnect {name}?
@@ -85,13 +90,14 @@ function Sure({ row, close }: { row: IntegrationRow; close: () => void }) {
                 <p className="mt-2 flex gap-2.5 text-sm">
                     <Icon name="check" className="mt-0.5 size-4 text-sign" />
                     <span>
-                        Your projects, runs and rules here, and everything on {name}. Tollgate deletes only its key, and
-                        you can connect again at any time.
+                        Your projects, runs and rules here, and everything on {service}. Tollgate deletes only its key,
+                        and you can connect again at any time.
+                        {beside && ' The other accounts stay connected.'}
                     </span>
                 </p>
                 {(row.settings.manage_url || row.settings.signed_in) && (
                     <p className="mt-3 text-xs text-muted">
-                        {name} keeps listing Tollgate as allowed until you{' '}
+                        {service} keeps listing Tollgate as allowed until you{' '}
                         {row.settings.manage_url ? (
                             <a
                                 href={row.settings.manage_url}

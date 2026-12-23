@@ -2,6 +2,17 @@
 
 What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](docs/DECISIONS.md) says why.
 
+## Not released yet
+
+**Several GitHub accounts**
+
+- **Your own account and your company's, side by side.** Press **Connect another GitHub account** on the Integrations page. The first stays connected, with its projects. It works for GitLab, Azure DevOps and Bitbucket too.
+- **Each project uses its own account** to read its code and deliver its changes, and never another. The Projects page shows which. **Change** on a project moves it to another account that can read it.
+- **Add a project from the account it is on.** Pick the account, then one of its repositories.
+- **Disconnecting one account leaves the others alone.** The Integrations page lists the projects that have no account now, with a button to choose one.
+- On the console, `tollgate:project` takes `--account` when several could be meant.
+- Your connections and projects stay as they are when you update: each project keeps the account it used.
+
 ## 1.0.0-beta.3 (December 2026)
 
 The third beta. Several agents can share one task, another can write the tests first, and each run starts with what earlier ones learned. Your own Claude Code prepares your projects and answers on every page, and one switcher keeps many projects apart. A person still approves every change.

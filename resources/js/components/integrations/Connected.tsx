@@ -22,16 +22,21 @@ export default function Connected({
     row,
     registered,
     addsProjects,
+    beside,
     open,
 }: {
     row: IntegrationRow;
     registered: boolean;
     addsProjects: boolean;
+    /** Whether other accounts of the same service are connected. */
+    beside: boolean;
     /** Opens the panel that connects a service. */
-    open: (provider: string) => void;
+    open: (provider: string, row?: IntegrationRow) => void;
 }) {
     const { provider, settings, uses, organization_id: organization } = row;
-    const { name } = services[provider];
+    const { name: service } = services[provider];
+    const named = beside && row.account !== null;
+    const name = named ? `${service} as ${row.account}` : service;
     const problem = problemOf(row);
     const { connect, error } = useConnect({ provider, organization, row, registered, open });
     const github = provider === 'github';
@@ -44,7 +49,7 @@ export default function Connected({
         >
             <div className="flex flex-wrap items-start gap-4">
                 <span className="relative">
-                    <Logo service={provider} name={name} size="size-14" />
+                    <Logo service={provider} name={service} size="size-14" />
                     <span
                         aria-hidden="true"
                         className={`absolute -right-2 -bottom-2 grid size-6 place-items-center rounded-full text-white ring-2 ring-white ${problem ? 'bg-stop' : 'bg-sign'}`}
@@ -54,19 +59,26 @@ export default function Connected({
                 </span>
                 <div className="min-w-0 flex-1 basis-56">
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                        <h3 className="text-lg font-semibold">{name}</h3>
+                        <h3 className="text-lg font-semibold">
+                            {service}
+                            {named && <span className="font-normal break-all text-muted"> · {row.account}</span>}
+                        </h3>
                         <span
                             className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${problem ? 'bg-stop text-white' : 'bg-good text-ink'}`}
                         >
                             {problem ? 'Stopped working' : 'Connected'}
                         </span>
                     </div>
-                    <p className="mt-0.5 text-sm break-words">{reached(row)}</p>
+                    <p className="mt-0.5 text-sm break-words">{reached(row, named)}</p>
                 </div>
                 {host && addsProjects && !problem && (
-                    <Link href={`/organizations/${organization}/projects/create?host=${provider}`} className={strong}>
+                    <Link
+                        href={`/organizations/${organization}/projects/create?host=${provider}&integration_id=${row.id}`}
+                        className={strong}
+                    >
                         <Icon name="plus" />
                         Add a project
+                        {named && <span className="sr-only"> from {row.account}</span>}
                     </Link>
                 )}
             </div>
@@ -108,14 +120,14 @@ export default function Connected({
                     </a>
                 )}
                 {!problem && !github && (
-                    <button type="button" onClick={() => open(provider)} className={plain}>
+                    <button type="button" onClick={() => open(provider, row)} className={plain}>
                         <Icon name="edit" />
                         Change
                         <span className="sr-only"> {name}</span>
                     </button>
                 )}
                 {github && (
-                    <button type="button" onClick={() => open('github')} className={plain}>
+                    <button type="button" onClick={() => open('github', row)} className={plain}>
                         <Icon name="key" />
                         {byApp ? 'Use a token instead' : 'Change the token'}
                     </button>
@@ -135,7 +147,7 @@ export default function Connected({
                     <span className="text-xs text-muted">Last checked {ago(settings.checked_at)}</span>
                 )}
                 <span className="sm:ml-auto">
-                    <Disconnect row={row} />
+                    <Disconnect row={row} beside={beside} />
                 </span>
             </div>
             {github && !byApp && !problem && !settings.url && (

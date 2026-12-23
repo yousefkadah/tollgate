@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 
 import Layout from '../../components/Layout';
 import { Icon } from '../../components/icons';
+import { type Account, called } from '../../components/integrations/accounts';
 import { Logo } from '../../components/logos';
 import { hostNames } from '../../components/map/LoopScene';
 import BringBack from '../../components/projects/BringBack';
@@ -19,6 +20,8 @@ interface Owned {
     name: string;
     projects: Project[];
     removed: Project[];
+    /** The accounts connected on code hosts. */
+    accounts: Account[];
     uses: ProjectUse[];
     may_link: boolean;
     may_add: boolean;
@@ -53,7 +56,8 @@ export default function Index({ organizations, skill }: { organizations: Owned[]
 }
 
 function Organization({ organization, named }: { organization: Owned; named: boolean }) {
-    const { id, name, projects, removed, uses, may_link: mayLink, may_add: mayAdd, suggestions } = organization;
+    const { id, name, projects, removed, accounts, uses, suggestions } = organization;
+    const { may_link: mayLink, may_add: mayAdd } = organization;
     const [chosen, setChosen] = useState<number | null>(null);
     const linked = new Set(uses.flatMap((use) => [use.project_id, use.used_project_id]));
     const together = projects.filter((project) => linked.has(project.id));
@@ -87,7 +91,7 @@ function Organization({ organization, named }: { organization: Owned; named: boo
                     className={`divide-y divide-rule rounded-xl border border-rule bg-white shadow-sm ${together.length > 0 ? 'mt-4' : ''}`}
                 >
                     {projects.map((project) => (
-                        <Row key={project.id} project={project} mayChange={mayLink} />
+                        <Row key={project.id} project={project} accounts={accounts} mayChange={mayLink} />
                     ))}
                 </ul>
             )}
@@ -115,8 +119,11 @@ function HostIcon({ project }: { project: Project }) {
 }
 
 /** One project: where it is, where its runs start and what they run in. */
-function Row({ project, mayChange }: { project: Project; mayChange: boolean }) {
+function Row({ project, accounts, mayChange }: { project: Project; accounts: Account[]; mayChange: boolean }) {
     const [image, digest] = project.image.split('@');
+    const account = accounts.find((one) => one.id === project.integration_id);
+    // Worth a word only where the service has several.
+    const through = account && accounts.some((one) => one.host === account.host && one.id !== account.id);
     return (
         <li className="flex items-center gap-3 px-4 py-3">
             <ProjectMark id={project.id} size="medium" />
@@ -135,6 +142,18 @@ function Row({ project, mayChange }: { project: Project; mayChange: boolean }) {
                     {project.repo}
                 </p>
                 <p className="mt-1.5 flex flex-wrap gap-1.5 text-xs">
+                    {through && (
+                        <span className="flex min-w-0 items-center gap-1 rounded-full bg-tint px-2 py-0.5">
+                            <Icon name="people" className="size-3 shrink-0" />
+                            <span className="truncate">{called(account, accounts)}</span>
+                        </span>
+                    )}
+                    {project.code_host !== 'local' && !account && (
+                        <span className="flex items-center gap-1 rounded-full bg-stop/10 px-2 py-0.5 text-stop">
+                            <Icon name="unplug" className="size-3 shrink-0" />
+                            No {hostNames[project.code_host]} account
+                        </span>
+                    )}
                     <span className="flex min-w-0 items-center gap-1 rounded-full bg-tint px-2 py-0.5">
                         <Icon name="branch" className="size-3 shrink-0" />
                         <span className="truncate">{project.default_branch}</span>

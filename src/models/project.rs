@@ -17,6 +17,12 @@ pub struct Project {
     pub name: String,
     pub team: Option<String>,
     pub code_host: CodeHost,
+    /// The account its code goes through on its code host. None for a folder, and once that
+    /// account is disconnected: nothing takes its place until a person says what.
+    pub integration_id: Option<u64>,
+    /// The server that account was on, once it is disconnected. Only an account there takes
+    /// the project up by itself: a repository of the same name elsewhere is another one.
+    pub waits_on: Option<String>,
     /// For `local`, a path on the Tollgate host; otherwise `owner/name`.
     pub repo: String,
     pub default_branch: String,

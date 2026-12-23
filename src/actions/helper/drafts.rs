@@ -11,9 +11,10 @@ use tollgate_core::rules::DataClass;
 use tollgate_core::solo::Source;
 
 use crate::actions::{projects, rules};
+use crate::integrations::accounts;
 use crate::models::{
-    AgentRun, ChannelKind, CheckSpec, CodeHost, Integration, Membership, ModelProvider, ModelRoute, NotificationEvent,
-    Organization, Project, Provider, ReviewDocument, RuleDocument, RuleSet, RunMode, RunStatus,
+    AgentRun, ChannelKind, CheckSpec, CodeHost, Membership, ModelProvider, ModelRoute, NotificationEvent, Organization,
+    Project, Provider, ReviewDocument, RuleDocument, RuleSet, RunMode, RunStatus,
 };
 
 /// How the block that holds a form starts.
@@ -221,6 +222,7 @@ enum Lines {
 #[serde(deny_unknown_fields)]
 struct ProjectFields {
     host: CodeHost,
+    account: Option<String>,
     folder: Option<String>,
     repo: Option<String>,
     name: Option<String>,
@@ -239,16 +241,27 @@ async fn project(organization: &Organization, fields: ProjectFields) -> laravel:
     if local && fields.repo.is_some() {
         return Ok(Err("A repository on this computer is named by its folder.".into()));
     }
+    let mut account = None;
     if let Some(provider) = fields.host.provider() {
-        let connected = Integration::query()
-            .filter(Integration::organization_id.eq(organization.id) & Integration::provider.eq(provider))
-            .exists()
-            .await?;
-        if !connected {
+        let mut connected = accounts::of_organization(organization.id).await?;
+        connected.retain(|one| one.provider == provider);
+        if connected.is_empty() {
             return Ok(Err(format!(
                 "{0} isn't connected yet. Fill in the integration form for {0} first.",
                 provider.label()
             )));
+        }
+        if let Some(name) = &fields.account {
+            let mut meant = connected.iter().filter(|one| one.goes_by(name));
+            let (Some(one), None) = (meant.next(), meant.next()) else {
+                return Ok(Err(format!(
+                    "{name:?} isn't the name of one account on {}. Connected there: {}.",
+                    provider.label(),
+                    accounts::listed(&connected.iter().collect::<Vec<_>>())
+                )));
+            };
+            // As the form names it.
+            account = Some(one.named());
         }
         if fields.folder.is_some() {
             return Ok(Err("Only a repository on this computer has a folder.".into()));
@@ -272,6 +285,7 @@ async fn project(organization: &Organization, fields: ProjectFields) -> laravel:
         format!("/organizations/{}/projects/create", organization.id),
         vec![
             ("host", Some(json!(fields.host))),
+            ("account", text(account)),
             ("folder", text(fields.folder)),
             ("repo", text(fields.repo)),
             ("name", text(fields.name)),

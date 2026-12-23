@@ -15,11 +15,12 @@ use serde::{Deserialize, Serialize};
 use tokio::task;
 use tollgate_core::policy::{self, PolicyFiles};
 
-use crate::actions::{rules, runs};
+use crate::actions::{journal, rules, runs};
 use crate::integrations::repository::fetch_branch;
 use crate::integrations::{Connection, code_host};
 use crate::models::{
-    PolicyProblem, PolicyRepository, RuleDocument, RuleDraft, RuleDraftStatus, RuleSet, RuleStatus, RuleVersion, User,
+    Integration, PolicyProblem, PolicyRepository, RuleDocument, RuleDraft, RuleDraftStatus, RuleSet, RuleStatus,
+    RuleVersion, User,
 };
 
 /// One rule set's rules as a file in a policy repository, and as the console downloads
@@ -167,6 +168,29 @@ pub async fn check(mut link: PolicyRepository) -> laravel::Result<usize> {
     Ok(drafted)
 }
 
+/// Reads the rules with `account` from now on, or with none, and records it as `by`'s doing.
+/// `before` is the account they were read with until now.
+pub async fn go_through(
+    link: &mut PolicyRepository,
+    account: Option<&Integration>,
+    before: Option<&Integration>,
+    by: &User,
+) -> laravel::Result<()> {
+    update!(link {
+        integration_id: account.map(|account| account.id),
+        waits_on: before.filter(|_| account.is_none()).map(Integration::server),
+    })
+    .await?;
+    let said = serde_json::json!({
+        "repo": link.repo,
+        "before": before.map(Integration::named),
+        "after": account.map(Integration::named),
+        "by": { "id": by.id, "name": by.name },
+    });
+    journal::record_organization(link.organization_id, "policy_repository.account", said).await?;
+    Ok(())
+}
+
 /// Proposes an open draft as a rule version of its set, recording the commit it was
 /// read at. Callers authorize first. The version waits for a second admin, as any does.
 pub async fn propose(draft: RuleDraft, user: &User, shadow: bool) -> laravel::Result<RuleVersion> {
@@ -215,11 +239,7 @@ pub async fn propose(draft: RuleDraft, user: &User, shadow: bool) -> laravel::Re
 
 /// Fetches the branch's tip and reads its rule files.
 async fn read(link: &PolicyRepository) -> laravel::Result<(String, PolicyFiles)> {
-    let provider = link
-        .code_host
-        .provider()
-        .ok_or_else(|| laravel::Error::msg("a local repository can't be a policy repository"))?;
-    let connection = Connection::for_organization(link.organization_id, provider).await?;
+    let connection = Connection::for_rules(link).await?;
     let remote = code_host::repository_url(&connection, &link.repo);
     let authorization = connection.git_authorization();
     let settings = runs::settings();

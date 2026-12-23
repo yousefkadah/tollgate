@@ -45,7 +45,7 @@ pub async fn project(organization: &Organization, scratch: &mut Scratch) -> lara
     let repo = demo_repo(scratch);
     let host = scratch.keep(unique_dir("azure"));
     let head = host_repository(&repo, &host);
-    create!(Integration {
+    let account = create!(Integration {
         organization_id: organization.id,
         provider: Provider::AzureDevops,
         settings: json!({ "url": format!("file://{}", host.display()), "api_url": API }),
@@ -56,6 +56,7 @@ pub async fn project(organization: &Organization, scratch: &mut Scratch) -> lara
         organization_id: organization.id,
         name: "demo",
         code_host: CodeHost::AzureDevops,
+        integration_id: Some(account.id),
         repo: "acme/demo",
         default_branch: "main",
         data_class: "internal",

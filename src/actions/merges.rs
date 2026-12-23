@@ -51,7 +51,7 @@ pub async fn check() -> laravel::Result<Checked> {
         checked.asked += 1;
         let found = async {
             let project = Project::find_or_fail(run.project_id).await?;
-            let connection = Connection::for_organization(project.organization_id, delivery.provider).await?;
+            let connection = Connection::for_project(&project).await?;
             code_host::outcome(&connection, &project, &delivery).await
         }
         .await;

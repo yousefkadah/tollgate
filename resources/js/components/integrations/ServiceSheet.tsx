@@ -12,7 +12,10 @@ import { type IntegrationRow, services } from './services';
 interface Connecting {
     provider: string;
     organization: number;
+    /** The connection it renews. Without one, it connects an account beside the others. */
     row: IntegrationRow | undefined;
+    /** Whether the service is connected with other accounts. */
+    beside: boolean;
     /** What the setup helper filled in. */
     drafted: { url?: string; email?: string; organization?: string } | null;
     close: () => void;
@@ -20,9 +23,10 @@ interface Connecting {
 
 /** Connects one service: by allowing Tollgate there where the service has that, else with a token. */
 export default function ServiceSheet({ registered, ...connecting }: Connecting & { registered: boolean }) {
-    const { provider, organization, row, drafted, close } = connecting;
+    const { provider, organization, row, beside, drafted, close } = connecting;
     const service = services[provider];
     const dialog = useRef<HTMLDialogElement>(null);
+    const whose = row?.account && beside ? ` as ${row.account}` : '';
     const [pasting, setPasting] = useState(
         !service.app || Boolean(row?.has_token && !row.settings.signed_in && !row.settings.problem),
     );
@@ -46,7 +50,11 @@ export default function ServiceSheet({ registered, ...connecting }: Connecting &
                     <Logo service={provider} name={service.name} size="size-12" />
                     <div className="min-w-0 flex-1">
                         <h2 id="service-title" className="text-lg font-semibold">
-                            {row?.has_token ? `Connect ${service.name} again` : `Connect ${service.name}`}
+                            {row
+                                ? `Connect ${service.name} again${whose}`
+                                : beside
+                                  ? `Connect another ${service.name} account`
+                                  : `Connect ${service.name}`}
                         </h2>
                         <p className="text-sm text-muted">{service.purpose}</p>
                     </div>
@@ -75,6 +83,7 @@ export default function ServiceSheet({ registered, ...connecting }: Connecting &
                     <SignIn
                         provider={provider}
                         organization={organization}
+                        renews={row?.id}
                         settings={{ ...row?.settings, ...drafted }}
                         registered={registered}
                         drafted={drafted !== null}
@@ -91,6 +100,8 @@ function TokenForm({ provider, organization, row, drafted, close, children }: Co
     const service = services[provider];
     const settings = { ...row?.settings, ...drafted };
     const [address, setAddress] = useState(settings.url ?? '');
+    // Asked once the token turned out to be another account's.
+    const [other, setOther] = useState<string | null>(null);
     const everyone = service.address?.everyone ?? false;
     // An app that GitHub made has no token to change: a new one takes its place.
     const keeps = (row?.has_token ?? false) && !row?.settings.account && !row?.settings.signed_in;
@@ -116,6 +127,9 @@ function TokenForm({ provider, organization, row, drafted, close, children }: Co
             action="/integrations"
             method="post"
             options={{ preserveScroll: true }}
+            onError={(errors) => {
+                if (errors.other_account) setOther(errors.other_account);
+            }}
             onSuccess={() => {
                 draftSent();
                 close();
@@ -128,6 +142,7 @@ function TokenForm({ provider, organization, row, drafted, close, children }: Co
                         {drafted && <DraftNote next="Check it, paste the token, then press Connect." />}
                         <input type="hidden" name="organization_id" value={organization} />
                         <input type="hidden" name="provider" value={provider} />
+                        {row && <input type="hidden" name="integration_id" value={row.id} />}
                         <ol className="space-y-6">
                             {everyone && (
                                 <Step number={1} title="Where is it?">
@@ -210,6 +225,25 @@ function TokenForm({ provider, organization, row, drafted, close, children }: Co
                                         required={!keeps}
                                         error={errors.application_key}
                                     />
+                                )}
+                                {other && (
+                                    <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-stop/50 bg-white p-4 text-sm">
+                                        <input
+                                            type="checkbox"
+                                            name="other_account"
+                                            value="true"
+                                            className="mt-0.5 size-4 accent-sign"
+                                        />
+                                        <span>
+                                            <span role="alert" className="block text-stop">
+                                                {other}
+                                            </span>
+                                            <span className="mt-1 block">
+                                                Switch {row?.account ?? 'this connection'} to it, with every project
+                                                that uses it.
+                                            </span>
+                                        </span>
+                                    </label>
                                 )}
                             </Step>
                         </ol>

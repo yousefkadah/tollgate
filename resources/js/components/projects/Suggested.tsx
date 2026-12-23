@@ -53,7 +53,14 @@ export interface Suggestion {
     /** Stands for exactly what is shown, so that nothing else is added. */
     seen: string;
     /** Where its changes can go. */
-    places: { host: Project['code_host']; repo: string; connected: boolean }[];
+    places: {
+        host: Project['code_host'];
+        repo: string;
+        connected: boolean;
+        /** The account it would go through on its code host. */
+        integration_id?: number;
+        account?: string | null;
+    }[];
 }
 
 const came: Record<TriedCheck['came_to'], string> = {
@@ -524,11 +531,16 @@ function Patterns({ patterns, none }: { patterns: string[]; none?: string }) {
     );
 }
 
+const placeKey = ({ host, integration_id: account }: Suggestion['places'][number]) => `${host}-${account ?? ''}`;
+
 /** Where its changes go, and the button that adds it. */
 function Add({ suggestion: { id, name, seen, places } }: { suggestion: Suggestion }) {
-    const [chosen, setChosen] = useState<Project['code_host']>();
     const open = places.filter((place) => place.connected);
-    const host = open.find((place) => place.host === chosen)?.host ?? open[0].host;
+    // By what it is, since connecting an account elsewhere changes the list under it.
+    const [picked, setPicked] = useState(() => placeKey(open[0]));
+    const chosen = open.find((place) => placeKey(place) === picked) ?? open[0];
+    const { host, integration_id: account } = chosen;
+    const several = open.filter((place) => place.integration_id !== undefined).length > 1;
     const closed = places.find((place) => !place.connected);
     return (
         <Form
@@ -540,23 +552,23 @@ function Add({ suggestion: { id, name, seen, places } }: { suggestion: Suggestio
             {({ errors, processing }) => (
                 <>
                     <input type="hidden" name="seen" value={seen} />
+                    <input type="hidden" name="host" value={host} />
+                    {account !== undefined && <input type="hidden" name="integration_id" value={account} />}
                     <fieldset>
                         <legend className="mb-2 text-sm font-medium">Where do approved changes go?</legend>
                         <div className="grid gap-2 sm:grid-cols-2">
                             {open.map((place) => (
                                 <label
-                                    key={place.host}
-                                    className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-sm ${host === place.host ? 'border-sign bg-tint' : 'border-rule hover:bg-paper'}`}
+                                    key={placeKey(place)}
+                                    className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-sm ${place === chosen ? 'border-sign bg-tint' : 'border-rule hover:bg-paper'}`}
                                 >
                                     <input
                                         type="radio"
-                                        name="host"
-                                        value={place.host}
-                                        checked={host === place.host}
-                                        onChange={() => setChosen(place.host)}
+                                        checked={place === chosen}
+                                        onChange={() => setPicked(placeKey(place))}
                                         className="mt-1 accent-sign"
                                     />
-                                    <Place place={place} />
+                                    <Place place={place} named={several} />
                                 </label>
                             ))}
                             {closed && (
@@ -595,7 +607,16 @@ function Add({ suggestion: { id, name, seen, places } }: { suggestion: Suggestio
     );
 }
 
-function Place({ place: { host, repo }, children }: { place: Suggestion['places'][number]; children?: ReactNode }) {
+function Place({
+    place: { host, repo, account },
+    named = false,
+    children,
+}: {
+    place: Suggestion['places'][number];
+    /** Whether it says which account it goes through. */
+    named?: boolean;
+    children?: ReactNode;
+}) {
     const here = host === 'local';
     return (
         <span className="min-w-0">
@@ -609,6 +630,7 @@ function Place({ place: { host, repo }, children }: { place: Suggestion['places'
             </span>
             <span className="block text-xs break-words text-muted">
                 {here ? 'You put each one in the folder with one command.' : repo}
+                {named && account && `, as ${account}`}
             </span>
             {children && <span className="block text-xs">{children}</span>}
         </span>

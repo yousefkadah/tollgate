@@ -7,6 +7,8 @@ export interface IntegrationRow {
     id: number;
     organization_id: number;
     provider: string;
+    /** Whose account it is there, once the service said it. */
+    account: string | null;
     settings: {
         url?: string | null;
         api_url?: string | null;
@@ -36,6 +38,15 @@ export interface Uses {
     projects: { id: number; name: string; for: ('code' | 'tickets' | 'signals')[] }[];
     /** The repository the rules are read from. */
     rules: string | null;
+}
+
+/** A project on a code host that goes through no account. */
+export interface Waiting {
+    id: number;
+    name: string;
+    organization_id: number;
+    provider: string;
+    repo: string;
 }
 
 /** A GitHub App that was made, but is on no repository yet. */

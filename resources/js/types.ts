@@ -510,6 +510,8 @@ export interface Project {
     organization_id: number;
     name: string;
     code_host: 'local' | PolicyCodeHost;
+    /** The account its code goes through there. */
+    integration_id: number | null;
     repo: string;
     default_branch: string;
     image: string;
@@ -728,6 +730,8 @@ export interface PolicyRepository {
     id: number;
     organization_id: number;
     code_host: PolicyCodeHost;
+    /** The account it is read with. */
+    integration_id: number | null;
     repo: string;
     branch: string;
     directory: string;

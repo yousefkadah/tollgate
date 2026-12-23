@@ -421,11 +421,17 @@ async fn a_problem_is_named_beside_the_field_it_is_about(app: Application) -> la
 async fn each_connection_names_what_stops_without_it(app: Application) -> laravel::Result<()> {
     let (organization, person) = alone().await?;
     let elsewhere = Organization::factory().create().await?;
+    let github = connected(&organization, Provider::Github, json!({})).await?;
+    let gitlab = connected(&organization, Provider::Gitlab, json!({})).await?;
+    for provider in [Provider::Sentry, Provider::Linear] {
+        connected(&organization, provider, json!({})).await?;
+    }
     let project = async |organization: &Organization, name: &str, code_host| {
         create!(Project {
             organization_id: organization.id,
             name,
             code_host,
+            integration_id: (code_host == CodeHost::Github).then_some(github.id),
             repo: format!("acme/{name}"),
             default_branch: "main",
             data_class: "internal",
@@ -463,6 +469,7 @@ async fn each_connection_names_what_stops_without_it(app: Application) -> larave
     create!(PolicyRepository {
         organization_id: organization.id,
         code_host: CodeHost::Gitlab,
+        integration_id: Some(gitlab.id),
         repo: "acme/policy",
         branch: "main",
         directory: "",
@@ -471,10 +478,6 @@ async fn each_connection_names_what_stops_without_it(app: Application) -> larave
         linked_by_id: person.id,
     })
     .await?;
-    for provider in [Provider::Github, Provider::Gitlab, Provider::Sentry, Provider::Linear] {
-        connected(&organization, provider, json!({})).await?;
-    }
-
     let page = app.get("/integrations").acting_as(&person).await;
     page.assert_ok().assert_dont_see("theirs");
     page.assert_inertia()
@@ -599,7 +602,7 @@ async fn a_new_project_picks_from_every_code_hosts_repositories(app: Application
     let (organization, person) = alone().await?;
     let _services = Services::new();
     for (provider, host, settings, repository, ..) in hosts() {
-        connected(&organization, provider, settings).await?;
+        let account = connected(&organization, provider, settings).await?;
         let page = app
             .get(format!(
                 "/organizations/{}/projects/create?host={host}",
@@ -611,7 +614,11 @@ async fn a_new_project_picks_from_every_code_hosts_repositories(app: Application
         // One without commits has nothing to work from.
         page.assert_inertia().reload_only(&["offered"]).await.equals(
             "offered",
-            json!({ "host": host, "repositories": [{ "name": repository, "branch": "trunk" }] }),
+            json!({
+                "host": host,
+                "integration_id": account.id,
+                "repositories": [{ "name": repository, "branch": "trunk" }],
+            }),
         );
     }
     Ok(())
@@ -1009,7 +1016,13 @@ async fn a_sign_in_is_renewed_before_it_ends(app: Application) -> laravel::Resul
     save(&app, &organization, &person, &[("provider", "gitlab")])
         .await
         .assert_redirect_back_with_errors(&["token"]);
-    save(&app, &organization, &person, &[("provider", "gitlab"), ("token", GOOD)])
+    let card = kept.id.to_string();
+    let renewed = [
+        ("provider", "gitlab"),
+        ("integration_id", card.as_str()),
+        ("token", GOOD),
+    ];
+    save(&app, &organization, &person, &renewed)
         .await
         .assert_redirect_back_without_errors();
     assert_eq!(

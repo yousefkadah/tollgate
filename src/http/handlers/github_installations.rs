@@ -8,16 +8,16 @@ use crate::models::{IntegrationPolicy, Organization, User};
 /// installation it was, but anyone can write an address, so it isn't read: GitHub is asked.
 pub async fn show(Authenticated(user): Authenticated<User>, organization: Organization) -> laravel::Result<Redirect> {
     user.authorize(IntegrationPolicy::manage, &organization).await?;
-    let connected = match github_connection::under_way(&organization).await? {
-        Some(setup) => github_connection::finish(&organization, setup).await?,
-        None => true,
+    let back = Redirect::route(integrations::index, ());
+    let Some(setup) = github_connection::under_way(&organization).await? else {
+        return Ok(back.with("status", "GitHub is connected."));
     };
-    Ok(Redirect::route(integrations::index, ()).with(
-        "status",
-        if connected {
-            "GitHub is connected."
-        } else {
-            "Almost there: choose on GitHub which repositories Tollgate may use."
-        },
-    ))
+    Ok(match github_connection::finish(&organization, &user, setup).await? {
+        Ok(Some(kept)) => back.with("status", kept.says()),
+        Ok(None) => back.with(
+            "status",
+            "Almost there: choose on GitHub which repositories Tollgate may use.",
+        ),
+        Err(refused) => back.with("problem", refused.says()),
+    })
 }

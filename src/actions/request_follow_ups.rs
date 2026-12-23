@@ -92,7 +92,7 @@ async fn look(mut run: AgentRun) -> laravel::Result<Option<bool>> {
     if delivery.number.is_none() {
         return Ok(None);
     }
-    let connection = Connection::for_organization(project.organization_id, delivery.provider).await?;
+    let connection = Connection::for_project(&project).await?;
     let state = Box::pin(code_host::state(&connection, &project, &delivery)).await?;
     if state.ended.is_some() {
         // The check for merges records what became of it.

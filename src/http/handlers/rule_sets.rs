@@ -6,9 +6,11 @@ use serde_json::{Value, json};
 
 use crate::actions::project_choice::Choice;
 use crate::actions::{rule_packs, rules};
+use crate::http::handlers::projects::of_code_hosts;
+use crate::integrations::accounts;
 use crate::models::{
-    CodeHost, Integration, Membership, Organization, PolicyRepository, Project, RuleDraft, RuleDraftStatus, RuleSet,
-    RuleSetPolicy, RuleStatus, RuleVersion, User,
+    Membership, Organization, PolicyRepository, Project, RuleDraft, RuleDraftStatus, RuleSet, RuleSetPolicy,
+    RuleStatus, RuleVersion, User,
 };
 
 pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
@@ -132,21 +134,8 @@ async fn policy_repository_of(
             }))
         })
         .collect();
-    let code_hosts: Vec<&str> = if can_manage {
-        let connected = Integration::query()
-            .filter(Integration::organization_id.eq(organization.id))
-            .get()
-            .await?;
-        [
-            (CodeHost::Github, "github"),
-            (CodeHost::Gitlab, "gitlab"),
-            (CodeHost::AzureDevops, "azure_devops"),
-            (CodeHost::Bitbucket, "bitbucket"),
-        ]
-        .into_iter()
-        .filter(|(host, _)| connected.iter().any(|i| Some(i.provider) == host.provider()))
-        .map(|(_, name)| name)
-        .collect()
+    let accounts = if can_manage {
+        of_code_hosts(&accounts::of_organization(organization.id).await?)
     } else {
         Vec::new()
     };
@@ -156,7 +145,7 @@ async fn policy_repository_of(
         "drafts": waiting,
         "canManage": can_manage,
         "alone": organization.people().await?.alone(),
-        "codeHosts": code_hosts,
+        "accounts": accounts,
     }))
 }
 

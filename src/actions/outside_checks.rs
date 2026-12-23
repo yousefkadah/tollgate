@@ -81,7 +81,7 @@ async fn look(mut run: AgentRun, followed: Option<Followed>) -> laravel::Result<
         return Ok(());
     }
     let project = Project::find_or_fail(run.project_id).await?;
-    let connection = Connection::for_organization(project.organization_id, delivery.provider).await?;
+    let connection = Connection::for_project(&project).await?;
     let rules = rules::for_run(&run).await?.request;
     let found = Box::pin(answers::checks(&connection, &project, &delivery)).await?;
 

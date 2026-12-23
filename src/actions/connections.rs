@@ -3,20 +3,25 @@
 //!
 //! And connecting one by allowing Tollgate there: the person goes to the service, says
 //! yes, and comes back connected.
+//!
+//! An organization can connect several accounts of one code host. A new one joins the
+//! others: it takes the place of another only on the same account, or where a person said
+//! so, because every project keeps going through the account it had.
 
 use std::collections::BTreeMap;
 
 use laravel::model::{create, update};
-use laravel::str;
 use laravel::time::{Timestamp, ToSpan};
+use laravel::{cache, db, str};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::actions::github_connection;
+use crate::actions::{github_connection, policy_repository, projects};
+use crate::integrations::accounts::{self, account_in, listed, together};
 use crate::integrations::reach::{self, About, Problem, Reach};
 use crate::integrations::sign_in::{self, Service, Tokens};
 use crate::integrations::{Connection, sentry};
-use crate::models::{Integration, Organization, PolicyRepository, Project, Provider, TicketWatch, User};
+use crate::models::{CodeHost, Integration, Organization, PolicyRepository, Project, Provider, TicketWatch, User};
 
 /// What one round of checks found.
 #[derive(Debug, Default)]
@@ -53,52 +58,56 @@ pub enum Purpose {
     Signals,
 }
 
-/// What in `organization` uses each of `providers`, in their order.
-pub async fn uses(organization: &Organization, providers: &[Provider]) -> laravel::Result<Vec<Uses>> {
+/// What in `organization` uses each of the connections it has, in their order.
+pub async fn uses(organization: &Organization, connected: &[Integration]) -> laravel::Result<Vec<Uses>> {
     let projects = Project::kept()
         .filter(Project::organization_id.eq(organization.id))
         .order_by(Project::id.asc())
         .get()
         .await?;
-    let watched: BTreeMap<u64, Provider> = TicketWatch::query()
+    let watched: BTreeMap<u64, TicketWatch> = TicketWatch::query()
         .filter(TicketWatch::project_id.is_in(projects.iter().map(|project| project.id).collect::<Vec<_>>()))
         .get()
         .await?
-        .iter()
-        .map(|watch| (watch.project_id, watch.provider))
+        .into_iter()
+        .map(|watch| (watch.project_id, watch))
         .collect();
     let rules = PolicyRepository::first_where(PolicyRepository::organization_id.eq(organization.id)).await?;
-    let purposes = |project: &Project, provider| {
-        let signals = match provider {
+    let purposes = |project: &Project, account: &Integration| {
+        let tickets = watched.get(&project.id).is_some_and(|watch| {
+            accounts::for_ticket(connected, watch.provider, project, &watch.place)
+                .is_ok_and(|read_with| read_with.id == account.id)
+        });
+        let signals = match account.provider {
             Provider::Sentry => project.sentry_project.is_some(),
             Provider::Pagerduty => project.pagerduty_service.is_some(),
             Provider::Datadog => project.datadog_monitor_tag.is_some(),
             _ => false,
         };
         [
-            (project.code_host.provider() == Some(provider), Purpose::Code),
-            (watched.get(&project.id) == Some(&provider), Purpose::Tickets),
+            (project.integration_id == Some(account.id), Purpose::Code),
+            (tickets, Purpose::Tickets),
             (signals, Purpose::Signals),
         ]
         .into_iter()
         .filter_map(|(uses, purpose)| uses.then_some(purpose))
         .collect::<Vec<_>>()
     };
-    Ok(providers
+    Ok(connected
         .iter()
-        .map(|&provider| Uses {
+        .map(|account| Uses {
             projects: projects
                 .iter()
                 .map(|project| UsedBy {
                     id: project.id,
                     name: project.name.clone(),
-                    purposes: purposes(project, provider),
+                    purposes: purposes(project, account),
                 })
                 .filter(|used| !used.purposes.is_empty())
                 .collect(),
             rules: rules
                 .as_ref()
-                .filter(|kept| kept.code_host.provider() == Some(provider))
+                .filter(|kept| kept.integration_id == Some(account.id))
                 .map(|kept| kept.repo.clone()),
         })
         .collect())
@@ -106,7 +115,10 @@ pub async fn uses(organization: &Organization, providers: &[Provider]) -> larave
 
 /// Puts what the service said into a connection's settings, for the page.
 pub fn note(settings: &mut Value, reach: &Reach) {
-    settings["who"] = json!(reach.who);
+    // An app that may use no repository just now is still on the account it was.
+    if reach.who.is_some() || settings["app_id"].is_null() {
+        settings["who"] = json!(reach.who);
+    }
     settings["reaches"] = json!(reach.what);
     settings["checked_at"] = json!(laravel::now().timestamp());
     settings["problem"] = Value::Null;
@@ -115,6 +127,299 @@ pub fn note(settings: &mut Value, reach: &Reach) {
 /// When a connection was made, which tells it from the one before.
 pub fn made(settings: &mut Value) {
     settings["connected_at"] = json!(laravel::now().timestamp());
+}
+
+/// A connection its service said yes to, before it is stored.
+pub struct Answered {
+    pub provider: Provider,
+    pub settings: Value,
+    pub token: String,
+}
+
+/// Which connection a new one takes the place of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// The one on the same account, if there is one.
+    Account,
+    /// None: the person connects another account.
+    New,
+    /// The one they renew, with the same account unless they said it may be another.
+    Of { id: u64, any_account: bool },
+}
+
+/// Why a connection wasn't kept.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NotKept {
+    /// The one it was to renew is gone.
+    Gone,
+    /// Its account has a connection of its own.
+    Connected { account: String },
+    /// It is for another account than the one it was to renew.
+    AnotherAccount { account: String, renewed: String },
+    /// It reaches only its own account's repositories, and the one whose place it would take
+    /// carries others, for these projects.
+    Narrower { account: String, stops: Vec<String> },
+}
+
+impl NotKept {
+    pub fn says(&self) -> String {
+        match self {
+            NotKept::Gone => "That connection was disconnected meanwhile. Connect it again.".to_string(),
+            NotKept::Connected { account } => format!("{account} is connected already. Renew it on its own card."),
+            NotKept::AnotherAccount { account, renewed } => format!(
+                "This is {account}'s, and the connection you are renewing is {renewed}'s. To have both, connect \
+                 {account} as another account."
+            ),
+            NotKept::Narrower { account, stops } => {
+                let (repository, them) = match stops.as_slice() {
+                    [only] => ("its repository", only.clone()),
+                    _ => ("their repositories", "them".to_string()),
+                };
+                format!(
+                    "Nothing changed. The new connection reaches only {account}'s own repositories, so {} would stop. \
+                     Connect the account that owns {repository} and choose it for {them} first.",
+                    together(stops)
+                )
+            }
+        }
+    }
+}
+
+/// A connection that was kept.
+pub struct Kept {
+    pub integration: Integration,
+    /// Whether its account was connected already, and worked.
+    pub again: bool,
+    /// The names of the other accounts on the same code host.
+    beside: Option<String>,
+    /// What had no account and goes through this one now.
+    took: Vec<String>,
+}
+
+impl Kept {
+    pub fn says(&self) -> String {
+        let service = self.integration.provider.label();
+        let account = self.integration.named();
+        let connected = match &self.beside {
+            _ if self.again => {
+                format!(
+                    "{service} is connected as {account} again. For another account, switch to it on {service} first."
+                )
+            }
+            Some(others) => format!("{service} is connected as {account}, beside {others}."),
+            None => format!("{service} is connected."),
+        };
+        match self.took.as_slice() {
+            [] => connected,
+            [one] => format!("{connected} {one} goes through it now."),
+            took => format!("{connected} {} go through it now.", together(took)),
+        }
+    }
+}
+
+/// Stores a connection `by` made for `organization`, and gives it the projects that wait
+/// for its account.
+pub async fn keep(
+    organization: &Organization,
+    by: &User,
+    new: Answered,
+    place: Place,
+) -> laravel::Result<Result<Kept, NotKept>> {
+    // One from before Tollgate asked whose it is may be on this very account.
+    for unknown in accounts::of_organization(organization.id).await? {
+        if unknown.provider == new.provider && new.provider.is_code_host() && unknown.account().is_none() {
+            let _ = check(unknown).await?;
+        }
+    }
+    cache::lock(&format!("integrations:{}", organization.id), 60.seconds())?
+        .block(30.seconds())
+        .get(async || {
+            let connected = accounts::of_organization(organization.id).await?;
+            let there: Vec<&Integration> = connected.iter().filter(|one| one.provider == new.provider).collect();
+            let old = match taken(&there, &new, place) {
+                Ok(old) => old,
+                Err(refused) => return Ok(Err(refused)),
+            };
+            if let Some(old) = old
+                && !matches!(place, Place::Of { any_account: true, .. })
+            {
+                let stops = stopped_by(old, &new).await?;
+                if !stops.is_empty() {
+                    let account = account_in(&new.settings).unwrap_or(new.provider.label()).to_string();
+                    return Ok(Err(NotKept::Narrower { account, stops }));
+                }
+            }
+            let again = place == Place::Account && old.is_some_and(|old| old.settings["problem"].is_null());
+            let others: Vec<&Integration> = there
+                .iter()
+                .copied()
+                .filter(|one| old.is_none_or(|old| old.id != one.id))
+                .collect();
+            let beside = (!others.is_empty()).then(|| listed(&others));
+            let (integration, took) =
+                db::transaction(async |_tx| store(organization, by, &new, old, others.is_empty()).await).await?;
+            Ok::<_, laravel::Error>(Ok(Kept {
+                integration,
+                again: again && new.provider.is_code_host(),
+                beside,
+                took,
+            }))
+        })
+        .await
+}
+
+/// The connection among those to the same service that `new` takes the place of.
+fn taken<'a>(there: &[&'a Integration], new: &Answered, place: Place) -> Result<Option<&'a Integration>, NotKept> {
+    // Trackers and signals are connected once.
+    if !new.provider.is_code_host() {
+        return Ok(there.first().copied());
+    }
+    let account = account_in(&new.settings);
+    let server = Connection::new(new.provider, &new.settings, None)
+        .web_url
+        .to_lowercase();
+    let same = there.iter().copied().find(|one| {
+        account
+            .zip(one.account())
+            .is_some_and(|(new, old)| new.eq_ignore_ascii_case(old))
+            && one.server() == server
+    });
+    let connected = |one: &Integration| NotKept::Connected { account: one.named() };
+    match place {
+        Place::Account => Ok(same),
+        Place::New => same.map_or(Ok(None), |same| Err(connected(same))),
+        Place::Of { id, any_account } => {
+            let renewed = there.iter().copied().find(|one| one.id == id).ok_or(NotKept::Gone)?;
+            match same {
+                Some(same) if same.id != id => Err(connected(same)),
+                None if !any_account && renewed.account().is_some() => Err(NotKept::AnotherAccount {
+                    account: account.unwrap_or("another account").to_string(),
+                    renewed: renewed.named(),
+                }),
+                _ => Ok(Some(renewed)),
+            }
+        }
+    }
+}
+
+/// What goes through `old` and would stop with `new` in its place: an app carries only what
+/// its account owns, and a token what its owner was let into.
+async fn stopped_by(old: &Integration, new: &Answered) -> laravel::Result<Vec<String>> {
+    let mut then = old.clone();
+    then.settings = new.settings.clone();
+    let stops = |host: CodeHost, repo: &str| {
+        old.carries(old.organization_id, host, repo).is_ok() && then.carries(old.organization_id, host, repo).is_err()
+    };
+    let mut names: Vec<String> = projects::through(old)
+        .await?
+        .into_iter()
+        .filter(|project| project.removed_at.is_none() && stops(project.code_host, &project.repo))
+        .map(|project| project.name)
+        .collect();
+    let rules = PolicyRepository::first_where(PolicyRepository::integration_id.eq(old.id)).await?;
+    if rules.is_some_and(|rules| stops(rules.code_host, &rules.repo)) {
+        names.push(RULES.to_string());
+    }
+    Ok(names)
+}
+
+/// The repository the rules are read from, among the names of projects.
+const RULES: &str = "the rules' repository";
+
+/// Returns the connection as stored, and the names of what it took up.
+async fn store(
+    organization: &Organization,
+    by: &User,
+    new: &Answered,
+    old: Option<&Integration>,
+    only: bool,
+) -> laravel::Result<(Integration, Vec<String>)> {
+    let settings = new.settings.clone();
+    let token = new.token.clone();
+    let integration = match old {
+        Some(old) => {
+            let mut integration = old.clone();
+            update!(integration { settings, token }).await?;
+            integration
+        }
+        None => {
+            create!(Integration {
+                organization_id: organization.id,
+                provider: new.provider,
+                settings,
+                token,
+            })
+            .await?
+        }
+    };
+    if let Some(old) = old.filter(|old| old.named() != integration.named()) {
+        // On record for each project, as when a person moves one.
+        for mut project in projects::through(old).await? {
+            projects::go_through(&mut project, Some(&integration), Some(old), by).await?;
+        }
+        if let Some(mut rules) = PolicyRepository::first_where(PolicyRepository::integration_id.eq(old.id)).await? {
+            policy_repository::go_through(&mut rules, Some(&integration), Some(old), by).await?;
+        }
+    }
+    let took = adopt(organization, by, &integration, only).await?;
+    Ok((integration, took))
+}
+
+/// Gives `account` the projects and the rules' repository on its host that have none: those
+/// it owns, or all it may carry if it is the `only` one there. What was on another server
+/// waits for an account on that one. Returns the names of what it got.
+async fn adopt(
+    organization: &Organization,
+    by: &User,
+    account: &Integration,
+    only: bool,
+) -> laravel::Result<Vec<String>> {
+    let server = account.server();
+    let gets = |host: CodeHost, repo: &str, waits_on: Option<&str>| {
+        host.provider() == Some(account.provider)
+            && waits_on.is_none_or(|waits_on| waits_on == server)
+            && account.carries(organization.id, host, repo).is_ok()
+            && (only || account.owns(repo))
+    };
+    let waiting = Project::query()
+        .filter(Project::organization_id.eq(organization.id) & Project::integration_id.is_null())
+        .order_by(Project::id.asc())
+        .get()
+        .await?;
+    let mut took = Vec::new();
+    for mut project in waiting {
+        if gets(project.code_host, &project.repo, project.waits_on.as_deref()) {
+            projects::go_through(&mut project, Some(account), None, by).await?;
+            if project.removed_at.is_none() {
+                took.push(project.name);
+            }
+        }
+    }
+    let rules = PolicyRepository::organization_id.eq(organization.id) & PolicyRepository::integration_id.is_null();
+    if let Some(mut rules) = PolicyRepository::first_where(rules).await?
+        && gets(rules.code_host, &rules.repo, rules.waits_on.as_deref())
+    {
+        policy_repository::go_through(&mut rules, Some(account), None, by).await?;
+        took.push(RULES.to_string());
+    }
+    Ok(took)
+}
+
+/// Forgets a connection and its token. What went through it goes through nothing until a
+/// person says what.
+pub async fn disconnect(integration: Integration, by: &User) -> laravel::Result<()> {
+    db::transaction(async |_tx| {
+        for mut project in projects::through(&integration).await? {
+            projects::go_through(&mut project, None, Some(&integration), by).await?;
+        }
+        let rules = PolicyRepository::integration_id.eq(integration.id);
+        if let Some(mut rules) = PolicyRepository::first_where(rules).await? {
+            policy_repository::go_through(&mut rules, None, Some(&integration), by).await?;
+        }
+        integration.clone().delete().await?;
+        Ok(())
+    })
+    .await
 }
 
 /// Asks the service about a stored connection and remembers what it said. One that is
@@ -190,6 +495,8 @@ pub struct Attempt {
     redirect_uri: String,
     /// The code Sentry gives out, which is asked about until the person allowed it.
     device_code: Option<String>,
+    /// The connection it renews, if it isn't for a new one.
+    integration_id: Option<u64>,
 }
 
 /// What the person's browser is told to do next.
@@ -213,6 +520,7 @@ impl Attempt {
         service: &Service,
         client_id: String,
         origin: &str,
+        integration_id: Option<u64>,
     ) -> laravel::Result<Result<(Attempt, Next), String>> {
         let mut attempt = Attempt {
             asked: github_connection::Attempt::begin(user, organization),
@@ -222,6 +530,7 @@ impl Attempt {
             verifier: str::random(64),
             redirect_uri: format!("{origin}/integrations/callback"),
             device_code: None,
+            integration_id,
         };
         let next = if service.gives_codes() {
             let given = match service.code(&attempt.client_id).await {
@@ -268,33 +577,43 @@ impl Attempt {
             .ok_or_else(|| laravel::Error::msg("nobody signs in to that service"))
     }
 
-    /// Finishes with the `code` the service sent the person back with. `Err` says why
-    /// nothing was connected.
-    pub async fn exchange(&self, organization: &Organization, code: &str) -> laravel::Result<Result<(), String>> {
+    /// Finishes with the `code` the service sent `user` back with, and returns what to tell
+    /// them. `Err` says why nothing was connected.
+    pub async fn exchange(
+        &self,
+        user: &User,
+        organization: &Organization,
+        code: &str,
+    ) -> laravel::Result<Result<String, String>> {
         let tokens = self
             .service()?
             .exchange(&self.client_id, code, &self.verifier, &self.redirect_uri)
             .await;
         match tokens {
-            Ok(tokens) => self.keep(organization, tokens).await,
+            Ok(tokens) => self.keep(user, organization, tokens).await,
             Err(problem) => Ok(Err(problem)),
         }
     }
 
-    /// Asks whether the person allowed it yet, and connects the service if they did.
-    pub async fn ask(&self, organization: &Organization) -> laravel::Result<Result<bool, String>> {
+    /// Asks whether `user` allowed it yet, and connects the service if they did.
+    pub async fn ask(&self, user: &User, organization: &Organization) -> laravel::Result<Result<bool, String>> {
         let Some(device_code) = &self.device_code else {
             return Ok(Ok(false));
         };
         Ok(match self.service()?.allowed(&self.client_id, device_code).await {
-            Ok(Some(tokens)) => self.keep(organization, tokens).await?.map(|()| true),
+            Ok(Some(tokens)) => self.keep(user, organization, tokens).await?.map(|_| true),
             Ok(None) => Ok(false),
             Err(problem) => Err(problem),
         })
     }
 
     /// Stores the sign-in, once the service itself says what it reaches.
-    async fn keep(&self, organization: &Organization, tokens: Tokens) -> laravel::Result<Result<(), String>> {
+    async fn keep(
+        &self,
+        user: &User,
+        organization: &Organization,
+        tokens: Tokens,
+    ) -> laravel::Result<Result<String, String>> {
         let provider = self.provider;
         let mut settings = json!({
             "url": self.url,
@@ -325,25 +644,17 @@ impl Attempt {
             Err(problem) => return Ok(Err(problem.says)),
         }
         made(&mut settings);
-        let token = tokens.to_secret()?;
-        let existing = Integration::first_where(
-            Integration::organization_id.eq(organization.id) & Integration::provider.eq(provider),
-        )
-        .await?;
-        match existing {
-            Some(mut integration) => {
-                update!(integration { settings, token }).await?;
-            }
-            None => {
-                create!(Integration {
-                    organization_id: organization.id,
-                    provider,
-                    settings,
-                    token,
-                })
-                .await?;
-            }
-        }
-        Ok(Ok(()))
+        let new = Answered {
+            provider,
+            settings,
+            token: tokens.to_secret()?,
+        };
+        let place = self
+            .integration_id
+            .map_or(Place::Account, |id| Place::Of { id, any_account: false });
+        Ok(keep(organization, user, new, place)
+            .await?
+            .map(|kept| kept.says())
+            .map_err(|refused| refused.says()))
     }
 }

@@ -1,16 +1,11 @@
 import { Form, Link } from '@inertiajs/react';
+import { useState } from 'react';
 
 import { Hash } from '../Layout';
 import { Icon, type IconName } from '../icons';
 import { Logo } from '../logos';
-import type { PolicyCodeHost, PolicyRepository } from '../../types';
-
-export const codeHostNames: Record<PolicyCodeHost, string> = {
-    github: 'GitHub',
-    gitlab: 'GitLab',
-    azure_devops: 'Azure DevOps',
-    bitbucket: 'Bitbucket',
-};
+import { type Account, called, codeHostNames } from '../integrations/accounts';
+import type { PolicyRepository } from '../../types';
 
 const steps: { icon: IconName; label: string; note: string }[] = [
     { icon: 'merged', label: 'Merged on the branch', note: 'Pull requests are never read' },
@@ -92,7 +87,8 @@ export interface PolicyEntry {
     canManage: boolean;
     /** Whether one person is the whole organization, and so approves their own rules. */
     alone: boolean;
-    codeHosts: PolicyCodeHost[];
+    /** The accounts on code hosts it can be read with. */
+    accounts: Account[];
 }
 
 const when = (at: string) => new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
@@ -275,8 +271,11 @@ export function PolicyRepositoryPanel({ entry, named }: { entry: PolicyEntry; na
 }
 
 function LinkForm({ entry }: { entry: PolicyEntry }) {
-    const { organization, repository, codeHosts } = entry;
-    if (codeHosts.length === 0) {
+    const { organization, repository, accounts } = entry;
+    const [chosen, setChosen] = useState(
+        accounts.find((account) => account.id === repository?.integration_id) ?? accounts[0],
+    );
+    if (!chosen) {
         return (
             <p className="mt-3 text-sm">
                 <Link href="/integrations" className="text-sign hover:underline">
@@ -296,16 +295,20 @@ function LinkForm({ entry }: { entry: PolicyEntry }) {
                         <label className="text-sm">
                             Code host
                             <select
-                                name="code_host"
-                                defaultValue={repository?.code_host ?? codeHosts[0]}
+                                name="integration_id"
+                                value={chosen.id}
+                                onChange={(event) =>
+                                    setChosen(accounts.find(({ id }) => id === Number(event.target.value)) ?? chosen)
+                                }
                                 className={field}
                             >
-                                {codeHosts.map((host) => (
-                                    <option key={host} value={host}>
-                                        {codeHostNames[host]}
+                                {accounts.map((account) => (
+                                    <option key={account.id} value={account.id}>
+                                        {called(account, accounts)}
                                     </option>
                                 ))}
                             </select>
+                            <input type="hidden" name="code_host" value={chosen.host} />
                             {errors.code_host && (
                                 <span className="mt-1 block text-xs text-stop">{errors.code_host}</span>
                             )}

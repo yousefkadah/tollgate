@@ -100,6 +100,7 @@ impl Form {
             Form::Integration => &["provider", "url", "email", "organization"],
             Form::Project => &[
                 "host",
+                "account",
                 "folder",
                 "repo",
                 "name",

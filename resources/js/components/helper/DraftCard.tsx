@@ -60,6 +60,7 @@ function values(draft: Draft): [string, string | undefined][] {
         case 'project':
             return [
                 ['Where', services[draft.fields.host] ?? draft.fields.host],
+                ['Account', draft.fields.account],
                 ['Folder', draft.fields.folder],
                 ['Repository', draft.fields.repo],
                 ['Name', draft.fields.name],

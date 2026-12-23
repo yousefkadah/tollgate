@@ -212,7 +212,7 @@ pub async fn create(
         (preview.project_id, preview.provider, &preview.reference)
         && let Some(project) = projects.iter().find(|p| p.id == project_id)
     {
-        let fetched = match Connection::for_organization(project.organization_id, provider).await {
+        let fetched = match Connection::for_ticket(project, provider, reference).await {
             Ok(connection) => tickets::fetch(&connection, reference).await,
             Err(error) => Err(error),
         };
@@ -327,7 +327,7 @@ pub async fn store(
 
     let (ticket, ticket_source) = match (&form.ticket_provider, &form.ticket_reference) {
         (Some(provider), Some(reference)) => {
-            let connection = Connection::for_organization(project.organization_id, *provider).await?;
+            let connection = Connection::for_ticket(&project, *provider, reference).await?;
             let imported = tickets::fetch(&connection, reference).await?;
             if form.ticket_digest.as_deref() != Some(imported.digest().as_str()) {
                 invalid!(ticket_reference => "The ticket changed since you previewed it. Review it again before starting.");

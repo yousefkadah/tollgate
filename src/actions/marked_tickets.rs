@@ -174,7 +174,7 @@ async fn start_marked(watch: &TicketWatch) -> laravel::Result<Read> {
             ),
         ));
     }
-    let connection = Connection::for_organization(project.organization_id, watch.provider).await?;
+    let connection = Connection::for_ticket(&project, watch.provider, &watch.place).await?;
     let found = marked::list(&connection, &watch.place, &marked.labels()).await?;
     forget_others(&project, &found).await?;
 

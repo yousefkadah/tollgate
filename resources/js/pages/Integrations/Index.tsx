@@ -1,9 +1,11 @@
-import { type ReactNode, useState } from 'react';
+import { Fragment, type ReactNode, useState } from 'react';
 
 import Layout from '../../components/Layout';
 import DraftNote from '../../components/helper/DraftNote';
 import { useDraft } from '../../components/helper/store';
 import { Icon } from '../../components/icons';
+import { isCodeHost } from '../../components/integrations/accounts';
+import AnotherAccount from '../../components/integrations/AnotherAccount';
 import Connected from '../../components/integrations/Connected';
 import GitHubCard from '../../components/integrations/GitHubCard';
 import ServiceSheet from '../../components/integrations/ServiceSheet';
@@ -11,11 +13,13 @@ import {
     type GithubSetup,
     type IntegrationRow,
     type Organization,
+    type Waiting,
     families,
     services,
 } from '../../components/integrations/services';
 import { inOrder, stateOf } from '../../components/integrations/state';
 import { useConnect } from '../../components/integrations/useConnect';
+import WithoutAccount from '../../components/integrations/WithoutAccount';
 import { Logo } from '../../components/logos';
 
 /** A service that isn't connected, and the way to connect it. */
@@ -87,6 +91,7 @@ export default function Index({
     integrations,
     github_setups,
     adds_projects,
+    without_account,
     registered,
 }: {
     organizations: Organization[];
@@ -94,6 +99,8 @@ export default function Index({
     github_setups: GithubSetup[];
     /** The organizations this person may add a project to. */
     adds_projects: number[];
+    /** Projects on a code host whose account is gone. */
+    without_account: Waiting[];
     /** The services Tollgate has an app with. */
     registered: string[];
 }) {
@@ -101,10 +108,16 @@ export default function Index({
     const [chosen, setChosen] = useState(draft?.organization_id ?? organizations[0]?.id);
     // GitHub needs no form filled in, unless it is a server of their own.
     const oneClick = draft?.fields.provider === 'github' && !draft.fields.url;
-    const [open, setOpen] = useState<string | null>(draft && !oneClick ? draft.fields.provider : null);
+    const [open, setOpen] = useState<{ provider: string; row?: IntegrationRow } | null>(
+        draft && !oneClick ? { provider: draft.fields.provider } : null,
+    );
     const here = (row: { organization_id: number }) => row.organization_id === chosen;
     const connected = inOrder(integrations.filter(here), all);
-    const row = (provider: string) => connected.find((row) => row.provider === provider);
+    const rows = (provider: string) => connected.filter((row) => row.provider === provider);
+    const row = (provider: string): IntegrationRow | undefined => rows(provider)[0];
+    const show = (provider: string, row?: IntegrationRow) => setOpen({ provider, row });
+    // A tracker is connected once, so its panel always changes the one there is.
+    const opened = open && (open.row ?? (isCodeHost(open.provider) ? undefined : row(open.provider)));
     const stopped = connected.filter((row) => stateOf(row) === 'stopped').length;
     const setup = github_setups.find(here);
     const missing = families
@@ -116,8 +129,8 @@ export default function Index({
                 <div>
                     <h1 className="text-2xl font-semibold">Integrations</h1>
                     <p className="mt-1 max-w-2xl text-sm text-muted">
-                        Connect a service once, and every project can use it. You allow Tollgate there, and can take it
-                        back at any time.
+                        Connect a service, and your projects can use it. You allow Tollgate there, and can take it back
+                        at any time.
                     </p>
                 </div>
                 {organizations.length > 1 && (
@@ -147,6 +160,7 @@ export default function Index({
                         <DraftNote next="Press Connect GitHub, and allow it there." />
                     )}
                     <div className="space-y-10">
+                        <WithoutAccount projects={without_account.filter(here)} rows={connected} />
                         {setup && (
                             <section aria-labelledby="almost">
                                 <Heading id="almost" title="Almost connected" />
@@ -154,7 +168,7 @@ export default function Index({
                                     key={`github-${chosen}`}
                                     organization={chosen}
                                     setup={setup}
-                                    byHand={() => setOpen('github')}
+                                    byHand={() => show('github')}
                                 />
                             </section>
                         )}
@@ -169,15 +183,32 @@ export default function Index({
                             </Heading>
                             {connected.length > 0 ? (
                                 <ul className="space-y-4">
-                                    {connected.map((row) => (
-                                        <Connected
-                                            key={row.id}
-                                            row={row}
-                                            registered={registered.includes(row.provider)}
-                                            addsProjects={adds_projects.includes(chosen)}
-                                            open={setOpen}
-                                        />
-                                    ))}
+                                    {connected.map((row, index) => {
+                                        const { id, provider } = row;
+                                        const there = rows(provider);
+                                        const last = connected.findLastIndex((one) => one.provider === provider);
+                                        return (
+                                            <Fragment key={id}>
+                                                <Connected
+                                                    row={row}
+                                                    registered={registered.includes(provider)}
+                                                    addsProjects={adds_projects.includes(chosen)}
+                                                    beside={there.length > 1}
+                                                    open={show}
+                                                />
+                                                {isCodeHost(provider) && index === last && (
+                                                    <AnotherAccount
+                                                        provider={provider}
+                                                        rows={there}
+                                                        organization={chosen}
+                                                        registered={registered.includes(provider)}
+                                                        asked={provider === 'github' && oneClick}
+                                                        open={show}
+                                                    />
+                                                )}
+                                            </Fragment>
+                                        );
+                                    })}
                                 </ul>
                             ) : (
                                 <p className="rounded-2xl border border-dashed border-muted/50 p-5 text-sm text-muted">
@@ -198,7 +229,7 @@ export default function Index({
                                             key={`github-${chosen}`}
                                             organization={chosen}
                                             setup={undefined}
-                                            byHand={() => setOpen('github')}
+                                            byHand={() => show('github')}
                                         />
                                     )}
                                     {missing.map((family) => (
@@ -214,7 +245,7 @@ export default function Index({
                                                         provider={provider}
                                                         organization={chosen}
                                                         registered={registered.includes(provider)}
-                                                        open={setOpen}
+                                                        open={show}
                                                     />
                                                 ))}
                                             </ul>
@@ -226,12 +257,13 @@ export default function Index({
                     </div>
                     {open && (
                         <ServiceSheet
-                            key={`${open}-${chosen}`}
-                            provider={open}
+                            key={`${open.provider}-${opened?.id}-${chosen}`}
+                            provider={open.provider}
                             organization={chosen}
-                            row={row(open)}
-                            registered={registered.includes(open)}
-                            drafted={draft?.fields.provider === open ? draft.fields : null}
+                            row={opened ?? undefined}
+                            beside={rows(open.provider).some((other) => other.id !== opened?.id)}
+                            registered={registered.includes(open.provider)}
+                            drafted={draft?.fields.provider === open.provider ? draft.fields : null}
                             close={() => setOpen(null)}
                         />
                     )}

@@ -22,13 +22,16 @@ use crate::actions::{journal, rules};
 use crate::integrations::Connection;
 use crate::integrations::code_host::browse;
 use crate::models::{
-    AgentRun, CheckSpec, CodeHost, Organization, Project, RuleDocument, RuleLevel, RuleSet, RunStatus, User,
+    AgentRun, CheckSpec, CodeHost, Integration, Organization, Project, RuleDocument, RuleLevel, RuleSet, RunStatus,
+    User,
 };
 use crate::support::{docker, slug_or};
 
 pub struct NewProject {
     pub name: String,
     pub code_host: CodeHost,
+    /// The account its code goes through on its code host.
+    pub integration_id: Option<u64>,
     /// A path for a local repository, otherwise the repository on its code host.
     pub repo: String,
     pub default_branch: String,
@@ -46,6 +49,7 @@ pub async fn add(organization: &Organization, new: NewProject, by: Option<&User>
         organization_id: organization.id,
         name: new.name,
         code_host: new.code_host,
+        integration_id: new.integration_id,
         repo: new.repo,
         default_branch: new.default_branch,
         data_class: new.data_class,
@@ -54,6 +58,10 @@ pub async fn add(organization: &Organization, new: NewProject, by: Option<&User>
         sentry_project: new.sentry_project,
     })
     .await?;
+    let account = match project.integration_id {
+        Some(id) => Some(Integration::find_or_fail(id).await?.named()),
+        None => None,
+    };
     journal::record_organization(
         organization.id,
         "project.added",
@@ -63,6 +71,7 @@ pub async fn add(organization: &Organization, new: NewProject, by: Option<&User>
                 "name": project.name,
                 "code_host": project.code_host,
                 "repo": project.repo,
+                "account": account,
                 "default_branch": project.default_branch,
                 "data_class": project.data_class,
                 "image": project.image,
@@ -150,6 +159,35 @@ pub async fn change(
     })
     .await?;
     Ok(Ok(true))
+}
+
+/// The projects whose code goes through `account`, with those someone removed.
+pub async fn through(account: &Integration) -> laravel::Result<Vec<Project>> {
+    Project::query()
+        .filter(Project::integration_id.eq(account.id))
+        .order_by(Project::id.asc())
+        .get()
+        .await
+}
+
+/// Sends `project`'s code through `account` from now on, or through none, and records it as
+/// `by`'s doing. `before` is the account it went through until now.
+pub async fn go_through(
+    project: &mut Project,
+    account: Option<&Integration>,
+    before: Option<&Integration>,
+    by: &User,
+) -> laravel::Result<()> {
+    update!(project {
+        integration_id: account.map(|account| account.id),
+        waits_on: before.filter(|_| account.is_none()).map(Integration::server),
+    })
+    .await?;
+    let said = serde_json::json!({
+        "before": { "account": before.map(Integration::named) },
+        "after": { "account": account.map(Integration::named) },
+    });
+    record(project, "project.changed", Some(by), said).await
 }
 
 /// Why a project can't change as asked, for the field it is about.

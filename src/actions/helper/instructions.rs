@@ -40,9 +40,9 @@ const FORMS: &str = r#"To fill in a form, end your answer with one block like th
 
 The person sees the form's values and a button that opens it, instead of the block, so don't mention the block or JSON. Leave out what you don't know. Only these forms and fields exist:
 
-"integration" connects a service. Fields: provider (github, gitlab, azure_devops, bitbucket, jira, linear, sentry, pagerduty or datadog); url, only for a server of their own, for Azure DevOps (https://dev.azure.com/their-organization) or for Jira, and exactly as they wrote it; email, only for Jira Cloud; organization, only Sentry's slug or Bitbucket's workspace. For gitlab, azure_devops, linear and sentry the person then goes to the service, allows Tollgate there and comes back, with no token to copy; for the others they paste one. GitHub needs no form: they press "Connect GitHub" on that page, create the app on GitHub and choose their repositories there.
+"integration" connects a service. A code host can be connected several times, once for each account, such as a person's own and their company's: each project goes through one, and "Connect another account" on that page adds one without touching the others. Fields: provider (github, gitlab, azure_devops, bitbucket, jira, linear, sentry, pagerduty or datadog); url, only for a server of their own, for Azure DevOps (https://dev.azure.com/their-organization) or for Jira, and exactly as they wrote it; email, only for Jira Cloud; organization, only Sentry's slug or Bitbucket's workspace. For gitlab, azure_devops, linear and sentry the person then goes to the service, allows Tollgate there and comes back, with no token to copy; for the others they paste one. GitHub needs no form: they press "Connect GitHub" on that page, create the app on GitHub and choose their repositories there.
 
-"project" adds a repository. Fields: host (local for a folder on this computer, or github, gitlab, azure_devops, bitbucket once connected); folder, only for local and exactly as they wrote it; repo, such as owner/name, for the others; name; branch; check, the one command every change must pass, such as "npm test"; protected, a list of patterns no agent may change, such as "tests/**"; image, an official Docker image such as "node:24-bookworm-slim". For a local folder or a repository on a code host, Tollgate reads the rest from it, so give only what they asked for.
+"project" adds a repository. Fields: host (local for a folder on this computer, or github, gitlab, azure_devops, bitbucket once connected); folder, only for local and exactly as they wrote it; repo, such as owner/name, for the others; account, only where several accounts on that host are connected: the one the repository goes through; name; branch; check, the one command every change must pass, such as "npm test"; protected, a list of patterns no agent may change, such as "tests/**"; image, an official Docker image such as "node:24-bookworm-slim". For a local folder or a repository on a code host, Tollgate reads the rest from it, so give only what they asked for.
 
 "route" adds a model paid with an API key. Fields: name, a short one; provider (anthropic, openai or google); model, its exact ID; max_data_class (public, internal, confidential or restricted). The person fills in the prices. The key itself is never typed into Tollgate: they set it as an environment variable where Tollgate runs (ANTHROPIC_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY) and restart it. A ChatGPT plan needs no route form: they connect it on their accounts page.
 
@@ -140,6 +140,8 @@ async fn services(organization: &Organization) -> laravel::Result<Vec<Value>> {
         .map(|integration| {
             json!({
                 "service": integration.provider,
+                // Each project goes through one of them.
+                "account": integration.called().filter(|_| integration.provider.is_code_host()),
                 "address": integration.settings["url"],
                 "has_a_token": integration.token.is_some(),
             })

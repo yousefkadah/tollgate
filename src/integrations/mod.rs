@@ -4,6 +4,7 @@
 //! Every call goes through [`Connection`], which holds the decrypted token only in memory
 //! and never puts it in a URL, a log line or an error message.
 
+pub mod accounts;
 pub mod chatgpt;
 pub mod code_host;
 pub mod datadog;
@@ -51,17 +52,6 @@ pub struct Connection {
 }
 
 impl Connection {
-    /// The organization's integration for `provider`, or a 422 naming what to set up.
-    pub async fn for_organization(organization_id: u64, provider: Provider) -> laravel::Result<Connection> {
-        let integration = Integration::query()
-            .filter(Integration::organization_id.eq(organization_id))
-            .filter(Integration::provider.eq(provider))
-            .first()
-            .await?
-            .ok_or_else(|| laravel::abort_with(422, format!("Set up the {} integration first.", provider.label())))?;
-        Connection::of(&integration).await
-    }
-
     /// The connection `integration` stores, with its sign-in renewed if it is about to end.
     pub async fn of(integration: &Integration) -> laravel::Result<Connection> {
         let provider = integration.provider;
