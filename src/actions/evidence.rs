@@ -286,7 +286,7 @@ pub async fn agent(run: &AgentRun, project: &Project) -> laravel::Result<Value> 
     Ok(json!({
         "name": run.agent,
         // The person's own computer has no image: only the checks ran in one.
-        "image": (!run.on_own_computer()).then_some(run.image_in(&project)),
+        "image": (!run.on_own_computer()).then_some(run.image_in(project)),
         "command": command,
         "sandbox": recorded["sandbox"],
         "isolated": recorded["isolated"],

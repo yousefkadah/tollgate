@@ -695,20 +695,16 @@ async fn a_run_can_be_given_up_here_or_in_the_browser(app: Application) -> larav
         .await
         .assert_successful();
     let run = reloaded(&run).await?;
-    assert_eq!(run.status, RunStatus::Failed);
-    assert!(
-        run.failure
-            .unwrap()
-            .contains(&format!("{} gave this run up", place.person.name))
-    );
+    assert_eq!(run.status, RunStatus::Stopped);
+    assert_eq!(run.failure, Some(format!("{} stopped this run.", place.person.name)));
     assert_eq!(runs_here(), 0);
 
     let run = start(&place).await?;
     app.command("tollgate:claude").await;
     assert_eq!(runs_here(), 1);
-    let address = format!("/runs/{}/own-computer", run.id);
+    let address = format!("/runs/{}/stop", run.id);
     let viewer = member(&place.organization, Role::Viewer).await?;
-    app.delete(&address)
+    app.post(&address)
         .from("/runs")
         .acting_as(&viewer)
         .await
@@ -718,14 +714,14 @@ async fn a_run_can_be_given_up_here_or_in_the_browser(app: Application) -> larav
     let page = app.get(format!("/runs/{}", run.id)).acting_as(&place.person).await;
     let command = page.assert_inertia().prop("ownComputer.command").unwrap().to_string();
     assert!(command.contains(&format!("tollgate:claude {}", run.id)), "{command}");
-    app.delete(&address)
+    app.post(&address)
         .from("/runs")
         .acting_as(&place.person)
         .await
         .assert_redirect_back();
-    assert_eq!(reloaded(&run).await?.status, RunStatus::Failed);
+    assert_eq!(reloaded(&run).await?.status, RunStatus::Stopped);
     assert_eq!(runs_here(), 0);
-    app.delete(&address)
+    app.post(&address)
         .from("/runs")
         .acting_as(&place.person)
         .await

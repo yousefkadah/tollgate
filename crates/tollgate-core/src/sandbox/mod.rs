@@ -34,6 +34,7 @@ use std::net::IpAddr;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -457,6 +458,35 @@ pub fn protected_paths(scope: &EffectiveScope, work_tree: &Path) -> Result<Vec<S
     Ok(found)
 }
 
+/// Asks a sandbox to stop what it runs. Every clone is the same request, so a run can be
+/// stopped from another thread. Given to a driver with its `with_stop`, it ends the run
+/// under way, kills what it started and refuses to start anything more; the run returns
+/// [`Error::Stopped`]. It can't be taken back.
+#[derive(Clone, Debug, Default)]
+pub struct Stop(Arc<AtomicBool>);
+
+impl Stop {
+    /// A request nobody has made yet.
+    pub fn new() -> Stop {
+        Stop::default()
+    }
+
+    /// Asks for the stop.
+    pub fn ask(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether the stop was asked for.
+    pub fn asked(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    /// [`Error::Stopped`] once the stop was asked for.
+    pub(crate) fn check(&self) -> Result<()> {
+        if self.asked() { Err(Error::Stopped) } else { Ok(()) }
+    }
+}
+
 /// How a run ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Exit {
@@ -546,7 +576,7 @@ pub enum Received {
     TooLong,
     /// The command closed its standard output, usually by exiting.
     Closed,
-    /// The run's timeout passed.
+    /// The run's timeout passed, or it was asked to [`Stop`].
     TimedOut,
 }
 
@@ -555,6 +585,7 @@ pub struct Channel {
     input: Option<Sender<Vec<u8>>>,
     lines: Receiver<Received>,
     deadline: Instant,
+    stop: Stop,
 }
 
 impl Channel {
@@ -568,16 +599,18 @@ impl Channel {
     }
 
     /// The next line of the command's standard output. Waits until one arrives, the
-    /// output closes or the run's timeout passes.
+    /// output closes, the run's timeout passes or the run is asked to stop.
     pub fn receive(&mut self) -> Received {
-        let left = self.deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Received::TimedOut;
-        }
-        match self.lines.recv_timeout(left) {
-            Ok(received) => received,
-            Err(RecvTimeoutError::Timeout) => Received::TimedOut,
-            Err(RecvTimeoutError::Disconnected) => Received::Closed,
+        loop {
+            let left = self.deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() || self.stop.asked() {
+                return Received::TimedOut;
+            }
+            match self.lines.recv_timeout(left.min(STOP_POLL)) {
+                Ok(received) => return received,
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Received::Closed,
+            }
         }
     }
 
@@ -607,6 +640,8 @@ pub(crate) fn check_conversation(spec: &RunSpec) -> Result<()> {
 }
 
 const POLL: Duration = Duration::from_millis(20);
+/// How often a quiet conversation looks whether its run was asked to stop.
+const STOP_POLL: Duration = Duration::from_millis(200);
 const KILL_GRACE: Duration = Duration::from_secs(10);
 const DRAIN_GRACE: Duration = Duration::from_secs(2);
 const LINES_BUFFERED: usize = 8;
@@ -627,15 +662,18 @@ impl Input<'_> {
 }
 
 /// Spawns `command`, feeds its input, captures its output and enforces `timeout`. On
-/// timeout, or when a command outlives its conversation by [`EXIT_GRACE`], `stop` kills
-/// the run; if the process is still there after a grace period, it is killed directly.
+/// timeout, when a command outlives its conversation by [`EXIT_GRACE`], or once `asked`
+/// is, `kill` kills the run; if the process is still there after a grace period, it is
+/// killed directly.
 pub(crate) fn supervise(
     mut command: Command,
     label: &str,
     timeout: Duration,
     input: Input<'_>,
-    stop: impl FnOnce(&mut Child),
+    asked: &Stop,
+    kill: impl FnOnce(&mut Child),
 ) -> Result<Outcome> {
+    asked.check()?;
     let failed = |message: String| Error::Command {
         command: label.to_string(),
         message,
@@ -670,6 +708,7 @@ pub(crate) fn supervise(
                 input: feed,
                 lines,
                 deadline,
+                stop: asked.clone(),
             };
             // A conversation that panics still ends the run the normal way below, so the
             // command is never left running with the work tree mounted.
@@ -680,7 +719,7 @@ pub(crate) fn supervise(
     }
 
     let mut exit = None;
-    let status = match wait_until(&mut child, wait_for).map_err(|e| failed(e.to_string()))? {
+    let status = match wait_until(&mut child, wait_for, asked).map_err(|e| failed(e.to_string()))? {
         Some(status) => status,
         None => {
             exit = Some(if wait_for < deadline {
@@ -688,8 +727,10 @@ pub(crate) fn supervise(
             } else {
                 Exit::TimedOut
             });
-            stop(&mut child);
-            match wait_until(&mut child, Instant::now() + KILL_GRACE).map_err(|e| failed(e.to_string()))? {
+            kill(&mut child);
+            match wait_until(&mut child, Instant::now() + KILL_GRACE, &Stop::new())
+                .map_err(|e| failed(e.to_string()))?
+            {
                 Some(status) => status,
                 None => {
                     let _ = child.kill();
@@ -703,6 +744,7 @@ pub(crate) fn supervise(
     let deadline = Instant::now() + DRAIN_GRACE;
     let (stdout, stdout_cut) = stdout.finish(deadline);
     let (stderr, stderr_cut) = stderr.finish(deadline);
+    asked.check()?;
     if panicked {
         return Err(failed("the conversation with the command panicked".to_string()));
     }
@@ -720,12 +762,13 @@ pub(crate) fn supervise(
     })
 }
 
-fn wait_until(child: &mut Child, deadline: Instant) -> std::io::Result<Option<std::process::ExitStatus>> {
+/// Waits for `child` to exit: `None` once `deadline` passes or `stop` is asked for.
+fn wait_until(child: &mut Child, deadline: Instant, stop: &Stop) -> std::io::Result<Option<std::process::ExitStatus>> {
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(Some(status));
         }
-        if Instant::now() >= deadline {
+        if Instant::now() >= deadline || stop.asked() {
             return Ok(None);
         }
         thread::sleep(POLL);
@@ -1054,6 +1097,7 @@ mod tests {
             "sleep",
             Duration::from_secs(120),
             Input::Conversation(&mut Panics),
+            &Stop::new(),
             |child| {
                 let _ = child.kill();
             },

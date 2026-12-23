@@ -77,6 +77,7 @@ interface Props {
     canApprove: boolean;
     canDecline: boolean;
     canSendBack: boolean;
+    canStop: boolean;
     attempts: { max: number; list: AttemptRow[]; not_retried: string | null };
     /** Who declined the change and why, once someone has. */
     declined: { by: string | null; reason: string; at: string | null } | null;
@@ -106,7 +107,6 @@ interface Props {
 interface OwnComputer {
     /** What the requester types in a terminal; null for anyone else. */
     command: string | null;
-    can_stop: boolean;
     opened_at: string | null;
     waits_until: string;
 }
@@ -129,6 +129,7 @@ export default function Show({
     canApprove,
     canDecline,
     canSendBack,
+    canStop,
     attempts,
     declined,
     approvedByYou,
@@ -151,6 +152,7 @@ export default function Show({
     const details = rest.join('\n').trim();
     const next = attempts.list.find((attempt) => attempt.number === run.attempt + 1);
     const live = groupOf[run.status] === 'in_progress';
+    const [stopping, setStopping] = useState(false);
     const { start, stop } = usePoll(REFRESH_MS, {}, { autoStart: false });
     useEffect(() => {
         if (live) start();
@@ -198,7 +200,19 @@ export default function Show({
                     )}
                 </div>
                 <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:flex-col sm:items-end">
-                    <Badge value={run.status} />
+                    <div className="flex items-center gap-2">
+                        <Badge value={run.status} />
+                        {canStop && !ownComputer && !stopping && (
+                            <button
+                                type="button"
+                                onClick={() => setStopping(true)}
+                                className="flex items-center gap-1.5 rounded-lg border border-rule bg-white px-3 py-1.5 text-sm font-medium text-stop hover:bg-paper"
+                            >
+                                <Icon name="stop" className="size-4" />
+                                Stop
+                            </button>
+                        )}
+                    </div>
                     {run.challenger && challengerRan(run.challenger) && (
                         <span className="flex items-center gap-1 rounded-full bg-live/20 px-2.5 py-0.5 text-xs font-medium">
                             <Icon name="analyze" className="size-3" />
@@ -207,6 +221,19 @@ export default function Show({
                     )}
                 </div>
             </div>
+
+            {canStop && !ownComputer && stopping && (
+                <div className="mb-6 rounded-xl border border-stop/40 bg-white p-4 text-sm shadow-sm">
+                    <p className="font-medium">Stop this run?</p>
+                    <StopForm
+                        runId={run.id}
+                        says="Its agent ends now, and what it has done is thrown away. Nothing is delivered."
+                        stop="Stop the run"
+                        keep="Let it go on"
+                        onKeep={() => setStopping(false)}
+                    />
+                </div>
+            )}
 
             {run.challenger && <ChallengerNote draw={run.challenger} />}
 
@@ -270,6 +297,7 @@ export default function Show({
                     requester={requester.name}
                     byItself={run.by_itself}
                     task={run.ticket}
+                    canStop={canStop}
                 />
             )}
 
@@ -327,6 +355,16 @@ export default function Show({
                         </p>
                         <p className="mt-0.5 whitespace-pre-wrap text-ink">{declined.reason}</p>
                         <p className="mt-1 text-xs text-muted">The run has ended. Nothing was delivered.</p>
+                    </div>
+                </div>
+            ) : run.status === 'stopped' ? (
+                <div className="mb-6 flex items-start gap-3 rounded-xl border border-rule bg-white px-4 py-3 text-sm shadow-sm">
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-rule text-ink">
+                        <Icon name="stop" className="size-4" />
+                    </span>
+                    <div>
+                        <p className="font-medium">{run.failure}</p>
+                        <p className="mt-0.5 text-muted">Its agent was ended and nothing was delivered.</p>
                     </div>
                 </div>
             ) : (
@@ -985,10 +1023,50 @@ function attemptState(status: AgentRun['status']): { icon: IconName; label: stri
         case 'rejected':
         case 'failed':
         case 'blocked':
+        case 'stopped':
             return { icon: 'stop', label: 'Stopped', tone: 'bg-stop/15 text-stop' };
         default:
             return { icon: 'progress', label: 'In progress', tone: 'bg-live/30 text-ink' };
     }
+}
+
+/** Says what stopping a run does, and stops it. */
+function StopForm({
+    runId,
+    says,
+    stop,
+    keep,
+    onKeep,
+}: {
+    runId: number;
+    says: string;
+    stop: string;
+    keep: string;
+    onKeep: () => void;
+}) {
+    return (
+        <Form action={`/runs/${runId}/stop`} method="post">
+            {({ processing }) => (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                    <span className="min-w-0 flex-1 basis-60 text-muted">{says}</span>
+                    <button
+                        type="submit"
+                        disabled={processing}
+                        className="rounded-lg bg-stop px-3 py-1.5 font-medium text-white hover:brightness-95 disabled:opacity-60"
+                    >
+                        {stop}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={onKeep}
+                        className="rounded-lg border border-rule bg-white px-3 py-1.5 hover:bg-paper"
+                    >
+                        {keep}
+                    </button>
+                </div>
+            )}
+        </Form>
+    );
 }
 
 /** The run waits for whoever started it: the command that opens Claude Code, and how to stop. */
@@ -998,12 +1076,14 @@ function OnTheirComputer({
     requester,
     byItself,
     task,
+    canStop,
 }: {
     standing: OwnComputer;
     runId: number;
     requester: string;
     byItself: AgentRun['by_itself'];
     task: string;
+    canStop: boolean;
 }) {
     const [asking, setAsking] = useState(false);
     const yours = standing.command !== null;
@@ -1086,30 +1166,16 @@ function OnTheirComputer({
                         </p>
                     </div>
                 )}
-                {standing.can_stop && (
-                    <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
+                {canStop && (
+                    <div className="mt-4 text-sm">
                         {asking ? (
-                            <Form action={`/runs/${runId}/own-computer`} method="delete">
-                                {({ processing }) => (
-                                    <div className="flex flex-wrap items-center gap-2">
-                                        <span>The run ends and what was done in it is deleted.</span>
-                                        <button
-                                            type="submit"
-                                            disabled={processing}
-                                            className="rounded-lg bg-stop px-3 py-1.5 font-medium text-white disabled:opacity-60"
-                                        >
-                                            Give it up
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => setAsking(false)}
-                                            className="rounded-lg border border-rule bg-white px-3 py-1.5 hover:bg-paper"
-                                        >
-                                            Keep it
-                                        </button>
-                                    </div>
-                                )}
-                            </Form>
+                            <StopForm
+                                runId={runId}
+                                says="The run ends and what was done in it is deleted."
+                                stop="Give it up"
+                                keep="Keep it"
+                                onKeep={() => setAsking(false)}
+                            />
                         ) : (
                             <button
                                 type="button"

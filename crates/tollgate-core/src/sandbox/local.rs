@@ -9,13 +9,14 @@
 use std::env;
 use std::process::{Child, Command};
 
-use super::{Conversation, Input, Outcome, RunSpec, Sandbox, check_conversation, supervise};
+use super::{Conversation, Input, Outcome, RunSpec, Sandbox, Stop, check_conversation, supervise};
 use crate::{Error, Result};
 
 /// Runs agents on the host with no isolation. For development only.
 #[derive(Clone, Debug)]
 pub struct LocalSandbox {
     _chosen: (),
+    stop: Stop,
 }
 
 impl LocalSandbox {
@@ -26,12 +27,23 @@ impl LocalSandbox {
                 reason: "the local sandbox has no isolation; set TOLLGATE_SANDBOX=local to use it for development",
             });
         }
-        Ok(LocalSandbox { _chosen: () })
+        Ok(LocalSandbox {
+            _chosen: (),
+            stop: Stop::new(),
+        })
     }
 
     /// Reads `TOLLGATE_SANDBOX` from the environment.
     pub fn from_env() -> Result<LocalSandbox> {
         LocalSandbox::new(env::var("TOLLGATE_SANDBOX").ok().as_deref())
+    }
+
+    /// Ends what runs, and starts nothing more, once `stop` is asked for.
+    pub fn with_stop(self, stop: &Stop) -> LocalSandbox {
+        LocalSandbox {
+            stop: stop.clone(),
+            ..self
+        }
     }
 }
 
@@ -89,7 +101,7 @@ impl LocalSandbox {
             command.process_group(0);
         }
 
-        supervise(command, &spec.command[0], spec.timeout, input, kill_group)
+        supervise(command, &spec.command[0], spec.timeout, input, &self.stop, kill_group)
     }
 }
 

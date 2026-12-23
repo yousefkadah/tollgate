@@ -1074,3 +1074,30 @@ The first study with the real Claude Code suggested a sound change to files the 
 - **The trust core judges each place** with the same `EffectiveScope::denial` a run's change is checked by, against the rules in force when the page is shown, so a changed rule counts at once. If any place is refused, the page says a person has to make the change, and no run starts from the suggestion.
 
 This guards nothing: a run's own scope check still decides, whatever a suggestion says. It only saves people a run that can't end well.
+
+## 0079 A project can be changed, and is removed without losing its history
+
+**Decided:** December 2026.
+
+A project was fixed when it was added, including its image, so a new agent version meant a second project. Nothing could be removed.
+
+- **Its name, branch, image and data class change on the Projects page,** or with `tollgate:change-project`. Its source doesn't: another repository is another project. Whoever may propose rules may change it, by the same rule in the trust core that lets them add one (0060).
+- **A run keeps what it started with.** The image is copied onto the run, so a change never swaps the image under a run at work, and the evidence stays true. The branch can't change while changes are open, because their requests go to the old one.
+- **Removing hides it.** It leaves every list where work could start, and its history stays: runs, journals, evidence, metrics and outside checks. It can be brought back. It is refused while a run is queued, at work or waiting for approval.
+- **Each change is in the organization's journal,** with what it was before.
+
+**Trade-off:** nothing is ever deleted, so a removed project's name stays taken. An audit needs the history more than a person needs the name.
+
+## 0080 A person can stop a run at any time
+
+**Decided:** December 2026.
+
+Only a run on a person's own computer could be given up. One in the sandbox went on until it finished or reached its time limit, spending all the while.
+
+- **Whoever started a run may stop it, and so may anyone who may decline its change,** from its page. An API token can't. It covers a run that is queued or at work. One that waits for approval is declined instead, with a reason, and an approved one is already being delivered.
+- **It ends at once.** The status changes first, by a condition only one of two decisions can meet, then the budget settles. The gateway knows no token of a settled run, so its agent can't spend another cent even before it is killed.
+- **The machine at work finds out by itself.** Whichever process holds the sandbox reads the run again every two seconds and asks the trust core's `Stop`, which kills the container or hosted sandbox and refuses to start another. A worker asks the control plane about its job every three seconds, and only "you no longer hold this job" stops it: a control plane it can't reach stops nothing.
+- **Nothing brings it back.** Every stage looks whether its run ended before it starts and before it records anything, and no ending replaces another.
+- **It is its own status, `stopped`,** not a failure. Nobody is told that a run failed, and it is never tried again by itself. Giving up a run on a person's own computer is the same act now.
+
+**Trade-off:** what the agent did so far is thrown away. Services starting for a run can hold its container for up to a minute and a half after the stop, though the run itself has ended.

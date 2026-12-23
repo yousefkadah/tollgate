@@ -9,8 +9,8 @@ use crate::http::handlers::{
     notification_settings, notifications, organization_budgets, organization_exports, organization_policy_repositories,
     organization_retention, organization_rule_packs, policy_repository_checks, project_restorations, project_uses,
     projects, rule_draft_proposals, rule_drafts, rule_sets, rule_version_approvals, rule_version_files,
-    rule_version_replays, rule_versions, run_approvals, run_declines, run_evidence, run_follows, run_own_computers,
-    run_send_backs, runs, sessions, setups, single_sign_on, studies, suggestion_dismissals, ticket_watch_checks,
+    rule_version_replays, rule_versions, run_approvals, run_declines, run_evidence, run_follows, run_send_backs,
+    run_stops, runs, sessions, setups, single_sign_on, studies, suggestion_dismissals, ticket_watch_checks,
     ticket_watches,
 };
 use crate::http::middleware::require_browser_session;
@@ -56,7 +56,7 @@ pub fn routes(route: &mut Router) {
             route.post("/runs/{agent_run}/decline", run_declines::store);
             route.post("/runs/{agent_run}/send-back", run_send_backs::store);
             route.get("/runs/{agent_run}/evidence", run_evidence::show);
-            route.delete("/runs/{agent_run}/own-computer", run_own_computers::destroy);
+            route.post("/runs/{agent_run}/stop", run_stops::store);
             route.delete("/runs/{agent_run}/follows", run_follows::destroy);
 
             route.get("/autopilot", autopilot::index);

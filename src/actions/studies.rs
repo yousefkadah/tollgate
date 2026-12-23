@@ -540,7 +540,7 @@ fn merged(run: &AgentRun) -> bool {
 fn stopped(run: &AgentRun) -> bool {
     matches!(
         run.status,
-        RunStatus::Rejected | RunStatus::Failed | RunStatus::Blocked | RunStatus::Declined
+        RunStatus::Rejected | RunStatus::Failed | RunStatus::Blocked | RunStatus::Declined | RunStatus::Stopped
     ) || run
         .outcome
         .as_ref()

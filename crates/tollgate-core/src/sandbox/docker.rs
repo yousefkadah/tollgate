@@ -29,7 +29,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::services::{self, PASSWORD, RunningServices, Service, ServiceNetwork, Services};
 use super::{
-    Conversation, Image, Input, Network, Outcome, RunSpec, Sandbox, Secret, WORKDIR, check_conversation, supervise,
+    Conversation, Image, Input, Network, Outcome, RunSpec, Sandbox, Secret, Stop, WORKDIR, check_conversation,
+    supervise,
 };
 use crate::{Error, Result};
 
@@ -43,6 +44,7 @@ pub struct DockerSandbox {
     /// The image that waits for services to accept connections. Without one, services
     /// are refused.
     helper: Option<Image>,
+    stop: Stop,
 }
 
 /// The OCI runtime Docker starts the agent's container with.
@@ -108,6 +110,15 @@ impl DockerSandbox {
             runtime: Runtime::Runc,
             registered: None,
             helper: None,
+            stop: Stop::new(),
+        }
+    }
+
+    /// Ends what runs, and starts nothing more, once `stop` is asked for.
+    pub fn with_stop(self, stop: &Stop) -> DockerSandbox {
+        DockerSandbox {
+            stop: stop.clone(),
+            ..self
         }
     }
 
@@ -187,7 +198,7 @@ impl DockerSandbox {
         }
         command.args(args(spec, &name, user, input.interactive(), self.registered.as_deref()));
 
-        let outcome = supervise(command, "docker run", spec.timeout, input, |_| {
+        let outcome = supervise(command, "docker run", spec.timeout, input, &self.stop, |_| {
             let _ = self
                 .client()
                 .args(["kill", &name])
@@ -414,6 +425,7 @@ impl Sandbox for DockerSandbox {
             reason: "services need a helper image to wait for them, and none is set",
         })?;
         for service in services.iter() {
+            self.stop.check()?;
             service.validate()?;
         }
         let base = container_name();
@@ -472,6 +484,7 @@ impl Sandbox for DockerSandbox {
         }
 
         for (service, (_, address)) in services.iter().zip(&hosts) {
+            self.stop.check()?;
             self.wait_for(helper, &network, service, *address)?;
         }
         Ok(RunningServices::new(

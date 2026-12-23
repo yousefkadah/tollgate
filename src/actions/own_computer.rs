@@ -359,19 +359,15 @@ impl Session {
             answer: None,
             failure: None,
         };
-        coordinator::accept_from_person(&self.run, &self.job, Ok((ran, made.changes))).await?;
+        coordinator::accept_from_person(&self.run, &self.job, ran, made.changes).await?;
         remove_tree(&self.root)?;
         AgentRun::find_or_fail(self.run.id).await
     }
 }
 
-/// Stops a run that waits for its person, and removes it from this computer.
-pub async fn give_up(run: &AgentRun, by: &str) -> laravel::Result<()> {
-    let job = coordinator::persons_job(run)
-        .await?
-        .ok_or_else(|| laravel::abort_with(409, "This run is no longer waiting for you."))?;
-    let reason = format!("{by} gave this run up before handing a change over.");
-    coordinator::accept_from_person(run, &job, Err(reason)).await?;
+/// Stops a run whose agent runs on its person's computer, and removes it from this one.
+pub async fn give_up(run: &AgentRun, by: &User) -> laravel::Result<()> {
+    runs::stop(run, by).await?;
     tidy().await
 }
 
@@ -418,7 +414,6 @@ pub async fn standing(run: &AgentRun) -> laravel::Result<Option<Value>> {
     };
     Ok(Some(json!({
         "command": typed("tollgate:claude", run)?,
-        "can_stop": true,
         "opened_at": job.claimed_at,
         "waits_until": job.created_at + coordinator::patience(JobKind::Person),
     })))

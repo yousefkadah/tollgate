@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::{Conversation, Exit, Image, Network, OUTPUT_LIMIT, Outcome, RunSpec, Sandbox, Secret, WORKDIR};
+use super::{Conversation, Exit, Image, Network, OUTPUT_LIMIT, Outcome, RunSpec, Sandbox, Secret, Stop, WORKDIR};
 use crate::bundle::Bundle;
 use crate::json::{self, Value};
 use crate::tree;
@@ -205,6 +205,7 @@ pub struct E2bSandbox {
     templates: BTreeMap<String, String>,
     user: String,
     tree_limit: u64,
+    stop: Stop,
 }
 
 impl fmt::Debug for E2bSandbox {
@@ -233,6 +234,7 @@ impl E2bSandbox {
             templates: BTreeMap::new(),
             user: USER.to_string(),
             tree_limit: TREE_LIMIT,
+            stop: Stop::new(),
         })
     }
 
@@ -276,8 +278,15 @@ impl E2bSandbox {
         self
     }
 
+    /// Ends what runs, and starts nothing more, once `stop` is asked for.
+    pub fn with_stop(mut self, stop: &Stop) -> E2bSandbox {
+        self.stop = stop.clone();
+        self
+    }
+
     fn launch(&self, spec: &RunSpec) -> Result<Outcome> {
         spec.validate()?;
+        self.stop.check()?;
         if spec.services.is_some() {
             return Err(Error::SandboxRefused {
                 reason: "this sandbox can't keep services apart from everything else, so it runs none",
@@ -589,9 +598,10 @@ impl Live<'_> {
         };
 
         let started = Instant::now();
-        let mut stream = ProcessStream::new(deadline, limit);
+        let mut stream = ProcessStream::new(deadline, self.owner.stop.clone(), limit);
         let sent = self.owner.transport.send(&request, &mut stream);
         let duration = started.elapsed();
+        self.owner.stop.check()?;
         if stream.timed_out || (sent.is_err() && Instant::now() >= deadline) {
             return Ok(stream.ran(Exit::TimedOut, duration));
         }
@@ -653,6 +663,7 @@ struct ProcessStream {
     refusal: Vec<u8>,
     frames: Frames,
     deadline: Instant,
+    stop: Stop,
     timed_out: bool,
     limit: usize,
     started: bool,
@@ -664,12 +675,13 @@ struct ProcessStream {
 }
 
 impl ProcessStream {
-    fn new(deadline: Instant, limit: usize) -> ProcessStream {
+    fn new(deadline: Instant, stop: Stop, limit: usize) -> ProcessStream {
         ProcessStream {
             status: None,
             refusal: Vec::new(),
             frames: Frames::default(),
             deadline,
+            stop,
             timed_out: false,
             limit,
             started: false,
@@ -777,6 +789,9 @@ impl Reply for ProcessStream {
                 Frame::Message(message) => self.event(&message)?,
                 Frame::End(message) => self.end_of_stream(&message)?,
             }
+        }
+        if self.end.is_none() {
+            self.stop.check()?;
         }
         if self.end.is_none() && Instant::now() >= self.deadline {
             self.timed_out = true;

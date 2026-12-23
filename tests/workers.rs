@@ -29,6 +29,7 @@ use tollgate_core::bundle::Bundle;
 use tollgate_core::hash::{Digest, sha256};
 use tollgate_core::patch::Patch;
 use tollgate_core::rules::DataClass;
+use tollgate_core::sandbox::Stop;
 
 use common::{Scratch, active_rules, demo_repo, docker_ready, member, org_rules, project, unique_dir};
 
@@ -247,7 +248,7 @@ async fn two_workers_take_a_run_to_approval(app: Application) -> laravel::Result
         .assert_status(409);
 
     let sealed = seal(&app, &fleet.private, assignment.job).await;
-    let machine = Machine::here()?;
+    let machine = Machine::here(&Stop::new())?;
     let dir = scratch.keep(unique_dir("worker"));
     let result = task::spawn_blocking(move || runner::execute(&assignment, &sealed, &dir, &machine)).await?;
     let JobResult::Agent { ran, .. } = &result else {
@@ -271,7 +272,7 @@ async fn two_workers_take_a_run_to_approval(app: Application) -> laravel::Result
     let assignment = claim(&app, &fleet.cloud, "docker").await.expect("the checks job");
     assert!(matches!(assignment.work, Work::Checks(_)));
     let (job, sealed) = (assignment.job, seal(&app, &fleet.cloud, assignment.job).await);
-    let machine = Machine::here()?;
+    let machine = Machine::here(&Stop::new())?;
     let dir = scratch.keep(unique_dir("worker"));
     let result = task::spawn_blocking(move || runner::execute(&assignment, &sealed, &dir, &machine)).await?;
     assert!(matches!(result, JobResult::Checks { .. }), "{result:?}");
@@ -727,7 +728,7 @@ async fn a_review_job_goes_to_another_worker_and_counts_only_against_the_change(
     let names: Vec<&str> = job.reviewers.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(names, ["security", "style"]);
     let (id, sealed) = (assignment.job, seal(&app, &fleet.cloud, assignment.job).await);
-    let machine = Machine::here()?;
+    let machine = Machine::here(&Stop::new())?;
     let dir = scratch.keep(unique_dir("worker"));
     let mut result = task::spawn_blocking(move || runner::execute(&assignment, &sealed, &dir, &machine)).await?;
     let JobResult::Review { reviewed } = &mut result else {

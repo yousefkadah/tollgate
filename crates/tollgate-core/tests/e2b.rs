@@ -17,7 +17,7 @@ use common::{TEST_IMAGE, TempDir, write};
 use tollgate_core::Error;
 use tollgate_core::bundle::Bundle;
 use tollgate_core::sandbox::e2b::{self, Body, Method, Reply, Request, Transport};
-use tollgate_core::sandbox::{Conversation, E2bSandbox, Exit, Image, Network, RunSpec, Sandbox, Secret};
+use tollgate_core::sandbox::{Conversation, E2bSandbox, Exit, Image, Network, RunSpec, Sandbox, Secret, Stop};
 use tollgate_core::tree::Manifest;
 
 /// What the scripted E2B was asked.
@@ -414,6 +414,30 @@ fn a_command_past_its_timeout_is_stopped_and_its_sandbox_killed() {
     let before = Manifest::scan(&work).unwrap();
     let outcome = driver(e2b.clone()).run(&spec).unwrap();
     assert_eq!(outcome.exit, Exit::TimedOut);
+    assert_eq!(Manifest::scan(&work).unwrap(), before);
+    assert_eq!(e2b.started().len(), 3);
+    assert!(e2b.killed());
+}
+
+// A person stops the run: the driver stops reading and kills the sandbox, and the tree
+// isn't taken back.
+#[test]
+fn a_stopped_run_ends_its_command_and_its_sandbox() {
+    let dir = TempDir::new("e2b-stop");
+    let work = work(&dir);
+    let stop = Stop::new();
+    let asked = stop.clone();
+    let keepalive: Process = Box::new(move |reply| {
+        reply.status(200)?;
+        reply.chunk(&frame(0, r#"{"event":{"start":{"pid":42}}}"#))?;
+        asked.ask();
+        reply.chunk(&frame(0, r#"{"event":{"keepalive":{}}}"#))?;
+        panic!("the driver should have stopped reading");
+    });
+    let e2b = Scripted::new(vec![succeeds(), succeeds(), keepalive], Vec::new());
+    let before = Manifest::scan(&work).unwrap();
+    let error = driver(e2b.clone()).with_stop(&stop).run(&spec(&work)).unwrap_err();
+    assert!(matches!(error, Error::Stopped), "{error}");
     assert_eq!(Manifest::scan(&work).unwrap(), before);
     assert_eq!(e2b.started().len(), 3);
     assert!(e2b.killed());

@@ -368,6 +368,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
         && stages::may_approve(&agent_run, &user).await?;
     let may_decide = awaiting && user.can(AgentRunPolicy::approve, &agent_run).await?;
     let can_decline = may_decide;
+    let can_stop = stages::may_stop(agent_run.status) && user.can(AgentRunPolicy::stop, &agent_run).await?;
     // The page still shows a run whose rules no longer read; sending back checks them itself.
     let in_force = rules::for_run(&agent_run).await.ok();
     let review = in_force.as_ref().map(|rules| &rules.review);
@@ -413,7 +414,6 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
         && agent_run.requested_by_id != user.id
     {
         standing["command"] = json!(null);
-        standing["can_stop"] = json!(user.can(AgentRunPolicy::approve, &agent_run).await?);
     }
     // How much of a plan is used is its owner's to see.
     let week = match agent_run.on_own_computer() && agent_run.requested_by_id == user.id {
@@ -464,6 +464,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             code,
             canApprove => can_approve,
             canDecline => can_decline,
+            canStop => can_stop,
             canSendBack => can_send_back,
             declined,
             attempts,

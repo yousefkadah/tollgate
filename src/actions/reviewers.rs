@@ -21,7 +21,7 @@ use tollgate_core::guide::{Guide, WRITER, guide_task};
 use tollgate_core::hash::{Digest, sha256};
 use tollgate_core::patch::Patch;
 use tollgate_core::review::{MAX_ANSWER, Verdict, reviewer_task};
-use tollgate_core::sandbox::Exit;
+use tollgate_core::sandbox::{Exit, Stop};
 use tollgate_core::seal::Seal;
 
 use crate::actions::agents::Agent;
@@ -61,6 +61,9 @@ pub async fn needed(run_id: u64) -> laravel::Result<bool> {
 /// Runs every reviewer the rules ask for, and then the guide's writer, here, one after another. Reviewers never stop
 /// a run; returns whether it is still running.
 pub async fn review(run_id: u64) -> laravel::Result<bool> {
+    if runs::is_over(run_id).await? {
+        return Ok(false);
+    }
     let mut run = AgentRun::find_or_fail(run_id).await?;
     let rules = rules::for_run(&run).await?;
     if rules.reviewers.is_empty() && rules.guide.is_none() {
@@ -69,17 +72,22 @@ pub async fn review(run_id: u64) -> laravel::Result<bool> {
     if run.status != RunStatus::Running {
         return Ok(false);
     }
-    let sandbox = Machine::here()?.sandbox.name().to_string();
+    let stop = Stop::new();
+    let sandbox = Machine::here(&stop)?.sandbox.name().to_string();
     for job in jobs(&mut run, &rules, &sandbox).await? {
         let patch = runs::stored_patch(&run)?;
         let dirs = RunDirs::of(run.id);
         let (base_commit, seal_hash) = runs::sealed(&run)?;
-        let ran = task::spawn_blocking(move || -> laravel::Result<AgentRan> {
+        let machine = Machine::here(&stop)?;
+        let working = task::spawn_blocking(move || -> laravel::Result<AgentRan> {
             let seal = runs::load_seal(&dirs, &base_commit, &seal_hash)?;
-            run_one(&Machine::here()?, &job.agent, &seal, &patch, &dirs.review)
-        })
-        .await?
-        .map_err(|error| error.to_string());
+            run_one(&machine, &job.agent, &seal, &patch, &dirs.review)
+        });
+        let ran = runs::until_over(run_id, &stop, working).await?;
+        let ran = match runs::is_over(run_id).await? {
+            true => Err("the run was stopped".to_string()),
+            false => ran.map_err(|error| error.to_string()),
+        };
         finish(&run, job.id, ran, None).await?;
     }
     Ok(AgentRun::find_or_fail(run_id).await?.status == RunStatus::Running)

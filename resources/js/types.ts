@@ -47,6 +47,7 @@ export type RunStatus =
     | 'delivered'
     | 'blocked'
     | 'declined'
+    | 'stopped'
     | 'sent_back';
 
 /** How far a run got on one step. */
