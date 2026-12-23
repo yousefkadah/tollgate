@@ -12,8 +12,8 @@ export interface SharedProps {
     auth: { user: User | null };
     /** The way to the first approved change, for whoever sets Tollgate up, until they are there. */
     guide: Guide | null;
-    /** Whether this person may ask the setup helper. */
-    helper: boolean;
+    /** Set for whoever sets Tollgate up, who may ask an AI. `claude` is whether that can be their own Claude Code. */
+    helper: { claude: boolean } | null;
     [key: string]: unknown;
 }
 

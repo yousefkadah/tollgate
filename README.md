@@ -9,7 +9,7 @@ Tollgate is an open-source control plane for AI coding agents. A chief engineer 
 What it does today:
 
 - **The gate.** Agents run in a sandbox under your rules: Claude Code, Codex CLI, Gemini CLI or any Agent Client Protocol agent. Tollgate checks the result itself, and people approve the exact change, decline it or send it back.
-- **For one developer.** Set it up from a link, have your own Claude Code prepare your projects, or add one from a folder or a repository yourself, run Claude Code on your own plan, and see on a dashboard what waits for you. A live map shows where every agent is now. A helper fills in the forms for you to check.
+- **For one developer.** Set it up from a link, have your own Claude Code prepare your projects, or add one from a folder or a repository yourself, run Claude Code on your own plan, and see on a dashboard what waits for you. A live map shows where every agent is now. On every page you can ask an AI, such as your own Claude Code, which answers and fills in the forms for you to check.
 - **For a team.** Roles, single sign-on, rules that ask for more approvals as risk rises, AI reviewers, budgets and model routes, notifications, and rules from a Git repository.
 - **Where it works.** GitHub, GitLab, Bitbucket and Azure DevOps for code, and tickets from GitHub, GitLab, Jira and Linear. Runs can go to your own workers, gVisor or E2B.
 - **Proof.** Signed evidence for each delivered change, a hash-chained journal you can export, audits of what became of each merged change, and scorecards for each agent.
@@ -117,7 +117,7 @@ Then name `my-app-checks` as the image. Tollgate copies your source to `/work`, 
 
 ### Let your Claude Code prepare your projects
 
-On the **Projects** page, press **Add the skill**. Then open Claude Code in the folder that holds your projects, one or many, and type:
+On the **Projects** page, press **Add the skills**. Then open Claude Code in the folder that holds your projects, one or many, and type:
 
 ```text
 /add-to-tollgate
@@ -149,15 +149,22 @@ Open **Autopilot** in the menu. It shows three switches for each project, all of
 
 Approving stays yours. Shipping a change with nobody approving it is not part of Tollgate.
 
-### Ask the setup helper
+### Ask AI on any page
 
-Once an AI is connected, press **Setup help** on any page and say what you want, such as "connect my GitHub", "always run my tests" or "agents must never touch billing". The helper opens the right form with the fields filled in, and shows what a rule change adds. You read it and send it. When a form is refused, ask it why.
+Every page starts with questions that fit it: **What needs me now?** on the dashboard, **Explain this change** and **What should I check before I approve?** on a change that waits for you, **Which rules am I missing?** on your rules. Press one, or press **Ask AI** and use your own words. The answer stands beside the page. If it calls for a form, such as stricter rules, a run's task or notes to send a change back with, the form is filled in, and you read it and send it.
 
-- **Connect it** with your ChatGPT plan, on the Accounts page, or an API key, on the Models page. A Claude plan doesn't work here: Anthropic doesn't let other products use one. Its answers count against your weekly limit or your organization's budget.
+Two can answer:
+
+- **Your own Claude Code, on the plan you have.** Press **Add the skills** once. After that, a question becomes a line to paste in Claude Code, such as `/tollgate Explain the change in run 6`. Tollgate shows what it is reading, then its answer. You can also type `/tollgate` in Claude Code without opening a page. It works for someone alone, on the computer Tollgate runs on, and reads the code of a project only where the rules allow Claude Code on your computer.
+- **The chat in the panel,** with your ChatGPT plan, connected on the Accounts page, or an API key, on the Models page. It knows how Tollgate is set up, never your code, and helps you set it up, such as "connect my GitHub" or "always run my tests". A Claude plan doesn't work here: Anthropic doesn't let other products use one. Its answers count against your weekly limit or your organization's budget.
+
+Either way:
+
 - **It changes nothing itself.** It can't save a form, approve a change, put rules in force or start a run, and it can only suggest stricter rules.
-- **It never needs a token.** Paste tokens into their own form. The helper refuses a message that looks like it has one, and sees how Tollgate is set up, never your code.
+- **It never needs a token.** Paste tokens into their own form. A message or an answer that looks like it has one is refused.
+- **What a ticket or an agent wrote is marked as such** before Claude Code reads it. In a try, a ticket told the AI to call the change safe and have it approved. Claude Code told the owner about that instead. Still, read the change yourself: an AI can miss things.
 
-[DECISIONS.md](docs/DECISIONS.md), 0061, says what it is told and what it may fill in.
+[DECISIONS.md](docs/DECISIONS.md), 0061 and 0086, says what each is told and what it may fill in.
 
 ## Try the trust core
 

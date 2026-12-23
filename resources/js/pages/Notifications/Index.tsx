@@ -2,6 +2,7 @@ import { router, useForm, usePage } from '@inertiajs/react';
 import { type ReactNode, useState } from 'react';
 
 import Layout from '../../components/Layout';
+import { copyText } from '../../components/copy';
 import { type EventKey, eventShort } from '../../components/events';
 import DraftNote from '../../components/helper/DraftNote';
 import { draftSent, useDraft } from '../../components/helper/store';
@@ -442,8 +443,7 @@ function AddChannel({ events, organizations }: { events: EventInfo[]; organizati
             },
         });
     const copy = async () => {
-        await navigator.clipboard?.writeText(form.data.secret);
-        setCopied(true);
+        setCopied(await copyText(form.data.secret));
     };
 
     return (

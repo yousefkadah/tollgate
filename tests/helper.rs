@@ -682,13 +682,13 @@ async fn only_whoever_sets_tollgate_up_can_ask(app: Application) -> laravel::Res
             .acting_as(&other)
             .await
             .assert_inertia()
-            .equals("helper", false);
+            .equals("helper", Value::Null);
     }
     app.get("/runs")
         .acting_as(&person)
         .await
         .assert_inertia()
-        .equals("helper", true);
+        .equals("helper.claude", false);
 
     app.post("/helper/messages")
         .header("authorization", "Bearer tgk_whatever")

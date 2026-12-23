@@ -2,6 +2,7 @@ import { Head, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 import type { SharedProps } from '../types';
+import AskBar from './helper/AskBar';
 import HelperPanel from './helper/Panel';
 import { useHelper } from './helper/store';
 import { Icon } from './icons';
@@ -11,7 +12,7 @@ export default function Layout({ title, children }: { title: string; children: R
     const { status, problem, helper } = usePage<SharedProps>().props;
     const { open } = useHelper();
     const [iconsOnly, toggle] = useIconsOnly();
-    const helping = helper && open;
+    const helping = helper !== null && open;
     // The page keeps its room beside the helper.
     const icons = iconsOnly || helping;
 
@@ -51,6 +52,7 @@ export default function Layout({ title, children }: { title: string; children: R
                             {problem}
                         </p>
                     )}
+                    {helper && !open && <AskBar claude={helper.claude} />}
                     {children}
                 </main>
                 {helper && <HelperPanel />}

@@ -2,6 +2,7 @@ import { router, useForm } from '@inertiajs/react';
 import { type ReactNode, useState } from 'react';
 
 import Layout from '../../components/Layout';
+import { copyText } from '../../components/copy';
 import { Icon, type IconName } from '../../components/icons';
 import { Logo } from '../../components/logos';
 import { Dot } from '../../components/overview';
@@ -642,8 +643,7 @@ function AddDestination({ entry }: { entry: OrganizationExports }) {
                             <button
                                 type="button"
                                 onClick={async () => {
-                                    await navigator.clipboard?.writeText(form.data.secret);
-                                    setCopied(true);
+                                    setCopied(await copyText(form.data.secret));
                                 }}
                                 className="flex shrink-0 items-center gap-1 rounded-md border border-rule bg-white px-3 text-sm hover:bg-paper"
                             >

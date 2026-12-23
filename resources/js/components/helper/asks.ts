@@ -1,0 +1,143 @@
+import type { AgentRun, RunStatus } from '../../types';
+
+/** Something to ask on a page, in words a person would use. */
+export interface Ask {
+    says: string;
+    /** What to type after `/tollgate`, where the words alone don't say which run or rules are meant. */
+    typed?: string;
+    /** Whether the answer is in what Tollgate did, not in how it is set up. Only their own Claude Code reads that. */
+    reads?: true;
+}
+
+const after: Record<RunStatus, (run: number) => Ask[]> = {
+    queued: () => [{ says: 'What happens to a run before I see it?' }],
+    running: (run) => [
+        { says: 'What is it doing now?', typed: `What is run ${run} doing now?`, reads: true },
+        { says: 'What happens after the agent is done?' },
+    ],
+    awaiting_approval: (run) => [
+        { says: 'Explain this change', typed: `Explain the change in run ${run}`, reads: true },
+        {
+            says: 'What should I check before I approve?',
+            typed: `What should I check in run ${run} before I approve?`,
+            reads: true,
+        },
+        { says: 'Write what to send back', typed: `Write what to send run ${run} back with`, reads: true },
+    ],
+    approved: (run) => [{ says: 'What was approved?', typed: `What did run ${run} change?`, reads: true }],
+    delivered: (run) => [
+        { says: 'What was delivered?', typed: `What did run ${run} deliver?`, reads: true },
+        { says: 'What should come next?', typed: `What should come after run ${run}? Fill in the task`, reads: true },
+    ],
+    completed: (run) => [
+        { says: 'Sum up what it found', typed: `Sum up what run ${run} found`, reads: true },
+        { says: 'Turn it into a task', typed: `Turn what run ${run} found into a task`, reads: true },
+    ],
+    failed: (run) => stopped(run),
+    rejected: (run) => stopped(run),
+    blocked: (run) => stopped(run),
+    declined: (run) => stopped(run),
+    stopped: (run) => stopped(run),
+    sent_back: (run) => [
+        { says: 'What was it sent back for?', typed: `What was run ${run} sent back for?`, reads: true },
+    ],
+};
+
+function stopped(run: number): Ask[] {
+    return [
+        { says: 'Why did it stop?', typed: `Why did run ${run} stop?`, reads: true },
+        { says: 'Write a better task', typed: `Write a better task than run ${run} had`, reads: true },
+    ];
+}
+
+const rules: Ask[] = [
+    { says: 'Explain my rules in plain words' },
+    { says: 'Which rules am I missing?' },
+    { says: 'Protect my most sensitive files' },
+];
+
+/** What to ask on each page, most useful first. Three fit on one line. */
+const pages: Record<string, (props: Record<string, unknown>) => Ask[]> = {
+    Dashboard: () => [
+        { says: 'What needs me now?', reads: true },
+        { says: 'What happened this week?', reads: true },
+        { says: 'What should I do next?' },
+    ],
+    'Projects/Index': () => [
+        { says: 'Which project should agents start with?' },
+        { says: 'What does each project still need?' },
+    ],
+    'Projects/Create': () => [{ says: 'What makes a good check?' }, { says: 'What should no agent touch?' }],
+    'Projects/Edit': () => [{ says: 'What happens to runs when I change this?' }],
+    'RuleSets/Index': () => rules,
+    'RuleSets/Show': () => rules,
+    'RuleVersions/Create': () => [{ says: 'Which rules am I missing?' }, { says: 'What do most people limit?' }],
+    'RuleVersions/Show': ({ version }) => {
+        const { id } = version as { id: number };
+        return [
+            { says: 'What does this version change?', typed: `What does rule version ${id} change?`, reads: true },
+            { says: 'Is anything looser now?', typed: `Does rule version ${id} loosen anything?`, reads: true },
+        ];
+    },
+    'RuleVersions/Replay': ({ version }) => {
+        const { id } = version as { id: number };
+        return [{ says: 'What does this version change?', typed: `What does rule version ${id} change?`, reads: true }];
+    },
+    'RuleDrafts/Show': () => [{ says: 'Explain my rules in plain words' }],
+    'Runs/Index': () => [
+        { says: 'What needs me now?', reads: true },
+        { says: 'Why do my runs stop?', reads: true },
+        { says: 'What should an agent do next?', reads: true },
+    ],
+    'Runs/Create': () => [
+        { says: 'Write the task with me' },
+        { says: 'What is a good first task?' },
+        { says: 'What should an agent do next?', reads: true },
+    ],
+    'Runs/Show': ({ run }) => {
+        const { id, status } = run as AgentRun;
+        return after[status](id);
+    },
+    'Improvements/Index': () => [
+        { says: 'Which proposal first?', reads: true },
+        { says: 'Where do proposals come from?' },
+    ],
+    'Improvements/Show': ({ improvement }) => {
+        const { id } = improvement as { id: number };
+        return [
+            { says: 'Explain this proposal', typed: `Explain proposal ${id}`, reads: true },
+            { says: 'Is it worth doing now?', typed: `Is proposal ${id} worth doing now?`, reads: true },
+        ];
+    },
+    'Structure/Index': () => [
+        { says: 'Which suggestion first?', typed: 'Which structure suggestion should I start first?', reads: true },
+        { says: 'What does a study read?' },
+    ],
+    'Autopilot/Index': () => [
+        { says: 'What would start by itself today?' },
+        { says: 'How do I turn it on safely?', typed: 'How do I turn on autopilot safely?' },
+    ],
+    'Metrics/Index': () => [
+        { says: 'What do the numbers say?', reads: true },
+        { says: 'What should I change?', typed: 'What should I change, going by the numbers?', reads: true },
+    ],
+    'Integrations/Index': () => [
+        { says: 'What should I connect next?' },
+        { says: 'What can Tollgate do there?', typed: 'What does Tollgate do in the services I connect?' },
+    ],
+    'Routes/Index': () => [{ says: 'Which AI do I need?' }, { says: 'How do I keep the cost down?' }],
+    'Accounts/Index': () => [{ says: 'What can my plan do here?' }, { says: 'Which AI do I need?' }],
+    'Notifications/Index': () => [
+        { says: 'What should I be told about?' },
+        { says: 'Tell my team when a change waits' },
+    ],
+    'Exports/Index': () => [{ says: 'What is in an export, and who needs one?' }],
+};
+
+/** What to ask on the page `component`. `claude` is whether their own Claude Code can be asked. */
+export function asksOn(component: string, props: Record<string, unknown>, claude: boolean): Ask[] {
+    return (pages[component]?.(props) ?? []).filter((ask) => claude || !ask.reads);
+}
+
+/** What a person types in Claude Code to ask `question`, on one line. */
+export const command = (question: string) => `/tollgate ${question.replace(/\s+/g, ' ').trim()}`.trimEnd();

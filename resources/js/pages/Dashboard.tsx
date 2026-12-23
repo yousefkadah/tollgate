@@ -154,7 +154,7 @@ export default function Dashboard(props: Props) {
                     </div>
                 </div>
 
-                {guide && <GuideCard guide={guide} helper={helper} />}
+                {guide && <GuideCard guide={guide} helper={helper !== null} />}
 
                 {(begun || !guide) && (
                     <>

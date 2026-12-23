@@ -7,7 +7,7 @@ use tollgate_core::sandbox::Stop;
 use tollgate_core::solo::Source;
 
 use crate::actions::notifications::app_url;
-use crate::actions::project_suggestions::{self, SKILL};
+use crate::actions::{claude_code, project_suggestions};
 use crate::models::{CameTo, Organization, Trial, TrialStep};
 use crate::support::docker;
 
@@ -129,7 +129,8 @@ pub async fn suggest_projects(
     }
     if wrong {
         console.line(format!(
-            "What failed can be fixed and tried again, as the {SKILL} skill says."
+            "What failed can be fixed and tried again, as the {} skill says.",
+            claude_code::ADD
         ));
     }
     Ok(u8::from(wrong))

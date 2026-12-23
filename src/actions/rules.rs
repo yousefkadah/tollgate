@@ -354,6 +354,21 @@ pub async fn active(set: &RuleSet) -> laravel::Result<Option<RuleVersion>> {
     RuleVersion::first_where(RuleVersion::rule_set_id.eq(set.id) & RuleVersion::status.eq(RuleStatus::Active)).await
 }
 
+/// What `version` of `set` is read beside: a pending one is compared with the one it would
+/// replace, any other with the last that took effect before it.
+pub async fn compared_with(set: &RuleSet, version: &RuleVersion) -> laravel::Result<Option<RuleVersion>> {
+    if version.status == RuleStatus::Pending {
+        return active(set).await;
+    }
+    RuleVersion::query()
+        .filter(RuleVersion::rule_set_id.eq(set.id))
+        .filter(RuleVersion::number.lt(version.number))
+        .filter(RuleVersion::activated_at.is_not_null())
+        .order_by(RuleVersion::number.desc())
+        .first()
+        .await
+}
+
 /// Versions running in shadow mode for a project.
 pub async fn in_shadow(project: &Project) -> laravel::Result<Vec<(RuleSet, RuleVersion)>> {
     versions_for(project, RuleStatus::Shadow).await

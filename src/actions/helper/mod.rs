@@ -4,9 +4,14 @@
 //! person reads and sends themselves. What it may be told and what it may fill in are the
 //! trust core's decisions (`tollgate_core::helper`), and a person's plan or the
 //! organization's budget pays for it, as for a run.
+//!
+//! Someone alone can have their own Claude Code help instead, which they start themselves
+//! (`claude_code`). It reads what [`look`] shows it, and what it answers comes in by
+//! [`hand_in`], through the same checks.
 
 mod drafts;
 mod instructions;
+pub mod look;
 mod model;
 
 use std::collections::BTreeMap;
@@ -14,7 +19,10 @@ use std::collections::BTreeMap;
 use laravel::model::create;
 use laravel::time::ToSpan;
 use laravel::{cache, db, str};
-use tollgate_core::helper::TALK_TOKENS;
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use tollgate_core::helper::{TALK_TOKENS, secret_in};
+use tollgate_core::ticket;
 
 use crate::models::{HelperCall, HelperMessage, Organization, User};
 use drafts::{Draft, Suggestion};
@@ -22,6 +30,9 @@ use model::{Asking, Turn};
 
 /// How many of the latest messages the model reads again.
 const REMEMBERED: usize = 40;
+
+/// The longest answer someone's Claude Code may hand in, in characters.
+const LONGEST: usize = 4000;
 
 /// What a person asks, from the page they are on.
 pub struct Question {
@@ -76,7 +87,9 @@ async fn answer(
         Ok(route) => route,
         Err(why) => return Ok(Err(why)),
     };
-    let said = conversation(organization, user).await?;
+    // What the person's Claude Code read and said is between the two of them.
+    let mut said = conversation(organization, user).await?;
+    said.retain(|message| !message.by_claude_code);
     let talk = said
         .first()
         .map_or_else(|| str::uuid().to_string(), |message| message.talk.clone());
@@ -161,6 +174,67 @@ async fn answer(
     })
     .await?;
     Ok(Ok(kept))
+}
+
+/// What the person's own Claude Code hands in: its answer, and at most one form it filled in.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Answer {
+    note: String,
+    form: Option<String>,
+    #[serde(default)]
+    fields: Map<String, Value>,
+}
+
+/// Puts `answer` on the page of `user`, as the chat's own would be, or says why not. It is
+/// never told what they wrote in Claude Code, so what must come from them is theirs to type.
+/// Returns the page of the form it filled in, if it filled one in.
+pub async fn hand_in(
+    organization: &Organization,
+    user: &User,
+    answer: Answer,
+) -> laravel::Result<Result<Option<String>, String>> {
+    let note = answer.note.trim();
+    if note.is_empty() {
+        return Ok(Err("Say something in the note: it is what the person reads.".into()));
+    }
+    if note.chars().count() > LONGEST {
+        return Ok(Err(format!("The note is longer than {LONGEST} characters.")));
+    }
+    if let Some(kind) = secret_in(note) {
+        return Ok(Err(format!("The note holds {kind}. Leave it out.")));
+    }
+    let unseen = |c: char| c.is_control() && !matches!(c, '\n' | '\t');
+    if ticket::inspect(note).has_hidden() || note.chars().any(unseen) {
+        return Ok(Err("The note has hidden characters or comments in it.".into()));
+    }
+    let suggestion = match answer.form {
+        Some(form) => Some(Suggestion {
+            form,
+            fields: answer.fields,
+        }),
+        None if answer.fields.is_empty() => None,
+        None => return Ok(Err("It has fields without a form.".into())),
+    };
+    let draft = match &suggestion {
+        Some(suggestion) => match drafts::draft(organization, suggestion, &[]).await? {
+            Ok(draft) => Some(draft),
+            Err(why) => return Ok(Err(why)),
+        },
+        None => None,
+    };
+    create!(HelperMessage {
+        organization_id: organization.id,
+        user_id: user.id,
+        talk: str::uuid().to_string(),
+        from_person: false,
+        by_claude_code: true,
+        text: note,
+        suggestion: suggestion.as_ref().map(serde_json::to_value).transpose()?,
+        draft: draft.as_ref().map(serde_json::to_value).transpose()?,
+    })
+    .await?;
+    Ok(Ok(draft.map(|draft| draft.href)))
 }
 
 /// What the model answered, once Tollgate has read it.

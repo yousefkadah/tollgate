@@ -48,16 +48,11 @@ pub async fn readable(organization: &Organization) -> laravel::Result<Vec<Projec
         .await?;
     let mut readable = Vec::new();
     for project in projects {
-        if allowed(&project).await? {
+        if own_computer::may_read(&project).await? {
             readable.push(project);
         }
     }
     Ok(readable)
-}
-
-async fn allowed(project: &Project) -> laravel::Result<bool> {
-    let levels = rules::in_force(project).await?;
-    Ok(rules::combine(&levels).is_ok_and(|rules| rules.own_computer))
 }
 
 /// The projects of `organization` whose rules name an agent that studies them in the
@@ -236,7 +231,7 @@ pub async fn refusal(study: &Study) -> laravel::Result<Option<String>> {
             ));
         };
         // The rules may have changed since it was asked for.
-        if !allowed(&project).await? {
+        if !own_computer::may_read(&project).await? {
             return Ok(Some(format!(
                 "The rules don't let Claude Code on your computer read {}.",
                 project.name

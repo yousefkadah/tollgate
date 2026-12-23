@@ -1180,3 +1180,25 @@ Adding a project needs answers that file names don't give: which branch changes 
 **Trade-off:** a team still adds projects on the command line, and the skill needs Claude Code on the computer Tollgate runs on. Remotes on a company's own GitHub or GitLab server aren't recognized yet, so those projects are added by hand.
 
 See THREAT-MODEL.md, T47.
+
+## 0086 The owner's own Claude Code helps on every page
+
+**Decided:** December 2026.
+
+The setup helper (0061) knows how Tollgate is set up and nothing of what it did, and its chat needs an API key or a ChatGPT plan. The owner has a Claude plan, which other products may not use, and wants an AI at every step: the rules, a task, a change, what to do next. Preparing projects (0085) showed that their own Claude Code can do it, if Tollgate gives it something to read and a way to answer.
+
+- **The person starts it, in their own Claude Code.** A page gives them the line to paste. Tollgate never starts Claude Code or uses its sign-in.
+- **Every page has its own questions.** They depend on the page and on where a run stands. A question names a run by its number, and never holds a title or other text that someone else wrote.
+- **Two commands and a page of instructions.** `tollgate:see` reads and `tollgate:fill` hands in one answer with at most one form. The skill, `skills/tollgate/SKILL.md`, says how to use them. It is added with the same click as the first one, and only the person can start it.
+- **What others wrote is quoted by the trust core.** Tollgate's facts come as JSON. Below them, a ticket, a diff or what a check printed stands with a mark before every line, its secrets hidden and its invisible characters shown, so none of it passes for Tollgate's own word.
+- **An answer goes through the checks the chat's goes through.** One thing is stricter: Tollgate doesn't know what the person wrote in Claude Code, so an address or a folder is always left for them to type.
+- **One more form: the notes a change is sent back with,** while it waits for approval and has an attempt left.
+- **It can't approve.** No command does, and it isn't shown the code that approving takes.
+- **The rules decide what it reads.** A project whose rules keep Claude Code on a person's computer from its code is only listed. Its runs, titles and changes stay out.
+- **The page shows how far it is:** the question copied, what Claude Code is reading, then the answer with a mark that says who wrote it.
+- **It follows the rule for adding projects** (0060): someone alone, on a Tollgate where nobody else has an account.
+- No dependency was added.
+
+**Trade-off:** the person moves between the page and Claude Code, and pastes one line. A team has only the chat for now, since a command on the server can't tell who is asking.
+
+See THREAT-MODEL.md, T48.

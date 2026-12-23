@@ -10,6 +10,7 @@
 //! under the same rule as any project they add there, exactly as it was when they read it.
 
 use std::collections::BTreeSet;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,7 +28,6 @@ use tollgate_core::ticket;
 use tollgate_core::verify::{self, RequiredCheck};
 use tollgate_core::{patch::Patch, solo::Source};
 
-use crate::actions::own_computer::{program_line, word};
 use crate::actions::projects::{self, NewProject};
 use crate::actions::{rules, runs};
 use crate::integrations::Connection;
@@ -349,10 +349,11 @@ pub async fn try_out(
     stop: &Stop,
     mut begun: impl FnMut(TrialStep),
 ) -> laravel::Result<Option<Trial>> {
-    let dir = runs::settings()
-        .work_dir()
-        .join("trials")
-        .join(suggestion.id.to_string());
+    let (trials, id) = (runs::settings().work_dir().join("trials"), suggestion.id);
+    // A new name each time: Docker Desktop can still take a folder for gone that was removed
+    // a moment ago and made again.
+    let dir = trials.join(format!("{id}-{}", laravel::str::uuid()));
+    task::spawn_blocking(move || clear_trials(&trials, id)).await??;
     let tried = try_in(&dir, suggestion, stop, &mut begun).await;
     let removed = task::spawn_blocking(move || runs::remove(&dir)).await;
     let trial = tried.as_ref().ok().filter(|_| !stop.asked()).cloned();
@@ -364,6 +365,21 @@ pub async fn try_out(
     removed??;
     tried?;
     Ok(trial)
+}
+
+/// Removes what a trial of suggestion `id` left behind if it was cut off.
+fn clear_trials(trials: &Path, id: u64) -> laravel::Result<()> {
+    let Ok(left) = fs::read_dir(trials) else {
+        return Ok(());
+    };
+    for entry in left {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name.to_string_lossy().split('-').next() == Some(id.to_string().as_str()) {
+            runs::remove(&entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 async fn try_in(
@@ -668,54 +684,4 @@ async fn link(organization: &Organization, project: &Project) -> laravel::Result
         }
     }
     Ok(())
-}
-
-/// The skill's name, which is also what a person types in Claude Code after a slash.
-pub const SKILL: &str = "add-to-tollgate";
-
-/// The skill as Claude Code reads it, with this Tollgate's own command in it.
-fn skill() -> laravel::Result<String> {
-    const TEXT: &str = include_str!("../../skills/add-to-tollgate/SKILL.md");
-    Ok(TEXT.replace("{{tollgate}}", &program_line()?))
-}
-
-/// Where Claude Code keeps the person's own skills on this computer.
-fn skill_file() -> laravel::Result<PathBuf> {
-    let own = runs::settings().claude_config_dir.filter(|dir| !dir.trim().is_empty());
-    let dir = match own {
-        Some(dir) => PathBuf::from(dir),
-        None => std::env::home_dir()
-            .ok_or_else(|| laravel::Error::msg("this computer has no home directory: set CLAUDE_CONFIG_DIR"))?
-            .join(".claude"),
-    };
-    Ok(dir.join("skills").join(SKILL).join("SKILL.md"))
-}
-
-/// Whether the person's Claude Code has the skill.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Skill {
-    Missing,
-    /// It is there, from another version of Tollgate or another folder, or changed by hand.
-    Different,
-    Ready,
-}
-
-pub fn skill_standing() -> laravel::Result<Skill> {
-    match std::fs::read_to_string(skill_file()?) {
-        Ok(there) if there == skill()? => Ok(Skill::Ready),
-        Ok(_) => Ok(Skill::Different),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Skill::Missing),
-        Err(error) => Err(error.into()),
-    }
-}
-
-/// Gives the person's Claude Code the skill, or this version of it. Returns where it is.
-pub fn give_skill() -> laravel::Result<String> {
-    let file = skill_file()?;
-    if let Some(folder) = file.parent() {
-        std::fs::create_dir_all(folder)?;
-    }
-    std::fs::write(&file, skill()?)?;
-    Ok(word(&file))
 }

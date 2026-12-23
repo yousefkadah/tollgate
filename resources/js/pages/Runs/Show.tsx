@@ -11,6 +11,8 @@ import { Text } from '../../components/changes/Text';
 import UsedBy, { type UsingProject } from '../../components/changes/UsedBy';
 import { readPatch } from '../../components/changes/patch';
 import { hostNames } from '../../components/map/LoopScene';
+import DraftNote from '../../components/helper/DraftNote';
+import { draftSent, useDraft } from '../../components/helper/store';
 import Layout, { Badge, Hash, Section } from '../../components/Layout';
 import { RunMap } from '../../components/map/RunMap';
 import { Stepper, groupOf, stepDetail, whereItIs } from '../../components/progress';
@@ -916,12 +918,15 @@ function ApprovalPanel({
  * is done by reflex.
  */
 function NotReady({ runId, canSendBack, attemptsLeft }: { runId: number; canSendBack: boolean; attemptsLeft: number }) {
-    const [open, setOpen] = useState<'send-back' | 'decline' | null>(null);
+    const drafted = useDraft('send_back');
+    const draft = canSendBack && drafted?.fields.run === runId ? drafted.fields : null;
+    const [open, setOpen] = useState<'send-back' | 'decline' | null>(draft ? 'send-back' : null);
     const toggle = (form: 'send-back' | 'decline') => setOpen(open === form ? null : form);
     const choice = (form: 'send-back' | 'decline', active: string, idle: string) =>
         `flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium ${open === form ? active : idle}`;
     return (
         <div className="mt-5 border-t border-rule pt-4">
+            {draft && <DraftNote next="Read the notes and change what you like, then send it back." />}
             <p className="mb-2 text-sm text-muted">Not ready to approve it?</p>
             <div className="flex flex-wrap gap-2">
                 {canSendBack ? (
@@ -959,7 +964,7 @@ function NotReady({ runId, canSendBack, attemptsLeft }: { runId: number; canSend
                 </button>
             </div>
             {open === 'send-back' && (
-                <Form action={`/runs/${runId}/send-back`} method="post" className="mt-4 max-w-xl">
+                <Form action={`/runs/${runId}/send-back`} method="post" onSuccess={draftSent} className="mt-4 max-w-xl">
                     {({ errors, processing }) => (
                         <>
                             <label htmlFor="notes" className="mb-1 block text-sm font-medium">
@@ -975,7 +980,8 @@ function NotReady({ runId, canSendBack, attemptsLeft }: { runId: number; canSend
                             <textarea
                                 id="notes"
                                 name="notes"
-                                rows={4}
+                                defaultValue={draft?.notes}
+                                rows={draft ? 8 : 4}
                                 maxLength={4000}
                                 required
                                 className="w-full rounded-lg border border-rule p-3 text-sm"

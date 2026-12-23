@@ -11,6 +11,9 @@ pub struct HelperMessage {
     /// The conversation it belongs to.
     pub talk: String,
     pub from_person: bool,
+    /// Whether the person's own Claude Code handed it in, rather than the chat's model.
+    #[default]
+    pub by_claude_code: bool,
     pub text: String,
     /// The form the model asked to fill in, as it wrote it, for it to read again.
     pub suggestion: Option<Value>,

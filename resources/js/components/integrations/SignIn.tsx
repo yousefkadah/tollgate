@@ -2,6 +2,7 @@ import { router } from '@inertiajs/react';
 import { type FormEvent, useEffect, useState } from 'react';
 
 import { send, words } from '../api';
+import { copyText } from '../copy';
 import DraftNote from '../helper/DraftNote';
 import { Icon } from '../icons';
 import { Field, Step } from './fields';
@@ -32,8 +33,7 @@ export async function signIn(
 function Copied({ label, value }: { label: string; value: string }) {
     const [copied, setCopied] = useState(false);
     const copy = async () => {
-        await navigator.clipboard.writeText(value);
-        setCopied(true);
+        setCopied(await copyText(value));
         setTimeout(() => setCopied(false), 2000);
     };
     return (

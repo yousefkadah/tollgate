@@ -58,7 +58,9 @@ const PAGE_NOTES: &str = r#"/accounts is "Your accounts": connect their own Chat
 /dashboard is the first page: what waits for them, what is under way, what was delivered lately and what is used. /integrations connects services. /routes is "Models": routes with an API key and the monthly budget. /rule-sets is "Rules". /runs lists runs, where changes are read and approved. /improvements is "Proposals", from errors and incidents. /notifications, /metrics and /exports are what they are called."#;
 
 pub async fn write(organization: &Organization, user: &User, question: &Question) -> laravel::Result<String> {
-    let setup = setup(organization, user, question).await?;
+    let mut setup = setup(organization, user).await?;
+    setup["page_they_are_on"] = json!(question.page);
+    setup["errors_on_its_form"] = json!(question.errors);
     Ok(format!(
         "{ROLE}\n\n{FORMS}\n\nThe pages ({}):\n{PAGE_NOTES}\n\nThe setup now, as JSON:\n{}",
         PAGES.join(", "),
@@ -66,7 +68,8 @@ pub async fn write(organization: &Organization, user: &User, question: &Question
     ))
 }
 
-async fn setup(organization: &Organization, user: &User, question: &Question) -> laravel::Result<Value> {
+/// How this Tollgate is set up, before anything like a secret is taken out of it.
+pub async fn setup(organization: &Organization, user: &User) -> laravel::Result<Value> {
     let people = organization.people().await?;
     let steps: Vec<Value> = guide::of(organization, user)
         .await?
@@ -91,17 +94,10 @@ async fn setup(organization: &Organization, user: &User, question: &Question) ->
         Standing::WeekUsed => "weekly limit reached",
         Standing::Ready => "connected",
     };
-    let errors: serde_json::Map<String, Value> = question
-        .errors
-        .iter()
-        .map(|(field, error)| (field.clone(), json!(error)))
-        .collect();
     Ok(json!({
         "organization": organization.name,
         "people": people.members,
         "one_person_alone": people.alone(),
-        "page_they_are_on": question.page,
-        "errors_on_its_form": errors,
         "steps": steps,
         "their_chatgpt_plan": plan,
         "services": services(organization).await?,
@@ -186,11 +182,15 @@ async fn rule_sets(organization: &Organization) -> laravel::Result<Vec<Value>> {
     let mut told = Vec::new();
     let mut length = 0;
     for set in &sets {
-        let waiting = RuleVersion::query()
+        let waiting: Vec<u64> = RuleVersion::query()
             .filter(RuleVersion::rule_set_id.eq(set.id) & RuleVersion::status.eq(RuleStatus::Pending))
-            .exists()
-            .await?;
-        let in_force = match rules::active(set).await? {
+            .get()
+            .await?
+            .iter()
+            .map(|version| version.id)
+            .collect();
+        let active = rules::active(set).await?;
+        let in_force = match &active {
             Some(version) => json!(version.document),
             None => json!("nothing yet"),
         };
@@ -200,7 +200,8 @@ async fn rule_sets(organization: &Organization) -> laravel::Result<Vec<Value>> {
             "name": set.name,
             "applies_to": set.label(),
             "in_force": if length > RULES_LENGTH { json!("too long to show here") } else { in_force },
-            "a_new_version_waits_for_approval": waiting,
+            "version_in_force": active.map(|version| version.id),
+            "versions_waiting_for_approval": waiting,
         }));
     }
     Ok(told)

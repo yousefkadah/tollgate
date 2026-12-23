@@ -4,6 +4,8 @@ import { useEffect, useSyncExternalStore } from 'react';
 import type { RuleDocument } from '../../types';
 import { send, words } from '../api';
 import type { EventKey } from '../events';
+import type { Skill } from '../projects/Prepare';
+import type { Ask } from './asks';
 
 /** What each form gets filled in. The server decides which of these there may be. */
 export interface DraftFields {
@@ -29,6 +31,7 @@ export interface DraftFields {
     rules: { rule_set: number; name: string; based_on?: number; document: RuleDocument };
     channel: { kind: string; name?: string; team?: string; events?: EventKey[] };
     run: { project_id: number; task: string; mode: string };
+    send_back: { run: number; notes: string };
     page: Record<string, never>;
 }
 
@@ -48,10 +51,18 @@ export type Draft = {
 export interface HelperMessage {
     id: number;
     from_person: boolean;
+    /** Whether their own Claude Code handed it in. */
+    by_claude_code: boolean;
     text: string;
     draft: Draft | null;
     /** Why Tollgate held a form back. */
     refused: string | null;
+}
+
+/** The person's own Claude Code: whether it can help, and what it is reading for them now. */
+export interface ClaudeCode {
+    skill: Skill;
+    reading: string | null;
 }
 
 interface State {
@@ -62,6 +73,13 @@ interface State {
     messages: HelperMessage[];
     /** Why the helper can't answer now. */
     problem: string | null;
+    /** `null` where their own Claude Code can't help, such as in a team. */
+    claude: ClaudeCode | null;
+    /** What to ask Claude Code, once a question was picked for it, and whether its command was copied. */
+    question: string | null;
+    copied: boolean;
+    /** How many of its answers came while the panel was closed. */
+    unread: number;
     /** The question being answered. */
     asking: string | null;
     error: string | null;
@@ -80,6 +98,10 @@ const empty: State = {
     loaded: false,
     messages: [],
     problem: null,
+    claude: null,
+    question: null,
+    copied: false,
+    unread: 0,
     asking: null,
     error: null,
     text: '',
@@ -123,26 +145,48 @@ export function beginAs(user: number) {
 
 export function setOpen(open: boolean) {
     window.sessionStorage.setItem(OPEN, open ? 'open' : 'closed');
-    set({ open });
+    set({ open, ...(open && { unread: 0 }) });
 }
 
 export const setText = (text: string) => set({ text });
 
-/** Reads the conversation, and whether the helper can answer. */
-export async function load() {
+/** Reads the conversation, and who can answer. `again` is a look nobody asked for, which fails quietly. */
+export async function load(again = false) {
     const user = state.user;
     try {
         const answer = await call('GET');
         if (state.user !== user) return;
+        const messages = answer.messages as HelperMessage[];
+        const known = new Set(state.messages.map((message) => message.id));
+        const arrived = again ? messages.filter((message) => message.by_claude_code && !known.has(message.id)) : [];
         set({
             loaded: true,
             problem: (answer.problem as string | null) ?? null,
+            claude: (answer.claude as ClaudeCode | null) ?? null,
             // An answer that arrives meanwhile adds to the conversation itself.
-            ...(state.asking ? {} : { messages: answer.messages as HelperMessage[] }),
+            ...(state.asking ? {} : { messages }),
+            ...(arrived.length > 0 && {
+                question: null,
+                copied: false,
+                unread: state.open ? 0 : state.unread + arrived.length,
+            }),
         });
     } catch (error) {
-        if (state.user === user) set({ loaded: true, error: words(error) });
+        if (state.user === user && !again) set({ loaded: true, error: words(error) });
     }
+}
+
+/** Picks a question for Claude Code. An empty one leaves the words to the person. */
+export const pick = (question: string | null) => set({ question, copied: false });
+
+export const setCopied = () => set({ copied: true });
+
+/** Asks one of a page's own questions: the chat where it can know the answer, and else Claude Code. */
+export async function askThis(what: Ask, page: string, errors: Record<string, string>) {
+    setOpen(true);
+    if (!state.loaded) await load();
+    if (!state.problem && !what.reads) return ask(what.says, page, errors);
+    if (state.claude) pick(what.typed ?? what.says);
 }
 
 export async function ask(text: string, page: string, errors: Record<string, string>) {
@@ -163,7 +207,13 @@ export async function ask(text: string, page: string, errors: Record<string, str
 export async function startOver() {
     try {
         const answer = await call('DELETE');
-        set({ messages: [], error: null, problem: (answer.problem as string | null) ?? null });
+        set({
+            messages: [],
+            error: null,
+            question: null,
+            copied: false,
+            problem: (answer.problem as string | null) ?? null,
+        });
     } catch (error) {
         set({ error: words(error) });
     }

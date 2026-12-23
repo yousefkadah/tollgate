@@ -29,15 +29,15 @@ export function Prepare({ skill, open }: { skill: Skill; open: boolean }) {
                 <Icon name="arrow" className="size-5 shrink-0 text-sign transition-transform group-open:rotate-90" />
             </summary>
             <ol className="mt-5 grid gap-4 md:grid-cols-2">
-                <Step number={1} title="Give Claude Code the skill" done={ready}>
+                <Step number={1} title="Give Claude Code the skills" done={ready}>
                     {ready ? (
-                        <p className="text-sm text-muted">Your Claude Code on this computer has it.</p>
+                        <p className="text-sm text-muted">Your Claude Code on this computer has them.</p>
                     ) : (
                         <>
                             <p className="mb-3 text-sm text-muted">
                                 {skill === 'different'
-                                    ? 'The one it has is from another version of Tollgate.'
-                                    : 'A page of instructions, saved with your own skills. It only reads your projects.'}
+                                    ? 'Its skills are from another version of Tollgate, or one is missing.'
+                                    : 'Two pages of instructions, saved with your own skills. One prepares projects and only reads them. The other helps you on every page.'}
                             </p>
                             <Form action="/claude-skill" method="post" options={{ preserveScroll: true }}>
                                 {({ processing }) => (
@@ -47,7 +47,7 @@ export function Prepare({ skill, open }: { skill: Skill; open: boolean }) {
                                         className="flex min-h-10 items-center gap-1.5 rounded-lg bg-sign px-4 text-sm font-medium text-white hover:bg-sign-deep disabled:opacity-60"
                                     >
                                         <Icon name="plus" />
-                                        {skill === 'different' ? 'Update the skill' : 'Add the skill'}
+                                        {skill === 'different' ? 'Update the skills' : 'Add the skills'}
                                     </button>
                                 )}
                             </Form>

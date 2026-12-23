@@ -6,8 +6,8 @@ use laravel::validation::invalid;
 use serde_json::{Value, json};
 use tollgate_core::helper::{secret_in, without_secrets};
 
-use crate::actions::guide;
 use crate::actions::helper::{self, Question};
+use crate::actions::{claude_code, guide};
 use crate::models::{HelperMessage, Organization, User};
 
 /// The most a form's errors may add to a question: that many of them, each this long.
@@ -83,7 +83,17 @@ async fn organization_of(user: &User) -> laravel::Result<Organization> {
 async fn state(organization: &Organization, user: &User) -> laravel::Result<Value> {
     let problem = helper::unavailable(organization, user).await?;
     let messages = helper::conversation(organization, user).await?;
-    Ok(json!({ "ready": problem.is_none(), "problem": problem, "messages": shown(&messages) }))
+    // Someone alone can ask their own Claude Code as well, or instead.
+    let claude = match claude_code::helps(organization).await? {
+        true => Some(json!({ "skill": claude_code::skills()?, "reading": claude_code::reading(user).await? })),
+        false => None,
+    };
+    Ok(json!({
+        "ready": problem.is_none(),
+        "problem": problem,
+        "claude": claude,
+        "messages": shown(&messages),
+    }))
 }
 
 fn shown(messages: &[HelperMessage]) -> Vec<Value> {
@@ -93,6 +103,7 @@ fn shown(messages: &[HelperMessage]) -> Vec<Value> {
             json!({
                 "id": message.id,
                 "from_person": message.from_person,
+                "by_claude_code": message.by_claude_code,
                 "text": message.text,
                 "draft": message.draft,
                 "refused": message.refused,

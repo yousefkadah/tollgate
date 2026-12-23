@@ -525,6 +525,21 @@ Acceptance tests:
 - [x] The simulator says what the try found, also when no check notices broken code (`resources/js/components/projects/simulation.test.ts`)
 - [x] The skill's own example is one Tollgate reads, and one click gives it to Claude Code (`tests/project_suggestions.rs`)
 
+### V23 An AI at every step
+
+- [x] Questions that fit each page and where a run stands, one press away (0086)
+- [x] The owner's own Claude Code reads how things stand, a run, a version of the rules, proposals or the numbers, and answers beside the page
+- [x] It fills in a task, stricter rules or the notes to send a change back with, for the person to read and send
+- [x] Tried with the real Claude Code: a change explained, notes written, missing rules found, and a planted order in a ticket reported
+- [ ] The same for a team
+
+Acceptance tests:
+
+- [x] What someone else wrote is quoted line by line, and what approving takes isn't there (`crates/tollgate-core/tests/helper.rs`, `tests/claude_help.rs`)
+- [x] Nothing it hands in is saved, sent or approved, and what the trust core refuses never reaches the page (`tests/claude_help.rs`)
+- [x] Only someone alone can have it, and code the rules keep from it stays out (`tests/claude_help.rs`)
+- [x] Every page has questions, and none holds what someone else wrote (`resources/js/components/helper/asks.test.ts`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).
