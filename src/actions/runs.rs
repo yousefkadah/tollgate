@@ -139,6 +139,9 @@ pub struct NewRun {
 /// left out: the task reaches the agent in an environment variable.
 const PREVIOUS_CHANGE_LIMIT: usize = 32 * 1024;
 
+/// The most links to other repositories an agent is told by name.
+const SUBMODULES_TOLD: usize = 20;
+
 /// The next attempt at a change that was sent back or failed its checks: which one, what
 /// it is told and the commit the attempt it answers sealed, so it starts from the same
 /// source.
@@ -525,17 +528,18 @@ pub async fn seal(run_id: u64) -> laravel::Result<()> {
     };
 
     let seal_hash = seal.tree_hash().to_hex();
+    let submodules = (!seal.submodules.is_empty()).then_some(seal.submodules);
     update!(run {
         base_commit: &seal.base_commit,
         seal_hash: &seal_hash,
+        submodules: submodules.clone(),
     })
     .await?;
-    journal::record(
-        &run,
-        "sealed",
-        json!({ "base_commit": seal.base_commit, "seal": seal_hash, "files": seal.manifest.len() }),
-    )
-    .await?;
+    let mut recorded = json!({ "base_commit": seal.base_commit, "seal": seal_hash, "files": seal.manifest.len() });
+    if let Some(submodules) = submodules {
+        recorded["submodules"] = json!(submodules);
+    }
+    journal::record(&run, "sealed", recorded).await?;
 
     is_over(run_id).await.map(drop)
 }
@@ -698,10 +702,26 @@ pub async fn agent_job(run: &mut AgentRun, read_only: Vec<String>) -> laravel::R
     }))
 }
 
-/// What a run's agent is asked to do: the ticket and, for a later attempt, the notes it
-/// answers, the checks that failed and the change before it, which it no longer has.
+/// What a run's agent is asked to do: the ticket, what its copy leaves out and, for a later
+/// attempt, the notes it answers, the checks that failed and the change before it, which it
+/// no longer has.
 pub async fn agent_task(run: &AgentRun) -> laravel::Result<String> {
     let mut task = task_with_notes(run);
+    if let Some(submodules) = &run.submodules {
+        let named: Vec<String> = submodules
+            .iter()
+            .take(SUBMODULES_TOLD)
+            .map(|path| format!("- {}", path.escape_debug()))
+            .collect();
+        let more = match submodules.len() - named.len() {
+            0 => String::new(),
+            more => format!("\n- and {more} more"),
+        };
+        task.push_str(&format!(
+            "\n\n---\n\nThis repository links to other repositories. Their files are not in your copy, which is as it should be. Put nothing at these paths and leave .gitmodules alone, or the change is refused:\n\n{}{more}\n",
+            named.join("\n")
+        ));
+    }
     if let Some(failed) = &run.failed_checks {
         task.push_str(&format!(
             "\n\n---\n\nThis is attempt {} at the task above. Make the change again so that every required check passes. Don't change what a check tests to make it pass.\n\n{failed}",
@@ -1084,9 +1104,9 @@ async fn open_gateway(run: &mut AgentRun, project: &Project, route_name: &str) -
 /// Restores a fresh copy of the seal for the agent to work in.
 pub async fn prepare_work_tree(run: &AgentRun) -> laravel::Result<PathBuf> {
     let dirs = RunDirs::of(run.id);
-    let (base_commit, seal_hash) = sealed(run)?;
+    let sealed = sealed(run)?;
     task::spawn_blocking(move || -> laravel::Result<PathBuf> {
-        let seal = load_seal(&dirs, &base_commit, &seal_hash)?;
+        let seal = load_seal(&dirs, &sealed)?;
         remove(&dirs.work)?;
         seal.restore(&dirs.work)?;
         Ok(dirs.work)
@@ -1105,12 +1125,12 @@ pub async fn inspect(run_id: u64) -> laravel::Result<bool> {
     let rules = rules::for_run(&run).await?;
     let mode = run.mode.core();
     let dirs = RunDirs::of(run_id);
-    let (base_commit, seal_hash) = sealed(&run)?;
+    let sealed = sealed(&run)?;
 
     let scope = rules.scope.clone();
     let (inspection, patch) = task::spawn_blocking(move || -> laravel::Result<_> {
-        let seal = load_seal(&dirs, &base_commit, &seal_hash)?;
-        let inspection = scope::inspect(mode, &scope, &seal.manifest, &dirs.work)?;
+        let seal = load_seal(&dirs, &sealed)?;
+        let inspection = scope::inspect(mode, &scope, &seal, &dirs.work)?;
         let patch = if inspection.report.passed() && mode.verifies() {
             Some(Patch::build(&seal, &dirs.work, &inspection, &dirs.scratch)?)
         } else {
@@ -1185,7 +1205,7 @@ pub async fn verify(run_id: u64) -> laravel::Result<bool> {
     let image = Image::pinned(run.image_in(&project))?;
     let timeout = Duration::from_secs(settings().check_timeout_seconds);
     let dirs = RunDirs::of(run_id);
-    let (base_commit, seal_hash) = sealed(&run)?;
+    let sealed = sealed(&run)?;
     let checks = rules.checks.clone();
     let services = rules.services.clone();
     let named = checks
@@ -1198,7 +1218,7 @@ pub async fn verify(run_id: u64) -> laravel::Result<bool> {
     let working = task::spawn_blocking(move || -> laravel::Result<tollgate_core::Result<Report>> {
         let _dispatch = tracing::dispatcher::set_default(&dispatch);
         let _span = current.enter();
-        let seal = load_seal(&dirs, &base_commit, &seal_hash)?;
+        let seal = load_seal(&dirs, &sealed)?;
         remove(&dirs.verify)?;
         let report = verify::run(
             &sandbox,
@@ -1408,7 +1428,7 @@ async fn attempt_after(
             format!("{} may no longer start runs in this project.", requester.name),
         ));
     }
-    let (base_commit, _) = sealed(run)?;
+    let base_commit = sealed(run)?.base_commit;
     let next = NextAttempt {
         previous: run.id,
         number: run.attempt + 1,
@@ -1559,13 +1579,13 @@ pub async fn assess(run: &AgentRun) -> laravel::Result<(Candidate, Assessment)> 
         return Err(laravel::abort_with(409, refusal));
     }
     let dirs = RunDirs::of(run.id);
-    let (base_commit, seal_hash) = sealed(run)?;
+    let sealed = sealed(run)?;
     let agent = agent_identity(run);
     let requested_by = requester_identity(run);
     let attempt = attempt_of(run).await?;
 
     task::spawn_blocking(move || -> laravel::Result<(Candidate, Assessment)> {
-        let seal = load_seal(&dirs, &base_commit, &seal_hash)?;
+        let seal = load_seal(&dirs, &sealed)?;
         let candidate = Candidate::assemble(&seal, &patch, &report, rules.fingerprint, &agent, &requested_by)?;
         let assessment = rules
             .review
@@ -1864,7 +1884,7 @@ pub async fn send_back(run: &AgentRun, by: &User, notes: &str) -> laravel::Resul
             review.attempts()
         ));
     }
-    let (base_commit, _) = sealed(run)?;
+    let base_commit = sealed(run)?.base_commit;
     let token = approval_token(run.id, &candidate);
     if workflow::waiting_for(&token).await?.is_none() {
         return Err(laravel::abort_with(409, "No run is waiting for this approval."));
@@ -1965,12 +1985,12 @@ pub async fn deliver(run_id: u64, approval_id: u64) -> laravel::Result<bool> {
     let patch = stored_patch(&run)?;
     let dirs = RunDirs::of(run_id);
     let patched = dirs.delivery.clone();
-    let (base_commit, seal_hash) = sealed(&run)?;
+    let sealed = sealed(&run)?;
     let published = RunDirs::delivered_patch(run_id);
     let target = published.clone();
-    let commit_base = base_commit.clone();
+    let commit_base = sealed.base_commit.clone();
     task::spawn_blocking(move || -> laravel::Result<()> {
-        let seal = load_seal(&dirs, &base_commit, &seal_hash)?;
+        let seal = load_seal(&dirs, &sealed)?;
         remove(&dirs.delivery)?;
         patch.apply(&seal, &dirs.delivery)?;
         if let Some(parent) = target.parent() {
@@ -2395,28 +2415,40 @@ async fn record_shadows(
     Ok(())
 }
 
-pub(crate) fn sealed(run: &AgentRun) -> laravel::Result<(String, String)> {
+/// What was recorded of a run's seal when it was made.
+pub(crate) struct Sealed {
+    pub base_commit: String,
+    pub hash: String,
+    pub submodules: Vec<String>,
+}
+
+pub(crate) fn sealed(run: &AgentRun) -> laravel::Result<Sealed> {
     match (&run.base_commit, &run.seal_hash) {
-        (Some(commit), Some(hash)) => Ok((commit.clone(), hash.clone())),
+        (Some(commit), Some(hash)) => Ok(Sealed {
+            base_commit: commit.clone(),
+            hash: hash.clone(),
+            submodules: run.submodules.as_deref().cloned().unwrap_or_default(),
+        }),
         _ => Err(laravel::abort_with(409, "This run has not been sealed.")),
     }
 }
 
 /// The seal on disk, refused if it no longer has the tree hash recorded when sealing.
-pub(crate) fn load_seal(dirs: &RunDirs, base_commit: &str, seal_hash: &str) -> laravel::Result<Seal> {
+pub(crate) fn load_seal(dirs: &RunDirs, sealed: &Sealed) -> laravel::Result<Seal> {
     let manifest = Manifest::scan(&dirs.sealed)?;
-    if manifest.tree_hash().to_hex() != seal_hash {
+    if manifest.tree_hash().to_hex() != sealed.hash {
         return Err(tollgate_core::Error::TreeMismatch {
             what: "sealed tree",
-            expected: seal_hash.to_string(),
+            expected: sealed.hash.clone(),
             actual: manifest.tree_hash().to_hex(),
         }
         .into());
     }
     Ok(Seal {
-        base_commit: base_commit.to_string(),
+        base_commit: sealed.base_commit.clone(),
         included: Vec::new(),
         manifest,
+        submodules: sealed.submodules.clone(),
         dir: dirs.sealed.clone(),
     })
 }

@@ -30,6 +30,9 @@ pub struct AgentRun {
     pub base_ref: String,
     pub base_commit: Option<String>,
     pub seal_hash: Option<String>,
+    /// The paths in the base commit that link to other repositories. The sealed copy leaves
+    /// them out and no change may touch them. `None` if there are none.
+    pub submodules: Option<Json<Vec<String>>>,
     pub changes: Option<Json<Vec<StoredChange>>>,
     pub violations: Option<Json<Vec<String>>>,
     #[serde(skip)]

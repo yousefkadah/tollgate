@@ -381,6 +381,8 @@ fn kinds(violations: &[Violation]) -> BTreeSet<(String, &'static str)> {
             Violation::TooManyFiles { .. } => (String::new(), "too many"),
             Violation::ReadOnlyRun { path } => (path.clone(), "read-only run"),
             Violation::SameName { path, .. } => (path.clone(), "same name"),
+            Violation::Submodule { path, .. } => (path.clone(), "submodule"),
+            Violation::SubmoduleSources { path } => (path.clone(), "submodule sources"),
         })
         .collect()
 }
@@ -545,13 +547,57 @@ fn a_tree_without_clashes_keeps_none() {
             after.insert(&path(&mut rng), file).unwrap();
         }
         let changes = sealed.diff(&after);
-        let reported = scope::same_names(&after, &changes);
+        let reported = scope::same_names(&after, &[], &changes);
         assert_eq!(
             reported.is_empty(),
             clashes(&after).is_empty(),
             "seed {seed}, round {round}: {changes:?} reported {reported:?}"
         );
     }
+}
+
+// One path touches another exactly when all the segments of the shorter one, folded, are
+// the first ones of the longer.
+#[test]
+fn a_link_is_touched_by_what_is_at_inside_or_in_place_of_it() {
+    let (mut rng, seed) = Rng::from_env();
+    let names = [
+        "vendor",
+        "Vendor",
+        "lib",
+        "LIB.",
+        "lib2",
+        "a",
+        ".gitmodules",
+        ".GitModules",
+    ];
+    let mut touched = 0;
+    for round in 0..iterations() / 4 {
+        let path = |rng: &mut Rng| -> String {
+            let segments: Vec<&str> = (0..1 + rng.below(3)).map(|_| *rng.pick(&names)).collect();
+            segments.join("/")
+        };
+        let links: Vec<String> = (0..rng.below(4)).map(|_| path(&mut rng)).collect();
+        let changes = [Change {
+            path: path(&mut rng),
+            kind: *rng.pick(&[ChangeKind::Added, ChangeKind::Modified, ChangeKind::Deleted]),
+            before: None,
+            after: None,
+        }];
+        let changed = &changes[0].path;
+        let folded = |path: &str| -> Vec<String> { path.split('/').map(fold_path).collect() };
+        let touches = |link: &String| folded(link).iter().zip(&folded(changed)).all(|(a, b)| a == b);
+        let sources = !links.is_empty() && changed.to_lowercase() == ".gitmodules";
+
+        let reported = scope::submodules_touched(&links, &changes);
+        assert_eq!(
+            !reported.is_empty(),
+            sources || links.iter().any(touches),
+            "seed {seed}, round {round}: {changed} among {links:?} reported {reported:?}"
+        );
+        touched += reported.len();
+    }
+    assert!(touched > 0);
 }
 
 /// A tree `build` made, or `None` if it holds a name the scanner refuses.
@@ -579,6 +625,7 @@ fn bundles_carry_any_change_and_hostile_bytes_never_change_more_than_they_promis
             base_commit: "0".repeat(40),
             included: Vec::new(),
             manifest: sealed.clone(),
+            submodules: Vec::new(),
             dir: before.clone(),
         };
         let context = format!("seed {seed}, case {case}");

@@ -74,6 +74,15 @@ fn claude_with(scratch: &mut Scratch, limits: &[(Window, f64, i64)], work: &str)
     let seen = scratch.keep(own().parent().unwrap().to_path_buf());
     fs::create_dir_all(seen.join("bin")).unwrap();
     let now = laravel::now().timestamp().as_second();
+    // Tollgate reads the report a few times a second, or later on a busy computer. Claude
+    // Code goes on once the status line shows it.
+    let shown: String = limits
+        .iter()
+        .map(|(window, used, _)| {
+            let name = if *window == Window::Week { "week" } else { "5 hours" };
+            format!("until_shown '{}% of your {name} used'\n", used.ceil())
+        })
+        .collect();
     let limits: Vec<String> = limits
         .iter()
         .map(|(window, used, left)| {
@@ -92,9 +101,14 @@ cp "$2" "$seen/settings.json"
 env > "$seen/environment"
 pwd > "$seen/folder"
 echo '{{"model":{{}},"rate_limits":{{{limits}}}}}' | sh "$control/status.sh" > "$seen/line-before"
-# Tollgate reads the report a few times a second.
-sleep 1
-echo '{{"rate_limits":{{{limits}}}}}' | sh "$control/status.sh" > "$seen/line"
+until_shown() {{
+    tries=0
+    until grep -q "$1" "$control/line" || [ $tries -ge 300 ]; do
+        tries=$((tries + 1))
+        sleep 0.1
+    done
+}}
+{shown}echo '{{"rate_limits":{{{limits}}}}}' | sh "$control/status.sh" > "$seen/line"
 sh "$control/on-tool.sh" > "$seen/on-tool"
 sh "$control/on-prompt.sh" > "$seen/on-prompt"
 {work}

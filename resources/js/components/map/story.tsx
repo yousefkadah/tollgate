@@ -5,6 +5,7 @@ import type { AgentRun, GatewayRequest, LoopRules, Project, RunEvent, RunStep } 
 import { Hash } from '../Layout';
 import { readPatch } from '../changes/patch';
 import { agentLogos } from '../logos';
+import { LinkPaths } from '../projects/LeftOut';
 import { OWN_COMPUTER, agentLabels } from '../rules/summary';
 import { tokens } from '../tokens';
 import { type Movement, type Place, hostNames, inWords, lasting } from './LoopScene';
@@ -37,7 +38,7 @@ export interface Told {
 }
 
 /** The part of the loop's rules that a step is about. */
-export type RuleKey = 'protected' | 'checks' | 'reviewers' | 'approval' | 'attempts' | 'limit';
+export type RuleKey = 'protected' | 'links' | 'checks' | 'reviewers' | 'approval' | 'attempts' | 'limit';
 
 /** One step of the run, told in plain words and drawn on the map. */
 export interface Story {
@@ -193,6 +194,21 @@ function sealed({ run, events }: Told, now: boolean, failed: boolean, why: strin
                 </>,
             ],
             ...(typeof files === 'number' ? [['Files', `${files}, sealed`] as [string, ReactNode]] : []),
+            ...(run.submodules?.length
+                ? [
+                      [
+                          'Left out',
+                          <details key="links">
+                              <summary className="cursor-pointer">
+                                  {run.submodules.length === 1
+                                      ? '1 link to another repository'
+                                      : `${run.submodules.length} links to other repositories`}
+                              </summary>
+                              <LinkPaths paths={run.submodules} />
+                          </details>,
+                      ] as [string, ReactNode],
+                  ]
+                : []),
         ],
         moving: failed ? [] : [{ way: 'seal', kind: 'copy' }],
     };
@@ -300,8 +316,22 @@ function gate({ run }: Told, patch: string | null, now: boolean, failed: boolean
                       })),
                   }
                 : undefined,
-        rules: ['protected'],
+        rules: gateRules(run, broken),
     };
+}
+
+/** The rules the gate looks at or, once it stayed shut, those the change broke. */
+function gateRules({ submodules }: AgentRun, broken: string[]): RuleKey[] {
+    const links = submodules ?? [];
+    if (links.length === 0) return ['protected'];
+    if (broken.length === 0) return ['protected', 'links'];
+    const linked = broken.filter(
+        (violation) => links.some((path) => violation.includes(path)) || violation.startsWith('.gitmodules '),
+    );
+    return [
+        ...(linked.length < broken.length ? ['protected' as const] : []),
+        ...(linked.length > 0 ? ['links' as const] : []),
+    ];
 }
 
 function checks({ run, loopRules }: Told, now: boolean, failed: boolean, why: string): Part {

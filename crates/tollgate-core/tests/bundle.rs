@@ -19,6 +19,7 @@ fn seal_of(dir: &Path) -> Seal {
         base_commit: "0".repeat(40),
         included: Vec::new(),
         manifest: Manifest::scan(dir).unwrap(),
+        submodules: Vec::new(),
         dir: dir.to_path_buf(),
     }
 }

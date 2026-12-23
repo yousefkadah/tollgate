@@ -9,10 +9,16 @@
 //! `export-subst` attributes, so a `.gitattributes` file could hide tests from the seal
 //! or rewrite file contents. See docs/DECISIONS.md, 0006.
 //!
+//! A commit can also hold links to commits of other repositories: submodules, or
+//! repositories someone committed by accident. The files behind them aren't in the commit,
+//! so a seal leaves the links out and names them in [`Seal::submodules`]. No change may
+//! touch one (see [`crate::scope::submodules_touched`]). See docs/DECISIONS.md, 0087.
+//!
 //! Git runs without the caller's `GIT_*` environment, with replace objects and
 //! fsmonitor turned off, and only with read-only plumbing commands, so no hook, filter
 //! or helper configured for the repository runs.
 
+use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -23,6 +29,7 @@ use crate::git;
 use crate::glob::{self, normalize_path};
 use crate::hash::Digest;
 use crate::rules::ALWAYS_PROTECTED;
+use crate::scope;
 use crate::tree::{self, Manifest, copy_file, is_executable, make_symlink, place, refuse_git_dir, set_executable};
 use crate::{Error, Result};
 
@@ -35,6 +42,9 @@ pub struct Seal {
     pub included: Vec<String>,
     /// Every file and symlink in the sealed tree.
     pub manifest: Manifest,
+    /// The paths in the commit that link to other repositories, in path order. The sealed
+    /// tree holds nothing at or under them.
+    pub submodules: Vec<String>,
     /// Where the sealed tree is kept. Nothing may write to it after sealing.
     pub dir: PathBuf,
 }
@@ -56,14 +66,21 @@ impl Seal {
         }
 
         fs::create_dir(dest).map_err(|e| Error::io(dest.display().to_string(), e))?;
-        let built = export(repo, &base_commit, dest)
-            .and_then(|()| included.iter().try_for_each(|path| apply(repo, dest, path)))
-            .and_then(|()| Manifest::scan(dest));
+        let built = export(repo, &base_commit, dest).and_then(|submodules| {
+            for path in &included {
+                if scope::submodule_at(&submodules, path).is_some() {
+                    return Err(elsewhere(path));
+                }
+                apply(repo, dest, path)?;
+            }
+            Ok((Manifest::scan(dest)?, submodules))
+        });
         match built {
-            Ok(manifest) => Ok(Seal {
+            Ok((manifest, submodules)) => Ok(Seal {
                 base_commit,
                 included,
                 manifest,
+                submodules,
                 dir: dest.to_path_buf(),
             }),
             Err(error) => {
@@ -99,6 +116,7 @@ impl Seal {
 enum Kind {
     File { executable: bool },
     Symlink,
+    Submodule,
 }
 
 struct TreeEntry {
@@ -171,13 +189,24 @@ fn check_top_level(repo: &Path) -> Result<()> {
     Ok(())
 }
 
-fn export(repo: &Path, commit: &str, dest: &Path) -> Result<()> {
+/// Writes the files and symlinks of `commit` into `dest` and returns its links to other
+/// repositories, in path order.
+fn export(repo: &Path, commit: &str, dest: &Path) -> Result<Vec<String>> {
     let listing = run_git(repo, &["ls-tree", "-r", "-z", "--full-tree", commit])?;
     let entries = listing
         .split(|b| *b == 0)
         .filter(|record| !record.is_empty())
         .map(parse_tree_entry)
         .collect::<Result<Vec<_>>>()?;
+    let (links, entries): (Vec<_>, Vec<_>) = entries.into_iter().partition(|entry| entry.kind == Kind::Submodule);
+    let submodules: BTreeSet<String> = links.into_iter().map(|link| link.path).collect();
+    // Git never writes a tree with files where a link is, but one can be made by hand.
+    if let Some(entry) = entries
+        .iter()
+        .find(|entry| scope::prefixes(&entry.path).any(|prefix| submodules.contains(prefix)))
+    {
+        return Err(elsewhere(&entry.path));
+    }
 
     let failed = |message: String| Error::Command {
         command: "git cat-file".to_string(),
@@ -218,7 +247,14 @@ fn export(repo: &Path, commit: &str, dest: &Path) -> Result<()> {
     if !status.success() {
         return Err(failed(status.to_string()));
     }
-    Ok(())
+    Ok(submodules.into_iter().collect())
+}
+
+fn elsewhere(path: &str) -> Error {
+    Error::InvalidPath {
+        path: path.to_string(),
+        reason: "it belongs to another repository, which this one only links to",
+    }
 }
 
 /// Parses one `git ls-tree -z` record: `<mode> <type> <object>\t<path>`.
@@ -248,12 +284,7 @@ fn parse_tree_entry(record: &[u8]) -> Result<TreeEntry> {
         ("100644", "blob") => Kind::File { executable: false },
         ("100755", "blob") => Kind::File { executable: true },
         ("120000", "blob") => Kind::Symlink,
-        ("160000", _) => {
-            return Err(Error::InvalidPath {
-                path,
-                reason: "submodules are not supported yet",
-            });
-        }
+        ("160000", "commit") => Kind::Submodule,
         _ => {
             return Err(Error::InvalidPath {
                 path,
@@ -310,6 +341,7 @@ fn write_entry(objects: &mut impl BufRead, dest: &Path, entry: &TreeEntry) -> Re
             })?;
             make_symlink(&link, &target, &entry.path)?;
         }
+        Kind::Submodule => return Err(failed("a link to another repository has no content")),
     }
 
     let mut newline = [0u8; 1];

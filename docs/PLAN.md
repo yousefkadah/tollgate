@@ -540,6 +540,20 @@ Acceptance tests:
 - [x] Only someone alone can have it, and code the rules keep from it stays out (`tests/claude_help.rs`)
 - [x] Every page has questions, and none holds what someone else wrote (`resources/js/components/helper/asks.test.ts`)
 
+### V24 Repositories that link to others
+
+- [x] A repository with submodules, or with work trees committed by accident, can be a project (0087)
+- [x] The links stay out of every copy, stay as they are in every change, and are shown before a project is added and on every run
+- [x] Tried from start to end on a repository with three such links: prepared, added, one change delivered with the links untouched, one stopped at the gate
+- [ ] Checks that need a submodule's files
+
+Acceptance tests:
+
+- [x] The copy leaves links out and names them, and nothing at, inside or in place of one gets through, in any letter case (`crates/tollgate-core/tests/submodules.rs`, `crates/tollgate-core/tests/random_inputs.rs`)
+- [x] A run says what it left out, tells its agent, and stops a change inside a link (`tests/submodules.rs`)
+- [x] A prepared project with links can be tried, and says whether they look like an accident (`tests/submodules.rs`)
+- [x] A path a repository made up never becomes a command (`resources/js/components/projects/removal.test.ts`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

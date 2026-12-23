@@ -64,6 +64,7 @@ If the whole suite takes very long, needs a browser or needs many services, choo
 Where a check runs:
 
 - In a container made from the image you give, in a fresh copy of the committed files at `/work`. There is no `.git`, no `.env`, and nothing that Git ignores.
+- Without the files of submodules or of other repositories committed inside this one. No agent may change those links either. If a check needs what is behind one, say so in `watch_out`.
 - **With no network at all.** Everything the check needs is in the image already, or in a service you declare.
 - As an ordinary user, not root. Only `/work` and `/tmp` can be written, `HOME` may not be, and programs can't be run from `/tmp`.
 - With 2 CPUs, 4 GB of memory and 30 minutes.
@@ -139,6 +140,8 @@ TOLLGATE tollgate:suggest-projects <the file>
 It builds each image and runs the checks in the sandbox on the branch as it is. Then it breaks every file an agent may change and runs them again, to see that they notice. It prints what happened, and the owner can follow it on the Projects page. This can take many minutes, so run it in the background or with a long time limit. `--only <name>` tries one project again without the others.
 
 A check marked `!` passed on the broken code too, so it proves nothing about a change. Fix it, unless that is its nature, as for a search for leaked keys. At least one check has to notice.
+
+If Tollgate names links to other repositories and says they were probably committed by accident, tell the owner which. They don't get in the way, and taking them off the branch is the owner's to do.
 
 When a check is marked `✗`, read what it printed. It is almost always something missing from the image, a file Git ignores, or a test that wants the network. Fix the image or the command and try that project again. If the project's own tests fail on its own branch, don't hide it: that is worth knowing, so tell the owner. After five tries on one project, stop and say what is in the way.
 

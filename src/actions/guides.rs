@@ -79,7 +79,7 @@ pub async fn write_here(run: &AgentRun, claude_version: &str) -> laravel::Result
         &rules::stored_changes(run)?,
         &project_uses::related(run).await?,
     );
-    let (base_commit, seal_hash) = runs::sealed(run)?;
+    let sealed = runs::sealed(run)?;
     let dirs = RunDirs::of(run.id);
     let root = own_computer::guide_folder(run)?;
     let source = root.join("source");
@@ -90,7 +90,7 @@ pub async fn write_here(run: &AgentRun, claude_version: &str) -> laravel::Result
             remove_tree(&root)?;
             // Source code, so for this person's eyes only.
             fs::DirBuilder::new().recursive(true).mode(0o700).create(&root)?;
-            patch.apply(&runs::load_seal(&dirs, &base_commit, &seal_hash)?, &source)?;
+            patch.apply(&runs::load_seal(&dirs, &sealed)?, &source)?;
             fs::write(root.join("task"), task)?;
             Ok(())
         })

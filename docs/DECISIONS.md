@@ -42,7 +42,7 @@ Org, team and repo rules combine so that a lower level can add protections but n
 
 The seal is written from `git ls-tree` and `git cat-file`, so it is the commit's tree byte for byte. `git archive` applies the archived tree's own `.gitattributes`: `export-ignore` can drop files (a commit could hide its tests from the seal) and `export-subst` rewrites contents. The repository must not decide what gets sealed.
 
-Git runs with the caller's `GIT_*` variables removed, replace objects and fsmonitor off, and only read-only plumbing, so no hook, filter or helper runs. Paths must be clean UTF-8 with no `.git` segment in any case; submodules and unusual file modes are refused for now. Named uncommitted paths must be files, may not pass through a symlink, and may not be under `.git` or `.tollgate`.
+Git runs with the caller's `GIT_*` variables removed, replace objects and fsmonitor off, and only read-only plumbing, so no hook, filter or helper runs. Paths must be clean UTF-8 with no `.git` segment in any case, and unusual file modes are refused. Submodules are left out and stay as they are (0087). Named uncommitted paths must be files, may not pass through a symlink, and may not be under `.git` or `.tollgate`.
 
 **Trade-off:** a few more lines than piping `git archive` into `tar`, and no dependence on how the host's `tar` treats symlinks and absolute paths.
 
@@ -1202,3 +1202,22 @@ The setup helper (0061) knows how Tollgate is set up and nothing of what it did,
 **Trade-off:** the person moves between the page and Claude Code, and pastes one line. A team has only the chat for now, since a command on the server can't tell who is asking.
 
 See THREAT-MODEL.md, T48.
+
+## 0087 Links to other repositories stay out of the copy, and no change touches them
+
+**Decided:** December 2026. Changes 0006, which refused such repositories.
+
+A commit can hold a link to a commit of another repository: a submodule or, more often than one would think, a work tree or a clone that `git add .` picked up by accident. Tollgate refused the whole repository for one such entry, and the first company project tried with it had three. A link holds no files, only a commit's name. A checkout without submodules leaves an empty folder there, and so do most build servers.
+
+- **The seal leaves them out and names them.** The sealed copy has no files at those paths. `Seal::submodules` lists them, because a scan of files on disk can never show them.
+- **The scope check takes the whole seal,** so no caller can check a change and forget the links. A file at a link, inside it or in place of a folder above it breaks the rules, with names compared the way macOS and Windows compare them. So does any change to `.gitmodules` while there are links, since it says where they lead. Building a patch refuses the same again.
+- **They are bound to the approval already.** The candidate names the base commit, and the commit names the links. No hash changes.
+- **Delivery keeps them.** Every code host is sent only the files that changed, on top of the base commit, and a local project gets a patch.
+- **Nothing is fetched from where they lead.** That would be code from an address the repository chose, which nobody sealed.
+- **A project shows them before it is added,** and every run says what its copy leaves out, as do its journal and its evidence. If no `.gitmodules` says where they lead, they are probably an accident, and the page has the command that takes them off the branch.
+- **The agent is told,** by name, that those files are missing on purpose and nothing may be put there.
+- No rule loosens this.
+
+**Trade-off:** a project whose checks need a submodule's files can't be checked, and an agent can't move a submodule to a newer commit. A person does that.
+
+See THREAT-MODEL.md, T49.

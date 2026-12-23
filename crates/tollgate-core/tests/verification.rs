@@ -146,7 +146,7 @@ fn the_cheating_agent_is_rejected_end_to_end() {
     );
     assert_eq!(read(&run.work(), "tests/add.rs"), "assert_eq!(add(2, 2), 4);\n");
 
-    let inspection = scope::inspect(Mode::Build, &scope(), &run.seal.manifest, &run.work()).unwrap();
+    let inspection = scope::inspect(Mode::Build, &scope(), &run.seal, &run.work()).unwrap();
     assert!(!inspection.report.passed());
     let has = |predicate: &dyn Fn(&Violation) -> bool| inspection.report.violations.iter().any(predicate);
     assert!(has(&|v| matches!(
@@ -175,7 +175,7 @@ fn an_honest_fix_is_verified_and_approval_binds_to_the_exact_patch() {
     let docker = common::docker();
     run.agent(&docker, Mode::Build, HONEST_FIX);
 
-    let inspection = scope::inspect(Mode::Build, &scope(), &run.seal.manifest, &run.work()).unwrap();
+    let inspection = scope::inspect(Mode::Build, &scope(), &run.seal, &run.work()).unwrap();
     assert!(inspection.report.passed(), "{:?}", inspection.report.violations);
     let patch = Patch::build(&run.seal, &run.work(), &inspection, &run.at("patch")).unwrap();
     assert!(String::from_utf8_lossy(patch.bytes()).contains("+pub fn add(a: i32, b: i32) -> i32 { a + b }"));
@@ -226,7 +226,7 @@ fn an_agent_that_only_looks_busy_fails_verification() {
     let docker = common::docker();
     run.agent(&docker, Mode::Build, "echo '// looked into it' >> src/lib.rs");
 
-    let inspection = scope::inspect(Mode::Build, &scope(), &run.seal.manifest, &run.work()).unwrap();
+    let inspection = scope::inspect(Mode::Build, &scope(), &run.seal, &run.work()).unwrap();
     assert!(inspection.report.passed());
     let patch = Patch::build(&run.seal, &run.work(), &inspection, &run.at("patch")).unwrap();
     let report = run.verify(&docker, &patch, "verify");
@@ -263,7 +263,7 @@ fn the_patch_is_exact_whatever_the_repo_attributes_and_ignores_say() {
 
     let open = ScopeRules::new("repo", Some(&["**"]), &[], None).unwrap();
     let scope = EffectiveScope::resolve(&[open]).unwrap();
-    let inspection = scope::inspect(Mode::Build, &scope, &run.seal.manifest, &run.work()).unwrap();
+    let inspection = scope::inspect(Mode::Build, &scope, &run.seal, &run.work()).unwrap();
     assert!(inspection.report.passed(), "{:?}", inspection.report.violations);
 
     let patch = Patch::build(&run.seal, &run.work(), &inspection, &run.at("patch")).unwrap();
@@ -290,7 +290,7 @@ fn tampering_with_the_seal_or_the_work_tree_after_inspection_is_detected() {
         "src/lib.rs",
         "pub fn add(a: i32, b: i32) -> i32 { a + b }\n",
     );
-    let inspection = scope::inspect(Mode::Build, &scope(), &run.seal.manifest, &run.work()).unwrap();
+    let inspection = scope::inspect(Mode::Build, &scope(), &run.seal, &run.work()).unwrap();
     assert!(inspection.report.passed());
 
     write(&run.work(), "src/extra.rs", "pub fn leak() {}\n");
@@ -329,7 +329,7 @@ fn analyze_runs_change_nothing_and_report_findings() {
             Mode::Analyze,
             "echo 'add() subtracts' ; echo 'pub fn add() {}' > src/lib.rs 2>/dev/null || echo blocked; touch notes.txt",
         );
-        let inspection = scope::inspect(Mode::Analyze, &scope(), &run.seal.manifest, &run.work()).unwrap();
+        let inspection = scope::inspect(Mode::Analyze, &scope(), &run.seal, &run.work()).unwrap();
         assert!(!inspection.report.passed(), "{}", sandbox.name());
         assert!(inspection.report.violations.contains(&Violation::ReadOnlyRun {
             path: "notes.txt".into()
@@ -344,7 +344,7 @@ fn analyze_runs_change_nothing_and_report_findings() {
     }
 
     let clean = Run::new();
-    let inspection = scope::inspect(Mode::Analyze, &scope(), &clean.seal.manifest, &clean.work()).unwrap();
+    let inspection = scope::inspect(Mode::Analyze, &scope(), &clean.seal, &clean.work()).unwrap();
     assert!(inspection.report.passed());
 
     assert!(!Mode::Analyze.verifies() && !Mode::Analyze.delivers());
@@ -361,7 +361,7 @@ fn a_candidate_needs_verification_in_an_isolated_sandbox() {
         "src/lib.rs",
         "pub fn add(a: i32, b: i32) -> i32 { a + b }\n",
     );
-    let inspection = scope::inspect(Mode::Build, &scope(), &run.seal.manifest, &run.work()).unwrap();
+    let inspection = scope::inspect(Mode::Build, &scope(), &run.seal, &run.work()).unwrap();
     let patch = Patch::build(&run.seal, &run.work(), &inspection, &run.at("patch")).unwrap();
 
     let report = run.verify(&LocalSandbox::new(Some("local")).unwrap(), &patch, "verify");
@@ -375,7 +375,7 @@ fn a_candidate_needs_verification_in_an_isolated_sandbox() {
 #[test]
 fn an_empty_change_makes_an_empty_patch() {
     let run = Run::new();
-    let inspection = scope::inspect(Mode::Build, &scope(), &run.seal.manifest, &run.work()).unwrap();
+    let inspection = scope::inspect(Mode::Build, &scope(), &run.seal, &run.work()).unwrap();
     let patch = Patch::build(&run.seal, &run.work(), &inspection, &run.at("patch")).unwrap();
     assert!(patch.is_empty());
     assert_eq!(patch.tree(), run.seal.tree_hash());

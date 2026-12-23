@@ -162,6 +162,18 @@ mod tests {
         Forward::to(TcpListener::bind((HERE, 0)).unwrap(), server).unwrap()
     }
 
+    /// Whether nothing listens on `address` any more. A program another test starts at that
+    /// moment holds a copy of every open socket until it runs, so it may take a moment.
+    fn closes(address: SocketAddr) -> bool {
+        (0..100).any(|_| {
+            let closed = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).is_err();
+            if !closed {
+                thread::sleep(Duration::from_millis(50));
+            }
+            closed
+        })
+    }
+
     fn ask(address: SocketAddr) -> String {
         let mut stream = TcpStream::connect(address).unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
@@ -190,6 +202,7 @@ mod tests {
     fn it_knows_whether_the_server_is_there() {
         assert!(forward(server()).server_answers());
         let unused = TcpListener::bind((HERE, 0)).unwrap().local_addr().unwrap();
+        assert!(closes(unused));
         assert!(!forward(unused).server_answers());
     }
 
@@ -199,7 +212,7 @@ mod tests {
         forward.allow(HERE);
         let address = forward.address();
         drop(forward);
-        assert!(TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).is_err());
+        assert!(closes(address));
     }
 
     #[test]

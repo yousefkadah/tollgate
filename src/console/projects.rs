@@ -11,6 +11,9 @@ use crate::actions::{claude_code, project_suggestions};
 use crate::models::{CameTo, Organization, Trial, TrialStep};
 use crate::support::docker;
 
+/// The most links to other repositories named for one project.
+const SUBMODULES_SHOWN: usize = 20;
+
 /// Try the projects your own Claude Code prepared with the add-to-tollgate skill, and keep
 /// them on the Projects page. Nothing is added until you read it there and add it.
 #[command("tollgate:suggest-projects")]
@@ -190,6 +193,19 @@ fn told(trial: &Trial) -> Vec<String> {
         });
         if !check.printed.is_empty() {
             lines.push(indented(&check.printed));
+        }
+    }
+    if !trial.submodules.is_empty() {
+        lines.push("  Links to other repositories, left out of every copy and closed to agents:".to_string());
+        let paths = trial.submodules.iter().take(SUBMODULES_SHOWN);
+        lines.extend(paths.map(|path| format!("    {}", path.escape_debug())));
+        if let more @ 1.. = trial.submodules.len().saturating_sub(SUBMODULES_SHOWN) {
+            lines.push(format!("    and {more} more"));
+        }
+        if trial.stray_submodules {
+            lines.push(
+                "  No .gitmodules says where they lead, so they were probably committed by accident.".to_string(),
+            );
         }
     }
     lines

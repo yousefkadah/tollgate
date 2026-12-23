@@ -273,8 +273,8 @@ pub async fn run_ended(run: &AgentRun) -> laravel::Result<()> {
 /// What a finished run answered, with the files it was given.
 async fn read_by(study: &Study, run: &AgentRun) -> laravel::Result<(String, Files)> {
     let dirs = RunDirs::of(run.id);
-    let (base_commit, seal_hash) = runs::sealed(run)?;
-    let seal = task::spawn_blocking(move || runs::load_seal(&dirs, &base_commit, &seal_hash)).await??;
+    let sealed = runs::sealed(run)?;
+    let seal = task::spawn_blocking(move || runs::load_seal(&dirs, &sealed)).await??;
     let inside = |path: &str| {
         study
             .projects
@@ -330,7 +330,7 @@ async fn read_projects(study: &mut Study, root: &Path) -> laravel::Result<Result
     fs::DirBuilder::new().recursive(true).mode(0o700).create(root)?;
     let source = root.join("source");
     fs::create_dir(&source)?;
-    let (studied, files) = lay_out(&study.projects, root, &source).await?;
+    let (studied, files, _) = lay_out(&study.projects, root, &source).await?;
     let task = brief(&studied).await?;
     let at = root.join("task");
     task::spawn_blocking(move || fs::write(at, task)).await??;
@@ -344,14 +344,15 @@ async fn read_projects(study: &mut Study, root: &Path) -> laravel::Result<Result
 }
 
 /// Lays each project's source out in its own folder of `source`, at the commit its default
-/// branch is at, by way of `root`. Returns them with those commits, and every file.
+/// branch is at, by way of `root`. Returns them with those commits, every file, and every
+/// link to another repository.
 async fn lay_out(
     projects: &[StudiedProject],
     root: &Path,
     source: &Path,
-) -> laravel::Result<(Vec<StudiedProject>, Files)> {
+) -> laravel::Result<(Vec<StudiedProject>, Files, Vec<String>)> {
     let mut studied = projects.to_vec();
-    let mut files = Files::new();
+    let (mut files, mut submodules) = (Files::new(), Vec::new());
     for one in &mut studied {
         let project = Project::find_or_fail(one.id).await?;
         let seal = runs::seal_source(
@@ -363,9 +364,11 @@ async fn lay_out(
         )
         .await?;
         files.extend(seal.manifest.iter().map(|(path, _)| format!("{}/{path}", one.folder)));
+        submodules.extend(seal.submodules.iter().map(|path| format!("{}/{path}", one.folder)));
         one.commit = Some(seal.base_commit);
     }
-    Ok((studied, files))
+    submodules.sort();
+    Ok((studied, files, submodules))
 }
 
 /// Seals the source of every project `study` reads as one tree, for `run` to do it. The
@@ -377,7 +380,7 @@ pub async fn seal(mut study: Study, run: &AgentRun, dirs: &RunDirs) -> laravel::
         Ok(fs::create_dir(&sealed)?)
     })
     .await??;
-    let (studied, _) = lay_out(&study.projects, &dirs.root, &dirs.sealed).await?;
+    let (studied, _, submodules) = lay_out(&study.projects, &dirs.root, &dirs.sealed).await?;
     let base_commit = studied
         .iter()
         .find(|one| one.id == run.project_id)
@@ -394,6 +397,7 @@ pub async fn seal(mut study: Study, run: &AgentRun, dirs: &RunDirs) -> laravel::
             base_commit,
             included: Vec::new(),
             manifest: Manifest::scan(&sealed)?,
+            submodules,
             dir: sealed,
         })
     })

@@ -172,29 +172,6 @@ fn an_include_through_a_symlinked_directory_is_refused() {
 }
 
 #[test]
-fn submodules_are_refused_for_now() {
-    let (repo, commit) = demo_repo();
-    git(
-        repo.path(),
-        &[
-            "update-index",
-            "--add",
-            "--cacheinfo",
-            &format!("160000,{commit},vendor/lib"),
-        ],
-    );
-    git(repo.path(), &["commit", "-q", "-m", "submodule"]);
-    let with_submodule = git(repo.path(), &["rev-parse", "HEAD"]);
-
-    let out = TempDir::new("seals");
-    let result = Seal::create(repo.path(), &with_submodule, &[], &out.path().join("seal"));
-    assert!(
-        matches!(result, Err(Error::InvalidPath { ref path, .. }) if path == "vendor/lib"),
-        "{result:?}"
-    );
-}
-
-#[test]
 fn bad_bases_and_existing_destinations_are_refused() {
     let (repo, commit) = demo_repo();
     let out = TempDir::new("seals");

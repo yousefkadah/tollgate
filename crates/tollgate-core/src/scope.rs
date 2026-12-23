@@ -12,6 +12,7 @@ use std::path::Path;
 use crate::glob::{fold_path, normalize_path};
 use crate::rules::{Denial, EffectiveScope, Mode};
 use crate::sandbox::protected_paths;
+use crate::seal::Seal;
 use crate::tree::{Change, ChangeKind, EntryKind, Manifest};
 use crate::{Error, Result};
 
@@ -56,6 +57,20 @@ pub enum Violation {
         /// The changed path.
         path: String,
     },
+    /// A path that links to another repository was changed, or something was put inside it
+    /// or in place of a folder it is in.
+    Submodule {
+        /// The changed path.
+        path: String,
+        /// The path that links to another repository.
+        submodule: String,
+    },
+    /// `.gitmodules` was changed in a repository that links to others: it says where their
+    /// content comes from.
+    SubmoduleSources {
+        /// The changed path.
+        path: String,
+    },
     /// A new path names the same file as another the way macOS and Windows compare names
     /// by default ([`fold_path`]). On such a checkout one would overwrite the other.
     SameName {
@@ -79,6 +94,19 @@ impl fmt::Display for Violation {
             Violation::Symlink { path } => write!(f, "{path} is a symlink, which is not allowed"),
             Violation::TooManyFiles { changed, limit } => {
                 write!(f, "{changed} files changed; the limit is {limit}")
+            }
+            Violation::Submodule { path, submodule } if path == submodule => {
+                write!(f, "{path} links to another repository, and such links stay as they are")
+            }
+            Violation::Submodule { path, submodule } => write!(
+                f,
+                "{path} would change {submodule}, which links to another repository, and such links stay as they are"
+            ),
+            Violation::SubmoduleSources { path } => {
+                write!(
+                    f,
+                    "{path} says where the repository's submodules come from, which stays as it is"
+                )
             }
             Violation::ReadOnlyRun { path } => write!(f, "{path} changed, but analyze runs change nothing"),
             Violation::SameName { path, other } => {
@@ -147,14 +175,54 @@ pub struct Inspection {
     pub report: ScopeReport,
 }
 
+/// The one of `submodules`, a seal's links to other repositories, that a change to `path`
+/// would touch: the link itself, something inside it, or a file in place of a folder it is
+/// in. Names are compared the way macOS and Windows compare them ([`fold_path`]).
+pub fn submodule_at<'a>(submodules: &'a [String], path: &str) -> Option<&'a str> {
+    let path = fold_path(path);
+    let holds = |folder: &str, inner: &str| inner.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'));
+    submodules
+        .iter()
+        .find(|submodule| {
+            let submodule = fold_path(submodule);
+            submodule == path || holds(&submodule, &path) || holds(&path, &submodule)
+        })
+        .map(String::as_str)
+}
+
+/// Every change in `changes` that would touch one of `submodules`, a seal's links to other
+/// repositories, or say that one comes from somewhere else. A manifest never shows the links
+/// themselves, so this is what keeps them as they are. With links in the repository its
+/// `.gitmodules` stays as it is too.
+pub fn submodules_touched(submodules: &[String], changes: &[Change]) -> Vec<Violation> {
+    changes
+        .iter()
+        .filter_map(|change| submodule_violation(submodules, &change.path))
+        .collect()
+}
+
+/// What is wrong with changing `path` in a repository with these links to others, if
+/// anything.
+pub(crate) fn submodule_violation(submodules: &[String], path: &str) -> Option<Violation> {
+    if !submodules.is_empty() && fold_path(path) == ".gitmodules" {
+        return Some(Violation::SubmoduleSources { path: path.to_string() });
+    }
+    submodule_at(submodules, path).map(|submodule| Violation::Submodule {
+        path: path.to_string(),
+        submodule: submodule.to_string(),
+    })
+}
+
 /// Every new path in `changes` that names the same file as another path of `after`, the
 /// tree with the changes made, compared the way macOS and Windows compare names
 /// ([`fold_path`]). A directory counts by its name too, so `Docs/new.md` clashes with an
-/// existing `docs/`. Changing or deleting a path adds no clash, so only new paths are
-/// checked, and clashes already in the repository don't block other changes.
-pub fn same_names(after: &Manifest, changes: &[Change]) -> Vec<Violation> {
+/// existing `docs/`, and so does the path of one of `submodules`. Changing or deleting a
+/// path adds no clash, so only new paths are checked, and clashes already in the
+/// repository don't block other changes.
+pub fn same_names(after: &Manifest, submodules: &[String], changes: &[Change]) -> Vec<Violation> {
     let mut names: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
-    for (path, _) in after.iter() {
+    let paths = after.iter().map(|(path, _)| path);
+    for path in paths.chain(submodules.iter().map(String::as_str)) {
         for prefix in prefixes(path) {
             names.entry(fold_path(prefix)).or_default().insert(prefix);
         }
@@ -178,20 +246,21 @@ pub fn same_names(after: &Manifest, changes: &[Change]) -> Vec<Violation> {
 }
 
 /// `a`, `a/b` and `a/b/c` for `a/b/c`.
-fn prefixes(path: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn prefixes(path: &str) -> impl Iterator<Item = &str> {
     path.match_indices('/')
         .map(|(end, _)| &path[..end])
         .chain(std::iter::once(path))
 }
 
-/// Diffs the work tree against the sealed manifest and checks the changes for a run in
-/// `mode`. Nothing the agent wrote to `.git` or elsewhere is trusted: the changes come
-/// from the manifests alone. In an analyze run every change is a violation.
-pub fn inspect(mode: Mode, scope: &EffectiveScope, sealed: &Manifest, work_tree: &Path) -> Result<Inspection> {
+/// Diffs the work tree against the seal and checks the changes for a run in `mode`.
+/// Nothing the agent wrote to `.git` or elsewhere is trusted: the changes come from the
+/// manifests alone. In an analyze run every change is a violation.
+pub fn inspect(mode: Mode, scope: &EffectiveScope, seal: &Seal, work_tree: &Path) -> Result<Inspection> {
     let after = Manifest::scan(work_tree)?;
-    let changes = sealed.diff(&after);
+    let changes = seal.manifest.diff(&after);
     let mut report = check(scope, &changes);
-    report.violations.extend(same_names(&after, &changes));
+    report.violations.extend(submodules_touched(&seal.submodules, &changes));
+    report.violations.extend(same_names(&after, &seal.submodules, &changes));
     if !mode.writes() {
         report
             .violations
@@ -355,7 +424,7 @@ mod tests {
             change("keep/a", ChangeKind::Modified, false),
         ];
         assert_eq!(
-            same_names(&after, &changes),
+            same_names(&after, &[], &changes),
             [
                 Violation::SameName {
                     path: "readme.MD".into(),
@@ -380,10 +449,25 @@ mod tests {
         after.insert("notes", file).unwrap();
         after.insert("notes.", file).unwrap();
         assert_eq!(
-            same_names(&after, &[change("notes.", ChangeKind::Added, false)]),
+            same_names(&after, &[], &[change("notes.", ChangeKind::Added, false)]),
             [Violation::SameName {
                 path: "notes.".into(),
                 other: "notes".into()
+            }]
+        );
+
+        // A folder that holds nothing but a link to another repository counts too.
+        let mut after = Manifest::new();
+        after.insert("Vendor/notes", file).unwrap();
+        assert_eq!(
+            same_names(
+                &after,
+                &["vendor/lib".to_string()],
+                &[change("Vendor/notes", ChangeKind::Added, false)]
+            ),
+            [Violation::SameName {
+                path: "Vendor/notes".into(),
+                other: "vendor".into()
             }]
         );
     }

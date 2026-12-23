@@ -65,6 +65,8 @@ fn run(assignment: &Assignment, seal: &[u8], dir: &Path, machine: &Machine) -> l
                 base_commit: assignment.base_commit.clone(),
                 included: Vec::new(),
                 manifest,
+                // The control plane, which knows them, has checked the change against them.
+                submodules: Vec::new(),
                 dir: tree,
             };
             let report = verify::run(
@@ -86,6 +88,8 @@ fn run(assignment: &Assignment, seal: &[u8], dir: &Path, machine: &Machine) -> l
                 base_commit: assignment.base_commit.clone(),
                 included: Vec::new(),
                 manifest,
+                // The control plane, which knows them, has checked the change against them.
+                submodules: Vec::new(),
                 dir: tree,
             };
             let patch = patch(&job.patch, &job.patch_tree)?;

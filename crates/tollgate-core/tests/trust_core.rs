@@ -11,6 +11,7 @@ use tollgate_core::hash::{Digest, FieldHasher, sha256};
 use tollgate_core::journal::{self, Journal};
 use tollgate_core::rules::{EffectiveScope, ScopeRules};
 use tollgate_core::scope::{self, Violation};
+use tollgate_core::seal::Seal;
 use tollgate_core::tree::{Change, Manifest};
 
 struct TempDir(PathBuf);
@@ -215,8 +216,14 @@ fn a_test_spelled_another_way_is_still_protected() {
         let work = agent_work_tree(&sealed);
         write(work.path(), spelling, "// emptied\n");
 
-        let before = Manifest::scan(sealed.path()).unwrap();
-        let inspection = scope::inspect(tollgate_core::rules::Mode::Build, &scope(), &before, work.path()).unwrap();
+        let seal = Seal {
+            base_commit: "0".repeat(40),
+            included: Vec::new(),
+            manifest: Manifest::scan(sealed.path()).unwrap(),
+            submodules: Vec::new(),
+            dir: sealed.path().to_path_buf(),
+        };
+        let inspection = scope::inspect(tollgate_core::rules::Mode::Build, &scope(), &seal, work.path()).unwrap();
         assert!(
             inspection
                 .report

@@ -190,6 +190,11 @@ async fn statement(
     };
     let report = run.report.as_ref().map(|report| &report.0);
 
+    let mut seal = json!({ "repository": project.repo, "commit": run.base_commit, "tree": run.seal_hash });
+    if let Some(submodules) = &run.submodules {
+        seal["submodules"] = json!(submodules);
+    }
+
     let mut subject = vec![json!({ "name": format!("run-{}.patch", run.id), "digest": { "sha256": run.patch_hash } })];
     if let Some(delivery) = &run.delivery {
         subject.push(json!({ "name": delivery.0.url, "digest": { "gitCommit": delivery.0.commit } }));
@@ -224,7 +229,7 @@ async fn statement(
                 "ownPlanTokens": plan_tokens,
             })),
             "rules": { "fingerprint": run.rules_fingerprint, "versions": run.rule_version_ids.0 },
-            "seal": { "repository": project.repo, "commit": run.base_commit, "tree": run.seal_hash },
+            "seal": seal,
             "verification": {
                 "report": run.report_hash,
                 "sandbox": report.map(|report| report.sandbox.clone()),

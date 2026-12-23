@@ -77,10 +77,10 @@ pub async fn review(run_id: u64) -> laravel::Result<bool> {
     for job in jobs(&mut run, &rules, &sandbox).await? {
         let patch = runs::stored_patch(&run)?;
         let dirs = RunDirs::of(run.id);
-        let (base_commit, seal_hash) = runs::sealed(&run)?;
+        let sealed = runs::sealed(&run)?;
         let machine = Machine::here(&stop)?;
         let working = task::spawn_blocking(move || -> laravel::Result<AgentRan> {
-            let seal = runs::load_seal(&dirs, &base_commit, &seal_hash)?;
+            let seal = runs::load_seal(&dirs, &sealed)?;
             run_one(&machine, &job.agent, &seal, &patch, &dirs.review)
         });
         let ran = runs::until_over(run_id, &stop, working).await?;
