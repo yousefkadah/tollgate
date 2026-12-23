@@ -75,7 +75,7 @@ fn runs_of(organization: &Organization) -> Builder<AgentRun> {
 }
 
 pub async fn of(organization: &Organization, user: &User) -> laravel::Result<Guide> {
-    let projects = Project::query()
+    let projects = Project::kept()
         .filter(Project::organization_id.eq(organization.id))
         .order_by(Project::id.asc())
         .pluck(Project::id)

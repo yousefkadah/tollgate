@@ -4,11 +4,15 @@
 //! suggest the checks, the paths to protect and an image, and pins the image by digest.
 //! The project comes with a rule set of its own, in force at once as their own approval.
 //! In a team, whoever runs Tollgate adds projects with `tollgate:project`.
+//!
+//! Changing a project follows the same rule, since the image decides what the checks run
+//! in. Removing one only stops new work: its runs, rules and journal stay, so it can be
+//! brought back.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::process::Process;
 use laravel::time::ToSpan;
 use laravel::{db, task};
@@ -19,7 +23,9 @@ use crate::actions::own_computer::word;
 use crate::actions::{journal, rules};
 use crate::integrations::Connection;
 use crate::integrations::code_host::browse;
-use crate::models::{CheckSpec, CodeHost, Organization, Project, RuleDocument, RuleLevel, RuleSet, User};
+use crate::models::{
+    AgentRun, CheckSpec, CodeHost, Organization, Project, RuleDocument, RuleLevel, RuleSet, RunStatus, User,
+};
 use crate::support::slug_or;
 
 pub struct NewProject {
@@ -68,6 +74,171 @@ pub async fn add(organization: &Organization, new: NewProject, by: Option<&User>
     )
     .await?;
     Ok(project)
+}
+
+/// What can change about a project. The repository can't: another one is another project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Settings {
+    pub name: String,
+    pub default_branch: String,
+    pub data_class: String,
+    /// Pinned by digest.
+    pub image: String,
+}
+
+impl Settings {
+    pub fn of(project: &Project) -> Settings {
+        Settings {
+            name: project.name.clone(),
+            default_branch: project.default_branch.clone(),
+            data_class: project.data_class.clone(),
+            image: project.image.clone(),
+        }
+    }
+}
+
+/// Changes a project and records what it was before, as `by` or, without one, as whoever
+/// runs Tollgate. Runs that started keep the image they started with. Callers check what
+/// they were given, except for what this returns as `Err`, for whoever asked.
+pub async fn change(
+    project: &mut Project,
+    settings: Settings,
+    by: Option<&User>,
+) -> laravel::Result<Result<bool, Refused>> {
+    let before = Settings::of(project);
+    if before == settings {
+        return Ok(Ok(false));
+    }
+    let taken = Project::first_where(
+        Project::organization_id.eq(project.organization_id)
+            & Project::name.eq(&settings.name)
+            & Project::id.ne(project.id),
+    )
+    .await?;
+    if let Some(taken) = taken {
+        return Ok(Err(Refused::Name(name_taken(&taken))));
+    }
+    if before.default_branch != settings.default_branch {
+        let open = open_changes(project).await?;
+        if open > 0 {
+            return Ok(Err(Refused::Branch(format!(
+                "{} to {}. Approve, decline or stop {} first.",
+                changes(open, "still goes", "still go"),
+                before.default_branch,
+                if open == 1 { "it" } else { "them" },
+            ))));
+        }
+    }
+    db::transaction(async |_tx| {
+        update!(project {
+            name: settings.name.clone(),
+            default_branch: settings.default_branch.clone(),
+            data_class: settings.data_class.clone(),
+            image: settings.image.clone(),
+        })
+        .await?;
+        // The rule set it came with has its name.
+        update!(RuleSet::query().filter(RuleSet::project_id.eq(project.id) & RuleSet::name.eq(&before.name)) {
+            name: settings.name.clone(),
+        })
+        .await?;
+        record(
+            project,
+            "project.changed",
+            by,
+            serde_json::json!({ "before": before, "after": settings }),
+        )
+        .await
+    })
+    .await?;
+    Ok(Ok(true))
+}
+
+/// Why a project can't change as asked, for the field it is about.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Refused {
+    Name(String),
+    Branch(String),
+}
+
+impl Refused {
+    pub fn reason(self) -> String {
+        match self {
+            Refused::Name(reason) | Refused::Branch(reason) => reason,
+        }
+    }
+}
+
+/// Why a project can't have the name `taken` has.
+pub fn name_taken(taken: &Project) -> String {
+    match taken.removed_at {
+        Some(_) => format!(
+            "A project you removed is named {}. Bring it back on the Projects page, or choose another name.",
+            taken.name
+        ),
+        None => format!("You already have a project named {}.", taken.name),
+    }
+}
+
+/// Removes a project: nothing starts in it any more, and it leaves every list of what
+/// agents may work on. `Err` says what is still under way. Callers authorize.
+pub async fn remove(project: &mut Project, by: Option<&User>) -> laravel::Result<Result<(), String>> {
+    if project.removed_at.is_some() {
+        return Ok(Ok(()));
+    }
+    let open = open_changes(project).await?;
+    if open > 0 {
+        return Ok(Err(format!(
+            "{} open in {}. Approve, decline or stop {} first.",
+            changes(open, "is", "are"),
+            project.name,
+            if open == 1 { "it" } else { "them" },
+        )));
+    }
+    db::transaction(async |_tx| {
+        update!(project {
+            removed_at: Some(laravel::now())
+        })
+        .await?;
+        record(project, "project.removed", by, serde_json::json!({})).await
+    })
+    .await?;
+    Ok(Ok(()))
+}
+
+/// Brings a removed project back as it was. Callers authorize.
+pub async fn restore(project: &mut Project, by: Option<&User>) -> laravel::Result<()> {
+    if project.removed_at.is_none() {
+        return Ok(());
+    }
+    db::transaction(async |_tx| {
+        update!(project { removed_at: None }).await?;
+        record(project, "project.restored", by, serde_json::json!({})).await
+    })
+    .await
+}
+
+async fn record(project: &Project, kind: &str, by: Option<&User>, mut said: serde_json::Value) -> laravel::Result<()> {
+    said["project"] = serde_json::json!({ "id": project.id, "name": project.name });
+    said["by"] = serde_json::json!(by.map(|user| serde_json::json!({ "id": user.id, "name": user.name })));
+    journal::record_organization(project.organization_id, kind, said).await?;
+    Ok(())
+}
+
+/// How many of the project's runs haven't ended.
+async fn open_changes(project: &Project) -> laravel::Result<u64> {
+    let open = [RunStatus::Queued, RunStatus::Running, RunStatus::AwaitingApproval];
+    AgentRun::query()
+        .filter(AgentRun::project_id.eq(project.id) & AgentRun::status.is_in(open))
+        .count()
+        .await
+}
+
+fn changes(count: u64, one: &str, more: &str) -> String {
+    match count {
+        1 => format!("1 change {one}"),
+        _ => format!("{count} changes {more}"),
+    }
 }
 
 /// [`add`]s a project with a rule set of its own, all or nothing: the one check its
@@ -404,6 +575,11 @@ pub async fn has_branch(folder: &str, branch: &str) -> laravel::Result<bool> {
 fn has_branch_at(repo: &Path, branch: &str) -> bool {
     let reference = format!("refs/heads/{branch}");
     git(repo, &["show-ref", "--verify", "--quiet", &reference]).is_ok()
+}
+
+/// Whether `name` can be a branch's: it becomes part of a Git command.
+pub fn is_branch(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('-') && !name.contains(|c: char| c.is_whitespace() || ":~^?*[\\".contains(c))
 }
 
 /// Reads the repository with Git, which runs nothing the repository could set up. The

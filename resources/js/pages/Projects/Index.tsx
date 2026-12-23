@@ -5,6 +5,7 @@ import Layout from '../../components/Layout';
 import { Icon } from '../../components/icons';
 import { Logo } from '../../components/logos';
 import { hostNames } from '../../components/map/LoopScene';
+import BringBack from '../../components/projects/BringBack';
 import { type Look, Picture } from '../../components/projects/Picture';
 import type { ProjectUse } from '../../components/projects/columns';
 import type { Project } from '../../types';
@@ -13,6 +14,7 @@ interface Owned {
     id: number;
     name: string;
     projects: Project[];
+    removed: Project[];
     uses: ProjectUse[];
     may_link: boolean;
     may_add: boolean;
@@ -34,16 +36,15 @@ export default function Index({ organizations }: { organizations: Owned[] }) {
 }
 
 function Organization({ organization, named }: { organization: Owned; named: boolean }) {
-    const { id, name, projects, uses, may_link: mayLink, may_add: mayAdd } = organization;
+    const { id, name, projects, removed, uses, may_link: mayLink, may_add: mayAdd } = organization;
     const [chosen, setChosen] = useState<number | null>(null);
     const linked = new Set(uses.flatMap((use) => [use.project_id, use.used_project_id]));
     const together = projects.filter((project) => linked.has(project.id));
-    const alone = projects.filter((project) => !linked.has(project.id));
     const choose = (project: number) => setChosen(project === chosen ? null : project);
     return (
         <section className="mb-10" aria-label={name}>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-lg font-medium">{named ? name : 'How they fit together'}</h2>
+                <h2 className="text-lg font-medium">{named ? name : 'Your projects'}</h2>
                 {mayAdd && (
                     <Link
                         href={`/organizations/${id}/projects/create`}
@@ -63,17 +64,14 @@ function Organization({ organization, named }: { organization: Owned; named: boo
                     card={(project, look) => <Card project={project} look={look} />}
                 />
             )}
-            {alone.length > 0 && (
-                <div className="mt-4">
-                    {together.length > 0 && <h3 className="mb-2 text-sm text-muted">Not linked to another</h3>}
-                    <ul className="flex flex-wrap gap-2">
-                        {alone.map((project) => (
-                            <li key={project.id} className="w-52">
-                                <Card project={project} />
-                            </li>
-                        ))}
-                    </ul>
-                </div>
+            {projects.length > 0 && (
+                <ul
+                    className={`divide-y divide-rule rounded-xl border border-rule bg-white shadow-sm ${together.length > 0 ? 'mt-4' : ''}`}
+                >
+                    {projects.map((project) => (
+                        <Row key={project.id} project={project} mayChange={mayLink} />
+                    ))}
+                </ul>
             )}
             {projects.length === 0 && (
                 <p className="rounded-xl border border-dashed border-rule bg-white p-8 text-center text-muted">
@@ -85,7 +83,71 @@ function Organization({ organization, named }: { organization: Owned; named: boo
             )}
             {uses.length > 0 && <Links projects={projects} uses={uses} chosen={chosen} mayLink={mayLink} />}
             {mayLink && projects.length > 1 && <AddLink projects={projects} chosen={chosen} />}
+            {removed.length > 0 && <Removed projects={removed} mayRestore={mayLink} />}
         </section>
+    );
+}
+
+function HostIcon({ project }: { project: Project }) {
+    return project.code_host === 'local' ? (
+        <Icon name="folder" className="size-5 shrink-0 text-muted" />
+    ) : (
+        <Logo service={project.code_host} name={hostNames[project.code_host]} bare size="size-5" />
+    );
+}
+
+/** One project: where it is, where its runs start and what they run in. */
+function Row({ project, mayChange }: { project: Project; mayChange: boolean }) {
+    const [image, digest] = project.image.split('@');
+    return (
+        <li className="flex items-center gap-3 px-4 py-3">
+            <HostIcon project={project} />
+            <div className="min-w-0 flex-1">
+                <p className="font-medium break-words">{project.name}</p>
+                <p className="truncate text-xs text-muted" title={project.repo}>
+                    {project.repo}
+                </p>
+                <p className="mt-1.5 flex flex-wrap gap-1.5 text-xs">
+                    <span className="flex min-w-0 items-center gap-1 rounded-full bg-tint px-2 py-0.5">
+                        <Icon name="branch" className="size-3 shrink-0" />
+                        <span className="truncate">{project.default_branch}</span>
+                    </span>
+                    <span
+                        className="flex min-w-0 items-center gap-1 rounded-full bg-tint px-2 py-0.5"
+                        title={project.image}
+                    >
+                        <Icon name="build" className="size-3 shrink-0" />
+                        <span className="truncate">{image}</span>
+                        {digest && <Icon name="lock" className="size-3 shrink-0 text-muted" />}
+                    </span>
+                </p>
+            </div>
+            {mayChange && (
+                <Link
+                    href={`/projects/${project.id}/edit`}
+                    className="flex min-h-10 shrink-0 items-center rounded-lg border border-rule px-3 text-sm hover:bg-paper"
+                >
+                    Change
+                    <span className="sr-only"> {project.name}</span>
+                </Link>
+            )}
+        </li>
+    );
+}
+
+function Removed({ projects, mayRestore }: { projects: Project[]; mayRestore: boolean }) {
+    return (
+        <details className="mt-4 rounded-xl border border-rule bg-white text-sm shadow-sm">
+            <summary className="cursor-pointer px-4 py-3 text-muted">Removed ({projects.length})</summary>
+            <ul className="divide-y divide-rule border-t border-rule">
+                {projects.map((project) => (
+                    <li key={project.id} className="flex items-center gap-3 px-4 py-2">
+                        <span className="min-w-0 flex-1 break-words">{project.name}</span>
+                        {mayRestore && <BringBack project={project} />}
+                    </li>
+                ))}
+            </ul>
+        </details>
     );
 }
 
@@ -100,11 +162,7 @@ function Card({ project, look = 'plain' }: { project: Project; look?: Look }) {
         <span
             className={`flex h-14 items-center gap-2.5 rounded-xl border bg-white px-3 text-left shadow-sm transition-opacity ${looks[look]}`}
         >
-            {project.code_host === 'local' ? (
-                <Icon name="folder" className="size-5 shrink-0 text-muted" />
-            ) : (
-                <Logo service={project.code_host} name={hostNames[project.code_host]} bare size="size-5" />
-            )}
+            <HostIcon project={project} />
             <span className="min-w-0">
                 <span className="block truncate text-sm font-medium">{project.name}</span>
                 <span className="block truncate text-xs text-muted" title={project.repo}>

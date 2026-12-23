@@ -102,7 +102,7 @@ fn events() -> Vec<Value> {
 /// The teams the organization's projects and rule sets name, for a channel to follow.
 async fn teams_of(organization_id: u64) -> laravel::Result<Vec<String>> {
     let mut teams = BTreeSet::new();
-    for project in Project::query()
+    for project in Project::kept()
         .filter(Project::organization_id.eq(organization_id))
         .get()
         .await?

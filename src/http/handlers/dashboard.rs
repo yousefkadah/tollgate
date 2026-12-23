@@ -29,6 +29,12 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         .get()
         .await?;
     let ids: Vec<u64> = projects.iter().map(|project| project.id).collect();
+    // A removed project's changes still count, but it is no longer on the map.
+    let kept: Vec<Project> = projects
+        .iter()
+        .filter(|project| project.removed_at.is_none())
+        .cloned()
+        .collect();
     let since = (laravel::now() - HISTORY_DAYS.days()).timestamp();
 
     Ok(inertia::render(
@@ -36,13 +42,13 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         props! {
             waiting => waiting::of(&user, &projects, &names).await?,
             counts => progress::counts(&ids).await?,
-            map => live_map::of(&organizations, &projects).await?,
+            map => live_map::of(&organizations, &kept).await?,
             running => running(&projects, &ids).await?,
             delivered => delivered(&projects, &ids).await?,
             history => progress::history(&ids, since).await?,
             usage => usage(&user, &organizations).await?,
             addProject => runs::where_to_add(&user).await?,
-            canStart => can_start && !projects.is_empty(),
+            canStart => can_start && !kept.is_empty(),
         },
     ))
 }

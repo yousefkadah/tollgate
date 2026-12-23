@@ -110,6 +110,9 @@ pub async fn check_all() -> laravel::Result<Checked> {
         .await?;
     let mut checked = Checked::default();
     for watch in watches {
+        if watch.project.removed_at.is_some() {
+            continue;
+        }
         match check(&watch).await {
             Ok(started) => checked.started += started,
             Err(error) => checked.failed.push(format!("{}: {error}", watch.project.name)),

@@ -13,7 +13,7 @@ mod model_route;
 mod notification;
 pub(crate) mod organization;
 mod policy_repository;
-mod project;
+pub mod project;
 mod project_use;
 mod reviewer_run;
 mod rule;

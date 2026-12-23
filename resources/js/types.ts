@@ -389,6 +389,8 @@ export interface Project {
     image: string;
     /** The project's own agent command. Empty for one added from the console. */
     agent_command: string[];
+    /** When someone removed it: nothing starts in it until it is brought back. */
+    removed_at: string | null;
 }
 
 export interface RunEvent {

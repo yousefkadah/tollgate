@@ -29,6 +29,7 @@ pub mod organization_policy_repositories;
 pub mod organization_retention;
 pub mod organization_rule_packs;
 pub mod policy_repository_checks;
+pub mod project_restorations;
 pub mod project_uses;
 pub mod projects;
 pub mod rule_draft_proposals;

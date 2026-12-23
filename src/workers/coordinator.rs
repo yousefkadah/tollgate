@@ -212,7 +212,7 @@ async fn assign(job: &WorkerJob, mut run: AgentRun, sandbox: &str) -> laravel::R
             let rules = rules::for_run(&run).await?;
             let patch = runs::stored_patch(&run)?;
             Work::Checks(ChecksJob {
-                image: project.image.clone(),
+                image: run.image_in(&project).to_string(),
                 checks: rules
                     .checks
                     .iter()

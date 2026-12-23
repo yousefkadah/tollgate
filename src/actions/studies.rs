@@ -41,7 +41,7 @@ const REMEMBERED: u64 = 60;
 /// The projects of `organization` a study may read: those whose rules let a person's own
 /// Claude Code work on them.
 pub async fn readable(organization: &Organization) -> laravel::Result<Vec<Project>> {
-    let projects = Project::query()
+    let projects = Project::kept()
         .filter(Project::organization_id.eq(organization.id))
         .order_by(Project::name.asc())
         .get()
@@ -63,7 +63,7 @@ async fn allowed(project: &Project) -> laravel::Result<bool> {
 /// The projects of `organization` whose rules name an agent that studies them in the
 /// sandbox.
 pub async fn sandboxed(organization: &Organization) -> laravel::Result<Vec<Project>> {
-    let projects = Project::query()
+    let projects = Project::kept()
         .filter(Project::organization_id.eq(organization.id))
         .order_by(Project::name.asc())
         .get()
@@ -229,7 +229,8 @@ pub async fn refusal(study: &Study) -> laravel::Result<Option<String>> {
         )));
     }
     for studied in study.projects.iter() {
-        let Some(project) = Project::find(studied.id).await? else {
+        let project = Project::find(studied.id).await?;
+        let Some(project) = project.filter(|project| project.removed_at.is_none()) else {
             return Ok(Some(
                 "One of its projects is gone. Ask for a new study on the Structure page.".into(),
             ));

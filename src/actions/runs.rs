@@ -44,7 +44,7 @@ use crate::integrations::{
 use crate::models::{
     AgentRun, Approval, ByItself, ChallengerDraw, CodeHost, Improvement, ImprovementKind, JobKind, Membership,
     ModelProvider, ModelRoute, Organization, Project, ProjectPolicy, Role, RunMode, RunStatus, ServiceSpec,
-    StudiedProject, User, Worker,
+    StudiedProject, User, Worker, project::REMOVED,
 };
 use crate::support::artifacts::{
     StoredAssessment, StoredChange, StoredReport, StoredRequirement, digest, exit_code, parse_exit,
@@ -214,6 +214,9 @@ async fn record(
             "The project has no command that starts an agent. Choose another agent.",
         ));
     }
+    if Project::find_or_fail(project.id).await?.removed_at.is_some() {
+        return Err(laravel::abort_with(409, REMOVED));
+    }
     let levels = rules::in_force(project).await?;
     let mut rules = rules::combine_for(&levels, new.improvement)?;
     rules::narrow_to(&mut rules, studied).await?;
@@ -264,6 +267,7 @@ async fn record(
         status: RunStatus::Queued,
         rule_version_ids,
         agent: new.agent,
+        image: Some(project.image.clone()),
         base_ref,
         ticket_source: new.ticket_source.map(laravel::db::Json),
         improvement: new.improvement,
@@ -644,12 +648,15 @@ pub async fn agent_job(run: &mut AgentRun, read_only: Vec<String>) -> laravel::R
     let study = studies::done_by(run).await?;
     let (image, command, ticket) = match (&study, &rules.study) {
         (Some(study), Some(named)) => (
-            named.image.clone().unwrap_or_else(|| project.image.clone()),
+            named
+                .image
+                .clone()
+                .unwrap_or_else(|| run.image_in(&project).to_string()),
             named.command.clone(),
             studies::brief(&study.projects).await?,
         ),
         _ => (
-            project.image.clone(),
+            run.image_in(&project).to_string(),
             project.agent_command.0.clone(),
             agent_task(run).await?,
         ),
@@ -1139,7 +1146,7 @@ pub async fn verify(run_id: u64) -> laravel::Result<bool> {
         return Ok(false);
     }
     let patch = stored_patch(&run)?;
-    let image = Image::pinned(&project.image)?;
+    let image = Image::pinned(run.image_in(&project))?;
     let timeout = Duration::from_secs(settings().check_timeout_seconds);
     let dirs = RunDirs::of(run_id);
     let (base_commit, seal_hash) = sealed(&run)?;
@@ -1193,7 +1200,7 @@ pub async fn record_report(run_id: u64, report: &Report) -> laravel::Result<bool
     let project = Project::find_or_fail(run.project_id).await?;
     let rules = rules::for_run(&run).await?;
     if report
-        .answers(&rules.checks, &rules.services, &Image::pinned(&project.image)?)
+        .answers(&rules.checks, &rules.services, &Image::pinned(run.image_in(&project))?)
         .is_err()
     {
         let failure =

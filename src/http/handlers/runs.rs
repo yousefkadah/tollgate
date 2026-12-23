@@ -159,7 +159,7 @@ pub async fn create(
         if !membership.role.starts_runs() {
             continue;
         }
-        let owned = Project::query()
+        let owned = Project::kept()
             .filter(Project::organization_id.eq(membership.organization_id))
             .order_by(Project::name.asc())
             .get()

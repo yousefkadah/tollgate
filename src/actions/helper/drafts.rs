@@ -479,7 +479,7 @@ struct RunFields {
 }
 
 async fn run(organization: &Organization, fields: RunFields) -> laravel::Result<Result<Draft, String>> {
-    let project = Project::query()
+    let project = Project::kept()
         .filter(Project::organization_id.eq(organization.id) & Project::name.eq(fields.project.trim()))
         .first()
         .await?;

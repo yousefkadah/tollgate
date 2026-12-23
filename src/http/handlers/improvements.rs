@@ -9,7 +9,7 @@ use crate::models::{AgentRun, Improvement, ImprovementPolicy, ImprovementState, 
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let organizations: Vec<u64> = Membership::of(&user).await?.iter().map(|m| m.organization_id).collect();
-    let projects = Project::query()
+    let projects = Project::kept()
         .filter(Project::organization_id.is_in(organizations))
         .order_by(Project::name.asc())
         .get()

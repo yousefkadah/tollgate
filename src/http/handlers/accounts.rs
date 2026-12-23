@@ -68,7 +68,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, session: Session) -
 /// Whether some project's rules let people run Claude Code on their own computer, and the
 /// organization's own rules, where a person who may propose them can allow it.
 async fn own_computer_rule(organization: &Organization, user: &User) -> laravel::Result<Value> {
-    let projects = Project::query()
+    let projects = Project::kept()
         .filter(Project::organization_id.eq(organization.id))
         .get()
         .await?;

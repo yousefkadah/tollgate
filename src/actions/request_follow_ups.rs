@@ -76,6 +76,9 @@ pub async fn check() -> laravel::Result<Looked> {
 /// core lets it. `None` when the rules don't ask for it, so the host isn't either.
 async fn look(mut run: AgentRun) -> laravel::Result<Option<bool>> {
     let project = Project::find_or_fail(run.project_id).await?;
+    if project.removed_at.is_some() {
+        return Ok(None);
+    }
     // Both the rules it started with and the ones in force now must let it, so turning it
     // off stops it at once.
     let now = rules::combine_for(&rules::in_force(&project).await?, run.improvement)?;

@@ -167,7 +167,7 @@ pub async fn jobs(run: &mut AgentRun, rules: &Rules, sandbox: &str) -> laravel::
             name: spec.name.clone(),
             agent: AgentJob {
                 agent: spec.agent.clone(),
-                image: spec.image.clone().unwrap_or_else(|| project.image.clone()),
+                image: spec.image.clone().unwrap_or_else(|| run.image_in(&project).to_string()),
                 command: spec.command.clone(),
                 ticket: task,
                 mode: RunMode::Analyze,

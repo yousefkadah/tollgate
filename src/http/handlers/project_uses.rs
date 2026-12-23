@@ -25,7 +25,7 @@ pub async fn store(
     user.authorize(OrganizationPolicy::propose_rules, &organization).await?;
     let used = Project::find(form.used_project_id)
         .await?
-        .filter(|used| used.organization_id == organization.id);
+        .filter(|used| used.organization_id == organization.id && used.removed_at.is_none());
     let Some(used) = used.filter(|used| used.id != project.id) else {
         invalid!(used_project_id => "Pick another project.");
     };
