@@ -4,19 +4,21 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
-use crate::actions::rule_packs;
+use crate::actions::project_choice::Choice;
+use crate::actions::{rule_packs, rules};
 use crate::models::{
     CodeHost, Integration, Membership, Organization, PolicyRepository, Project, RuleDraft, RuleDraftStatus, RuleSet,
     RuleSetPolicy, RuleStatus, RuleVersion, User,
 };
 
-pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
+    let choice = Choice::of(&request, &user).await?;
     let memberships = Membership::of(&user).await?;
     let organizations: Vec<u64> = memberships.iter().map(|m| m.organization_id).collect();
     let removed = Project::query()
         .filter(Project::removed_at.is_not_null())
         .select_column(Project::id);
-    let rule_sets = RuleSet::query()
+    let every = RuleSet::query()
         .filter(
             RuleSet::organization_id.is_in(organizations.clone())
                 & (RuleSet::project_id.is_null() | RuleSet::project_id.is_not_in(removed)),
@@ -25,6 +27,15 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         .order_by(RuleSet::name.asc())
         .get()
         .await?;
+    // Each level that holds for the chosen project, the organization's too.
+    let all = every.len();
+    let rule_sets: Vec<RuleSet> = match &choice.project {
+        Some(project) => every
+            .into_iter()
+            .filter(|set| rules::applies_to(set, project))
+            .collect(),
+        None => every,
+    };
     let versions = RuleVersion::query()
         .filter(
             RuleVersion::rule_set_id.is_in(rule_sets.iter().map(|set| set.id).collect::<Vec<_>>())
@@ -85,6 +96,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         "RuleSets/Index",
         props! {
             ruleSets => &rule_sets,
+            hiddenRuleSets => all - rule_sets.len(),
             standing,
             packs => rule_packs::all()?,
             organizations,

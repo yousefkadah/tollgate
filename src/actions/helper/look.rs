@@ -121,7 +121,11 @@ async fn everything(organization: &Organization, user: &User) -> laravel::Result
             };
             json!({
                 "what": item.kind,
-                "title": title(&item.title, item.project.is_none_or(|id| readable.contains(&id))),
+                // The name of a rule set is a person's own word, not work of the project.
+                "title": title(
+                    &item.title,
+                    item.kind == Kind::Rules || item.project.is_none_or(|id| readable.contains(&id)),
+                ),
                 "place": item.place,
                 "risk": item.tier,
                 "since": item.since,
@@ -430,7 +434,7 @@ async fn proposals(organization: &Organization) -> laravel::Result<String> {
 }
 
 async fn numbers(organization: &Organization) -> laravel::Result<String> {
-    let mut facts = json!(metrics::for_organization(organization, 30).await?);
+    let mut facts = json!(metrics::for_organization(organization, 30, None).await?);
     // These two name changes and their files, which some projects' rules may keep back. A run
     // is read by itself, where its own rules are asked.
     for (part, list) in [("audits", "not_kept"), ("proposals", "came_back")] {

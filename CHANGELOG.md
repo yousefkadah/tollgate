@@ -4,6 +4,14 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 ## Not released yet
 
+**Several projects**
+
+- **One switcher for every page.** Pick a project at the top of the menu, and the dashboard, Runs, Proposals, Structure, Autopilot, Rules and Metrics show only that one, until you pick another or **All projects**. The page's link keeps it, so you can bookmark a project or open two side by side. With many projects you can search the list and pin those you use most.
+- **See at once which project needs you.** The switcher shows what waits for you and what runs in each project. The dashboard of all projects has a card for each, with those that need you first.
+- **Each project has a page of its own:** its dashboard, with what waits for you, what runs, the projects it works with and the rules that hold there. A line says when more waits for you in another project.
+- **Two letters and a color mark each project** on every run, proposal, ticket and rule set, the same for everyone in your organization.
+- **The project filter on Metrics is gone,** since the switcher now narrows the whole page.
+
 **A team on one task**
 
 - **Several agents share a big task, and you approve one change.** When you start a run, choose **A team** instead of **One agent**. One agent, the lead, reads the code and plans who does what. You read the plan, change what you like, and start it. The agents work at the same time where they can, each in its own copy, and each may change only its part. Tollgate puts the parts together into one change, holds all of it to your rules, runs your checks on all of it, and asks you once.

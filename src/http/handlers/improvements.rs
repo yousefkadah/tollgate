@@ -2,18 +2,21 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde_json::json;
 
+use crate::actions::project_choice::Choice;
 use crate::actions::{improvements, rules};
 use crate::http::handlers::autopilot::startable_agents;
 use crate::integrations::OutcomeState;
 use crate::models::{AgentRun, Improvement, ImprovementPolicy, ImprovementState, Membership, Project, User};
 
-pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
+    let choice = Choice::of(&request, &user).await?;
     let organizations: Vec<u64> = Membership::of(&user).await?.iter().map(|m| m.organization_id).collect();
     let projects = Project::kept()
         .filter(Project::organization_id.is_in(organizations))
         .order_by(Project::name.asc())
         .get()
         .await?;
+    let projects = choice.among(projects);
     let improvements: Vec<_> = Improvement::query()
         .filter(Improvement::project_id.is_in(projects.iter().map(|p| p.id).collect::<Vec<_>>()))
         .latest(Improvement::created_at)
@@ -35,6 +38,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             json!({
                 "id": improvement.id,
                 "project": project.map(|p| p.name.clone()),
+                "project_id": improvement.project_id,
                 "kind": improvement.kind,
                 "provider": improvement.provider,
                 "reference": improvement.reference,

@@ -293,7 +293,7 @@ async fn a_team_makes_one_change_with_one_approval(app: Application) -> laravel:
         .equals("counts.done_this_week", 1)
         .equals("counts.stopped_this_week", 0)
         .has_count("delivered", 1);
-    let metrics = app::actions::metrics::for_organization(&place.organization, 30).await?;
+    let metrics = app::actions::metrics::for_organization(&place.organization, 30, None).await?;
     assert_eq!((metrics.runs, metrics.delivered), (1, 1));
 
     // A part has a page, which leads back to its run.

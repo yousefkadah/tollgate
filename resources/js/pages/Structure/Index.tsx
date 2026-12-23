@@ -9,6 +9,8 @@ import { ago } from '../../components/progress';
 import { PartsMap } from '../../components/structure/PartsMap';
 import { Decided, SuggestionCard } from '../../components/structure/Suggestions';
 import type { Mapped, Suggestion } from '../../components/structure/types';
+import { ProjectMark } from '../../components/projects/Mark';
+import { useChoice } from '../../components/projects/choice';
 import type { Project } from '../../types';
 
 interface Owned {
@@ -65,10 +67,13 @@ export default function Index({ organizations, mostProjects }: { organizations: 
 
 function Organization({ organization, named, most }: { organization: Owned; named: boolean; most: number }) {
     const { projects, study, suggestions, may_study: mayStudy } = organization;
+    const { id: chosen, project: narrowed } = useChoice();
     const [shown, setShown] = useState<number | null>(null);
     const open = suggestions.filter((suggestion) => suggestion.state === 'open');
     const decided = suggestions.filter((suggestion) => suggestion.state !== 'open');
-    const mapped = study?.projects.find((project) => project.id === shown) ?? study?.projects[0];
+    // A study reads several projects together. A chosen one shows alone, or not at all if it wasn't read.
+    const read = study?.projects.filter((project) => chosen === null || project.id === chosen) ?? [];
+    const mapped = read.find((project) => project.id === shown) ?? read[0];
     const name = (id: number) => projects.find((project) => project.id === id)?.name;
     return (
         <section className="mb-12 space-y-8" aria-label={organization.name}>
@@ -84,20 +89,26 @@ function Organization({ organization, named, most }: { organization: Owned; name
                         Read {ago(study.at)}
                         {study.by && ` for ${study.by}`}. An agent wrote this, so it can be wrong.
                     </p>
-                    {study.projects.length > 1 && (
+                    {narrowed && read.length === 0 && (
+                        <p className="rounded-xl border border-dashed border-rule bg-white p-6 text-center text-sm text-muted">
+                            The last study didn’t read {narrowed.name}. Ask for a new one to see how it is built.
+                        </p>
+                    )}
+                    {read.length > 1 && (
                         <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="Project">
-                            {study.projects.map((project) => (
+                            {read.map((project) => (
                                 <button
                                     key={project.id}
                                     type="button"
                                     aria-pressed={project === mapped}
                                     onClick={() => setShown(project.id)}
-                                    className={`min-h-10 rounded-lg border px-4 text-sm ${
+                                    className={`flex min-h-10 items-center gap-2 rounded-lg border px-3 text-sm ${
                                         project === mapped
                                             ? 'border-sign bg-tint font-medium text-sign'
                                             : 'border-rule bg-white hover:bg-paper'
                                     }`}
                                 >
+                                    <ProjectMark id={project.id} />
                                     {name(project.id)}
                                 </button>
                             ))}

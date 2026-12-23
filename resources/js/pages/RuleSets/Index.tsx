@@ -5,6 +5,8 @@ import { Icon } from '../../components/icons';
 import { Dot, StatTile } from '../../components/overview';
 import { type PolicyEntry, PolicyFlow, PolicyRepositoryPanel } from '../../components/rules/policy';
 import { RulesSummary } from '../../components/rules/summary';
+import { ProjectMark } from '../../components/projects/Mark';
+import { about, useChoice } from '../../components/projects/choice';
 import type { Organization, RuleLevel, RulePack, RuleSet } from '../../types';
 
 interface Standing {
@@ -25,17 +27,21 @@ const levels: { key: RuleLevel; label: string; note: string }[] = [
 
 export default function Index({
     ruleSets,
+    hiddenRuleSets,
     standing,
     packs,
     organizations,
     policyRepositories,
 }: {
     ruleSets: RuleSet[];
+    /** How many hold only for projects other than the chosen one. */
+    hiddenRuleSets: number;
     standing: Record<number, Standing>;
     packs: RulePack[];
     organizations: Organization[];
     policyRepositories: PolicyEntry[];
 }) {
+    const { project: narrowed } = useChoice();
     const alone = policyRepositories.length > 0 && policyRepositories.every((entry) => entry.alone);
     const of = (set: RuleSet): Standing => standing[set.id] ?? { active: null, pending: 0, shadow: 0, drafts: 0 };
     const total = (key: 'pending' | 'shadow') => ruleSets.reduce((sum, set) => sum + of(set)[key], 0);
@@ -109,8 +115,11 @@ export default function Index({
                                                         className="block h-full rounded-lg border border-rule px-3 py-2.5 hover:border-sign hover:bg-paper/40"
                                                     >
                                                         <span className="flex items-center justify-between gap-2">
-                                                            <span className="truncate font-medium text-sign">
-                                                                {set.name}
+                                                            <span className="flex min-w-0 items-center gap-2 font-medium text-sign">
+                                                                {set.project_id !== null && (
+                                                                    <ProjectMark id={set.project_id} />
+                                                                )}
+                                                                <span className="truncate">{set.name}</span>
                                                             </span>
                                                             {set.team && (
                                                                 <span className="text-xs text-muted">{set.team}</span>
@@ -158,6 +167,16 @@ export default function Index({
                         );
                     })}
                 </ol>
+            )}
+
+            {hiddenRuleSets > 0 && narrowed && (
+                <p className="mt-3 text-sm text-muted">
+                    {hiddenRuleSets === 1 ? '1 more rule set doesn’t' : `${hiddenRuleSets} more rule sets don’t`} hold
+                    for {narrowed.name}.{' '}
+                    <Link href={about('/rule-sets', 'all')} className="text-sign underline-offset-2 hover:underline">
+                        Show every rule set
+                    </Link>
+                </p>
             )}
 
             {policyRepositories.some((entry) => entry.repository || entry.canManage) && (

@@ -596,6 +596,24 @@ Acceptance tests:
 - [x] On workers, no machine that ran one of the agents tries the tests (`tests/test_writer.rs`)
 - [x] On a person's own computer, one command has the tests written and then opens the coder (`tests/test_writer.rs`)
 
+### V27 Follow each project
+
+- [x] One switcher narrows every page to a project, and the choice stays from page to page (0090)
+- [x] The switcher shows where something waits for a person, can be searched, and keeps pinned projects first
+- [x] Every run, proposal, ticket and set of rules carries its project's mark
+- [x] The dashboard of all projects shows a card for each, and the one that needs you first
+- [x] The dashboard of one project is its home: what waits, its rules and the projects it works with
+
+Acceptance tests:
+
+- [x] The address or the session names the project, and Runs, Proposals, Autopilot, Structure, Rules and Metrics list only its things (`tests/project_choice.rs`)
+- [x] A quiet project's runs are listed however many another project has (`tests/project_choice.rs`)
+- [x] A project the person can't see, a removed one and one that never was all read the same, and show every project (`tests/project_choice.rs`)
+- [x] A page that refreshes itself doesn't change what is remembered (`tests/project_choice.rs`)
+- [x] The narrowed dashboard still says where else something waits for the person (`tests/project_choice.rs`)
+- [x] Rules show the organization's, the team's and the project's own, and no other project's (`tests/project_choice.rs`)
+- [x] Marks are unique in an organization and don't change when a project is added or removed (`resources/js/components/projects/marks.test.ts`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

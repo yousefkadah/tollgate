@@ -6,6 +6,9 @@ import { Icon } from '../../components/icons';
 import { Logo, agentLogos } from '../../components/logos';
 import { Dot, FilterTabs } from '../../components/overview';
 import { type RunGroup, StepStrip, ago, groupOf, groups, whereItIs } from '../../components/progress';
+import { ProjectName } from '../../components/projects/Mark';
+import { Elsewhere } from '../../components/projects/Switcher';
+import { useChoice } from '../../components/projects/choice';
 import type { AgentRun, Project, RunStep } from '../../types';
 
 interface Props {
@@ -22,14 +25,21 @@ interface Props {
 const REFRESH_MS = 4000;
 
 /** The group the address asks for, as the dashboard's tiles do. */
-const asked = (url: string) => groups.find((g) => url.endsWith(`?show=${g.key}`))?.key ?? 'all';
+const asked = (url: string) => {
+    const wanted = new URLSearchParams(url.split('?')[1]).get('show');
+    return groups.find((group) => group.key === wanted)?.key ?? 'all';
+};
 
 export default function Index({ runs, projects, steps, agents, addProject }: Props) {
     const { url } = usePage();
     const [filter, setFilter] = useState<RunGroup | 'all'>(asked(url));
-    const projectName = (id: number) => projects.find((p) => p.id === id)?.name ?? `#${id}`;
+    const { project: narrowed } = useChoice();
     const live = runs.some((run) => groupOf[run.status] === 'in_progress');
-    const { start, stop } = usePoll(REFRESH_MS, { only: ['runs', 'steps', 'agents', 'guide'] }, { autoStart: false });
+    const { start, stop } = usePoll(
+        REFRESH_MS,
+        { only: ['runs', 'steps', 'agents', 'guide', 'choice'] },
+        { autoStart: false },
+    );
     useEffect(() => {
         if (live) start();
         else stop();
@@ -73,13 +83,16 @@ export default function Index({ runs, projects, steps, agents, addProject }: Pro
                 </div>
             </div>
 
+            <Elsewhere />
+
             {runs.length === 0 && projects.length === 0 && addProject !== null ? (
                 <p className="rounded-xl border border-dashed border-rule bg-white p-10 text-center text-muted">
                     Add the first repository agents may work on, then give one a task.
                 </p>
             ) : runs.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-rule bg-white p-10 text-center text-muted">
-                    No runs yet. Start one here, with <code className="font-mono">laravel tollgate:run</code>, or with{' '}
+                    No runs {narrowed && `in ${narrowed.name} `}yet. Start one here, with{' '}
+                    <code className="font-mono">laravel tollgate:run</code>, or with{' '}
                     <code className="font-mono">POST /api/runs</code>.
                 </p>
             ) : (
@@ -144,7 +157,7 @@ export default function Index({ runs, projects, steps, agents, addProject }: Pro
                                                         )}
                                                     </span>
                                                     <span className="block truncate text-xs text-muted">
-                                                        #{run.id} · {projectName(run.project_id)} · {run.mode} ·{' '}
+                                                        <ProjectName id={run.project_id} /> · #{run.id} · {run.mode} ·{' '}
                                                         {agentLogos[run.agent] && (
                                                             <Logo
                                                                 service={agentLogos[run.agent]}

@@ -663,7 +663,7 @@
             /* The dashboard, drawn */
             .board {
                 display: grid;
-                grid-template-columns: 132px minmax(0, 1fr);
+                grid-template-columns: 158px minmax(0, 1fr);
                 max-width: 920px;
                 margin-top: 40px;
                 border: 2px solid var(--rule);
@@ -693,6 +693,36 @@
                 background: #dde9fc;
                 color: var(--sign);
                 font-weight: 700;
+            }
+            .board .menu .switch {
+                display: flex;
+                justify-content: space-between;
+                gap: 4px;
+                margin-bottom: 8px;
+                border: 2px solid var(--rule);
+                color: var(--ink);
+                font-weight: 700;
+                white-space: nowrap;
+            }
+            .board .menu em {
+                padding: 0 6px;
+                border-radius: 9px;
+                background: var(--amber);
+                font-style: normal;
+            }
+            .board .mark {
+                display: inline-block;
+                margin-right: 6px;
+                padding: 1px 4px;
+                border-radius: 4px;
+                background: #0f6e56;
+                color: #fff;
+                font-size: 0.68rem;
+                font-style: normal;
+                font-weight: 700;
+            }
+            .board .web {
+                background: #7a3e9d;
             }
             .board .page {
                 display: grid;
@@ -1182,12 +1212,18 @@
                     tells the people who can act by email, Slack or Teams, with a link back. A message never carries the
                     patch or the task, and nothing can be approved from it.
                 </p>
+                <p class="lede">
+                    With several projects, pick one at the top of the menu and every page shows only that one. The
+                    switcher says how much waits for you in each, and every run, proposal and rule set carries its
+                    project’s mark.
+                </p>
                 <div
                     class="board"
                     role="img"
-                    aria-label="The dashboard. Three things wait for you: a change to approve, a run that needs your Claude Code, and rules to approve. One run is under way. A chart shows the runs done and stopped each day."
+                    aria-label="The dashboard, with a project switcher that shows all projects. Three things wait for you, each marked with its project: a change to approve, a run that needs your Claude Code, and rules to approve. One run is under way. A chart shows the runs done and stopped each day."
                 >
                     <ul class="menu">
+                        <li class="switch">All projects<em>3</em></li>
                         <li class="here">Dashboard</li>
                         <li>Runs</li>
                         <li>Proposals</li>
@@ -1202,15 +1238,27 @@
                             <b>Waiting for you</b>
                             <ul>
                                 <li>
-                                    <span>Round fees up to the next half hour<small>Change to approve</small></span>
+                                    <span
+                                        >Round fees up to the next half hour<small
+                                            ><i class="mark">GA</i>Change to approve</small
+                                        ></span
+                                    >
                                     <em>Review</em>
                                 </li>
                                 <li>
-                                    <span>Say what a lost ticket costs<small>Waits for your Claude Code</small></span>
+                                    <span
+                                        >Say what a lost ticket costs<small
+                                            ><i class="mark web">GW</i>Waits for your Claude Code</small
+                                        ></span
+                                    >
                                     <em>Open</em>
                                 </li>
                                 <li>
-                                    <span>Rules for every project, version 4<small>Rules to approve</small></span>
+                                    <span
+                                        >Rules for garage-api, version 4<small
+                                            ><i class="mark">GA</i>Rules to approve</small
+                                        ></span
+                                    >
                                     <em>Read</em>
                                 </li>
                             </ul>
@@ -1240,7 +1288,7 @@
                             <ul>
                                 <li>
                                     <span>
-                                        Speed up the search for a free space
+                                        <i class="mark web">GW</i>Speed up the search for a free space
                                         <span class="steps">
                                             <i class="on"></i><i class="on"></i><i class="on"></i><i class="now"></i
                                             ><i></i><i></i><i></i>
@@ -1415,6 +1463,13 @@
                         <dd>
                             An agent draws what the change does as a simple flow and a performance flow, also on your
                             own Claude plan. It only explains; you decide.
+                        </dd>
+                    </div>
+                    <div>
+                        <dt>One switcher for all projects</dt>
+                        <dd>
+                            Narrow every page to one project, or see a card for each with those that need you first. A
+                            project’s dashboard shows its work, its rules and the projects it works with.
                         </dd>
                     </div>
                     <div>
@@ -1780,6 +1835,16 @@
                             ><span class="desc"
                                 >Stop a run at any time, change or remove a project, see only what is new since the last
                                 attempt, and hear when your Claude limit is reached or resets. In the next release</span
+                            ></span
+                        >
+                    </li>
+                    <li>
+                        <span class="state done">Done</span
+                        ><span
+                            ><span class="name">Follow each project</span
+                            ><span class="desc"
+                                >One switcher narrows every page to a project and shows which ones need you. In the next
+                                release</span
                             ></span
                         >
                     </li>

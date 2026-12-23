@@ -7,9 +7,14 @@ use serde_json::{Value, json};
 use tollgate_core::own_computer::{PlanUse, Window};
 
 use crate::actions::budgets::current_month;
-use crate::actions::{live_map, own_computer, plans, progress, waiting};
+use crate::actions::project_choice::Choice;
+use crate::actions::waiting::Waiting;
+use crate::actions::{live_map, own_computer, plans, progress, project_uses, rules, waiting};
 use crate::http::handlers::runs;
-use crate::models::{AgentRun, Budget, CodeHost, Membership, ModelRoutePolicy, Organization, Project, RunStatus, User};
+use crate::models::{
+    AgentRun, Budget, CodeHost, Membership, ModelRoutePolicy, Organization, OrganizationPolicy, Project, ProjectUse,
+    RunStatus, User,
+};
 
 /// The days the history covers, today included, and one more: the browser's today may
 /// start up to a day before ours.
@@ -17,11 +22,18 @@ const HISTORY_DAYS: i64 = 15;
 
 /// Where people land: what waits for them, what is under way, and what became of the rest.
 #[laravel::auth::page(home)]
-pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
+    let choice = Choice::of(&request, &user).await?;
     let mut organizations = Vec::new();
     let mut can_start = false;
     for membership in Membership::of(&user).await? {
-        can_start = can_start || membership.role.starts_runs();
+        if choice
+            .project
+            .as_ref()
+            .is_none_or(|project| project.organization_id == membership.organization_id)
+        {
+            can_start = can_start || membership.role.starts_runs();
+        }
         organizations.push(Organization::find_or_fail(membership.organization_id).await?);
     }
     let names: BTreeMap<u64, String> = organizations.iter().map(|o| (o.id, o.name.clone())).collect();
@@ -29,6 +41,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         .filter(Project::organization_id.is_in(names.keys().copied().collect::<Vec<_>>()))
         .get()
         .await?;
+    let projects = choice.among(projects);
     let ids: Vec<u64> = projects.iter().map(|project| project.id).collect();
     // A removed project's changes still count, but it is no longer on the map.
     let kept: Vec<Project> = projects
@@ -36,12 +49,34 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         .filter(|project| project.removed_at.is_none())
         .cloned()
         .collect();
+    // The organization's connections and budget are the chosen project's too.
+    let organizations: Vec<Organization> = organizations
+        .into_iter()
+        .filter(|one| {
+            choice
+                .project
+                .as_ref()
+                .is_none_or(|project| project.organization_id == one.id)
+        })
+        .collect();
+    let names: BTreeMap<u64, String> = organizations.iter().map(|o| (o.id, o.name.clone())).collect();
+    let waiting = Box::pin(waiting::of(&user, &projects, &names)).await?;
+    let overview = match &choice.project {
+        None if kept.len() > 1 => overview(&kept, &waiting).await?,
+        _ => Vec::new(),
+    };
+    let home = match &choice.project {
+        Some(project) => Some(Box::pin(home(&user, project)).await?),
+        None => None,
+    };
     let since = (laravel::now() - HISTORY_DAYS.days()).timestamp();
 
     Ok(inertia::render(
         "Dashboard",
         props! {
-            waiting => waiting::of(&user, &projects, &names).await?,
+            waiting,
+            overview,
+            home,
             counts => progress::counts(&ids).await?,
             map => live_map::of(&organizations, &kept).await?,
             running => running(&projects, &ids).await?,
@@ -52,6 +87,82 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             canStart => can_start && !kept.is_empty(),
         },
     ))
+}
+
+/// A card for each project: what waits in it for this person, what is under way and what
+/// happened last. The one that needs them comes first, then the busiest.
+async fn overview(projects: &[Project], waiting: &Waiting) -> laravel::Result<Vec<Value>> {
+    let ids: Vec<u64> = projects.iter().map(|project| project.id).collect();
+    let running = progress::projects_among(&ids, &progress::IN_PROGRESS).await?;
+    let mut cards = Vec::new();
+    for project in projects {
+        let last = AgentRun::whole()
+            .filter(AgentRun::project_id.eq(project.id))
+            .latest(AgentRun::updated_at)
+            .first()
+            .await?;
+        let for_you = waiting
+            .for_you
+            .iter()
+            .filter(|item| item.project == Some(project.id))
+            .count();
+        let running = running.iter().filter(|id| **id == project.id).count();
+        cards.push((for_you, running, last, project));
+    }
+    cards.sort_by(|(a_waits, a_runs, a_last, a), (b_waits, b_runs, b_last, b)| {
+        let at = |run: &Option<AgentRun>| run.as_ref().map(|run| run.updated_at);
+        (b_waits, b_runs, at(b_last))
+            .cmp(&(a_waits, a_runs, at(a_last)))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    Ok(cards
+        .into_iter()
+        .map(|(_, running, last, project)| {
+            json!({
+                "id": project.id,
+                "running": running,
+                "last": last.map(|run| json!({
+                    "id": run.id,
+                    "title": waiting::title(&run),
+                    "status": run.status,
+                    "at": run.updated_at,
+                })),
+            })
+        })
+        .collect())
+}
+
+/// What a project's own dashboard says about it before its work: where it is, which
+/// projects it works with and which rules hold for it.
+async fn home(user: &User, project: &Project) -> laravel::Result<Value> {
+    let related = |links: Vec<(Project, ProjectUse)>| -> Vec<Value> {
+        links
+            .into_iter()
+            .map(|(project, link)| json!({ "id": project.id, "name": project.name, "how": link.how }))
+            .collect()
+    };
+    let organization = project.load_organization().await?;
+    Ok(json!({
+        "id": project.id,
+        "name": project.name,
+        "code_host": project.code_host,
+        "repo": project.repo,
+        "default_branch": project.default_branch,
+        "team": project.team,
+        "uses": related(project_uses::used_by(project.id).await?),
+        "used_by": related(project_uses::users_of(project.id).await?),
+        "rules": rules::in_force(project)
+            .await?
+            .iter()
+            .map(|(set, version)| json!({
+                "id": set.id,
+                "name": set.name,
+                "level": set.level,
+                "version": version.number,
+            }))
+            .collect::<Vec<_>>(),
+        "may_change": user.can(OrganizationPolicy::propose_rules, &organization).await?,
+    }))
 }
 
 /// The runs under way, newest first, with how far each has got.
@@ -102,6 +213,7 @@ fn shown(run: &AgentRun, projects: &[Project]) -> Value {
         "id": run.id,
         "title": waiting::title(run),
         "project": project.map(|project| &project.name),
+        "project_id": run.project_id,
         "agent": run.agent,
         "status": run.status,
         "attempt": run.attempt,

@@ -61,7 +61,7 @@ async fn a_merged_pull_request_is_timed_from_delivery_to_merge(_app: Application
     assert_eq!(closed.outcome.expect("an outcome").0.state, OutcomeState::Closed);
     assert_eq!(last_event(closed.id).await?.kind, "delivery.closed");
 
-    let metrics = metrics::for_organization(&organization, 30).await?;
+    let metrics = metrics::for_organization(&organization, 30, None).await?;
     assert_eq!((metrics.merged, metrics.closed_unmerged), (1, 1));
     assert_eq!(metrics.merged_with_other_commits, 0);
     assert_eq!(metrics.time_to_merge.count, 1);
@@ -105,7 +105,7 @@ async fn a_request_merged_with_commits_no_one_approved_is_counted(_app: Applicat
     let event = last_event(run.id).await?;
     assert_eq!(payload(&event)["as_delivered"], json!(false));
     assert_eq!(payload(&event)["head"], json!(OTHER_HEAD));
-    let metrics = metrics::for_organization(&organization, 30).await?;
+    let metrics = metrics::for_organization(&organization, 30, None).await?;
     assert_eq!((metrics.merged, metrics.merged_with_other_commits), (1, 1));
     Ok(())
 }

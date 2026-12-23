@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { SharedProps } from '../types';
 import { GuideBar } from './guide';
 import { Icon, type IconName } from './icons';
+import { Switcher } from './projects/Switcher';
+import { useChoice } from './projects/choice';
 
 interface Item {
     href: string;
@@ -69,11 +71,12 @@ export function Brand({ look = 'whole' }: { look?: Look }) {
 
 function Entry({ item, look, onChoose }: { item: Item; look: Look; onChoose?: () => void }) {
     const { url } = usePage();
+    const { to } = useChoice();
     const here = [item.href, ...(item.also ?? [])].some((start) => url.startsWith(start));
     return (
         <li>
             <Link
-                href={item.href}
+                href={to(item.href)}
                 onClick={onChoose}
                 title={item.label}
                 aria-current={here ? 'page' : undefined}
@@ -200,6 +203,9 @@ export function SideMenu({ icons, toggle }: { icons: boolean; toggle?: () => voi
                     </button>
                 )}
             </div>
+            <div className="px-3 pt-4 empty:hidden">
+                <Switcher look={look} />
+            </div>
             <Entries look={look} />
         </aside>
     );
@@ -220,6 +226,9 @@ export function TopBar() {
                 <span className="sr-only">Open the menu</span>
             </button>
             <Brand />
+            <div className="ml-auto">
+                <Switcher look="bar" />
+            </div>
             {open && <Drawer close={() => setOpen(false)} />}
         </header>
     );

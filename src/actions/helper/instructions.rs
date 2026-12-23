@@ -55,17 +55,37 @@ The person sees the form's values and a button that opens it, instead of the blo
 "page" only opens a page. Field: page, one of the paths below."#;
 
 const PAGE_NOTES: &str = r#"/accounts is "Your accounts": connect their own ChatGPT plan with "Connect ChatGPT", then "Let Codex use my plan"; set how much of a week Tollgate may use; and see their Claude plan, which works only through Claude Code on their own computer, where the rules allow it.
-/dashboard is the first page: what waits for them, what is under way, what was delivered lately and what is used. /integrations connects services. /routes is "Models": routes with an API key and the monthly budget. /rule-sets is "Rules"; their part on tests says where tests are, which only a separate test writer may change then, and can ask for one in every run. /runs lists runs, where changes are read and approved. /improvements is "Proposals", from errors and incidents. /notifications, /metrics and /exports are what they are called."#;
+/dashboard is the first page: what waits for them, what is under way, what was delivered lately and what is used. /integrations connects services. /routes is "Models": routes with an API key and the monthly budget. /rule-sets is "Rules"; their part on tests says where tests are, which only a separate test writer may change then, and can ask for one in every run. /runs lists runs, where changes are read and approved. /improvements is "Proposals", from errors and incidents. /notifications, /metrics and /exports are what they are called.
+With several projects, the switcher at the top of the menu narrows the dashboard, /runs, /improvements, /structure, /autopilot, /rule-sets and /metrics to one, and "All projects" shows them all again. When the setup names a project they chose, take their question to be about that one unless they say otherwise."#;
 
 pub async fn write(organization: &Organization, user: &User, question: &Question) -> laravel::Result<String> {
     let mut setup = setup(organization, user).await?;
     setup["page_they_are_on"] = json!(question.page);
     setup["errors_on_its_form"] = json!(question.errors);
+    setup["project_they_chose"] = json!(chosen(organization, &question.page).await?);
     Ok(format!(
         "{ROLE}\n\n{FORMS}\n\nThe pages ({}):\n{PAGE_NOTES}\n\nThe setup now, as JSON:\n{}",
         PAGES.join(", "),
         without_secrets(&serde_json::to_string(&setup)?)
     ))
+}
+
+/// The name of the project the address of a page narrows it to, if it is one of `organization`.
+async fn chosen(organization: &Organization, page: &str) -> laravel::Result<Option<String>> {
+    let id = page.split_once('?').and_then(|(_, asked)| {
+        asked
+            .split('&')
+            .find_map(|field| field.strip_prefix("project="))
+            .and_then(|id| id.parse::<u64>().ok())
+    });
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    let project = Project::kept()
+        .filter(Project::id.eq(id) & Project::organization_id.eq(organization.id))
+        .first()
+        .await?;
+    Ok(project.map(|project| project.name))
 }
 
 /// How this Tollgate is set up, before anything like a secret is taken out of it.

@@ -10,6 +10,7 @@ What it does today:
 
 - **The gate.** Agents run in a sandbox under your rules: Claude Code, Codex CLI, Gemini CLI or any Agent Client Protocol agent. Tollgate checks the result itself, and people approve the exact change, decline it or send it back.
 - **For one developer.** Set it up from a link, have your own Claude Code prepare your projects, or add one from a folder or a repository yourself, run Claude Code on your own plan, and see on a dashboard what waits for you. A live map shows where every agent is now. On every page you can ask an AI, such as your own Claude Code, which answers and fills in the forms for you to check.
+- **Several projects, clearly apart.** One switcher narrows every page to a project, shows which ones need you, and each project has its own mark and its own dashboard.
 - **A team of agents on one task.** One agent plans, you start the plan, several work at once on their own parts, and you approve one change.
 - **For a team of people.** Roles, single sign-on, rules that ask for more approvals as risk rises, AI reviewers, budgets and model routes, notifications, and rules from a Git repository.
 - **Where it works.** GitHub, GitLab, Bitbucket and Azure DevOps for code, and tickets from GitHub, GitLab, Jira and Linear. Runs can go to your own workers, gVisor or E2B.
@@ -230,6 +231,8 @@ cargo run -- tollgate:run 1 --ticket 'Fix the bug' --as engineer@example.com
 ```
 
 You land on the **dashboard**. It lists what waits for you, each with the one button that opens it: a change to approve, a run that needs your own Claude Code, rules a colleague proposed, a proposal to start. Beside that it shows the runs under way with how far each has got, what the last two weeks' runs ended with, the changes delivered lately with their pull requests, and how much of your Claude or ChatGPT plan and of the month's budget is used. A change is listed as yours only if you may approve it now, by the same check as on its own page (0063). The menu is down the left side: it shrinks to icons, and slides in on a phone.
+
+With more than one project, the **project switcher** at the top of the menu narrows the dashboard, Runs, Proposals, Structure, Autopilot, Rules and Metrics to one of them. The choice stays from page to page and is in the page's link. Beside each project the switcher shows how much waits for you there and how much is under way. *All projects* gives each a card on the dashboard, those that need you first; one project's dashboard adds the projects it works with and the rules that hold there, and says when more waits for you elsewhere. Every run, proposal, ticket and rule set carries its project's mark, two letters and a color. The switcher only narrows what you may see anyway (0090).
 
 The dashboard also has a **live map** with two views. *Whole system* shows everything Tollgate connects, from where the work comes in to the look back two weeks after a merge: ten steps, which of them run by themselves, which need a person, which aren't connected yet, and what is at each now. *My agents* pins every run in the loop to where it is. The map moves only where work is under way, and stays still for people who asked their computer for less motion (0065).
 

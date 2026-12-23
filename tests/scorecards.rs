@@ -244,27 +244,29 @@ async fn scorecards_count_each_run_once_under_the_agent_and_route_that_ran_it(ap
         (json!(1), json!(0))
     );
 
-    // By project, by name, each with its own runs only.
-    let projects = &scorecards["projects"];
-    assert_eq!(projects[0]["name"], "api");
-    assert_eq!(projects[1]["name"], "web");
-    let runs_of = |project: &Value| -> Vec<(Value, Value, Value)> {
-        project["scorecards"]
-            .as_array()
+    // Narrowed to a project, each with its own runs only.
+    let runs_of = async |project: &Project| -> Vec<(Value, Value, Value)> {
+        let response = app
+            .get(format!("/metrics?days=30&project={}", project.id))
+            .acting_as(&chief)
+            .await;
+        let page = response.assert_ok().assert_inertia();
+        page.prop("organizations.0.metrics.scorecards.overall")
+            .and_then(Value::as_array)
             .unwrap()
             .iter()
             .map(|card| (card["agent"].clone(), card["route"].clone(), card["runs"].clone()))
             .collect()
     };
     assert_eq!(
-        runs_of(&projects[0]),
+        runs_of(&api).await,
         vec![
             (json!("claude-code"), json!("opus"), json!(4)),
             (json!("claude-code"), json!("sonnet"), json!(1)),
         ]
     );
     assert_eq!(
-        runs_of(&projects[1]),
+        runs_of(&web).await,
         vec![
             (json!("codex"), json!("gpt"), json!(2)),
             (json!("claude-code"), json!("opus"), json!(1)),

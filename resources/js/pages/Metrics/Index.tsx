@@ -1,5 +1,4 @@
 import { Link } from '@inertiajs/react';
-import { useState } from 'react';
 
 import Layout, { Section } from '../../components/Layout';
 import { Icon, type IconName } from '../../components/icons';
@@ -9,6 +8,7 @@ import { groupOf, groups } from '../../components/progress';
 import { kindLabels, minutes, signalName } from '../../components/proposals';
 import { agentLabels } from '../../components/rules/summary';
 import { tokens } from '../../components/tokens';
+import { useChoice } from '../../components/projects/choice';
 import type { ImprovementKind, Organization, Provider, RunStatus } from '../../types';
 
 interface Spread {
@@ -111,7 +111,6 @@ interface Comparison {
 
 interface Scorecards {
     overall: Scorecard[];
-    projects: { project_id: number; name: string; scorecards: Scorecard[] }[];
     challengers: Comparison[];
 }
 
@@ -856,13 +855,7 @@ function Challengers({ comparisons, days }: { comparisons: Comparison[]; days: n
 }
 
 function AgentScorecards({ scorecards, days, afterDays }: { scorecards: Scorecards; days: number; afterDays: number }) {
-    const [projectId, setProjectId] = useState<number | null>(null);
-    const project = scorecards.projects.find((candidate) => candidate.project_id === projectId);
-    const cards = project ? project.scorecards : scorecards.overall;
-    const choices = [
-        { id: null, name: 'All projects' },
-        ...scorecards.projects.map((p) => ({ id: p.project_id, name: p.name })),
-    ];
+    const cards = scorecards.overall;
     return (
         <Section title="Agent scorecards">
             <p className="mb-3 text-sm text-muted">
@@ -877,29 +870,6 @@ function AgentScorecards({ scorecards, days, afterDays }: { scorecards: Scorecar
                 </p>
             ) : (
                 <>
-                    {scorecards.projects.length > 1 && (
-                        <div
-                            role="group"
-                            aria-label="Project"
-                            className="mb-3 flex gap-1 overflow-x-auto rounded-lg border border-rule bg-white p-1 text-sm sm:inline-flex sm:max-w-full"
-                        >
-                            {choices.map((choice) => (
-                                <button
-                                    key={choice.id ?? 'all'}
-                                    type="button"
-                                    aria-pressed={choice.id === (project?.project_id ?? null)}
-                                    onClick={() => setProjectId(choice.id)}
-                                    className={`shrink-0 rounded-md px-3 py-1.5 whitespace-nowrap ${
-                                        choice.id === (project?.project_id ?? null)
-                                            ? 'bg-sign text-white'
-                                            : 'text-muted hover:bg-paper hover:text-ink'
-                                    }`}
-                                >
-                                    {choice.name}
-                                </button>
-                            ))}
-                        </div>
-                    )}
                     <div className="mb-3 flex flex-wrap gap-x-8 gap-y-2 rounded-xl border border-rule bg-white px-4 py-3">
                         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                             <span className="text-xs font-medium">Runs</span>
@@ -1241,18 +1211,21 @@ function Proposals({ proposals, days }: { proposals: ProposalOutcomes; days: num
 }
 
 export default function Index({ organizations, days }: Props) {
+    const { to, project: narrowed } = useChoice();
     return (
         <Layout title="Metrics">
             <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
                 <div>
                     <h1 className="text-2xl font-semibold">Metrics</h1>
-                    <p className="mt-1 text-sm text-muted">Runs started in the last {days} days.</p>
+                    <p className="mt-1 text-sm text-muted">
+                        Runs {narrowed && `of ${narrowed.name} `}started in the last {days} days.
+                    </p>
                 </div>
                 <nav aria-label="Period" className="flex gap-1 rounded-lg border border-rule bg-white p-1 text-sm">
                     {[7, 30, 90].map((window) => (
                         <Link
                             key={window}
-                            href={`/metrics?days=${window}`}
+                            href={to(`/metrics?days=${window}`)}
                             aria-current={window === days ? 'page' : undefined}
                             className={`rounded-md px-3 py-1.5 ${window === days ? 'bg-sign text-white' : 'text-muted hover:bg-paper hover:text-ink'}`}
                         >
