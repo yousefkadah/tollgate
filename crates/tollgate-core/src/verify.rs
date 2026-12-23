@@ -9,6 +9,7 @@
 //! started for this verification alone on a network that reaches nothing else, and
 //! removed when it ends. The report names each one with its image.
 
+use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
@@ -17,6 +18,7 @@ use crate::patch::Patch;
 use crate::rules::EffectiveScope;
 use crate::sandbox::{Exit, Image, Network, RunSpec, Sandbox, ServiceUsed, Services};
 use crate::seal::Seal;
+use crate::tree::EntryKind;
 use crate::{Error, Result};
 
 /// A check the base branch requires, such as `tests: cargo test --locked`.
@@ -342,6 +344,28 @@ pub fn run(
         });
     }
     let tree = patch.apply(seal, dest)?;
+    let (results, used) = run_checks(sandbox, image, checks, services, dest, timeout)?;
+    Ok(Report {
+        seal: seal.tree_hash(),
+        patch: patch.digest(),
+        tree: tree.tree_hash(),
+        image: image.as_str().to_string(),
+        sandbox: sandbox.name().to_string(),
+        isolated: sandbox.isolated(),
+        checks: results,
+        services: used,
+    })
+}
+
+/// Runs every check on what is in `dest`, beside services started for them alone.
+fn run_checks(
+    sandbox: &dyn Sandbox,
+    image: &Image,
+    checks: &Checks,
+    services: &Services,
+    dest: &Path,
+    timeout: Duration,
+) -> Result<(Vec<CheckResult>, Vec<ServiceUsed>)> {
     let running = if services.is_empty() {
         None
     } else {
@@ -374,16 +398,40 @@ pub fn run(
         });
     }
 
-    Ok(Report {
-        seal: seal.tree_hash(),
-        patch: patch.digest(),
-        tree: tree.tree_hash(),
-        image: image.as_str().to_string(),
-        sandbox: sandbox.name().to_string(),
-        isolated: sandbox.isolated(),
-        checks: results,
-        services: running.map(|running| running.used().to_vec()).unwrap_or_default(),
-    })
+    let used = running.map(|running| running.used().to_vec()).unwrap_or_default();
+    Ok((results, used))
+}
+
+/// What [`pass_on_broken_code`] puts in place of code: brackets nobody closes, outside and
+/// inside PHP's tags, which no language and no data format reads as valid.
+const BROKEN: &str = "{[( <?php {[(\n";
+
+/// The names of the `checks` that still pass when every file `scope` lets an agent change is
+/// broken, in name order. Passing one of these says nothing about a change. They run as
+/// [`run`] runs them, on a copy of `seal` in `dest`, which must not exist yet.
+#[allow(clippy::too_many_arguments)]
+pub fn pass_on_broken_code(
+    sandbox: &dyn Sandbox,
+    image: &Image,
+    seal: &Seal,
+    scope: &EffectiveScope,
+    checks: &Checks,
+    services: &Services,
+    dest: &Path,
+    timeout: Duration,
+) -> Result<Vec<String>> {
+    seal.restore(dest)?;
+    for (path, entry) in seal.manifest.iter() {
+        if entry.kind != EntryKind::Symlink && scope.denial(path).is_none() {
+            fs::write(dest.join(path), BROKEN).map_err(|e| Error::io(path, e))?;
+        }
+    }
+    let (results, _) = run_checks(sandbox, image, checks, services, dest, timeout)?;
+    Ok(results
+        .into_iter()
+        .filter(|check| check.exit == Exit::Code(0))
+        .map(|check| check.name)
+        .collect())
 }
 
 /// What an analyze run reports instead of a change.

@@ -3,15 +3,15 @@ use laravel::http::middleware::{Throttle, ValidateSignature};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    accounts, autopilot, chatgpt_accounts, chatgpt_sign_ins, claude_accounts, dashboard, export_attempts, exports,
-    github_apps, github_installations, helper_messages, improvement_dismissals, improvement_runs, improvements,
-    integration_checks, integration_sign_ins, integrations, metrics, model_routes, notification_channels,
-    notification_settings, notifications, organization_budgets, organization_exports, organization_policy_repositories,
-    organization_retention, organization_rule_packs, policy_repository_checks, project_restorations, project_uses,
-    projects, rule_draft_proposals, rule_drafts, rule_sets, rule_version_approvals, rule_version_files,
-    rule_version_replays, rule_versions, run_approvals, run_declines, run_evidence, run_follows, run_send_backs,
-    run_stops, runs, sessions, setups, single_sign_on, studies, suggestion_dismissals, ticket_watch_checks,
-    ticket_watches,
+    accounts, autopilot, chatgpt_accounts, chatgpt_sign_ins, claude_accounts, claude_skills, dashboard,
+    export_attempts, exports, github_apps, github_installations, helper_messages, improvement_dismissals,
+    improvement_runs, improvements, integration_checks, integration_sign_ins, integrations, metrics, model_routes,
+    notification_channels, notification_settings, notifications, organization_budgets, organization_exports,
+    organization_policy_repositories, organization_retention, organization_rule_packs, policy_repository_checks,
+    project_restorations, project_suggestions, project_uses, projects, rule_draft_proposals, rule_drafts, rule_sets,
+    rule_version_approvals, rule_version_files, rule_version_replays, rule_versions, run_approvals, run_declines,
+    run_evidence, run_follows, run_send_backs, run_stops, runs, sessions, setups, single_sign_on, studies,
+    suggested_projects, suggestion_dismissals, ticket_watch_checks, ticket_watches,
 };
 use crate::http::middleware::require_browser_session;
 
@@ -124,6 +124,15 @@ pub fn routes(route: &mut Router) {
             route.put("/projects/{project}", projects::update);
             route.delete("/projects/{project}", projects::destroy);
             route.post("/projects/{project}/restoration", project_restorations::store);
+            route.delete(
+                "/project-suggestions/{project_suggestion}",
+                project_suggestions::destroy,
+            );
+            route.post(
+                "/project-suggestions/{project_suggestion}/project",
+                suggested_projects::store,
+            );
+            route.post("/claude-skill", claude_skills::store);
             route.post("/project-uses", project_uses::store);
             route.delete("/project-uses/{project_use}", project_uses::destroy);
             route.get("/structure", studies::index);

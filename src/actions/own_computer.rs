@@ -430,9 +430,14 @@ pub fn typed(command: &str, run: &AgentRun) -> laravel::Result<String> {
 
 /// The same, for whatever has the ID `id`.
 pub fn typed_for(command: &str, id: u64) -> laravel::Result<String> {
+    Ok(format!("{} {command} {id}", program_line()?))
+}
+
+/// What starts this Tollgate in a terminal, from the folder it runs in.
+pub fn program_line() -> laravel::Result<String> {
     let here = std::env::current_dir()?;
     let program = word(&program_here().map_or_else(std::env::current_exe, Ok)?);
-    Ok(format!("cd {} && {program} {command} {id}", word(&here)))
+    Ok(format!("cd {} && {program}", word(&here)))
 }
 
 /// Where the source with the change applied is while its guide is written.

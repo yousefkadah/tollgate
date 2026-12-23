@@ -54,6 +54,11 @@ pub struct Tollgate {
     #[env("TOLLGATE_OWN_COMPUTER_DIR")]
     pub own_computer_dir: Option<String>,
 
+    /// Where Claude Code keeps what is the person's own, if not in `.claude` in their home
+    /// directory. Claude Code reads the same variable.
+    #[env("CLAUDE_CONFIG_DIR")]
+    pub claude_config_dir: Option<String>,
+
     #[env("TOLLGATE_AGENT_TIMEOUT_SECONDS", default = 1800)]
     pub agent_timeout_seconds: u64,
 

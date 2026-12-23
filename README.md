@@ -9,7 +9,7 @@ Tollgate is an open-source control plane for AI coding agents. A chief engineer 
 What it does today:
 
 - **The gate.** Agents run in a sandbox under your rules: Claude Code, Codex CLI, Gemini CLI or any Agent Client Protocol agent. Tollgate checks the result itself, and people approve the exact change, decline it or send it back.
-- **For one developer.** Set it up from a link, add a project from a folder or a GitHub repository, run Claude Code on your own plan, and see on a dashboard what waits for you. A live map shows where every agent is now. A helper fills in the forms for you to check.
+- **For one developer.** Set it up from a link, have your own Claude Code prepare your projects, or add one from a folder or a repository yourself, run Claude Code on your own plan, and see on a dashboard what waits for you. A live map shows where every agent is now. A helper fills in the forms for you to check.
 - **For a team.** Roles, single sign-on, rules that ask for more approvals as risk rises, AI reviewers, budgets and model routes, notifications, and rules from a Git repository.
 - **Where it works.** GitHub, GitLab, Bitbucket and Azure DevOps for code, and tickets from GitHub, GitLab, Jira and Linear. Runs can go to your own workers, gVisor or E2B.
 - **Proof.** Signed evidence for each delivered change, a hash-chained journal you can export, audits of what became of each merged change, and scorecards for each agent.
@@ -97,6 +97,7 @@ cp .env.example .env
 1. **Your account.** Open the link `tollgate:setup` printed. It works for an hour, and only until someone has an account. The form makes your account, your organization and the rules to start from.
 2. **Your project.** Name a folder on your computer. Tollgate reads what is committed and suggests the command every change must pass, the paths no agent may change, such as your tests, and a Docker image, which it pins by digest. For a repository on GitHub, press **Connect GitHub** on the Integrations page first, then pick it from the list, and Tollgate reads it the same way. GitLab, Azure DevOps and Bitbucket are connected there too, and their repositories are listed and read the same way.
    The dashboard shows how far you are and has one button for the next step, until you approve your first change.
+   With several projects, or when you aren't sure what to fill in, let your own Claude Code do it: see [below](#let-your-claude-code-prepare-your-projects).
 3. **Your first run.** Describe a task. "Claude Code on your computer" is chosen for you: you run your own Claude Code, on your own Claude plan. The other agents need a model route, and an image with their CLI.
 
 When you approve a change to a project in a folder, the run's page gives you one command that puts it on a new branch there. On a code host, it arrives as a pull or merge request: ready for review if you work alone, a draft in a team, or as your rules say.
@@ -113,6 +114,22 @@ EOF
 ```
 
 Then name `my-app-checks` as the image. Tollgate copies your source to `/work`, and Node finds the packages in the folder above it.
+
+### Let your Claude Code prepare your projects
+
+On the **Projects** page, press **Add the skill**. Then open Claude Code in the folder that holds your projects, one or many, and type:
+
+```text
+/add-to-tollgate
+```
+
+It reads each project and its CI: which branch changes go to, which checks are quick and catch mistakes, which packages and services those need, what a merge sets off, and which project to start with. It changes nothing in your projects, never opens secrets, and asks you at most three questions. Then Tollgate builds the images and tries the checks in its sandbox, so you learn now, and not on the first run, whether they work. It also breaks every file an agent may change and runs the checks again: if none of them notices, the project can't be added yet.
+
+Each project then waits on the Projects page with everything it would get: the commands, the paths, the image and what to watch out for. Press **See what would happen** to watch, on a small map, what Tollgate would do with a good change, a broken one or one to a protected file. Under **Ask your Claude Code** are ready words to have it fix a failing check, explain the project or change something. When it is right, press **Add this project**. Nothing is added before that. If your clone comes from GitHub, GitLab, Bitbucket or Azure DevOps and you connected it, approved changes arrive there as pull or merge requests; otherwise they stay on your computer ([DECISIONS.md](docs/DECISIONS.md), 0085).
+
+This is for someone who works alone, on the computer Tollgate runs on. A team's projects are added with `tollgate:project`.
+
+### Rule changes
 
 **Rule changes take two people, except when there is only one.** While you are the only member of your organization, you approve your own rule changes, after reading what they change. Each is marked as self-approved in the database, in the organization's journal and on its page. As soon as someone else joins, a second admin is needed again, also for a change you proposed before. An organization people join through single sign-on always needs two ([DECISIONS.md](docs/DECISIONS.md), 0060).
 

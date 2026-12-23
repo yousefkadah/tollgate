@@ -179,6 +179,16 @@ export default function Create({
             <p className="mt-1 mb-6 max-w-2xl text-sm text-muted">
                 A project is a repository agents may work on, the check every change must pass, and what no agent may
                 touch.
+                {folders && (
+                    <>
+                        {' '}
+                        Have several, or not sure what to fill in?{' '}
+                        <Link href="/projects" className="text-sign hover:underline">
+                            Let your Claude Code prepare them
+                        </Link>
+                        .
+                    </>
+                )}
             </p>
 
             {draft && (

@@ -239,24 +239,27 @@ fn changes(count: u64, one: &str, more: &str) -> String {
     }
 }
 
-/// [`add`]s a project with a rule set of its own, all or nothing: the one check its
-/// changes must pass and the paths no agent may change. The rules go in force as
-/// `person`'s own approval, which the trust core allows only someone alone.
-pub async fn add_with_rules(
-    organization: &Organization,
-    person: &User,
-    new: NewProject,
-    check: &str,
-    protected: Vec<String>,
-) -> laravel::Result<Project> {
-    let document = RuleDocument {
+/// The rules of a project someone adds by hand: the one check its changes must pass and the
+/// paths no agent may change.
+pub fn rules_for(check: &str, protected: Vec<String>) -> RuleDocument {
+    RuleDocument {
         protected,
         checks: vec![CheckSpec {
             name: "tests".into(),
             command: vec!["sh".into(), "-c".into(), check.into()],
         }],
         ..RuleDocument::default()
-    };
+    }
+}
+
+/// [`add`]s a project with a rule set of its own, all or nothing. The rules go in force as
+/// `person`'s own approval, which the trust core allows only someone alone.
+pub async fn add_with_rules(
+    organization: &Organization,
+    person: &User,
+    new: NewProject,
+    document: RuleDocument,
+) -> laravel::Result<Project> {
     db::transaction(async |_tx| {
         let project = add(organization, new, Some(person)).await?;
         let set = create!(RuleSet {
@@ -667,6 +670,37 @@ pub async fn pin(image: &str) -> laravel::Result<Result<String, String>> {
     }))
 }
 
+/// The code host the clone at `folder` came from, and the repository's path there, if its
+/// `origin` is on one everybody uses.
+pub async fn hosted_at(folder: &str) -> laravel::Result<Option<(CodeHost, String)>> {
+    let folder = PathBuf::from(folder);
+    let remote = task::spawn_blocking(move || git(&folder, &["config", "--get", "remote.origin.url"]).ok()).await?;
+    Ok(remote.as_deref().and_then(hosted_by))
+}
+
+/// The code host and the path a remote's address names. A sign-in in the address is dropped.
+fn hosted_by(remote: &str) -> Option<(CodeHost, String)> {
+    let address = remote.trim().trim_end_matches('/');
+    let address = address.strip_suffix(".git").unwrap_or(address);
+    let (server, path) = match address.split_once("://") {
+        Some((_, rest)) => rest.split_once('/')?,
+        // As `git@github.com:owner/name`.
+        None => address.split_once(':')?,
+    };
+    let server = server.rsplit('@').next()?.split(':').next()?.to_ascii_lowercase();
+    let parts: Vec<&str> = path.split('/').collect();
+    let (host, repo) = match (server.as_str(), parts.as_slice()) {
+        ("github.com", _) => (CodeHost::Github, path.to_string()),
+        ("gitlab.com", _) => (CodeHost::Gitlab, path.to_string()),
+        ("bitbucket.org", _) => (CodeHost::Bitbucket, path.to_string()),
+        ("dev.azure.com", [_, project, "_git", name]) | ("ssh.dev.azure.com", ["v3", _, project, name]) => {
+            (CodeHost::AzureDevops, format!("{project}/{name}").replace("%20", " "))
+        }
+        _ => return None,
+    };
+    hosted_repository(&repo, host).then_some((host, repo))
+}
+
 /// `image` without its tag. A colon before the last `/` is a registry's port.
 fn repository(image: &str) -> &str {
     match image.rsplit_once(':') {
@@ -743,6 +777,42 @@ mod tests {
         assert_eq!(expanded("~"), home);
         assert_eq!(expanded("~sam/x"), PathBuf::from("~sam/x"));
         assert_eq!(expanded("/code"), PathBuf::from("/code"));
+    }
+
+    #[test]
+    fn a_remotes_address_names_its_code_host() {
+        for (remote, host, repo) in [
+            ("git@github.com:acme/api.git\n", CodeHost::Github, "acme/api"),
+            ("https://sam:sesame@github.com/acme/api", CodeHost::Github, "acme/api"),
+            ("ssh://git@github.com:22/acme/api.git", CodeHost::Github, "acme/api"),
+            (
+                "https://gitlab.com/acme/platform/api.git/",
+                CodeHost::Gitlab,
+                "acme/platform/api",
+            ),
+            ("git@bitbucket.org:acme/api.git", CodeHost::Bitbucket, "acme/api"),
+            (
+                "https://acme@dev.azure.com/acme/Shop%20Front/_git/api",
+                CodeHost::AzureDevops,
+                "Shop Front/api",
+            ),
+            (
+                "git@ssh.dev.azure.com:v3/acme/shop/api",
+                CodeHost::AzureDevops,
+                "shop/api",
+            ),
+        ] {
+            assert_eq!(hosted_by(remote), Some((host, repo.to_string())), "{remote}");
+        }
+        for elsewhere in [
+            "/code/api",
+            "git@github.example.com:acme/api.git",
+            "https://github.com.example.com/acme/api",
+            "https://github.com/acme",
+            "git@github.com:../api",
+        ] {
+            assert_eq!(hosted_by(elsewhere), None, "{elsewhere}");
+        }
     }
 
     #[test]

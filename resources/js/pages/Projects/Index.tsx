@@ -1,5 +1,5 @@
-import { Form, Link, router } from '@inertiajs/react';
-import { useState } from 'react';
+import { Form, Link, router, usePoll } from '@inertiajs/react';
+import { useEffect, useState } from 'react';
 
 import Layout from '../../components/Layout';
 import { Icon } from '../../components/icons';
@@ -7,6 +7,8 @@ import { Logo } from '../../components/logos';
 import { hostNames } from '../../components/map/LoopScene';
 import BringBack from '../../components/projects/BringBack';
 import { type Look, Picture } from '../../components/projects/Picture';
+import { Prepare, type Skill } from '../../components/projects/Prepare';
+import { type Suggestion, Suggestions } from '../../components/projects/Suggested';
 import type { ProjectUse } from '../../components/projects/columns';
 import type { Project } from '../../types';
 
@@ -18,16 +20,29 @@ interface Owned {
     uses: ProjectUse[];
     may_link: boolean;
     may_add: boolean;
+    /** Projects their own Claude Code prepared, waiting to be read. */
+    suggestions: Suggestion[];
 }
 
-export default function Index({ organizations }: { organizations: Owned[] }) {
+const REFRESH_MS = 5000;
+
+export default function Index({ organizations, skill }: { organizations: Owned[]; skill: Skill | null }) {
+    // What Claude Code prepares arrives while the page is open.
+    const { start, stop } = usePoll(REFRESH_MS, { only: ['organizations'] }, { autoStart: false });
+    useEffect(() => {
+        if (skill === 'ready') start();
+        else stop();
+        return stop;
+    }, [skill, start, stop]);
+    const empty = organizations.every(({ projects, suggestions }) => projects.length + suggestions.length === 0);
     return (
         <Layout title="Projects">
             <h1 className="text-2xl font-semibold">Projects</h1>
             <p className="mt-1 mb-6 max-w-2xl text-sm text-muted">
-                What your projects use from each other. A change to one then shows which others it may touch, and starts
-                the run that follows there with one click.
+                The repositories agents may work on, and what they use from each other. A change to one then shows which
+                others it may touch, and starts the run that follows there with one click.
             </p>
+            {skill && <Prepare skill={skill} open={empty || skill === 'different'} />}
             {organizations.map((organization) => (
                 <Organization key={organization.id} organization={organization} named={organizations.length > 1} />
             ))}
@@ -36,13 +51,14 @@ export default function Index({ organizations }: { organizations: Owned[] }) {
 }
 
 function Organization({ organization, named }: { organization: Owned; named: boolean }) {
-    const { id, name, projects, removed, uses, may_link: mayLink, may_add: mayAdd } = organization;
+    const { id, name, projects, removed, uses, may_link: mayLink, may_add: mayAdd, suggestions } = organization;
     const [chosen, setChosen] = useState<number | null>(null);
     const linked = new Set(uses.flatMap((use) => [use.project_id, use.used_project_id]));
     const together = projects.filter((project) => linked.has(project.id));
     const choose = (project: number) => setChosen(project === chosen ? null : project);
     return (
         <section className="mb-10" aria-label={name}>
+            {suggestions.length > 0 && <Suggestions suggestions={suggestions} />}
             <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-lg font-medium">{named ? name : 'Your projects'}</h2>
                 {mayAdd && (

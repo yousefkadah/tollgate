@@ -483,3 +483,42 @@ fn a_report_answers_only_the_required_checks_in_the_required_image() {
         verify::rules_fingerprint(&scope(), &required, &none)
     );
 }
+
+#[test]
+fn a_check_that_passes_on_broken_code_proves_nothing() {
+    let run = Run::new();
+    let check = |name: &str, command: &str| RequiredCheck::new(name, &["sh", "-c", command]).unwrap();
+    let checks = Checks::resolve(&[(
+        "repo:demo",
+        vec![
+            check("tests", "grep -q 'a - b' src/lib.rs"),
+            // With no code at all there is nothing for it to find wrong, but it reads the code.
+            check(
+                "lint",
+                "for file in src/*.rs; do [ ! -e $file ] || grep -q 'pub fn' $file || exit 1; done",
+            ),
+            check("nothing", "true"),
+            check("excused", "grep -q 'a - b' src/lib.rs || true"),
+            // No agent may change the tests, so they are as they were.
+            check("only-the-tests", "grep -q add tests/add.rs"),
+            check("waits", "[ -s src/lib.rs ] && grep -q 'a - b' src/lib.rs || sleep 5"),
+        ],
+    )])
+    .unwrap();
+    let hollow = verify::pass_on_broken_code(
+        &LocalSandbox::new(Some("local")).unwrap(),
+        &image(),
+        &run.seal,
+        &scope(),
+        &checks,
+        &Services::default(),
+        &run.at("broken"),
+        Duration::from_secs(1),
+    )
+    .unwrap();
+    assert_eq!(hollow, ["excused", "nothing", "only-the-tests"]);
+    assert!(
+        read(&run.sealed(), "src/lib.rs").contains("a - b"),
+        "the seal is untouched"
+    );
+}

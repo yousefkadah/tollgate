@@ -14,6 +14,7 @@ mod notification;
 pub(crate) mod organization;
 mod policy_repository;
 pub mod project;
+mod project_suggestion;
 mod project_use;
 mod reviewer_run;
 mod rule;
@@ -42,6 +43,7 @@ pub use notification::{
 pub use organization::{Membership, Organization, OrganizationEvent, OrganizationFactory, OrganizationPolicy, Role};
 pub use policy_repository::{PolicyProblem, PolicyRepository};
 pub use project::{CodeHost, Project, ProjectFactory, ProjectPolicy};
+pub use project_suggestion::{CameTo, ProjectSuggestion, SuggestedUse, Trial, TrialStep, TriedCheck};
 pub use project_use::{ProjectUse, ProjectUsePolicy};
 pub use reviewer_run::ReviewerRun;
 pub use rule::{

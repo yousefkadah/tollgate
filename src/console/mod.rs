@@ -1,5 +1,6 @@
 mod claude;
 mod guide;
+mod projects;
 mod quickstart;
 mod setup;
 mod study;
