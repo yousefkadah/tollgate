@@ -611,6 +611,7 @@ pub async fn run_agent(run_id: u64) -> laravel::Result<bool> {
     let model = task.gateway.as_ref().map(|gateway| gateway.model.clone());
     let span = telemetry::invoke_agent(run.id, &run.agent, model.as_deref());
     let (dispatch, traced) = (tracing::dispatcher::get_default(Clone::clone), span.clone());
+    let used = machine.sandbox.name();
     let working = task::spawn_blocking(move || -> laravel::Result<AgentRan> {
         let _dispatch = tracing::dispatcher::set_default(&dispatch);
         let _span = traced.enter();
@@ -629,7 +630,13 @@ pub async fn run_agent(run_id: u64) -> laravel::Result<bool> {
         Ok(ran) => ran,
         Err(error) => {
             telemetry::failed(&span, "sandbox");
-            return Err(error);
+            let Some(problem) = error.downcast_ref::<tollgate_core::Error>() else {
+                return Err(error);
+            };
+            let reason = shortened(&format!("The sandbox could not run the agent: {problem}."));
+            journal::record(&run, "agent.failed", json!({ "sandbox": used, "reason": reason })).await?;
+            end(&mut run, RunStatus::Failed, &reason).await?;
+            return Ok(false);
         }
     };
     match ran.exit().and_then(telemetry::exit_error) {

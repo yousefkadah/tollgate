@@ -15,6 +15,7 @@ use tollgate_core::Error;
 use tollgate_core::rules::{EffectiveScope, ScopeRules};
 use tollgate_core::sandbox::{
     Channel, Conversation, DockerSandbox, Exit, Image, LocalSandbox, Received, RunSpec, Runtime, Sandbox, Secret, Stop,
+    THIS_MACHINE,
 };
 use tollgate_core::scope::{self, Violation};
 use tollgate_core::tree::Manifest;
@@ -391,14 +392,9 @@ fn a_runtime_docker_lacks_never_falls_back_to_runc() {
         .with_runtime(Runtime::Gvisor, Some("tollgate-no-such-runtime"))
         .unwrap();
     let work = work_tree();
-    let outcome = sandbox.run(&sh(&work, "echo AGENT-RAN")).unwrap();
-    assert!(!outcome.succeeded());
-    assert!(!text(&outcome.stdout).contains("AGENT-RAN"), "the agent ran anyway");
-    assert!(
-        text(&outcome.stderr).contains("tollgate-no-such-runtime"),
-        "{}",
-        text(&outcome.stderr)
-    );
+    let refused = sandbox.run(&sh(&work, "touch AGENT-RAN")).unwrap_err();
+    assert!(refused.to_string().contains("tollgate-no-such-runtime"), "{refused}");
+    assert!(!work.path().join("AGENT-RAN").exists(), "the agent ran anyway");
 }
 
 // Acceptance (V2): under gVisor or Kata the agent is just as locked down, and sees
@@ -521,10 +517,11 @@ fn an_egress_network_reaches_only_the_gateway() {
     if !docker_ready() {
         return;
     }
-    let listener = TcpListener::bind("0.0.0.0:0").unwrap();
+    // On loopback only, as Tollgate's own server is unless told otherwise.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
-        for stream in listener.incoming().flatten().take(4) {
+        for stream in listener.incoming().flatten() {
             let mut stream = stream;
             let mut request = [0u8; 1024];
             let _ = stream.read(&mut request);
@@ -534,7 +531,7 @@ fn an_egress_network_reaches_only_the_gateway() {
 
     let docker = docker();
     let image = Image::pinned(TEST_IMAGE).unwrap();
-    let egress = docker.egress_network(&image, "host.docker.internal", port).unwrap();
+    let egress = docker.egress_network(&image, THIS_MACHINE, port).unwrap();
     let name = egress.name().to_string();
     let work = work_tree();
     let run = |script: &str| {
@@ -566,4 +563,19 @@ fn an_egress_network_reaches_only_the_gateway() {
         .output()
         .unwrap();
     assert!(!gone.status.success(), "the network is removed");
+}
+
+// Acceptance (V20): an agent isn't started when its gateway can't be reached, and the reason
+// says what to look at.
+#[test]
+fn a_gateway_no_container_can_reach_is_refused_before_the_agent_starts() {
+    if !docker_ready() {
+        return;
+    }
+    let unused = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = unused.local_addr().unwrap().port();
+    drop(unused);
+    let image = Image::pinned(TEST_IMAGE).unwrap();
+    let error = docker().egress_network(&image, THIS_MACHINE, port).unwrap_err();
+    assert!(error.to_string().contains("firewall"), "{error}");
 }

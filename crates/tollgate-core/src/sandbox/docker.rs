@@ -27,6 +27,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::forward::Forward;
 use super::services::{self, PASSWORD, RunningServices, Service, ServiceNetwork, Services};
 use super::{
     Conversation, Exit, Image, Input, Network, Outcome, RunSpec, Sandbox, Secret, Stop, WORKDIR, check_conversation,
@@ -251,6 +252,8 @@ fn client_problem(stderr: &[u8]) -> Option<String> {
 pub const GATEWAY_HOST: &str = "tollgate-gateway";
 /// The port the gateway relay listens on.
 pub const GATEWAY_PORT: u16 = 8080;
+/// The name of the Docker host, for [`DockerSandbox::egress_network`].
+pub const THIS_MACHINE: &str = "host.docker.internal";
 
 /// A Docker network for one run whose only way out is a relay to Tollgate's model
 /// gateway.
@@ -264,12 +267,17 @@ pub const GATEWAY_PORT: u16 = 8080;
 /// [`GATEWAY_HOST`] through its hosts file, so this works under gVisor too, whose network
 /// stack never reaches Docker's DNS. Dropping the value removes the relay and the
 /// network.
+///
+/// Where Docker shares this machine's network, as Docker Engine on Linux does, a gateway on
+/// this machine's loopback address is reached through a listener that takes connections
+/// from the relay alone.
 #[derive(Debug)]
 pub struct EgressNetwork {
     sandbox: DockerSandbox,
     name: String,
     relay: String,
     gateway: Option<IpAddr>,
+    _forward: Option<Forward>,
 }
 
 impl EgressNetwork {
@@ -306,7 +314,8 @@ impl Drop for EgressNetwork {
 impl DockerSandbox {
     /// Creates an [`EgressNetwork`] whose relay, running `relay_image` (which needs
     /// BusyBox's `tcpsvd` and `nc`), forwards to `gateway_host:gateway_port`. Use
-    /// `host.docker.internal` to reach a gateway on the Docker host.
+    /// [`THIS_MACHINE`] to reach a gateway on the Docker host. Fails if the relay can't
+    /// connect to the gateway.
     pub fn egress_network(
         &self,
         relay_image: &super::Image,
@@ -328,8 +337,19 @@ impl DockerSandbox {
             name: format!("{base}-net"),
             relay: format!("{base}-relay"),
             gateway: None,
+            _forward: None,
         };
-        let port = gateway_port.to_string();
+        let forward = if gateway_host == THIS_MACHINE {
+            self.bridge_address()?
+                .and_then(|bridge| Forward::open(bridge, gateway_port))
+        } else {
+            None
+        };
+        let (host, port) = match &forward {
+            Some(forward) => (forward.address().ip().to_string(), forward.address().port()),
+            None => (gateway_host.to_string(), gateway_port),
+        };
+        let port = port.to_string();
         let listen = GATEWAY_PORT.to_string();
 
         // From here on, dropping `network` on an early return removes whatever exists.
@@ -349,7 +369,7 @@ impl DockerSandbox {
             "--network",
             "bridge",
             "--add-host",
-            "host.docker.internal:host-gateway",
+            &format!("{THIS_MACHINE}:host-gateway"),
             "--cap-drop",
             "ALL",
             "--security-opt",
@@ -374,9 +394,25 @@ impl DockerSandbox {
             "0.0.0.0",
             &listen,
             "nc",
-            gateway_host,
+            &host,
             &port,
         ])?;
+        if let Some(forward) = forward {
+            forward.allow(self.address_on("bridge", &network.relay)?);
+            network._forward = Some(forward);
+        }
+        let reached = network._forward.as_ref().is_none_or(Forward::server_answers)
+            && self
+                .docker(&["exec", &network.relay, "nc", "-z", "-w", "5", &host, &port])
+                .is_ok();
+        if !reached {
+            return Err(Error::Command {
+                command: "reaching the model gateway".to_string(),
+                message: format!(
+                    "nothing answers a container at {gateway_host}:{gateway_port}. Tollgate's server must run there, and a firewall must let Docker's containers reach it"
+                ),
+            });
+        }
         self.docker(&[
             "network",
             "connect",
@@ -385,16 +421,33 @@ impl DockerSandbox {
             &network.name,
             &network.relay,
         ])?;
-        let template = format!(
-            "{{{{(index .NetworkSettings.Networks \"{}\").IPAddress}}}}",
-            network.name
-        );
-        let address = self.docker(&["inspect", "--format", &template, &network.relay])?;
-        network.gateway = Some(address.trim().parse().map_err(|_| Error::Command {
-            command: "docker inspect".to_string(),
-            message: format!("the relay has no address on its network: {:?}", address.trim()),
-        })?);
+        network.gateway = Some(self.address_on(&network.name, &network.relay)?);
         Ok(network)
+    }
+
+    /// `container`'s address on `network`.
+    fn address_on(&self, network: &str, container: &str) -> Result<IpAddr> {
+        let template = format!("{{{{(index .NetworkSettings.Networks \"{network}\").IPAddress}}}}");
+        let address = self.docker(&["inspect", "--format", &template, container])?;
+        address.trim().parse().map_err(|_| Error::Command {
+            command: "docker inspect".to_string(),
+            message: format!("{container} has no address on its network: {:?}", address.trim()),
+        })
+    }
+
+    /// The host's own address on Docker's bridge, as Docker gives it.
+    fn bridge_address(&self) -> Result<Option<IpAddr>> {
+        let given = self.docker(&[
+            "network",
+            "inspect",
+            "--format",
+            "{{range .IPAM.Config}}{{println .Gateway}}{{end}}",
+            "bridge",
+        ])?;
+        Ok(given
+            .lines()
+            .filter_map(|line| line.trim().parse().ok())
+            .find(IpAddr::is_ipv4))
     }
 
     /// Runs a Docker client command and returns its standard output.
@@ -491,12 +544,7 @@ impl Sandbox for DockerSandbox {
             started.containers.push(container.clone());
             self.output(command, "docker run")?;
 
-            let template = format!("{{{{(index .NetworkSettings.Networks \"{network}\").IPAddress}}}}");
-            let address = self.docker(&["inspect", "--format", &template, &container])?;
-            let address: IpAddr = address.trim().parse().map_err(|_| Error::Command {
-                command: "docker inspect".to_string(),
-                message: format!("service {} has no address on its network", service.name),
-            })?;
+            let address = self.address_on(&network, &container)?;
             hosts.push((service.name.clone(), address));
 
             let (plain, hidden) = services::fill(&service.connect, &password);

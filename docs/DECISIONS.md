@@ -1101,3 +1101,16 @@ Only a run on a person's own computer could be given up. One in the sandbox went
 - **It is its own status, `stopped`,** not a failure. Nobody is told that a run failed, and it is never tried again by itself. Giving up a run on a person's own computer is the same act now.
 
 **Trade-off:** what the agent did so far is thrown away. Services starting for a run can hold its container for up to a minute and a half after the stop, though the run itself has ended.
+
+## 0081 On Linux, the way to the gateway goes through a listener for the run's relay alone
+
+**Decided:** December 2026.
+
+`serve` listens on 127.0.0.1. Docker Desktop passes a container's connection to `host.docker.internal` on to it. Docker Engine on Linux doesn't: there the name means the bridge's address, where nothing listens. Agents that call their model through the gateway could reach it only if someone opened the server to every network.
+
+- **Tollgate listens on the bridge's address itself,** on a free port, for as long as one run's relay lives, and passes connections on to its own port on loopback. It takes connections from that relay's address alone and closes any other at once. Nothing has to be configured, and the console stays on loopback.
+- **It steps aside** where the bridge isn't an address of this machine, as with Docker Desktop, and where a server already answers there, so a deployment opened with a firewall rule for its port stays as it was.
+- **The way is tried before the agent starts.** If nothing answers, the run ends and says so, instead of an agent failing on its model after minutes.
+- **A release proves it.** The sandbox's tests run on Linux, on both architectures, before the images are published.
+
+**Trade-off:** a firewall that blocks containers from the host blocks this too, and has to let Docker's bridge in. Rootless Docker's bridge is in a network of its own, so `TOLLGATE_GATEWAY_HOST` still has to be set there.

@@ -16,9 +16,10 @@ use super::unique_dir;
 static LISTENERS: Mutex<Vec<TcpListener>> = Mutex::new(Vec::new());
 
 /// Agents run in Docker, and the gateway port is a listener the test answers itself: the
-/// test application serves no real HTTP, so this stands in for it on the host.
+/// test application serves no real HTTP, so this stands in for it on the host. It listens
+/// on loopback only, as the real server does unless told otherwise.
 pub fn docker_app() -> Application {
-    let listener = TcpListener::bind("0.0.0.0:0").expect("a free port");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
     let port = listener.local_addr().unwrap().port();
     LISTENERS.lock().unwrap().push(listener);
     app::testing::configure()
@@ -43,8 +44,14 @@ fn gateway_listener() -> TcpListener {
 pub fn answer_one(reply: &'static str) -> JoinHandle<String> {
     let listener = gateway_listener();
     std::thread::spawn(move || {
-        let (stream, _) = listener.accept().expect("the agent calls the gateway");
-        let mut reader = BufReader::new(stream);
+        // The relay first tries whether anything answers, and says nothing.
+        let mut reader = loop {
+            let (stream, _) = listener.accept().expect("the agent calls the gateway");
+            let mut reader = BufReader::new(stream);
+            if !reader.fill_buf().expect("a request").is_empty() {
+                break reader;
+            }
+        };
         let mut head = String::new();
         let mut length = 0;
         loop {

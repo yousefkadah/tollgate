@@ -23,6 +23,7 @@
 
 mod docker;
 pub mod e2b;
+mod forward;
 mod local;
 pub mod services;
 
@@ -40,7 +41,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-pub use docker::{DockerSandbox, EgressNetwork, GATEWAY_HOST, GATEWAY_PORT, Runtime};
+pub use docker::{DockerSandbox, EgressNetwork, GATEWAY_HOST, GATEWAY_PORT, Runtime, THIS_MACHINE};
 pub use e2b::E2bSandbox;
 pub use local::LocalSandbox;
 pub use services::{RunningServices, Service, ServiceNetwork, ServiceUsed, Services};

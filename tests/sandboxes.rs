@@ -235,14 +235,14 @@ async fn a_missing_runtime_fails_the_run_instead_of_weakening_it(_app: Applicati
     let run = runs::submit(&project, &engineer, build()).await?;
     let run = AgentRun::find_or_fail(run.id).await?;
     assert_eq!(run.status, RunStatus::Failed, "{:?}", run.failure);
-    let finished = events(run.id)
+    let refused = events(run.id)
         .await?
         .into_iter()
-        .find(|e| e.kind == "agent.finished")
+        .find(|e| e.kind == "agent.failed")
         .expect("the attempt is journaled");
-    assert_eq!(payload(&finished)["sandbox"], "gvisor");
-    // 125 is Docker's own status for a container it couldn't start.
-    assert_eq!(run.failure.as_deref(), Some("The agent exited with status 125."));
+    assert_eq!(payload(&refused)["sandbox"], "gvisor");
+    let failure = run.failure.as_deref().unwrap_or_default();
+    assert!(failure.contains("unknown or invalid runtime name"), "{failure}");
     assert!(run.patch.is_none(), "nothing the agent did was kept");
     Ok(())
 }
