@@ -71,7 +71,7 @@ cp .env.example .env
 ./tollgate serve
 ```
 
-If the quickstart says an agent exited with status 125, Docker couldn't start its container. Check that Docker is running, then run it again.
+If it says Docker isn't running, start Docker and run it again.
 
 Releases are built for Linux (x86-64 and Arm) and macOS (Arm). On an Intel Mac, which nobody has tried yet, or to try unreleased changes, build from a checkout with Rust 1.99 or newer and Node 24: `npm ci && npm run build && cargo build --release`. Then run the same commands from the checkout's folder, with `target/release/tollgate` in place of `./tollgate`.
 

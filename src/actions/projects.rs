@@ -13,8 +13,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use laravel::model::{create, update};
-use laravel::process::Process;
-use laravel::time::ToSpan;
 use laravel::{db, task};
 use serde::Serialize;
 use tollgate_core::sandbox::Image;
@@ -26,7 +24,7 @@ use crate::integrations::code_host::browse;
 use crate::models::{
     AgentRun, CheckSpec, CodeHost, Organization, Project, RuleDocument, RuleLevel, RuleSet, RunStatus, User,
 };
-use crate::support::slug_or;
+use crate::support::{docker, slug_or};
 
 pub struct NewProject {
     pub name: String,
@@ -632,7 +630,7 @@ pub async fn pin(image: &str) -> laravel::Result<Result<String, String>> {
         ));
     }
 
-    let here = match docker(&["image", "inspect", "--format", "{{json .RepoDigests}}", image]).await {
+    let here = match docker::ask(&["image", "inspect", "--format", "{{json .RepoDigests}}", image]).await {
         Ok(here) => here,
         Err(problem) => return Ok(Err(problem)),
     };
@@ -651,7 +649,7 @@ pub async fn pin(image: &str) -> laravel::Result<Result<String, String>> {
             ),
         });
     }
-    let listed = match docker(&["buildx", "imagetools", "inspect", image]).await {
+    let listed = match docker::ask(&["buildx", "imagetools", "inspect", image]).await {
         Ok(listed) => listed.unwrap_or_default(),
         Err(problem) => return Ok(Err(problem)),
     };
@@ -660,7 +658,13 @@ pub async fn pin(image: &str) -> laravel::Result<Result<String, String>> {
         .find_map(|line| line.strip_prefix("Digest:"))
         .map(|digest| pinned(digest.trim()))
         .filter(|reference| Image::pinned(reference).is_ok());
-    Ok(digest.ok_or_else(|| format!("Neither Docker on this computer nor its registry has an image named {image}.")))
+    if let Some(digest) = digest {
+        return Ok(Ok(digest));
+    }
+    Ok(Err(match docker::unavailable().await {
+        Some(problem) => format!("{problem} Tollgate asks it which version of the image to use."),
+        None => format!("Neither Docker on this computer nor its registry has an image named {image}."),
+    }))
 }
 
 /// `image` without its tag. A colon before the last `/` is a registry's port.
@@ -668,16 +672,6 @@ fn repository(image: &str) -> &str {
     match image.rsplit_once(':') {
         Some((name, tag)) if !tag.contains('/') => name,
         _ => image,
-    }
-}
-
-/// What Docker answers, `None` if it says no, or `Err` if it doesn't answer at all.
-async fn docker(args: &[&str]) -> Result<Option<String>, String> {
-    let command: Vec<&str> = std::iter::once("docker").chain(args.iter().copied()).collect();
-    match Process::new(command).timeout(30.seconds()).run().await {
-        Ok(result) if result.successful() => Ok(Some(result.output().into_owned())),
-        Ok(_) => Ok(None),
-        Err(_) => Err("Docker doesn't answer. Is it running?".to_string()),
     }
 }
 

@@ -29,7 +29,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::services::{self, PASSWORD, RunningServices, Service, ServiceNetwork, Services};
 use super::{
-    Conversation, Image, Input, Network, Outcome, RunSpec, Sandbox, Secret, Stop, WORKDIR, check_conversation,
+    Conversation, Exit, Image, Input, Network, Outcome, RunSpec, Sandbox, Secret, Stop, WORKDIR, check_conversation,
     supervise,
 };
 use crate::{Error, Result};
@@ -211,6 +211,14 @@ impl DockerSandbox {
         // or a lost client, so no work tree stays mounted.
         self.remove(&name);
         let mut outcome = outcome?;
+        if outcome.exit == Exit::Code(NEVER_STARTED)
+            && let Some(problem) = client_problem(&outcome.stderr)
+        {
+            return Err(Error::Command {
+                command: "docker run".to_string(),
+                message: problem,
+            });
+        }
         outcome.id = name;
         Ok(outcome)
     }
@@ -224,6 +232,19 @@ impl DockerSandbox {
             .stderr(Stdio::null())
             .status();
     }
+}
+
+/// What `docker run` exits with when Docker itself failed: it isn't running, or has no such
+/// image or runtime.
+const NEVER_STARTED: i32 = 125;
+
+/// What the client says went wrong, from the last line of `stderr` it marks as its own. A
+/// command inside may exit with the same status and print the same, but then the run fails
+/// either way.
+fn client_problem(stderr: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(stderr);
+    let problem = text.lines().rev().find_map(|line| line.strip_prefix("docker: "))?;
+    Some(problem.trim().trim_end_matches('.').to_string())
 }
 
 /// The name an agent on an [`EgressNetwork`] uses to reach the model gateway.

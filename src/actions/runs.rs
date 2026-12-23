@@ -50,7 +50,7 @@ use crate::models::{
 use crate::support::artifacts::{
     StoredAssessment, StoredChange, StoredReport, StoredRequirement, digest, exit_code, parse_exit,
 };
-use crate::support::e2b;
+use crate::support::{docker, e2b};
 use crate::telemetry;
 use crate::workers::{self, coordinator};
 use crate::workflows::RunAgent;
@@ -589,6 +589,9 @@ pub async fn run_agent(run_id: u64) -> laravel::Result<bool> {
     // A worker may be set up differently from the one that accepted the run.
     if let Some(refusal) = rules.sandbox_refusal(machine.sandbox.name()) {
         end(&mut run, RunStatus::Failed, &refusal).await?;
+        return Ok(false);
+    }
+    if ends_without_docker(&mut run).await? {
         return Ok(false);
     }
     let work = prepare_work_tree(&run).await?;
@@ -1166,6 +1169,9 @@ pub async fn verify(run_id: u64) -> laravel::Result<bool> {
     let sandbox = sandbox(&stop)?;
     if let Some(refusal) = rules.sandbox_refusal(sandbox.name()) {
         end(&mut run, RunStatus::Failed, &refusal).await?;
+        return Ok(false);
+    }
+    if ends_without_docker(&mut run).await? {
         return Ok(false);
     }
     let patch = stored_patch(&run)?;
@@ -2440,6 +2446,26 @@ fn sandbox(stop: &Stop) -> laravel::Result<Box<dyn Sandbox + Send + Sync>> {
 /// Whether agents run in Docker, whatever its runtime.
 fn uses_docker() -> bool {
     Runtime::parse(&settings().sandbox).is_some()
+}
+
+/// Why this machine's sandbox can't start anything now, if it is Docker and Docker isn't
+/// there.
+pub async fn docker_missing() -> Option<String> {
+    if uses_docker() {
+        docker::unavailable().await
+    } else {
+        None
+    }
+}
+
+/// Ends a run that needs Docker here while Docker isn't there, and says so in plain words.
+async fn ends_without_docker(run: &mut AgentRun) -> laravel::Result<bool> {
+    let Some(problem) = docker_missing().await else {
+        return Ok(false);
+    };
+    let failure = format!("{problem} Start it on the computer that runs your agents, then start this run again.");
+    end(run, RunStatus::Failed, &failure).await?;
+    Ok(true)
 }
 
 pub fn exit_text(exit: Exit) -> String {

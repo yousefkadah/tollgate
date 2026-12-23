@@ -1,5 +1,6 @@
 pub mod artifacts;
 pub mod diff;
+pub mod docker;
 pub mod e2b;
 
 use std::path::{Path, PathBuf};

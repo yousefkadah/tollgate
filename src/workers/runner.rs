@@ -168,6 +168,12 @@ enum Turn {
 }
 
 async fn next(coordinator: &PendingRequest, settings: &Tollgate) -> laravel::Result<Turn> {
+    // A job taken now could only fail, so it is left for a worker that can do it.
+    if let Some(problem) = runs::docker_missing().await {
+        return Err(laravel::Error::msg(format!(
+            "{problem} This worker takes no job until it is there."
+        )));
+    }
     let stop = Stop::new();
     let machine = Machine::here(&stop)?;
     let claim = Claim {

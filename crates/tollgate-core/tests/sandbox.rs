@@ -258,6 +258,46 @@ fn nothing_starts_once_a_run_is_stopped() {
     assert!(!read(work.path(), "src/lib.rs").contains("started"));
 }
 
+/// A stand-in for the `docker` client that prints `says` on standard error and exits with
+/// `status`.
+#[cfg(unix)]
+fn stand_in(dir: &TempDir, says: &str, status: u8) -> DockerSandbox {
+    use std::os::unix::fs::PermissionsExt;
+    write(
+        dir.path(),
+        "docker",
+        &format!("#!/bin/sh\n[ \"$1\" = run ] || exit 0\ncat >&2 <<'EOF'\n{says}\nEOF\nexit {status}\n"),
+    );
+    let program = dir.path().join("docker");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    DockerSandbox::with_program(program)
+}
+
+// Acceptance (V20): when Docker itself can't start the container, the run says what Docker
+// said, rather than that the agent exited with status 125.
+#[cfg(unix)]
+#[test]
+fn a_container_docker_could_not_start_says_why() {
+    let bin = TempDir::new("bin");
+    let work = work_tree();
+    for (says, why) in [
+        (
+            "docker: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?.\nSee 'docker run --help'.",
+            "docker run failed: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
+        ),
+        (
+            "Unable to find image 'nope' locally\ndocker: Error response from daemon: pull access denied for nope.",
+            "docker run failed: Error response from daemon: pull access denied for nope",
+        ),
+    ] {
+        let error = stand_in(&bin, says, 125).run(&sh(&work, "true")).unwrap_err();
+        assert_eq!(error.to_string(), why);
+    }
+    // An agent that exits with 125 by itself is reported as any other that failed.
+    let outcome = stand_in(&bin, "tests failed", 125).run(&sh(&work, "true")).unwrap();
+    assert_eq!(outcome.exit, Exit::Code(125));
+}
+
 /// Waits for an answer that never comes.
 struct Waiting(Option<Received>);
 

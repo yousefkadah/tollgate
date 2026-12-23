@@ -22,6 +22,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use laravel::http::client::{self, Request};
 use laravel::model::create;
+use laravel::process;
 use laravel::task;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
@@ -631,6 +632,7 @@ async fn an_unknown_execution_setting_is_refused(_app: Application) -> laravel::
 // talks to it only over HTTPS, or plain HTTP to its own machine.
 #[laravel::test(app = worker_machine)]
 async fn a_worker_asks_for_work_with_its_token(_app: Application) -> laravel::Result<()> {
+    let _docker = process::fake().with("docker version *", "29.1.0\n");
     let http = client::fake()
         .with("tollgate.test/api/worker/claims", |_: &Request| {
             client::response().status(204)
@@ -644,10 +646,22 @@ async fn a_worker_asks_for_work_with_its_token(_app: Application) -> laravel::Re
     Ok(())
 }
 
+// Acceptance (V20): a worker whose Docker isn't running takes no job it could only fail.
+#[laravel::test(app = worker_machine)]
+async fn a_worker_without_docker_takes_no_job(_app: Application) -> laravel::Result<()> {
+    let _docker = process::fake().with("docker version *", process::result().exit_code(1));
+    let http = client::fake().prevent_stray_requests();
+    let refused = runner::work(true).await.unwrap_err();
+    assert!(refused.to_string().contains("Docker isn't running."), "{refused}");
+    http.assert_sent_count(0);
+    Ok(())
+}
+
 // A worker rides out a control plane it can't reach for a moment, and stops for good
 // only when the control plane no longer knows its token.
 #[laravel::test(app = worker_machine)]
 async fn a_worker_keeps_asking_until_its_token_is_refused(_app: Application) -> laravel::Result<()> {
+    let _docker = process::fake().with("docker version *", "29.1.0\n");
     let http = client::fake()
         .with(
             "tollgate.test/api/worker/claims",

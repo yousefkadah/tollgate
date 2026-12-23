@@ -1,6 +1,7 @@
 mod common;
 
 use app::models::{AgentRun, Organization, Project, RunStatus};
+use laravel::process;
 use laravel::testing::prelude::*;
 
 use common::Scratch;
@@ -46,6 +47,33 @@ async fn the_quickstart_stops_an_agent_that_edits_the_protected_test(app: Applic
     app.command("tollgate:quickstart").await.assert_successful();
     assert_eq!(Organization::query().count().await?, 1);
     assert_eq!(AgentRun::query().count().await?, 4);
+    Ok(())
+}
+
+// Acceptance (V20): without Docker the quickstart says so before it makes anything.
+#[laravel::test(app = common::app)]
+async fn the_quickstart_says_when_docker_is_not_running(app: Application) -> laravel::Result<()> {
+    let _scratch = Scratch::new();
+    for (docker, says) in [
+        (
+            process::result()
+                .error_output("Cannot connect to the Docker daemon")
+                .exit_code(1),
+            "Docker isn't running.",
+        ),
+        (
+            process::result().failed_to_start(std::io::ErrorKind::NotFound),
+            "Is it installed and running?",
+        ),
+    ] {
+        let _docker = process::fake().with("docker *", docker);
+        app.command("tollgate:quickstart")
+            .await
+            .assert_failed()
+            .assert_error_output_contains(says)
+            .assert_error_output_contains("start Docker and run the quickstart again");
+        assert_eq!(Organization::query().count().await?, 0);
+    }
     Ok(())
 }
 
