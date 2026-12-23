@@ -2,6 +2,25 @@
 
 What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](docs/DECISIONS.md) says why.
 
+## Not released yet
+
+**Running agents**
+
+- **Stop a run at any time.** Press **Stop** on its page while it is queued or at work, here or on a worker. It ends at once and can't spend any more.
+- **Agents in the sandbox reach their model on Linux** with Docker Engine, without opening the server to the network. Before an agent starts, Tollgate tries the way to the model gateway and says so if nothing answers. A firewall that keeps containers from the computer still has to let Docker's bridge in. Its parts are tested, but no agent has gone through it on a Linux computer yet.
+- **A plain message when Docker isn't running,** in the quickstart, on a run and on a worker. When Docker can't start a container, the run says why in Docker's own words.
+- **Claude's 5-hour limit beside the weekly one.** Set how much of each your runs may use. You are told when a limit is reached and when it has reset, with the runs that wait for you, by email, Slack or Teams. Only you see how much of your plan is used.
+
+**Projects**
+
+- **Change a project** on the Projects page: its name, branch and image. Runs already started keep the image they started with. In a team, use `tollgate:change-project`, which also sets how sensitive its code is.
+- **Remove a project, and bring it back.** Its history stays.
+
+**Reading a change**
+
+- **What is new since the last attempt** is marked, file by file and line by line, and one click shows only that. Files that didn't change keep your tick.
+- **AI reviewers' findings stand at the line they are about,** as well as in the list.
+
 ## 1.0.0-beta.2 (December 2026)
 
 The second beta. Tollgate can now start work and follow it up by itself, shows where every agent is, and makes a change easier to read. A person still approves every change.

@@ -64,7 +64,7 @@ flowchart TB
 | Scorecards | Control plane, on the metrics page | For each agent on each model route, overall and by project: what became of its build runs, how often a person approved a first attempt, what audits found of what it delivered, cost per kept change and time to delivery. Each run counts once, under the agent and route it ran with. Each challenger is set beside the usual route, over the runs whose rules named it. Scorecards only report: routing and rules never read them (decisions 0054, 0057) |
 | Policy repository | Control plane, with the trust core's `policy` reader | Where an organization keeps its rules in Git: the linked branch's tip, fetched shallowly every five minutes, and one rule file per rule set in one folder there. A changed file becomes a draft rule version, which changes nothing until a chief engineer proposes it and a second admin approves it in the console (or the same person, alone in the organization). Pull requests are never read (decision 0055) |
 | Exports | Control plane, every minute | Sends each organization's record to the SIEMs and buckets a chief engineer names: every run's journal events with their hashes, each signed evidence envelope, and the organization's own chained journal of rule approvals, exports and retention changes. In order, at least once, keyed by hash, signed, and locked for the retention period where a bucket supports it; a destination that fails backs off and never holds up a run (decision 0056) |
-| Model gateway | Control plane | Lets the agent reach only its routed model, with a per-run token in place of the provider key, and refuses tools that run at the provider (the trust core's `gateway` decides); meters and logs every request. On a route people's own ChatGPT plans pay for, it adds the sign-in of whoever started the run, only for OpenAI's own address, and counts tokens instead of cents (0058). Speaks Anthropic's, OpenAI's and Google's APIs. A relay on the run's own Docker network is the agent's only way to it; in E2B, the gateway's public addresses are the only ones the sandbox may reach (decisions 0014, 0025, 0037) |
+| Model gateway | Control plane | Lets the agent reach only its routed model, with a per-run token in place of the provider key, and refuses tools that run at the provider (the trust core's `gateway` decides); meters and logs every request. On a route people's own ChatGPT plans pay for, it adds the sign-in of whoever started the run, only for OpenAI's own address, and counts tokens instead of cents (0058). Speaks Anthropic's, OpenAI's and Google's APIs. A relay on the run's own Docker network is the agent's only way to it, and with Docker Engine on Linux the relay goes through a listener on the bridge that takes connections from it alone (0081); in E2B, the gateway's public addresses are the only ones the sandbox may reach (decisions 0014, 0025, 0037) |
 
 ## Run lifecycle
 
@@ -115,6 +115,7 @@ sequenceDiagram
     CP-->>A: agent job, gateway token
     A->>CP: download the seal (bundle)
     A->>A: run the agent
+    A->>CP: still mine? (every 3 seconds, and a "no" kills the sandbox)
     A->>CP: changes (bundle)
     CP->>CP: rebuild on its own seal, scope check, patch, queue the checks job
     B->>CP: claim

@@ -28,8 +28,8 @@ export function SeverityBadge({ severity }: { severity: Severity }) {
     );
 }
 
-/** Findings beside the code they are about. */
-export function Notes({ notes }: { notes: Note[] }) {
+/** Findings beside the code they are about, or above it: then `loose`, and each names its line. */
+export function Notes({ notes, loose = false }: { notes: Note[]; loose?: boolean }) {
     return (
         <ul className="space-y-2 border-y border-rule bg-paper px-3 py-2.5 font-sans text-sm leading-5 sm:pl-14">
             {notes.map((note, index) => (
@@ -41,6 +41,7 @@ export function Notes({ notes }: { notes: Note[] }) {
                         </p>
                         <p className="mt-0.5 text-xs text-muted">
                             <Text text={note.reviewer} />, an AI reviewer
+                            {loose && note.line !== null && `, about line ${note.line}`}
                         </p>
                     </div>
                 </li>

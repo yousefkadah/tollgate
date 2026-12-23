@@ -426,7 +426,7 @@ function FileCard({
                     )}
                 </div>
             )}
-            {loose.length > 0 && <Notes notes={loose} />}
+            {loose.length > 0 && <Notes notes={loose} loose />}
             {folded && lines > 0 && (
                 <button
                     type="button"

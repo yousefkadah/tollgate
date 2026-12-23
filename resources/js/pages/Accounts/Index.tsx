@@ -76,7 +76,7 @@ export default function Index({ chatgpt, claude, sign_in, days, models, organiza
             <h1 className="mb-2 text-2xl font-semibold">Your accounts</h1>
             <p className="mb-6 max-w-3xl text-sm text-muted">
                 Use a plan you already pay for instead of an API key. Only runs you start use it, and you decide how
-                much of it they may take each week.
+                much of it they may take.
             </p>
 
             <ClaudePlan claude={claude} organizations={organizations} />

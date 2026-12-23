@@ -57,7 +57,7 @@ export default function Edit({ project, refusal, build }: Props) {
                                     <Facts project={project} />
                                     <p className="mt-4 flex items-start gap-2 rounded-lg bg-tint/60 p-3 text-sm">
                                         <Icon name="lock" className="mt-0.5 size-4 shrink-0 text-sign" />
-                                        {refusal}
+                                        <Commands text={refusal} />
                                     </p>
                                 </>
                             ) : (
@@ -103,6 +103,23 @@ function Facts({ project }: { project: Project }) {
     );
 }
 
+/** Text with its commands, which stand between backticks, set as code. */
+function Commands({ text }: { text: string }) {
+    return (
+        <span>
+            {text.split('`').map((part, index) =>
+                index % 2 === 1 ? (
+                    <code key={index} className="font-mono text-xs">
+                        {part}
+                    </code>
+                ) : (
+                    part
+                ),
+            )}
+        </span>
+    );
+}
+
 function Settings({ project, build }: { project: Project; build: Build | null }) {
     return (
         <Form action={`/projects/${project.id}`} method="put" options={{ preserveScroll: true }} className="space-y-4">
@@ -116,7 +133,7 @@ function Settings({ project, build }: { project: Project; build: Build | null })
                                 required
                                 maxLength={100}
                                 defaultValue={project.name}
-                                className={input}
+                                className={`${input} text-sm`}
                             />
                         </Field>
                         <Field name="branch" label="Branch runs start from" error={errors.branch}>

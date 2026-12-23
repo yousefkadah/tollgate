@@ -1081,7 +1081,7 @@ This guards nothing: a run's own scope check still decides, whatever a suggestio
 
 A project was fixed when it was added, including its image, so a new agent version meant a second project. Nothing could be removed.
 
-- **Its name, branch, image and data class change on the Projects page,** or with `tollgate:change-project`. Its source doesn't: another repository is another project. Whoever may propose rules may change it, by the same rule in the trust core that lets them add one (0060).
+- **Its name, branch and image change on the Projects page,** and these and its data class with `tollgate:change-project`. Its source doesn't: another repository is another project. Whoever may propose rules may change it, by the same rule in the trust core that lets them add one (0060).
 - **A run keeps what it started with.** The image is copied onto the run, so a change never swaps the image under a run at work, and the evidence stays true. The branch can't change while changes are open, because their requests go to the old one.
 - **Removing hides it.** It leaves every list where work could start, and its history stays: runs, journals, evidence, metrics and outside checks. It can be brought back. It is refused while a run is queued, at work or waiting for approval.
 - **Each change is in the organization's journal,** with what it was before.
