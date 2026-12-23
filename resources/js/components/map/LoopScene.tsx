@@ -96,12 +96,20 @@ export interface LoopSceneProps {
     paths: Partial<Record<LoopWay, PathState>>;
     moving: Movement[];
     agent: Mood;
+    /** How many agents work on it. A few of them stand for the rest. */
+    crew?: number;
     waitedFor: boolean;
     gate: 'idle' | 'open' | 'bad';
     checks: 'off' | 'busy' | 'passed' | 'bad';
     centre: { title: string; note: string; again: boolean } | null;
     children?: ReactNode;
 }
+
+/** Where the others of a team stand, behind the first. */
+const beside: Point[] = [
+    [-58, -20],
+    [58, -20],
+];
 
 const order: LoopWay[] = ['seal', 'talk', 'patch', 'through', 'result', 'read', 'back', 'ship'];
 
@@ -141,6 +149,9 @@ export function LoopScene(props: LoopSceneProps) {
                     </Label>
                 </>
             )}
+            {beside.slice(0, (props.crew ?? 1) - 1).map((by) => (
+                <Robot key={by[0]} at={places.agent} mood={props.agent} scale={0.7} by={by} />
+            ))}
             <Robot at={places.agent} mood={props.agent} />
             <Label at={places.agent} dy={26}>
                 {names.agent}

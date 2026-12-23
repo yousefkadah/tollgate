@@ -1,5 +1,5 @@
 use laravel::auth::{Access, policy};
-use laravel::db::Json;
+use laravel::db::{Builder, Json};
 use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
@@ -99,6 +99,17 @@ pub struct AgentRun {
     pub follows_run_id: Option<u64>,
     /// What the run drew when its rules named a challenger.
     pub challenger: Option<Json<ChallengerDraw>>,
+    /// Whether a team of agents shares the task. The run's own agent leads: it plans the
+    /// parts, and each is a run of its own.
+    #[default]
+    pub team: bool,
+    /// The run whose task this one does a part of. A part is never delivered by itself.
+    pub team_run_id: Option<u64>,
+    /// Which part of that run's plan it does, from 0.
+    pub team_part: Option<i32>,
+    /// Whether the agent finds the change of the attempt before this one in its copy.
+    #[default]
+    pub carries_on: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -109,6 +120,16 @@ pub struct AgentRun {
 }
 
 impl AgentRun {
+    /// Every run but the parts of a team, which belong to the run whose task they share.
+    pub fn whole() -> Builder<AgentRun> {
+        AgentRun::query().filter(AgentRun::team_run_id.is_null())
+    }
+
+    /// Whether it does one part of a team's task.
+    pub fn is_part(&self) -> bool {
+        self.team_run_id.is_some()
+    }
+
     /// The pinned image the run's agent and checks run in. `project` is the run's, and may
     /// have another image by now.
     pub fn image_in<'a>(&'a self, project: &'a Project) -> &'a str {
@@ -260,6 +281,8 @@ impl RunMode {
 pub enum RunStatus {
     Queued,
     Running,
+    /// A team's lead has a plan, and a person reads it before the team starts.
+    AwaitingPlan,
     /// The change broke a scope rule.
     Rejected,
     /// The agent or a required check failed, or Tollgate refused a step.
@@ -333,6 +356,17 @@ impl AgentRunPolicy {
             return AgentRunPolicy::view(user, run).await;
         }
         AgentRunPolicy::approve(user, run).await
+    }
+
+    /// Whoever started a run says how a team splits it, and so may anyone else who starts
+    /// runs in its project. A plan never allows more than the rules do.
+    pub async fn plan(user: &User, run: &AgentRun) -> laravel::Result<Access> {
+        access(
+            user,
+            Project::find_or_fail(run.project_id).await?.organization_id,
+            Role::starts_runs,
+        )
+        .await
     }
 }
 

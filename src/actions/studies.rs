@@ -113,6 +113,7 @@ pub async fn start(organization: &Organization, person: &User, projects: &[Proje
             ticket_source: None,
             improvement: None,
             by_itself: None,
+            team: None,
         },
         &studied,
     )

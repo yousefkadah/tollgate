@@ -19,6 +19,7 @@ mod project_use;
 mod reviewer_run;
 mod rule;
 mod study;
+mod team_plan;
 mod user;
 mod worker;
 
@@ -53,5 +54,6 @@ pub use rule::{
     ServiceSpec,
 };
 pub use study::{StudiedProject, Study, SuggestedPlace, Suggestion, SuggestionPolicy, SuggestionState};
+pub use team_plan::{StoredPart, StoredPlan, TeamPlan};
 pub use user::{User, UserFactory};
 pub use worker::{JobKind, JobStatus, Worker, WorkerJob, WorkerLocation};

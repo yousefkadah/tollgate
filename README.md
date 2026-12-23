@@ -10,7 +10,8 @@ What it does today:
 
 - **The gate.** Agents run in a sandbox under your rules: Claude Code, Codex CLI, Gemini CLI or any Agent Client Protocol agent. Tollgate checks the result itself, and people approve the exact change, decline it or send it back.
 - **For one developer.** Set it up from a link, have your own Claude Code prepare your projects, or add one from a folder or a repository yourself, run Claude Code on your own plan, and see on a dashboard what waits for you. A live map shows where every agent is now. On every page you can ask an AI, such as your own Claude Code, which answers and fills in the forms for you to check.
-- **For a team.** Roles, single sign-on, rules that ask for more approvals as risk rises, AI reviewers, budgets and model routes, notifications, and rules from a Git repository.
+- **A team of agents on one task.** One agent plans, you start the plan, several work at once on their own parts, and you approve one change.
+- **For a team of people.** Roles, single sign-on, rules that ask for more approvals as risk rises, AI reviewers, budgets and model routes, notifications, and rules from a Git repository.
 - **Where it works.** GitHub, GitLab, Bitbucket and Azure DevOps for code, and tickets from GitHub, GitLab, Jira and Linear. Runs can go to your own workers, gVisor or E2B.
 - **Proof.** Signed evidence for each delivered change, a hash-chained journal you can export, audits of what became of each merged change, and scorecards for each agent.
 - **Autopilot.** Where your rules say so, tickets your team labelled start by themselves, a change whose checks failed goes back to its agent, told what failed, and so does one whose pull request got a failed check or a comment from your team. A person still approves every change.
@@ -33,6 +34,7 @@ Tollgate is a neutral layer that works across code hosts and agents, and you run
 1. **Rules.** Org, team and repo rules set writable and protected paths, allowed agents and models, budgets and required checks. Lower levels can only tighten.
 2. **Seal.** The exact source the agent starts from is recorded and hashed.
 3. **Execute.** The agent (Claude Code, Codex CLI, Gemini CLI or any ACP agent) runs in a sandbox. Protected files are read-only, network access is closed except to the model, and it holds no push or deploy credentials.
+   For a big task, a team can do this step: a lead agent plans who does what, you start the plan, and each agent may change only its part. Tollgate joins the parts into one change, and everything below happens to that change once (0088).
 4. **Verify.** Tollgate diffs the result itself and checks it against the rules. It then reruns the base branch's tests in a fresh sandbox the agent never touched, beside any database or cache the rules say the tests need.
 5. **Approve.** The run's page shows the change file by file, with the words that changed marked. An agent can explain it above the files, as a simple flow and a performance flow; the guide counts for nothing in the approval (0072). People approve one candidate hash covering the source, patch, checks and rules, by typing its confirmation code. Rules can ask for more than one person, or a chief engineer, for some paths or for a change the trust core scores as risky; every point of the score comes with its reason. Anyone who may approve can instead decline the change, saying why, or send it back to the agent with notes. The next attempt starts from the same source with the notes in its task. It is checked and verified again, and needs its own approvals, up to the rules' attempt cap (three unless they say otherwise). Tollgate tells the people who can approve the change as soon as it waits, by email, Slack or Teams.
 6. **Deliver.** Tollgate recomputes the hash. If anything changed, nothing ships; otherwise it opens a pull request, ready or as a draft, and records signed evidence. The run's page then shows every check your other systems run there, such as CI, Snyk or SonarQube, and Tollgate's own check can wait for the ones your rules name (0073).
@@ -130,6 +132,19 @@ Each project then waits on the Projects page with everything it would get: the c
 A project may link to other repositories, as submodules or because a work tree was committed by accident. Those links stay out of the agent's copy and as they are in every change, and the project's card names them. A check that needs a submodule's files can't pass yet (0087).
 
 This is for someone who works alone, on the computer Tollgate runs on. A team's projects are added with `tollgate:project`.
+
+### Give a big task to a team
+
+One agent is best for a small task. For a big one that splits well, such as an API, its page and its docs, choose **A team** when you start a run.
+
+1. **The lead plans.** One agent reads the code and splits the task into parts. Each part has a task and the only files its agent may change. It can change nothing itself.
+2. **You start the plan.** The run waits, and its page shows who would do what. Press **See how it will go** to watch it on the picture first. Change a part, take one out, add one, or let one agent do it all. Starting the plan approves no code. If you'd rather not be asked, choose **Start at once**.
+3. **The agents work,** at the same time where the plan lets them, each in its own sealed copy with every other file locked. Agents of a later step see what the earlier ones made and what they said.
+4. **You approve one change.** Tollgate joins the parts itself, holds the whole change to your rules, runs every check on all of it, and asks you once.
+
+If one part fails, the team stops, and its page says which part and why. If the checks fail, or you send the change back, one agent goes on from what the team made. A team uses more of your plan or budget than one agent would.
+
+With "Claude Code on your computer", one command runs the whole team: it plans, shows you the plan in the terminal, and starts the agents side by side on your own Claude plan. Nobody sits beside them, so they can read and edit files in their own copy and can run nothing. From a terminal or the API, use `tollgate:run --team` or `"team": true` in `POST /api/runs`; add `--start-at-once` or `"start_at_once": true` to skip reading the plan. The rules set how many agents may share a task: up to 8, 4 when none says, 1 for no teams ([DECISIONS.md](docs/DECISIONS.md), 0088).
 
 ### Rule changes
 

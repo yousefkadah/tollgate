@@ -15,8 +15,9 @@ import DraftNote from '../../components/helper/DraftNote';
 import { draftSent, useDraft } from '../../components/helper/store';
 import Layout, { Badge, Hash, Section } from '../../components/Layout';
 import { RunMap } from '../../components/map/RunMap';
-import { Stepper, groupOf, stepDetail, whereItIs } from '../../components/progress';
+import { Stepper, type StepperItem, groupOf, stepDetail, whereItIs } from '../../components/progress';
 import { kindPaths } from '../../components/proposals';
+import { PartNote, TeamCard } from '../../components/teams/TeamCard';
 import type {
     AgentRun,
     AttemptBefore,
@@ -25,6 +26,7 @@ import type {
     GatewayRequest,
     GuidePlace,
     LoopRules,
+    PartOf,
     Project,
     RequestAnswers,
     Requirement,
@@ -34,6 +36,7 @@ import type {
     RunStep,
     SharedProps,
     ShownGuide,
+    Team,
     Verdict,
 } from '../../types';
 import { Icon, type IconName } from '../../components/icons';
@@ -109,6 +112,10 @@ interface Props {
     steps: RunStep[];
     /** The loop the run's rules set, unless they can't be read any more. */
     loopRules: LoopRules | null;
+    /** The agents that share the task, when several do. */
+    team: Team | null;
+    /** Which part of a team's task this is, when it is one. */
+    part: PartOf | null;
     /** How much of their Claude week the person reading this used, when it pays for the run. */
     week: { used_percent: number | null; limit_percent: number | null } | null;
 }
@@ -156,6 +163,8 @@ export default function Show({
     study,
     loopRules,
     week,
+    team,
+    part,
 }: Props) {
     const { auth } = usePage<SharedProps>().props;
     const [title, ...rest] = run.ticket.trim().split('\n');
@@ -185,7 +194,9 @@ export default function Show({
                         </Link>{' '}
                         / #{run.id}
                     </p>
-                    <h1 className="mt-1 text-2xl font-semibold break-words">{run.ticket_source?.title ?? title}</h1>
+                    <h1 className="mt-1 text-2xl font-semibold break-words">
+                        {part?.title ?? run.ticket_source?.title ?? title}
+                    </h1>
                     {!run.ticket_source && details && (
                         <details className="mt-1 text-sm">
                             <summary className="cursor-pointer text-sign">The whole task</summary>
@@ -239,15 +250,32 @@ export default function Show({
 
             {canStop && !ownComputer && stopping && (
                 <div className="mb-6 rounded-xl border border-stop/40 bg-white p-4 text-sm shadow-sm">
-                    <p className="font-medium">Stop this run?</p>
+                    <p className="font-medium">{part ? 'Stop the whole team?' : 'Stop this run?'}</p>
                     <StopForm
                         runId={run.id}
-                        says="Its agent ends now, and what it has done is thrown away. Nothing is delivered."
-                        stop="Stop the run"
+                        says={
+                            team || part
+                                ? 'Every agent of the team ends now, and what they have done is thrown away. Nothing is delivered.'
+                                : 'Its agent ends now, and what it has done is thrown away. Nothing is delivered.'
+                        }
+                        stop={part ? 'Stop the team' : 'Stop the run'}
                         keep="Let it go on"
                         onKeep={() => setStopping(false)}
                     />
                 </div>
+            )}
+
+            {part && <PartNote part={part} />}
+
+            {team && (
+                <TeamCard
+                    run={run}
+                    team={team}
+                    steps={steps}
+                    you={canApprove || approvedByYou}
+                    live={live}
+                    terminal={ownComputer?.opened_at === null ? (ownComputer.command ? 'yours' : 'theirs') : null}
+                />
             )}
 
             {run.challenger && <ChallengerNote draw={run.challenger} />}
@@ -278,6 +306,7 @@ export default function Show({
                     approvedByYou,
                     approvals: approvalsOf(run, stillNeeded, approvals.length),
                     declinedFor: declined?.reason ?? null,
+                    team,
                     next: next ? { id: next.id, number: next.number } : null,
                     mostCalls: MOST_CALLS,
                 }}
@@ -313,6 +342,7 @@ export default function Show({
                     byItself={run.by_itself}
                     task={run.ticket}
                     canStop={canStop}
+                    team={team}
                 />
             )}
 
@@ -336,7 +366,9 @@ export default function Show({
                         </p>
                         {next.by_itself === 'failed_checks' ? (
                             <p className="mt-0.5">
-                                The next attempt was told what failed, and starts from the same source.
+                                {team
+                                    ? 'One agent goes on from what the team made. It was told what failed.'
+                                    : 'The next attempt was told what failed, and starts from the same source.'}
                                 {run.agent === OWN_COMPUTER && ' It waits for whoever started this one to open it.'}
                             </p>
                         ) : next.by_itself === 'answered_request' ? (
@@ -508,6 +540,7 @@ export default function Show({
                     canSendBack={canSendBack}
                     attemptsLeft={attempts.max - run.attempt}
                     approvedByYou={approvedByYou}
+                    team={run.team || run.carries_on}
                     stillNeeded={stillNeeded}
                     challenger={run.challenger && challengerRan(run.challenger) ? run.challenger : null}
                 />
@@ -684,7 +717,7 @@ export default function Show({
             )}
 
             {!study && run.findings && (
-                <Section title="Findings">
+                <Section title={part ? 'What the agent said' : 'Findings'}>
                     <pre className="overflow-x-auto rounded-lg border border-rule bg-white p-4 font-mono text-xs whitespace-pre-wrap">
                         {run.findings}
                     </pre>
@@ -825,6 +858,7 @@ function ApprovalPanel({
     canSendBack,
     attemptsLeft,
     approvedByYou,
+    team,
     stillNeeded,
     challenger,
 }: {
@@ -835,6 +869,8 @@ function ApprovalPanel({
     canSendBack: boolean;
     attemptsLeft: number;
     approvedByYou: boolean;
+    /** Whether a team made the change, so the next attempt goes on from it. */
+    team: boolean;
     stillNeeded: Requirement[];
     challenger: ChallengerDraw | null;
 }) {
@@ -908,7 +944,7 @@ function ApprovalPanel({
                         : 'You cannot approve this change.'}
                 </p>
             )}
-            {canDecline && <NotReady runId={runId} canSendBack={canSendBack} attemptsLeft={attemptsLeft} />}
+            {canDecline && <NotReady runId={runId} canSendBack={canSendBack} attemptsLeft={attemptsLeft} team={team} />}
         </section>
     );
 }
@@ -917,7 +953,17 @@ function ApprovalPanel({
  * Sending back and declining, behind a second click under the approval form so neither
  * is done by reflex.
  */
-function NotReady({ runId, canSendBack, attemptsLeft }: { runId: number; canSendBack: boolean; attemptsLeft: number }) {
+function NotReady({
+    runId,
+    canSendBack,
+    attemptsLeft,
+    team,
+}: {
+    runId: number;
+    canSendBack: boolean;
+    attemptsLeft: number;
+    team: boolean;
+}) {
     const drafted = useDraft('send_back');
     const draft = canSendBack && drafted?.fields.run === runId ? drafted.fields : null;
     const [open, setOpen] = useState<'send-back' | 'decline' | null>(draft ? 'send-back' : null);
@@ -971,8 +1017,10 @@ function NotReady({ runId, canSendBack, attemptsLeft }: { runId: number; canSend
                                 What should the agent change?
                             </label>
                             <p className="mb-2 text-xs text-muted">
-                                The agent tries again from the same source with your notes and its last change. The new
-                                attempt is checked and verified again and needs its own approvals.{' '}
+                                {team
+                                    ? 'One agent goes on from the change as it is, with your notes.'
+                                    : 'The agent tries again from the same source with your notes and its last change.'}{' '}
+                                The new attempt is checked and verified again and needs its own approvals.{' '}
                                 {attemptsLeft === 1
                                     ? 'This is the last attempt the rules allow.'
                                     : `The rules allow ${attemptsLeft} more attempts.`}
@@ -1039,6 +1087,8 @@ function attemptState(status: AgentRun['status']): { icon: IconName; label: stri
     switch (status) {
         case 'sent_back':
             return { icon: 'reverted', label: 'Sent back', tone: 'bg-amber text-ink' };
+        case 'awaiting_plan':
+            return { icon: 'waiting', label: 'Its plan waits', tone: 'bg-amber/30 text-ink' };
         case 'awaiting_approval':
             return { icon: 'waiting', label: 'Waiting for approval', tone: 'bg-amber/30 text-ink' };
         case 'delivered':
@@ -1099,6 +1149,32 @@ function StopForm({
     );
 }
 
+/** The steps of a team on a person's own computer, as their terminal goes through them. */
+function teamSteps(team: Team): StepperItem[] {
+    const parts = team.plan?.parts ?? [];
+    const done = parts.filter((part) => part.state === 'done').length;
+    const planned = team.plan !== null || team.failure !== null;
+    const started = team.started_at !== null;
+    return [
+        {
+            label: 'Claude Code plans',
+            detail: planned ? 'Planned' : 'In a terminal on this computer',
+            state: planned ? 'done' : 'current',
+        },
+        {
+            label: 'You start the plan',
+            detail: started ? 'Started' : 'In the terminal, or here',
+            state: started ? 'done' : planned ? 'current' : 'waiting',
+        },
+        {
+            label: 'The agents work',
+            detail: started ? `${done} of ${parts.length} done` : 'At the same time where they can',
+            state: started ? 'current' : 'waiting',
+        },
+        { label: 'One change', detail: 'Tollgate joins and checks it', state: 'waiting' },
+    ];
+}
+
 /** The run waits for whoever started it: the command that opens Claude Code, and how to stop. */
 function OnTheirComputer({
     standing,
@@ -1107,6 +1183,7 @@ function OnTheirComputer({
     byItself,
     task,
     canStop,
+    team,
 }: {
     standing: OwnComputer;
     runId: number;
@@ -1114,6 +1191,7 @@ function OnTheirComputer({
     byItself: AgentRun['by_itself'];
     task: string;
     canStop: boolean;
+    team: Team | null;
 }) {
     const [asking, setAsking] = useState(false);
     const yours = standing.command !== null;
@@ -1129,9 +1207,11 @@ function OnTheirComputer({
                 <div className="min-w-44 flex-1">
                     <h2 id="own-computer" className="text-lg font-semibold">
                         {yours
-                            ? opened
-                                ? 'Claude Code is open on your computer'
-                                : 'Your turn: open Claude Code'
+                            ? team
+                                ? 'Your turn: run your team'
+                                : opened
+                                  ? 'Claude Code is open on your computer'
+                                  : 'Your turn: open Claude Code'
                             : `Waiting for ${requester}`}
                     </h2>
                     <p className="text-sm text-muted">
@@ -1147,19 +1227,23 @@ function OnTheirComputer({
             </header>
             <div className="p-5">
                 <Stepper
-                    items={[
-                        {
-                            label: 'Open it',
-                            detail: opened ? 'Opened' : 'In a terminal on this computer',
-                            state: opened ? 'done' : 'current',
-                        },
-                        {
-                            label: 'Work in Claude Code',
-                            detail: 'Leave with /exit when it is done',
-                            state: opened ? 'current' : 'waiting',
-                        },
-                        { label: 'Hand it over', detail: 'Tollgate checks the change', state: 'waiting' },
-                    ]}
+                    items={
+                        team
+                            ? teamSteps(team)
+                            : [
+                                  {
+                                      label: 'Open it',
+                                      detail: opened ? 'Opened' : 'In a terminal on this computer',
+                                      state: opened ? 'done' : 'current',
+                                  },
+                                  {
+                                      label: 'Work in Claude Code',
+                                      detail: 'Leave with /exit when it is done',
+                                      state: opened ? 'current' : 'waiting',
+                                  },
+                                  { label: 'Hand it over', detail: 'Tollgate checks the change', state: 'waiting' },
+                              ]
+                    }
                 />
                 {yours && !opened && byItself === 'failed_checks' && (
                     <p className="mt-5 flex items-start gap-2 rounded-lg bg-amber/20 p-3 text-sm">
@@ -1190,9 +1274,11 @@ function OnTheirComputer({
                     <div className="mt-5">
                         <CommandBox command={standing.command ?? ''} />
                         <p className="mt-2 text-xs text-muted">
-                            {opened
-                                ? 'Closed the terminal? Your work is kept. The same command hands it over, or goes on where you were.'
-                                : 'Claude Code first asks whether you trust the folder, which is a copy of your project. It runs outside Tollgate’s sandbox, so read what it asks to do before you allow it.'}
+                            {team
+                                ? 'One command does it all: it plans, shows you the plan, and runs the agents at the same time. The agents can read and edit files in their own copy, and can run nothing. Stopped halfway? The same command goes on where it was.'
+                                : opened
+                                  ? 'Closed the terminal? Your work is kept. The same command hands it over, or goes on where you were.'
+                                  : 'Claude Code first asks whether you trust the folder, which is a copy of your project. It runs outside Tollgate’s sandbox, so read what it asks to do before you allow it.'}
                         </p>
                     </div>
                 )}

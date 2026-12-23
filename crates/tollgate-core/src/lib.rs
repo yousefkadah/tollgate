@@ -28,6 +28,8 @@
 //!   allow it, and when it reaches the share of their week they set.
 //! - [`automatic`]: what Tollgate starts by itself: another attempt when checks failed, and
 //!   tickets someone marked.
+//! - [`team`]: several agents that share one task: who may write what, and joining what they
+//!   made into one change.
 //! - [`solo`]: when one person alone may approve their own rule change, and add projects
 //!   from the console.
 //! - [`plan`]: a person's own ChatGPT plan: what a sign-in must prove, and the token
@@ -83,6 +85,7 @@ pub mod scope;
 pub mod seal;
 pub mod solo;
 pub mod structure;
+pub mod team;
 pub mod ticket;
 pub mod tree;
 pub mod verify;

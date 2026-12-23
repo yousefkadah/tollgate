@@ -73,6 +73,7 @@ fn build() -> NewRun {
         ticket_source: None,
         improvement: None,
         by_itself: None,
+        team: None,
     }
 }
 

@@ -14,12 +14,11 @@ use serde_json::json;
 use tollgate_core::bundle::Bundle;
 use tollgate_core::hash::sha256;
 use tollgate_core::rules::DataClass;
-use tollgate_core::scope;
 use tollgate_core::verify::Report;
 
 use crate::actions::reviewers;
 use crate::actions::runs::{self, AgentRan, RunDirs};
-use crate::actions::{budgets, journal, notifications, rules};
+use crate::actions::{budgets, journal, notifications, rules, teams};
 use crate::models::{
     AgentRun, CheckSpec, JobKind, JobStatus, Organization, Project, ReviewerRun, RunStatus, ServiceSpec, Worker,
     WorkerJob, WorkerLocation,
@@ -110,7 +109,7 @@ pub async fn queue(run_id: u64, kind: JobKind) -> laravel::Result<u64> {
     })
     .await?;
     journal::record(&run, "job.queued", json!({ "job": job.id, "kind": kind })).await?;
-    if kind == JobKind::Person {
+    if kind == JobKind::Person && !run.is_part() {
         notifications::person_wanted(&run).await;
     }
     Ok(job.id)
@@ -153,6 +152,22 @@ pub async fn claim(worker: &Worker, sandbox: &str) -> laravel::Result<Option<Ass
         if taken == 0 {
             continue;
         }
+        // Two workers may each have counted on the other to stay free for a team's checks.
+        if many_hands(&run) && !may_take(&worker, sandbox, &job, &run).await? {
+            let mine = WorkerJob::query().filter(
+                WorkerJob::id.eq(job.id)
+                    & WorkerJob::status.eq(JobStatus::Claimed)
+                    & WorkerJob::worker_id.eq(worker.id),
+            );
+            update!(mine {
+                status: JobStatus::Queued,
+                worker_id: None,
+                sandbox: None,
+                claimed_at: None,
+            })
+            .await?;
+            continue;
+        }
         journal::record(
             &run,
             "job.claimed",
@@ -170,8 +185,19 @@ pub async fn claim(worker: &Worker, sandbox: &str) -> laravel::Result<Option<Ass
     Ok(None)
 }
 
+/// Whether several agents have a hand in the change `run` works on.
+fn many_hands(run: &AgentRun) -> bool {
+    run.team || run.is_part() || run.carries_on
+}
+
 async fn may_take(worker: &Worker, sandbox: &str, job: &WorkerJob, run: &AgentRun) -> laravel::Result<bool> {
     if run.status != RunStatus::Running {
+        return Ok(false);
+    }
+    // A part made while its team was being stopped is ended a moment after it.
+    if let Some(team) = run.team_run_id
+        && AgentRun::find_or_fail(team).await?.status != RunStatus::Running
+    {
         return Ok(false);
     }
     let project = Project::find_or_fail(run.project_id).await?;
@@ -181,16 +207,28 @@ async fn may_take(worker: &Worker, sandbox: &str, job: &WorkerJob, run: &AgentRu
     if rules::for_run(run).await?.sandbox_refusal(sandbox).is_some() {
         return Ok(false);
     }
-    if matches!(job.kind, JobKind::Checks | JobKind::Review) {
-        let agent = WorkerJob::first_where(
-            WorkerJob::agent_run_id.eq(run.id) & WorkerJob::kind.is_in([JobKind::Agent, JobKind::Person]),
-        )
-        .await?;
-        if agent.is_none_or(|agent| agent.worker_id == Some(worker.id)) {
-            return Ok(false);
-        }
+    let checks = matches!(job.kind, JobKind::Checks | JobKind::Review);
+    if !checks && !many_hands(run) {
+        return Ok(true);
     }
-    Ok(true)
+    let agents = WorkerJob::query()
+        .filter(
+            WorkerJob::agent_run_id.is_in(teams::makers(run).await?)
+                & WorkerJob::kind.is_in([JobKind::Agent, JobKind::Person]),
+        )
+        .get()
+        .await?;
+    let made = |worker: u64| agents.iter().any(|agent| agent.worker_id == Some(worker));
+    if checks {
+        return Ok(!agents.is_empty() && !made(worker.id));
+    }
+    // A team could use up every worker, and none would be left to check what it made.
+    let class = data_class(&project);
+    let others = Worker::query()
+        .filter(Worker::organization_id.eq(worker.organization_id) & Worker::id.ne(worker.id))
+        .get()
+        .await?;
+    Ok(others.iter().any(|other| other.may_see(class) && !made(other.id)))
 }
 
 async fn assign(job: &WorkerJob, mut run: AgentRun, sandbox: &str) -> laravel::Result<Assignment> {
@@ -199,9 +237,7 @@ async fn assign(job: &WorkerJob, mut run: AgentRun, sandbox: &str) -> laravel::R
         JobKind::Person => return Err(laravel::Error::msg("a person runs this agent, never a worker")),
         JobKind::Agent => {
             let rules = rules::for_run(&run).await?;
-            let sealed = RunDirs::of(run.id).sealed;
-            let mode = run.mode.core();
-            let read_only = task::spawn_blocking(move || scope::read_only_paths(mode, &rules.scope, &sealed)).await??;
+            let read_only = teams::read_only(&run, &rules, RunDirs::of(run.id).sealed).await?;
             let job = runs::agent_job(&mut run, read_only)
                 .await?
                 .ok_or_else(|| laravel::Error::msg("the run names an agent Tollgate doesn't have"))?;
@@ -301,8 +337,17 @@ pub async fn accept(worker: &Worker, job: &WorkerJob, result: JobResult) -> lara
         JobKind::Review => budgets::settle_reviewers(&run).await?,
         JobKind::Checks | JobKind::Person => {}
     }
-    workflow::resume(finished(run.id, job.kind), JobDone { job: job.id }).await?;
-    Ok(())
+    wake(&run, job).await
+}
+
+/// Tells the workflow that waits for `job`, which is done. The parts of a team have none of
+/// their own: the team's waits for all of them.
+async fn wake(run: &AgentRun, job: &WorkerJob) -> laravel::Result<()> {
+    let token = match run.team_run_id {
+        Some(team) => teams::parts_token(team),
+        None => finished(run.id, job.kind),
+    };
+    workflow::resume(token, JobDone { job: job.id }).await.map(drop)
 }
 
 /// The job that waits for the person who started `run` to run its agent, if it still does.
@@ -341,8 +386,7 @@ pub async fn accept_from_person(
     if answered == 0 {
         return Err(laravel::abort_with(409, "This run is no longer waiting for you."));
     }
-    workflow::resume(finished(run.id, JobKind::Person), JobDone { job: job.id }).await?;
-    Ok(())
+    wake(run, job).await
 }
 
 /// After the agent job: stops the run if no worker finished it in time or the worker
@@ -525,7 +569,11 @@ async fn answer(run: &mut AgentRun, job: &WorkerJob, task: &str) -> laravel::Res
             return Ok(None);
         }
         let failure = format!(
-            "No worker could {task} in time. A worker takes a job only for code no more sensitive than its limit, in a sandbox the rules accept, and never the checks of a run whose agent it ran."
+            "No worker could {task} in time. A worker takes a job only for code no more sensitive than its limit, in a sandbox the rules accept, and never the checks of a run whose agent it ran.{}",
+            match many_hands(run) {
+                true => " For a team, one worker is kept free for the checks, so it takes at least two.",
+                false => "",
+            }
         );
         runs::end(run, RunStatus::Failed, &failure).await?;
         return Ok(None);

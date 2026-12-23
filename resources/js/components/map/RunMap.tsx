@@ -91,8 +91,10 @@ export function RunMap({
 
     const story = tell(steps[index], told, patch);
     const sentBack = run.status === 'sent_back' && index === here;
-    const delivers = run.mode === 'build';
-    const checked = run.mode !== 'analyze';
+    // The checks and the approval are for a team's whole change, not for one agent's part of it.
+    const part = run.team_run_id !== null;
+    const delivers = run.mode === 'build' && !part;
+    const checked = run.mode !== 'analyze' && !part;
     const own = run.agent === OWN_COMPUTER;
     const waitedFor = story.at === 'you' && story.tone === 'you' && !sentBack;
 
@@ -141,7 +143,7 @@ export function RunMap({
             <div className="grid @4xl:grid-cols-[minmax(0,1fr)_19rem]">
                 <div className="min-w-0">
                     <ul className="flex flex-wrap gap-2 px-4 pt-3 pb-2 sm:px-5 sm:pb-0">
-                        <Chip label={`${agentName(run.agent)} is`} tone={agentTone(told)}>
+                        <Chip label={told.team ? 'The team is' : `${agentName(run.agent)} is`} tone={agentTone(told)}>
                             {agentDoes(told, steps[here].key, steps[here].state)}
                         </Chip>
                         {delivers && (
@@ -157,7 +159,7 @@ export function RunMap({
                         <LoopScene
                             names={{
                                 project: short(told.project.name),
-                                agent: agentShort(run.agent),
+                                agent: told.team ? 'Your team' : agentShort(run.agent),
                                 person: person(told),
                                 host: hostNames[told.project.code_host],
                             }}
@@ -169,12 +171,14 @@ export function RunMap({
                             paths={paths}
                             moving={ended ? [] : moving}
                             agent={
-                                on('agent') && story.tone === 'bad'
+                                (on('agent') || on('plan')) && story.tone === 'bad'
                                     ? 'bad'
-                                    : on('agent') && steps[index].state !== 'waiting'
+                                    : (on('agent') || (on('plan') && story.tone !== 'you')) &&
+                                        steps[index].state !== 'waiting'
                                       ? 'work'
                                       : 'rest'
                             }
+                            crew={on('plan') ? 1 : told.team?.plan?.parts.length}
                             waitedFor={waitedFor}
                             gate={
                                 gateShut
@@ -284,7 +288,8 @@ function person({ run, approvers, canApprove, approvedByYou, requester, loopRule
     return requester.you && loopRules?.requester_may_approve ? 'You' : 'A person';
 }
 
-function waitsFor({ run, canApprove, approvedByYou, ownComputer, requester, steps }: Told): string {
+function waitsFor({ run, canApprove, approvedByYou, ownComputer, requester, steps, team }: Told): string {
+    if (run.status === 'awaiting_plan') return team?.can_start ? 'You' : requester.name;
     if (run.status === 'awaiting_approval') return canApprove && !approvedByYou ? 'You' : 'Another person';
     if (ownComputer) return ownComputer.yours ? 'You' : requester.name;
     if (steps.some((step) => step.key === 'merged' && step.state === 'current')) return 'The merge';
@@ -292,7 +297,7 @@ function waitsFor({ run, canApprove, approvedByYou, ownComputer, requester, step
 }
 
 function agentTone({ run, ownComputer, steps }: Told): Tone | undefined {
-    if (steps.some((step) => step.key === 'agent' && step.state === 'failed')) return 'bad';
+    if (steps.some((step) => ['agent', 'plan'].includes(step.key) && step.state === 'failed')) return 'bad';
     if (run.status === 'rejected') return 'bad';
     return ownComputer?.yours && !ownComputer.opened ? 'you' : undefined;
 }
@@ -301,7 +306,9 @@ function agentDoes({ run, ownComputer, next }: Told, key: string, state: string)
     if (run.status === 'queued') return 'Waiting to start';
     if (run.status === 'sent_back') return next ? `On attempt ${next.number}` : 'Sent back';
     if (key === 'sealed') return state === 'failed' ? 'Not started' : 'Getting ready';
-    if (key === 'agent') {
+    if (run.status === 'awaiting_plan') return 'Waiting for its plan’s start';
+    if (key === 'plan' && state === 'current' && !ownComputer) return 'Planning';
+    if (key === 'agent' || key === 'plan') {
         if (state === 'failed') return 'Stopped';
         if (ownComputer) return ownComputer.opened ? 'Open' : 'Not open yet';
         return 'Working';
@@ -414,7 +421,8 @@ function rulesOf({ run, loopRules, week, requester, approvals }: Told): Rule[] {
             note: 'Checked at the gate',
         });
     }
-    if (run.mode !== 'analyze') {
+    const part = run.team_run_id !== null;
+    if (run.mode !== 'analyze' && !part) {
         rules.push({
             key: 'checks',
             icon: 'check',
@@ -422,7 +430,7 @@ function rulesOf({ run, loopRules, week, requester, approvals }: Told): Rule[] {
             note: loopRules.checks.length > 0 ? 'Run in the clean room' : 'Nothing tests the change',
         });
     }
-    if (run.mode === 'build') {
+    if (run.mode === 'build' && !part) {
         if (loopRules.reviewers.length > 0) {
             rules.push({
                 key: 'reviewers',
@@ -483,7 +491,9 @@ function YourLoop({ told, on, bad }: { told: Told; on: RuleKey[]; bad: boolean }
     const rules = rulesOf(told);
     return (
         <div className="border-t border-rule bg-paper/40 p-4 sm:p-5 @4xl:flex-1">
-            <h3 className="text-xs text-muted">The loop your rules set</h3>
+            <h3 className="text-xs text-muted">
+                {told.run.team_run_id === null ? 'The loop your rules set' : 'What your rules hold this part to'}
+            </h3>
             {rules.length === 0 ? (
                 <p className="mt-2 text-sm">This run’s rules can’t be read any more, so nobody can approve it.</p>
             ) : (

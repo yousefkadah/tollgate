@@ -1,5 +1,6 @@
 mod ask;
 mod claude;
+mod claude_team;
 mod guide;
 mod projects;
 mod quickstart;

@@ -73,6 +73,7 @@ export function Hash({ value, length = 12 }: { value: string | null | undefined;
 const statusStyles: Record<string, string> = {
     queued: 'bg-rule/50 text-muted',
     running: 'bg-live/15 text-live-deep',
+    awaiting_plan: 'bg-amber text-ink',
     awaiting_approval: 'bg-amber text-ink',
     approved: 'bg-good/60 text-ink',
     delivered: 'bg-sign text-white',

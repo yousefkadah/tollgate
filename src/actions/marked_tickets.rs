@@ -28,9 +28,10 @@ use crate::models::{
 const EVERY: i64 = 50;
 
 /// The runs that haven't ended.
-const UNDER_WAY: [RunStatus; 4] = [
+const UNDER_WAY: [RunStatus; 5] = [
     RunStatus::Queued,
     RunStatus::Running,
+    RunStatus::AwaitingPlan,
     RunStatus::AwaitingApproval,
     RunStatus::Approved,
 ];
@@ -232,6 +233,7 @@ async fn start(
             ticket_source: Some(issue.ticket.source()),
             improvement: None,
             by_itself: Some(ByItself::MarkedTicket),
+            team: None,
         },
     )
     .await
@@ -240,7 +242,7 @@ async fn start(
 /// How many of the project's changes that began with a marked ticket haven't ended,
 /// whichever attempt each is at.
 async fn under_way(project: &Project) -> laravel::Result<u32> {
-    let runs = AgentRun::query()
+    let runs = AgentRun::whole()
         .filter(AgentRun::project_id.eq(project.id) & AgentRun::status.is_in(UNDER_WAY))
         .get()
         .await?;

@@ -195,7 +195,7 @@ pub fn kept_from_agents(scope: &EffectiveScope, path: &str, folder: bool) -> boo
 }
 
 /// The files `scope` keeps from agents, in words. The built-in ones go without saying.
-fn limits(scope: &EffectiveScope) -> String {
+pub(crate) fn limits(scope: &EffectiveScope) -> String {
     let mut protected: Vec<&str> = scope
         .protected()
         .map(|(_, pattern)| pattern.as_str())

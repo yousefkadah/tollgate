@@ -105,6 +105,16 @@ pub enum Error {
         /// Why it was refused.
         reason: String,
     },
+    /// A rule about how many agents may share a task can't be read as written.
+    InvalidTeam {
+        /// Why it was refused.
+        reason: String,
+    },
+    /// What the agents of a team made doesn't add up to one change.
+    NotJoined {
+        /// Why it was refused.
+        reason: String,
+    },
     /// A later attempt at a change that can't be one, such as one without notes.
     InvalidAttempt {
         /// Why it was refused.
@@ -155,6 +165,8 @@ impl fmt::Display for Error {
             Error::InvalidReview { reason } => write!(f, "invalid review: {reason}"),
             Error::InvalidRequest { reason } => write!(f, "invalid rule for pull requests: {reason}"),
             Error::InvalidAutomatic { reason } => write!(f, "invalid rule for starting by itself: {reason}"),
+            Error::InvalidTeam { reason } => write!(f, "invalid rule for teams: {reason}"),
+            Error::NotJoined { reason } => write!(f, "the parts can't be joined: {reason}"),
             Error::InvalidAttempt { reason } => write!(f, "not a valid attempt: {reason}"),
             Error::InvalidArchive { reason } => write!(f, "not a valid tar archive: {reason}"),
         }

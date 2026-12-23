@@ -41,7 +41,7 @@ export interface SystemMapData {
 
 /** What waits for the person reading the page, by what it is. */
 export interface WaitingRef {
-    kind: 'change' | 'own_computer' | 'rules' | 'proposal' | 'ticket';
+    kind: 'change' | 'plan' | 'own_computer' | 'rules' | 'proposal' | 'ticket';
     id: number;
 }
 
@@ -54,6 +54,7 @@ export function doing(run: PlacedRun, yours: boolean): string {
         case 'sealed':
             return run.status === 'queued' ? 'Waiting to start' : 'Sealing a copy';
         case 'agent':
+            if (run.status === 'awaiting_plan') return yours ? 'Its plan waits for you' : 'Its plan waits for a person';
             if (run.agent !== OWN_COMPUTER) return 'Working';
             if (run.unopened) return yours ? 'Waits for you to open Claude Code' : 'Waits for its person';
             return yours ? 'Open on your computer' : 'On its person’s computer';

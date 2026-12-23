@@ -6,13 +6,13 @@ use laravel::task;
 use tollgate_core::sandbox::Exit;
 use tollgate_core::tree::ChangeKind;
 
-use super::guide;
+use super::{claude_team, guide};
 use crate::actions::own_computer::{self, Made, Next, Session};
 use crate::actions::runs;
 use crate::models::{AgentRun, ByItself, RunStatus, User};
 
 /// How often a session reads what Claude Code reported.
-const PULSE: Duration = Duration::from_millis(250);
+pub(super) const PULSE: Duration = Duration::from_millis(250);
 
 /// Run Claude Code on this computer, signed in as yourself, for a run that waits for you.
 /// When you leave it, Tollgate takes the change and checks it like any other.
@@ -40,8 +40,15 @@ pub async fn claude(
 
     // Ctrl+C is for Claude Code, which shares this terminal.
     let _shutdown = console.trap_shutdown()?;
+    // A part is worked on with the rest of its team.
+    if let Some(team) = AgentRun::find(id).await?.and_then(|run| run.team_run_id) {
+        id = team;
+    }
     loop {
-        let code = take_on(console, id, &version).await?;
+        let code = match AgentRun::find(id).await? {
+            Some(run) if run.team => claude_team::take_on(console, id, &version).await?,
+            _ => take_on(console, id, &version).await?,
+        };
         let Some(next) = own_computer::next_attempt(id).await? else {
             return Ok(code);
         };
@@ -58,7 +65,7 @@ pub async fn claude(
 }
 
 /// Opens run `id` for its person, until they hand it over, leave it for later or give it up.
-async fn take_on(console: &mut Console, id: u64, version: &str) -> laravel::Result<u8> {
+pub(super) async fn take_on(console: &mut Console, id: u64, version: &str) -> laravel::Result<u8> {
     let session = match own_computer::open(id, version).await {
         Ok(session) => session,
         Err(error) => {
@@ -67,7 +74,8 @@ async fn take_on(console: &mut Console, id: u64, version: &str) -> laravel::Resu
         }
     };
     console.info(format!(
-        "Run {id} on {}: {}",
+        "Run {} on {}: {}",
+        session.run.team_run_id.unwrap_or(id),
         session.project.name,
         session.run.ticket.lines().next().unwrap_or_default()
     ));
@@ -123,7 +131,7 @@ async fn take_on(console: &mut Console, id: u64, version: &str) -> laravel::Resu
             }
             Next::HandOver => {
                 console.info("Handing the change over. Tollgate checks it now.");
-                let run = session.hand_over(made, exit, worked).await?;
+                let run = session.hand_over(made, exit, worked, None).await?;
                 let code = report(console, &run);
                 guide::offer(console, &run, version).await?;
                 return Ok(code);
@@ -176,11 +184,11 @@ async fn work(session: &Session) -> laravel::Result<Exit> {
     Ok(ended(status))
 }
 
-fn ended(status: ExitStatus) -> Exit {
+pub(super) fn ended(status: ExitStatus) -> Exit {
     status.code().map_or(Exit::Signal, Exit::Code)
 }
 
-fn show(console: &mut Console, made: &Made) {
+pub(super) fn show(console: &mut Console, made: &Made) {
     let changes = &made.inspection.changes;
     if changes.is_empty() {
         console.info("Nothing has changed yet.");
@@ -227,7 +235,7 @@ async fn next(console: &mut Console, made: &Made) -> laravel::Result<Next> {
 }
 
 /// Says how the run stands once its change is handed over.
-fn report(console: &mut Console, run: &AgentRun) -> u8 {
+pub(super) fn report(console: &mut Console, run: &AgentRun) -> u8 {
     let url = runs::run_url(run.id);
     match run.status {
         RunStatus::AwaitingApproval => {

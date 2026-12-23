@@ -113,7 +113,7 @@ impl Form {
                 "approvals",
             ],
             Form::Channel => &["kind", "name", "team", "events"],
-            Form::Run => &["project", "task", "mode"],
+            Form::Run => &["project", "task", "mode", "team"],
             Form::SendBack => &["run", "notes"],
         }
     }

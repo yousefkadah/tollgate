@@ -42,6 +42,7 @@ export type RunStatus =
     | 'rejected'
     | 'failed'
     | 'completed'
+    | 'awaiting_plan'
     | 'awaiting_approval'
     | 'approved'
     | 'delivered'
@@ -49,6 +50,65 @@ export type RunStatus =
     | 'declined'
     | 'stopped'
     | 'sent_back';
+
+/** One agent's part of a task, as the plan has it. */
+export interface PlannedPart {
+    title: string;
+    task: string;
+    /** The only paths its agent may change. */
+    paths: string[];
+    /** Its place in the order. Parts with the same number work at the same time. */
+    step: number;
+}
+
+export interface TeamPlan<P extends PlannedPart = PlannedPart> {
+    summary: string;
+    parts: P[];
+}
+
+export type PartState = 'later' | 'waiting' | 'working' | 'done' | 'failed' | 'stopped';
+
+/** A part with how its agent is getting on, once it has one. */
+export interface TeamPart extends PlannedPart {
+    state: PartState;
+    run: number | null;
+    since: string | null;
+    until: string | null;
+    files: number | null;
+    said: string | null;
+    failure: string | null;
+    spent_cents: number | null;
+}
+
+/** The agents that share a run's task. */
+export interface Team {
+    /** Whether whoever started the run asked to read the plan before the agents start. */
+    see_first: boolean;
+    plan: TeamPlan<TeamPart> | null;
+    /** Why the lead's answer held no plan. */
+    failure: string | null;
+    /** Whether a person changed the lead's plan. */
+    changed: boolean;
+    started_at: string | null;
+    started_by: string | null;
+    /** How many steps' parts are in the change so far. */
+    joined_steps: number;
+    /** The most agents the rules let share a task. */
+    most: number;
+    can_start: boolean;
+    spent_cents: number;
+    plan_tokens: number;
+}
+
+/** Which part of which team's task a run is. */
+export interface PartOf {
+    run: number;
+    task: string;
+    title: string | null;
+    paths: string[] | null;
+    number: number;
+    of: number | null;
+}
 
 /** How far a run got on one step. */
 export type StepState = 'done' | 'current' | 'failed' | 'waiting';
@@ -278,6 +338,12 @@ export interface AgentRun {
     budget_reserved_cents: number;
     budget_spent_cents: number;
     ticket_source: TicketSource | null;
+    /** Whether several agents share the task. */
+    team: boolean;
+    /** The team's run, when this is one of its agents. */
+    team_run_id: number | null;
+    /** Whether it goes on from the change of the team before it. */
+    carries_on: boolean;
     review: Review | null;
     delivery: Delivery | null;
     outcome: Outcome | null;
@@ -542,6 +608,8 @@ export interface RuleDocument {
     agent_services?: boolean | null;
     /** Whether people may run Claude Code on their own computer, outside the sandbox. Any level saying no wins. */
     own_computer?: boolean | null;
+    /** How many agents may share one task. One means there are no teams. The lowest level wins. */
+    team_size?: number | null;
     challenger?: ChallengerDocument | null;
     automatic?: AutomaticDocument | null;
     request?: RequestDocument | null;

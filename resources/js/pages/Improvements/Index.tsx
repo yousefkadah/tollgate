@@ -92,6 +92,7 @@ function whereItIs(improvement: Listed): { text: string; tone: string } {
     if (stopped.includes(improvement.run_status)) return { text: 'Run stopped', tone: 'text-stop' };
     if (improvement.merged) return { text: 'Merged, follow-up due', tone: 'text-ink' };
     if (improvement.run_status === 'awaiting_approval') return { text: 'Run waiting for approval', tone: 'text-ink' };
+    if (improvement.run_status === 'awaiting_plan') return { text: 'Its plan waits for a person', tone: 'text-ink' };
     if (improvement.run_status === 'delivered') return { text: 'Delivered, not merged', tone: 'text-ink' };
     return { text: 'Run in progress', tone: 'text-ink' };
 }

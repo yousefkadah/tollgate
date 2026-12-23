@@ -12,6 +12,8 @@ interface Props {
     runs: AgentRun[];
     projects: Project[];
     steps: Record<number, RunStep[]>;
+    /** How many agents share the task of each team's run, once it is planned. */
+    agents: Record<number, number>;
     /** The organization this person may add a project to here, if there is one. */
     addProject: number | null;
 }
@@ -22,12 +24,12 @@ const REFRESH_MS = 4000;
 /** The group the address asks for, as the dashboard's tiles do. */
 const asked = (url: string) => groups.find((g) => url.endsWith(`?show=${g.key}`))?.key ?? 'all';
 
-export default function Index({ runs, projects, steps, addProject }: Props) {
+export default function Index({ runs, projects, steps, agents, addProject }: Props) {
     const { url } = usePage();
     const [filter, setFilter] = useState<RunGroup | 'all'>(asked(url));
     const projectName = (id: number) => projects.find((p) => p.id === id)?.name ?? `#${id}`;
     const live = runs.some((run) => groupOf[run.status] === 'in_progress');
-    const { start, stop } = usePoll(REFRESH_MS, { only: ['runs', 'steps', 'guide'] }, { autoStart: false });
+    const { start, stop } = usePoll(REFRESH_MS, { only: ['runs', 'steps', 'agents', 'guide'] }, { autoStart: false });
     useEffect(() => {
         if (live) start();
         else stop();
@@ -115,6 +117,14 @@ export default function Index({ runs, projects, steps, addProject }: Props) {
                                                         <span className="truncate font-medium">
                                                             {run.ticket_source?.title ?? run.ticket}
                                                         </span>
+                                                        {run.team && (
+                                                            <span className="flex shrink-0 items-center gap-1 rounded-full bg-tint px-2 py-0.5 text-xs font-medium text-sign">
+                                                                <Icon name="team" className="size-3" />
+                                                                {agents[run.id] > 1
+                                                                    ? `${agents[run.id]} agents`
+                                                                    : 'Team'}
+                                                            </span>
+                                                        )}
                                                         {run.attempt > 1 && (
                                                             <span className="flex shrink-0 items-center gap-1 rounded-full bg-amber/25 px-2 py-0.5 text-xs font-medium">
                                                                 <Icon name="reverted" className="size-3" />

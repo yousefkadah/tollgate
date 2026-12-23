@@ -13,9 +13,11 @@ use crate::integrations::OutcomeState;
 use crate::models::{AgentRun, CodeHost, RunEvent, RunMode, RunStatus};
 
 /// The journal entries that mark a step done, for loading only those.
-pub const KINDS: [&str; 6] = [
+pub const KINDS: [&str; 8] = [
     "sealed",
     "agent.finished",
+    "team.started",
+    "team.joined",
     "scope.checked",
     "verified",
     "approved",
@@ -45,7 +47,8 @@ pub enum StepState {
 
 /// A run's steps for its mode. Analyze runs end after the scope check, assist runs after
 /// verification, and build runs go on to approval, delivery and, on a code host, the merge.
-fn plan(mode: RunMode, host: CodeHost) -> &'static [(&'static str, &'static str)] {
+/// A team plans before its agents start.
+fn plan(run: &AgentRun, host: CodeHost) -> Vec<(&'static str, &'static str)> {
     const BUILD: [(&str, &str); 7] = [
         ("sealed", "Sealed"),
         ("agent", "Agent"),
@@ -68,13 +71,25 @@ fn plan(mode: RunMode, host: CodeHost) -> &'static [(&'static str, &'static str)
         ("scope", "Scope check"),
         ("finished", "Finished"),
     ];
-    match mode {
+    // An agent of a team ends once its part is made; the checks are for the whole change.
+    const PART: [(&str, &str); 4] = [
+        ("sealed", "Sealed"),
+        ("agent", "Agent"),
+        ("scope", "Scope check"),
+        ("finished", "Ready to join"),
+    ];
+    let mut steps = match run.mode {
+        _ if run.is_part() => PART.to_vec(),
         // Nothing tells Tollgate when the owner of a local repository merges a change.
-        RunMode::Build if host == CodeHost::Local => &BUILD[..6],
-        RunMode::Build => &BUILD,
-        RunMode::Assist => &ASSIST,
-        RunMode::Analyze => &ANALYZE,
+        RunMode::Build if host == CodeHost::Local => BUILD[..6].to_vec(),
+        RunMode::Build => BUILD.to_vec(),
+        RunMode::Assist => ASSIST.to_vec(),
+        RunMode::Analyze => ANALYZE.to_vec(),
+    };
+    if run.team {
+        steps.splice(1..2, [("plan", "Plan"), ("agent", "Agents")]);
     }
+    steps
 }
 
 /// The steps of `run` on a repository at `host`, from its journal entries in `events`
@@ -105,6 +120,14 @@ pub fn of(run: &AgentRun, host: CodeHost, events: &[RunEvent]) -> Vec<Step> {
         };
         match key {
             "sealed" => checked("sealed"),
+            "plan" => checked("team.started"),
+            "agent" if run.team => events
+                .iter()
+                .filter(|event| event.agent_run_id == run.id && event.kind == "team.joined")
+                .find(|event| {
+                    serde_json::from_str::<Value>(&event.payload).is_ok_and(|payload| payload["last"] == true)
+                })
+                .map(|event| (StepState::Done, event.created_at)),
             "agent" => checked("agent.finished"),
             "scope" => checked("scope.checked"),
             "verified" => checked("verified"),
@@ -132,9 +155,9 @@ pub fn of(run: &AgentRun, host: CodeHost, events: &[RunEvent]) -> Vec<Step> {
             | RunStatus::Stopped
     );
     let mut reached_end = false;
-    plan(run.mode, host)
-        .iter()
-        .map(|&(key, label)| {
+    plan(run, host)
+        .into_iter()
+        .map(|(key, label)| {
             let (state, at) = if reached_end {
                 (StepState::Waiting, None)
             } else {
@@ -181,6 +204,7 @@ pub async fn of_each(runs: &[AgentRun], hosts: &BTreeMap<u64, CodeHost>) -> lara
 
 /// The runs that need nobody now: queued, at work, or approved and being delivered.
 pub const IN_PROGRESS: [RunStatus; 3] = [RunStatus::Queued, RunStatus::Running, RunStatus::Approved];
+const AWAITING: [RunStatus; 2] = [RunStatus::AwaitingApproval, RunStatus::AwaitingPlan];
 const DONE: [RunStatus; 2] = [RunStatus::Delivered, RunStatus::Completed];
 const STOPPED: [RunStatus; 5] = [
     RunStatus::Rejected,
@@ -194,6 +218,7 @@ const STOPPED: [RunStatus; 5] = [
 #[derive(Debug, Serialize)]
 pub struct Counts {
     pub in_progress: u64,
+    /// Changes that wait for an approval, and plans that wait for someone to start them.
     pub awaiting_approval: u64,
     pub done_this_week: u64,
     pub stopped_this_week: u64,
@@ -204,14 +229,14 @@ pub async fn counts(projects: &[u64]) -> laravel::Result<Counts> {
     let lately = AgentRun::updated_at.ge(week);
     Ok(Counts {
         in_progress: among(projects, &IN_PROGRESS).count().await?,
-        awaiting_approval: among(projects, &[RunStatus::AwaitingApproval]).count().await?,
+        awaiting_approval: among(projects, &AWAITING).count().await?,
         done_this_week: among(projects, &DONE).filter(lately.clone()).count().await?,
         stopped_this_week: among(projects, &STOPPED).filter(lately).count().await?,
     })
 }
 
 fn among(projects: &[u64], statuses: &[RunStatus]) -> Builder<AgentRun> {
-    AgentRun::query().filter(AgentRun::project_id.is_in(projects.to_vec()) & AgentRun::status.is_in(statuses.to_vec()))
+    AgentRun::whole().filter(AgentRun::project_id.is_in(projects.to_vec()) & AgentRun::status.is_in(statuses.to_vec()))
 }
 
 /// How many runs were done and stopped in the quarter hour that starts at `at`. The

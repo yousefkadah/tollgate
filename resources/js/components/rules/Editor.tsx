@@ -263,6 +263,9 @@ export function readDocument(value: unknown): RuleDocument | string {
     if (document.own_computer != null && typeof document.own_computer !== 'boolean') {
         return '“own_computer” must be null, true or false.';
     }
+    if (document.team_size != null && !isWhole(document.team_size)) {
+        return '“team_size” must be null or a whole number.';
+    }
     if (document.challenger != null) {
         const challenger = document.challenger;
         if (!isRecord(challenger)) return '“challenger” must be null or an object.';
@@ -787,6 +790,54 @@ function AgentThatReads({
     );
 }
 
+/** The most agents any rules may let share a task, as the trust core has it. */
+const MOST_AGENTS = 8;
+
+/** How many agents may share a task, drawn as that many. */
+function TeamSize({ value, onChange }: { value: number | null; onChange: (value: number | null) => void }) {
+    const says =
+        value === null
+            ? 'Another level decides, or up to 4 may.'
+            : value === 1
+              ? 'One agent does each task. There are no teams.'
+              : `Up to ${value} agents share a task.`;
+    return (
+        <div>
+            <div className="flex flex-wrap items-center gap-2">
+                <button
+                    type="button"
+                    aria-pressed={value === null}
+                    onClick={() => onChange(null)}
+                    className={`min-h-9 rounded-lg border px-3 text-sm ${
+                        value === null ? 'border-sign bg-tint font-medium text-sign' : 'border-rule hover:border-sign'
+                    }`}
+                >
+                    Leave to other levels
+                </button>
+                <div id="team_size" className="flex flex-wrap gap-1" role="group" aria-label="Agents on one task">
+                    {Array.from({ length: MOST_AGENTS }, (_, index) => index + 1).map((count) => (
+                        <button
+                            key={count}
+                            type="button"
+                            aria-pressed={value === count}
+                            aria-label={count === 1 ? 'One agent' : `${count} agents`}
+                            onClick={() => onChange(count)}
+                            className={`flex size-8 items-center justify-center rounded-lg border text-sm tabular-nums transition-colors ${
+                                value !== null && count <= value
+                                    ? 'border-sign bg-sign font-medium text-white'
+                                    : 'border-rule hover:border-sign'
+                            }`}
+                        >
+                            {count}
+                        </button>
+                    ))}
+                </div>
+            </div>
+            <p className="mt-2 text-sm text-muted">{says}</p>
+        </div>
+    );
+}
+
 export default function RulesEditor({ document, onChange, options }: Props) {
     const set = (patch: Partial<RuleDocument>) => onChange({ ...document, ...patch });
     const review = document.review ?? null;
@@ -1155,6 +1206,20 @@ export default function RulesEditor({ document, onChange, options }: Props) {
                             const next = { ...document };
                             if (choice === 'unset') delete next.own_computer;
                             else next.own_computer = choice === 'yes';
+                            onChange(next);
+                        }}
+                    />
+                </Field>
+                <Field
+                    label="Agents on one task"
+                    htmlFor="team_size"
+                    hint="How many may share a task as a team. The change they make together is checked and approved like any other. The lowest number any level names wins, and 4 may when none does."
+                >
+                    <TeamSize
+                        value={document.team_size ?? null}
+                        onChange={(team_size) => {
+                            const next: RuleDocument = { ...document, team_size };
+                            if (team_size === null) delete next.team_size;
                             onChange(next);
                         }}
                     />

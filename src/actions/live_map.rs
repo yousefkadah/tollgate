@@ -143,7 +143,7 @@ pub async fn of(organizations: &[Organization], projects: &[Project]) -> laravel
         .filter(Integration::organization_id.is_in(organizations.iter().map(|o| o.id).collect::<Vec<_>>()))
         .pluck(Integration::provider)
         .await?;
-    let latest = AgentRun::query()
+    let latest = AgentRun::whole()
         .filter(AgentRun::project_id.is_in(ids.clone()))
         .latest(AgentRun::id)
         .limit(LOOKED_AT)
@@ -172,11 +172,12 @@ pub async fn of(organizations: &[Organization], projects: &[Project]) -> laravel
 /// The runs under way or waiting, then the requests open for review, then the merged
 /// changes whose audit is still to come. Newest first in each.
 async fn placed(projects: &[Project], ids: &[u64]) -> laravel::Result<Vec<Placed>> {
-    let of_projects = || AgentRun::query().filter(AgentRun::project_id.is_in(ids.to_vec()));
+    let of_projects = || AgentRun::whole().filter(AgentRun::project_id.is_in(ids.to_vec()));
     let active = of_projects()
         .filter(AgentRun::status.is_in([
             RunStatus::Queued,
             RunStatus::Running,
+            RunStatus::AwaitingPlan,
             RunStatus::AwaitingApproval,
             RunStatus::Approved,
         ]))
@@ -250,6 +251,7 @@ async fn placed(projects: &[Project], ids: &[u64]) -> laravel::Result<Vec<Placed
 fn station(run: &AgentRun, step: &Step) -> &'static str {
     match step.key {
         "approved" if run.status == RunStatus::Running => "reviewers",
+        "plan" => "agent",
         key => key,
     }
 }

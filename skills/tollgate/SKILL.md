@@ -47,6 +47,7 @@ Read only what the question needs. Start with plain `tollgate:see` unless they n
 
 - **What needs me?** Go by what is stuck longest and by risk. Give each one line: what it is, why it matters, and what to do on its page.
 - **Explain a change.** Say what it does in plain words, then walk through it in the order that makes it easiest to follow. Compare it with the task: what was asked and isn't there, what is there and wasn't asked. Say what the checks prove and what they don't.
+- **Explain a team's plan, or whether it is a good split.** Say who does what and in which order. Look for parts that need the same file, a part whose task leans on something another one is still making, work of the task no part has, and a plan one agent would do as well. The owner starts the plan, changes it, or has one agent do it all, on the run's page.
 - **What should I check before I approve?** Name at most five places, by file, with what could be wrong at each. Never say that it is safe to approve.
 - **Why did it fail?** Find the first thing that went wrong, not the last message. Say whether the task, the rules, the checks or the agent has to change, and fill in a run with a better task if that helps.
 - **Write what to send back.** Tell the agent what to change, where, and how it will know it is right. Leave out what is fine.
@@ -74,7 +75,7 @@ TOLLGATE tollgate:fill <file>
 
 To fill in a form, add `form` and `fields`, one form in a file. Leave out what you don't know. The owner opens it from the page, filled in, and sends it.
 
-A task for an agent. `mode` is `build` for a change to deliver, `assist` to make and check one without delivering it, or `analyze` to only read and report:
+A task for an agent. Add `"team": true` only for a big task that splits into parts in different files: one agent plans, the owner starts the plan, several work at once, and the owner approves one change. `mode` is `build` for a change to deliver, `assist` to make and check one without delivering it, or `analyze` to only read and report:
 
 ```json
 {

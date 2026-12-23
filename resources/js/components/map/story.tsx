@@ -1,12 +1,12 @@
 import { Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
-import type { AgentRun, GatewayRequest, LoopRules, Project, RunEvent, RunStep } from '../../types';
+import type { AgentRun, GatewayRequest, LoopRules, Project, RunEvent, RunStep, Team } from '../../types';
 import { Hash } from '../Layout';
 import { readPatch } from '../changes/patch';
 import { agentLogos } from '../logos';
 import { LinkPaths } from '../projects/LeftOut';
-import { OWN_COMPUTER, agentLabels } from '../rules/summary';
+import { OWN_COMPUTER, agentLabels, dollars } from '../rules/summary';
 import { tokens } from '../tokens';
 import { type Movement, type Place, hostNames, inWords, lasting } from './LoopScene';
 import type { NoteRow, Tone } from './drawing';
@@ -31,6 +31,8 @@ export interface Told {
     /** How many approvals the change has, of how many it needs. Unknown until it is scored. */
     approvals: { have: number; need: number } | null;
     declinedFor: string | null;
+    /** The agents that share the task, when several do. */
+    team: Team | null;
     /** The attempt that answers the notes this one was sent back with. */
     next: { id: number; number: number } | null;
     /** The most model calls the page is sent. */
@@ -56,6 +58,7 @@ export interface Story {
 
 const placeOf: Record<string, Place> = {
     sealed: 'agent',
+    plan: 'agent',
     agent: 'agent',
     scope: 'gate',
     verified: 'checks',
@@ -67,6 +70,7 @@ const placeOf: Record<string, Place> = {
 
 /** What each step will do, for one the run hasn't reached. */
 const ahead: Record<string, [string, string]> = {
+    plan: ['Then the lead plans', 'It reads the sealed copy and says which agent does what. It changes nothing.'],
     agent: ['Then the agent works', 'It gets the sealed copy and the task. It never sees the real code.'],
     scope: [
         'Then the gate compares every file',
@@ -126,7 +130,12 @@ export function tell(step: RunStep, told: Told, patch: string | null): Story {
         rules: [] as RuleKey[],
     };
     if (step.state === 'waiting') {
-        const [title, text] = ahead[step.key] ?? [step.label, ''];
+        const [title, text] =
+            told.team && step.key === 'agent'
+                ? ['Then the agents work', 'Each gets a sealed copy of its own, and can change only its part.']
+                : run.team_run_id !== null && step.key === 'finished'
+                  ? ['Then its part is joined', 'Tollgate puts it together with what the other agents made.']
+                  : (ahead[step.key] ?? [step.label, '']);
         const over = told.steps.some((other) => other.state === 'failed');
         return { ...base, title, text, tag: over ? 'Not reached' : 'Not yet', tone: 'now' };
     }
@@ -149,8 +158,13 @@ export function tell(step: RunStep, told: Told, patch: string | null): Story {
     switch (step.key) {
         case 'sealed':
             return { ...said, ...sealed(told, now, failed, why) };
+        case 'plan':
+            return { ...said, ...planning(told, told.team, now, failed, why) };
         case 'agent':
-            return { ...said, ...atWork(step, told, now, failed, why) };
+            return {
+                ...said,
+                ...(told.team ? together(told, told.team, now, failed, why) : atWork(step, told, now, failed, why)),
+            };
         case 'scope':
             return { ...said, ...gate(told, patch, now, failed) };
         case 'verified':
@@ -211,6 +225,110 @@ function sealed({ run, events }: Told, now: boolean, failed: boolean, why: strin
                 : []),
         ],
         moving: failed ? [] : [{ way: 'seal', kind: 'copy' }],
+    };
+}
+
+/** What a team on someone's own computer needs from them, unless Claude Code is open there. */
+function waitsForTerminal({ ownComputer, requester }: Told): Part | null {
+    if (!ownComputer || ownComputer.opened) return null;
+    const { yours } = ownComputer;
+    return {
+        tag: yours ? 'Your turn' : 'Waiting',
+        tone: 'you',
+        title: yours ? 'Start your team in a terminal' : `Waiting for ${requester.name}`,
+        text: `One command plans, runs every agent and hands the change over, on ${yours ? 'your' : 'their'} own Claude plan.`,
+        action: (
+            <a href="#own-computer" className={button}>
+                {yours ? 'Show the command' : 'See what it waits for'}
+            </a>
+        ),
+    };
+}
+
+/** The lead's plan: being made, waiting for whoever starts it, or started. */
+function planning(told: Told, team: Team | null, now: boolean, failed: boolean, why: string): Part {
+    const { run, requester } = told;
+    const count = team?.plan?.parts.length ?? 0;
+    const facts: [string, ReactNode][] = count > 0 ? [['Agents', `${count} of at most ${team?.most ?? count}`]] : [];
+    if (failed) return { facts, title: 'It stopped before a plan started', text: why };
+    if (run.status === 'awaiting_plan') {
+        return {
+            facts,
+            tag: team?.can_start ? 'Waiting for you' : 'Waiting',
+            tone: 'you',
+            title: team?.can_start ? 'Read the plan and start it' : `Waiting for ${requester.name}`,
+            text: 'The plan says who does what, never what is allowed. Starting it approves no code.',
+            action: (
+                <a href="#team" className={button}>
+                    {team?.can_start ? 'Read the plan' : 'See the plan'}
+                </a>
+            ),
+        };
+    }
+    const terminal = now ? waitsForTerminal(told) : null;
+    if (terminal) return { facts, ...terminal };
+    return {
+        facts,
+        title: now
+            ? 'The lead reads the code and plans'
+            : count === 1
+              ? 'One agent got the whole task'
+              : 'The plan was started',
+        text: now
+            ? 'It says which agent does what, and which files each may change. It changes nothing itself.'
+            : 'Every agent is held to its own part, and all of them to your rules.',
+        moving: now && run.route !== null ? [{ way: 'talk', kind: 'talk', both: true }] : [],
+    };
+}
+
+/** The agents of a team at work, each on its part. */
+function together(told: Told, team: Team, now: boolean, failed: boolean, why: string): Part {
+    const { run } = told;
+    const terminal = now ? waitsForTerminal(told) : null;
+    const parts = team.plan?.parts ?? [];
+    const done = parts.filter((part) => part.state === 'done').length;
+    const own = run.agent === OWN_COMPUTER;
+    const alone = parts.length === 1;
+    return {
+        facts: [
+            ['Parts done', `${done} of ${parts.length}`],
+            ...(team.spent_cents > 0 ? [['Spent together', dollars(team.spent_cents)] as [string, ReactNode]] : []),
+        ],
+        title: failed
+            ? 'One part didn’t work out'
+            : now
+              ? alone
+                  ? 'The agent is working'
+                  : `${count(parts.length, 'agent')} share the task`
+              : alone
+                ? 'The agent handed its work over'
+                : 'The parts became one change',
+        text: failed
+            ? why
+            : now
+              ? 'Each works in a sealed copy of its own and can change only its part.'
+              : own
+                ? 'They ran outside Tollgate’s sandbox, so Tollgate rebuilt every part on its own copy before joining them.'
+                : 'Tollgate looked at the files of every part itself, and joined them.',
+        moving: !failed && (own || run.route !== null) ? [{ way: 'talk', kind: 'talk', both: true }] : [],
+        note:
+            parts.length > 1
+                ? {
+                      title: 'Who does what',
+                      rows: rows(parts, (part) => ({
+                          text: tail(part.title),
+                          mark: part.state === 'done' ? 'ok' : part.state === 'failed' ? 'no' : 'busy',
+                      })),
+                  }
+                : undefined,
+        // What an agent couldn't finish broke no rule.
+        rules: failed ? [] : ['protected', 'limit'],
+        action: (
+            <a href="#team" className={button}>
+                See who does what
+            </a>
+        ),
+        ...terminal,
     };
 }
 
@@ -554,6 +672,13 @@ function merge({ run }: Told, now: boolean, failed: boolean): Part {
 
 function ended(run: AgentRun, now: boolean): Part {
     const analysis = run.mode === 'analyze';
+    if (run.team_run_id !== null) {
+        return {
+            at: 'gate',
+            title: now ? 'Handing its part over' : 'Its part is ready to join',
+            text: 'Tollgate puts it together with what the other agents made. The checks and the approval are for the whole change.',
+        };
+    }
     return {
         title: now ? 'Finishing' : analysis ? 'The findings are ready' : 'The change is ready to read',
         text: analysis

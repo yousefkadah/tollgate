@@ -137,6 +137,9 @@ export function StepStrip({ steps }: { steps: (RunStep & { warn?: boolean })[] }
     );
 }
 
+/** Whether several agents share the run's task: a team plans before they start. */
+const isTeam = (steps: RunStep[]) => steps.some((step) => step.key === 'plan');
+
 const doing: Record<string, string> = {
     sealed: 'Sealing a copy',
     scope: 'Checking the scope',
@@ -154,6 +157,8 @@ export function whereItIs(run: Pick<AgentRun, 'status' | 'agent'>, steps: RunSte
         if (run.status === 'stopped') return 'Stopped by a person';
         if (run.status === 'sent_back') return 'Sent back for another attempt';
         if (failed.key === 'merged') return 'Closed without merging';
+        if (failed.key === 'plan') return 'Stopped before a plan started';
+        if (failed.key === 'agent' && isTeam(steps)) return 'An agent’s part failed';
         if (failed.key === 'delivered') return 'Delivery refused';
         if (failed.key === 'scope') return 'Stopped by the scope rules';
         if (failed.key === 'verified') return 'Checks failed';
@@ -163,7 +168,12 @@ export function whereItIs(run: Pick<AgentRun, 'status' | 'agent'>, steps: RunSte
         if (run.status === 'queued') return 'Queued';
         if (current.key === 'approved') return run.status === 'running' ? 'Reviewers at work' : 'Waiting for approval';
         if (current.key === 'merged') return 'Open for review';
+        if (current.key === 'plan') {
+            if (run.status === 'awaiting_plan') return 'The plan waits for a person';
+            return run.agent === OWN_COMPUTER ? 'Waiting for Claude Code on a person’s computer' : 'The lead plans';
+        }
         if (current.key === 'agent') {
+            if (isTeam(steps) && run.agent !== OWN_COMPUTER) return 'Agents at work';
             return run.agent === OWN_COMPUTER ? 'Waiting for Claude Code on a person’s computer' : 'Agent at work';
         }
         return doing[current.key] ?? `${current.label}…`;
@@ -187,7 +197,8 @@ export function stepDetail(run: Pick<AgentRun, 'status' | 'agent'>, step: RunSte
         if (run.status === 'queued') return 'Queued';
         if (step.key === 'approved') return run.status === 'running' ? 'Reviewers at work' : 'Waiting for approval';
         if (step.key === 'merged') return 'Open for review';
-        if (step.key === 'agent' && run.agent === OWN_COMPUTER) return 'On their computer';
+        if (run.status === 'awaiting_plan') return 'Waits for a person';
+        if (['plan', 'agent'].includes(step.key) && run.agent === OWN_COMPUTER) return 'On their computer';
         return 'In progress';
     }
     return '';
@@ -200,6 +211,7 @@ export const groupOf: Record<RunStatus, RunGroup> = {
     queued: 'in_progress',
     running: 'in_progress',
     approved: 'in_progress',
+    awaiting_plan: 'awaiting_approval',
     awaiting_approval: 'awaiting_approval',
     delivered: 'done',
     completed: 'done',
@@ -213,7 +225,7 @@ export const groupOf: Record<RunStatus, RunGroup> = {
 
 export const groups: { key: RunGroup; label: string; icon: IconName; dot: string }[] = [
     { key: 'in_progress', label: 'In progress', icon: 'progress', dot: 'bg-live' },
-    { key: 'awaiting_approval', label: 'Waiting for approval', icon: 'waiting', dot: 'bg-amber' },
+    { key: 'awaiting_approval', label: 'Waiting for a person', icon: 'waiting', dot: 'bg-amber' },
     { key: 'done', label: 'Done', icon: 'check', dot: 'bg-sign' },
     { key: 'stopped', label: 'Stopped', icon: 'stop', dot: 'bg-stop' },
 ];

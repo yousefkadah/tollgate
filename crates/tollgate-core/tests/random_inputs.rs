@@ -1,6 +1,6 @@
 //! Thousands of generated hostile inputs for the parts that read untrusted input:
 //! path normalization, path patterns, the manifest scanner, the scope check, bundles, tar
-//! archives and reviewers' answers. Each checks invariants, not examples, and must never
+//! archives, reviewers' answers and the plans and changes of a team. Each checks invariants, not examples, and must never
 //! panic. Dependency-free, so it runs on stable in CI; the coverage-guided fuzz targets in
 //! `fuzz/` run nightly in CI.
 //!
@@ -16,9 +16,10 @@ use tollgate_core::glob::{Pattern, fold_path, normalize_path};
 use tollgate_core::hash::sha256;
 use tollgate_core::patch::Patch;
 use tollgate_core::review::{Review, ReviewRules, ReviewerRule, Severity, Verdict};
-use tollgate_core::rules::{ALWAYS_PROTECTED, EffectiveScope, ScopeRules};
+use tollgate_core::rules::{ALWAYS_PROTECTED, EffectiveScope, Mode, ScopeRules};
 use tollgate_core::scope::{self, Violation};
 use tollgate_core::seal::Seal;
+use tollgate_core::team::{Done, Drafted, Plan, join};
 use tollgate_core::tree::{Change, ChangeKind, Entry, EntryKind, Manifest};
 
 /// xorshift64*: small, fast and reproducible from its seed.
@@ -822,5 +823,153 @@ fn a_reviewers_answer_only_ever_adds_to_what_a_change_needs() {
                 assert_eq!(normalize_path(path).ok().as_deref(), Some(path.as_str()), "seed {seed}");
             }
         }
+    }
+}
+
+/// Random paths a part may write.
+fn random_reaches(rng: &mut Rng) -> Vec<String> {
+    (0..1 + rng.below(3))
+        .map(|_| match (rng.chance(4), rng.chance(60)) {
+            (true, _) => "**".to_string(),
+            (_, true) => format!("{}/**", random_path(rng)),
+            _ => random_path(rng),
+        })
+        .collect()
+}
+
+// Two agents work at the same time only if their paths can't meet, so nothing one may
+// write is ever something the other may write, not even by another spelling of its name.
+#[test]
+fn parts_that_work_at_once_never_own_the_same_file() {
+    let (mut rng, seed) = Rng::from_env();
+    let scope = EffectiveScope::resolve(&[ScopeRules::new("org", Some(&["**"]), &[], None).unwrap()]).unwrap();
+    let (mut apart, mut met) = (0, 0);
+    for round in 0..iterations() / 4 {
+        let parts: Vec<Drafted> = (0..2)
+            .map(|i| Drafted {
+                title: format!("part {i}"),
+                task: "Do it.".into(),
+                paths: random_reaches(&mut rng),
+                step: 1,
+            })
+            .collect();
+        let Ok(plan) = Plan::new("Two parts.", parts.clone(), &scope, 4) else {
+            met += 1;
+            continue;
+        };
+        apart += 1;
+        let narrowed: Vec<EffectiveScope> = plan.parts().iter().map(|part| part.narrow(&scope).unwrap()).collect();
+        for _ in 0..20 {
+            // A file of the first part's, spelled as it likes, or anything at all.
+            let path = random_path(&mut rng);
+            let twin = match rng.below(3) {
+                0 => path.to_uppercase(),
+                1 => path.to_lowercase(),
+                _ => path.clone(),
+            };
+            assert!(
+                narrowed[0].denial(&path).is_some() || narrowed[1].denial(&twin).is_some(),
+                "seed {seed}, round {round}: {path} and {twin} belong to both of {parts:?}"
+            );
+        }
+    }
+    assert!(apart > 0 && met > 0, "seed {seed}: {apart} apart, {met} met");
+}
+
+// Whatever a few agents do to their own folders at the same time, the joined tree is the
+// one all of their changes give, and the patch of the whole is that change.
+#[test]
+fn a_joined_tree_is_every_parts_change_and_nothing_else() {
+    let (mut rng, seed) = Rng::from_env();
+    let base = std::env::temp_dir().join(format!("tollgate-random-teams-{}", std::process::id()));
+    let _cleanup = Trees(base.clone());
+    let anywhere = EffectiveScope::resolve(&[ScopeRules::new("org", Some(&["**"]), &[], None).unwrap()]).unwrap();
+    let folders = ["api", "web", "docs"];
+    let mut joined = 0;
+
+    for case in 0..(iterations() / 1000).clamp(20, 200) {
+        let dir = base.join(case.to_string());
+        let context = format!("seed {seed}, case {case}");
+        let sealed = dir.join("sealed");
+        let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        files.insert("README.md".into(), b"start\n".to_vec());
+        for folder in folders {
+            for i in 0..rng.below(5) {
+                files.insert(format!("{folder}/{i}/file"), random_bytes(&mut rng));
+            }
+        }
+        write_all(&sealed, &files);
+        let seal = Seal {
+            base_commit: "0".repeat(40),
+            included: Vec::new(),
+            manifest: Manifest::scan(&sealed).unwrap(),
+            submodules: Vec::new(),
+            dir: sealed,
+        };
+        let plan = Plan::new(
+            "By folder.",
+            folders
+                .iter()
+                .map(|folder| Drafted {
+                    title: format!("the {folder}"),
+                    task: "Change it.".into(),
+                    paths: vec![format!("{folder}/**")],
+                    step: 1,
+                })
+                .collect(),
+            &anywhere,
+            4,
+        )
+        .unwrap();
+
+        let mut wanted = files.clone();
+        let mut patches = Vec::new();
+        for (part, folder) in plan.parts().iter().zip(folders) {
+            let mut mine = files.clone();
+            for _ in 0..rng.below(6) {
+                let path = format!("{folder}/{}/file", rng.below(8));
+                match rng.chance(30) {
+                    true => mine.remove(&path),
+                    false => mine.insert(path, random_bytes(&mut rng)),
+                };
+            }
+            wanted.retain(|path, _| !path.starts_with(&format!("{folder}/")));
+            wanted.extend(
+                mine.iter()
+                    .filter(|(path, _)| path.starts_with(&format!("{folder}/")))
+                    .map(|(path, bytes)| (path.clone(), bytes.clone())),
+            );
+            let work = dir.join(folder);
+            write_all(&work, &mine);
+            let scope = part.narrow(&anywhere).unwrap();
+            let inspection = scope::inspect(Mode::Build, &scope, &seal, &work).unwrap();
+            assert!(inspection.report.passed(), "{context}: {:?}", inspection.report);
+            patches.push(Patch::build(&seal, &work, &inspection, &dir.join("scratch")).unwrap());
+        }
+        let done: Vec<Done<'_>> = plan
+            .parts()
+            .iter()
+            .zip(&patches)
+            .map(|(part, patch)| Done { part, patch })
+            .collect();
+        let out = dir.join("joined");
+        let made = join(&seal, &done, &out, &dir.join("joining")).unwrap();
+        let expected = dir.join("expected");
+        write_all(&expected, &wanted);
+        assert_eq!(made, Manifest::scan(&expected).unwrap(), "{context}");
+        joined += usize::from(made != seal.manifest);
+    }
+    assert!(joined > 0, "seed {seed}: no case changed anything");
+}
+
+fn random_bytes(rng: &mut Rng) -> Vec<u8> {
+    (0..rng.below(60)).map(|_| rng.next() as u8).collect()
+}
+
+fn write_all(root: &Path, files: &BTreeMap<String, Vec<u8>>) {
+    for (path, bytes) in files {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
     }
 }

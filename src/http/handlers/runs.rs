@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::actions::live_map::LoopRules;
 use crate::actions::runs::{self as stages, NewRun};
-use crate::actions::{change_sets, guides, own_computer, plans, progress, project_uses, rules, studies};
+use crate::actions::{change_sets, guides, own_computer, plans, progress, project_uses, rules, studies, teams};
 use crate::integrations::{Connection, TicketSource, tickets};
 use crate::models::{
     AgentRun, AgentRunPolicy, Approval, CodeHost, GatewayRequest, Membership, Organization, OrganizationPolicy,
@@ -57,6 +57,12 @@ pub struct StartRun {
     follows: Option<u64>,
     /// The suggestion of a study it carries out.
     suggestion: Option<u64>,
+    /// Whether a team of agents shares the task.
+    #[serde(default)]
+    team: bool,
+    /// Whether the team starts without a person having read its plan.
+    #[serde(default)]
+    start_at_once: bool,
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
@@ -72,7 +78,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     let answered = AgentRun::query()
         .filter(AgentRun::previous_run_id.is_not_null())
         .select_column(AgentRun::previous_run_id);
-    let runs = AgentRun::query()
+    let runs = AgentRun::whole()
         .filter(
             AgentRun::project_id.is_in(project_ids)
                 & AgentRun::status.ne(RunStatus::SentBack)
@@ -86,9 +92,10 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     let steps = progress::of_each(&runs, &hosts).await?;
 
     let add_project = where_to_add(&user).await?;
+    let agents = teams::sizes(&runs).await?;
     Ok(inertia::render(
         "Runs/Index",
-        props! { runs, projects, steps, addProject => add_project },
+        props! { runs, projects, steps, agents, addProject => add_project },
     ))
 }
 
@@ -231,11 +238,15 @@ pub async fn create(
     }
 
     let mut own_computer = Vec::new();
+    // How many agents may share a task in each project.
+    let mut team_sizes = BTreeMap::new();
     for project in &projects {
         let levels = rules::in_force(project).await?;
-        if rules::combine(&levels).is_ok_and(|rules| rules.own_computer) {
+        let Ok(rules) = rules::combine(&levels) else { continue };
+        if rules.own_computer {
             own_computer.push(project.id);
         }
+        team_sizes.insert(project.id, rules.team_size);
     }
 
     Ok(inertia::render(
@@ -249,6 +260,7 @@ pub async fn create(
             suggested,
             previewError => preview_error,
             ownComputer => own_computer,
+            teamSizes => team_sizes,
             addProject => where_to_add(&user).await?,
         },
     ))
@@ -333,6 +345,9 @@ pub async fn store(
             ticket_source,
             improvement: None,
             by_itself: None,
+            team: form.team.then_some(teams::Wanted {
+                see_first: !form.start_at_once,
+            }),
         },
         follows,
     )
@@ -450,7 +465,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
     let guide = guides::shown(&agent_run, &user).await?;
     // Only a change that is there to read says anything about the projects that use it.
     let mut used_by = Vec::new();
-    if agent_run.mode == RunMode::Build && agent_run.patch.is_some() {
+    if agent_run.mode == RunMode::Build && agent_run.patch.is_some() && !agent_run.is_part() {
         // A guide says nothing about a project linked after it was written.
         let writer = guides::writer(&agent_run).await?;
         for (other, link) in project_uses::users_of(project.id).await? {
@@ -503,6 +518,8 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             changeSet => change_sets::of(&agent_run).await?,
             mayLetGo => may_let_go,
             steps,
+            team => teams::shown(&agent_run, &user).await?,
+            part => teams::part_shown(&agent_run).await?,
             // Whether its findings are a study, which has a page of its own.
             study => studies::done_by(&agent_run).await?.is_some(),
             loopRules => in_force.as_ref().map(LoopRules::of),

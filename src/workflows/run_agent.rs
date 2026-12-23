@@ -52,59 +52,7 @@ impl RunAgent {
             return Ok(());
         }
 
-        if !run.step("inspect", heap(|| runs::inspect(id))).await? || self.mode == RunMode::Analyze {
-            return Ok(());
-        }
-
-        let verified = if self.on_workers {
-            let job = run
-                .step("checks job", heap(|| coordinator::queue(id, JobKind::Checks)))
-                .await?;
-            run.wait_for(finished(id, JobKind::Checks))
-                .timeout(coordinator::patience(JobKind::Checks))
-                .await?;
-            run.step("verify", heap(|| coordinator::finish_checks(id, job))).await?
-        } else {
-            run.step("verify", heap(|| runs::verify(id))).await?
-        };
-        if !verified {
-            // Starts another attempt where the rules say so. That one is a run of its own.
-            return run.step("retry", heap(|| runs::retry(id))).tries(1).await;
-        }
-
-        if self.mode == RunMode::Assist {
-            return run.step("complete", heap(|| runs::complete(id))).await;
-        }
-
-        // Reviewers only ever add to what the change needs, so they never stop the run.
-        let reviewed = if !self.on_workers {
-            run.step("review", heap(|| reviewers::review(id))).tries(1).await?
-        } else if run.step("reviewers", heap(|| reviewers::needed(id))).await? {
-            let job = run
-                .step("review job", heap(|| coordinator::queue(id, JobKind::Review)))
-                .await?;
-            run.wait_for(finished(id, JobKind::Review))
-                .timeout(coordinator::patience(JobKind::Review))
-                .await?;
-            run.step("review", heap(|| coordinator::finish_review(id, job)))
-                .tries(1)
-                .await?
-        } else {
-            true
-        };
-        if !reviewed {
-            return Ok(());
-        }
-
-        let candidate = run.step("candidate", heap(|| runs::propose_candidate(id))).await?;
-        let decision = run.wait_for(runs::approval_token(id, &candidate)).await?;
-        // Declining ended the run already; there is nothing left to do.
-        let Some(approval_id) = decision.approval_id else {
-            return Ok(());
-        };
-        run.step("deliver", heap(|| runs::deliver(id, approval_id))).await?;
-
-        Ok(())
+        heap(|| after_the_agent(run, id, self.mode, self.on_workers)).await
     }
 
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
@@ -112,9 +60,67 @@ impl RunAgent {
     }
 }
 
+/// Everything that follows once there is a tree with a change in it, whoever made it: the
+/// scope check, the required checks, the reviewers, the approval and the delivery.
+pub(super) async fn after_the_agent(run: &Run, id: u64, mode: RunMode, on_workers: bool) -> laravel::Result<()> {
+    if !run.step("inspect", heap(|| runs::inspect(id))).await? || mode == RunMode::Analyze {
+        return Ok(());
+    }
+
+    let verified = if on_workers {
+        let job = run
+            .step("checks job", heap(|| coordinator::queue(id, JobKind::Checks)))
+            .await?;
+        run.wait_for(finished(id, JobKind::Checks))
+            .timeout(coordinator::patience(JobKind::Checks))
+            .await?;
+        run.step("verify", heap(|| coordinator::finish_checks(id, job))).await?
+    } else {
+        run.step("verify", heap(|| runs::verify(id))).await?
+    };
+    if !verified {
+        // Starts another attempt where the rules say so. That one is a run of its own.
+        return run.step("retry", heap(|| runs::retry(id))).tries(1).await;
+    }
+
+    if mode == RunMode::Assist {
+        return run.step("complete", heap(|| runs::complete(id))).await;
+    }
+
+    // Reviewers only ever add to what the change needs, so they never stop the run.
+    let reviewed = if !on_workers {
+        run.step("review", heap(|| reviewers::review(id))).tries(1).await?
+    } else if run.step("reviewers", heap(|| reviewers::needed(id))).await? {
+        let job = run
+            .step("review job", heap(|| coordinator::queue(id, JobKind::Review)))
+            .await?;
+        run.wait_for(finished(id, JobKind::Review))
+            .timeout(coordinator::patience(JobKind::Review))
+            .await?;
+        run.step("review", heap(|| coordinator::finish_review(id, job)))
+            .tries(1)
+            .await?
+    } else {
+        true
+    };
+    if !reviewed {
+        return Ok(());
+    }
+
+    let candidate = run.step("candidate", heap(|| runs::propose_candidate(id))).await?;
+    let decision = run.wait_for(runs::approval_token(id, &candidate)).await?;
+    // Declining ended the run already; there is nothing left to do.
+    let Some(approval_id) = decision.approval_id else {
+        return Ok(());
+    };
+    run.step("deliver", heap(|| runs::deliver(id, approval_id))).await?;
+
+    Ok(())
+}
+
 /// Makes a step's future on the heap, in a stack frame that is gone once it is made.
 /// Approval resumes the workflow on the request's own stack, which `handle` would
 /// otherwise fill with room for every step.
-fn heap<F: Future>(step: impl FnOnce() -> F) -> Pin<Box<F>> {
+pub(super) fn heap<F: Future>(step: impl FnOnce() -> F) -> Pin<Box<F>> {
     Box::pin(step())
 }

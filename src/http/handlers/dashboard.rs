@@ -56,7 +56,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 
 /// The runs under way, newest first, with how far each has got.
 async fn running(projects: &[Project], ids: &[u64]) -> laravel::Result<Vec<Value>> {
-    let runs = AgentRun::query()
+    let runs = AgentRun::whole()
         .filter(AgentRun::project_id.is_in(ids.to_vec()) & AgentRun::status.is_in(progress::IN_PROGRESS))
         .latest(AgentRun::id)
         .limit(6)
