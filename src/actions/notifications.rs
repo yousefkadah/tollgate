@@ -3,15 +3,16 @@
 //! Queued messages retry on their own.
 
 use laravel::notification;
+use tollgate_core::own_computer::Window;
 use tollgate_core::review::{Assessment, Shortfall};
 use tollgate_core::ticket;
 
 use crate::actions::runs;
 use crate::models::{
-    AgentRun, ByItself, Improvement, Membership, NotificationChannel, NotificationEvent, Organization, Project, Role,
-    RuleLevel, RuleSet, RuleVersion, RunStatus, User,
+    AgentRun, ByItself, Improvement, Membership, NotificationChannel, NotificationEvent, Organization, Project,
+    Reached, Role, RuleLevel, RuleSet, RuleVersion, RunStatus, User, resets_in,
 };
-use crate::notifications::{Notice, Person, Subject};
+use crate::notifications::{Notice, Person, PlanNotice, Subject};
 use crate::support::artifacts::StoredAssessment;
 
 const TITLE_CHARS: usize = 120;
@@ -177,6 +178,81 @@ pub async fn proposal_waiting(project: &Project, improvement: &Improvement) {
         tell(notice, people).await
     };
     log(NotificationEvent::ProposalWaiting, result.await);
+}
+
+/// A limit of `person`'s own Claude plan is reached: tell them, and nobody else.
+pub async fn plan_limit_reached(person: &User, reached: Reached) {
+    let share = reached.used.percent();
+    let resets = resets_in(reached.used);
+    let detail = if reached.by_share {
+        format!(
+            "{share}% of it is used, and you set Tollgate to stop there. Runs on your computer go on once it resets {resets}, or as soon as you raise your limit. What Claude Code did so far is kept."
+        )
+    } else {
+        format!(
+            "All of it is used. It resets {resets}. What Claude Code did so far in your runs is kept, and you can hand it over now or go on later."
+        )
+    };
+    tell_about_plan(
+        person,
+        PlanNotice {
+            event: NotificationEvent::PlanLimitReached,
+            heading: match reached.used.window() {
+                Window::FiveHours => "Your Claude 5-hour limit is reached",
+                Window::Week => "Your Claude weekly limit is reached",
+            }
+            .to_string(),
+            detail,
+            action: "See your plan".to_string(),
+            url: format!("{}/accounts", app_url()),
+        },
+    )
+    .await;
+}
+
+/// The limit `person` was told about has reset. `waiting` are the runs that wait for their
+/// Claude Code.
+pub async fn plan_limit_reset(person: &User, waiting: &[AgentRun]) {
+    let (detail, action, url) = match waiting {
+        [] => (
+            "Runs on your computer can go on.".to_string(),
+            "See your plan",
+            format!("{}/accounts", app_url()),
+        ),
+        [run] => (
+            format!("{} waits for your Claude Code.", run_title(run)),
+            "Open the run",
+            runs::run_url(run.id),
+        ),
+        runs => (
+            format!("{} runs wait for your Claude Code.", runs.len()),
+            "See what waits",
+            format!("{}/dashboard", app_url()),
+        ),
+    };
+    tell_about_plan(
+        person,
+        PlanNotice {
+            event: NotificationEvent::PlanLimitReset,
+            heading: "Your Claude limit has reset".to_string(),
+            detail,
+            action: action.to_string(),
+            url,
+        },
+    )
+    .await;
+}
+
+async fn tell_about_plan(user: &User, notice: PlanNotice) {
+    let event = notice.event;
+    let result = async {
+        let person = Person::of(user).await?;
+        if person.hears(event) {
+            notification::to(&person).queue(notice).await?;
+        }
+        Ok(())
+    };
+    log(event, result.await);
 }
 
 /// The run's title: its tracker ticket's, as a reader sees it, or "Run #12". Never the

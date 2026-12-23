@@ -20,14 +20,20 @@ interface ChatGpt {
     weekly_token_limit: number | null;
 }
 
-/** What a person's own Claude Code last said of their week, and where they want it to stop. */
+/** What a person's own Claude Code last said of its limits, and where they want it to stop. */
 interface Claude {
     week_limit_percent: number | null;
     /** Null until Claude Code reports a week, and once that week is over. */
     week_used_percent: number | null;
     week_resets_at: string | null;
+    five_hour_limit_percent: number | null;
+    five_hour_used_percent: number | null;
+    five_hour_resets_at: string | null;
     reported_at: string | null;
+    /** Whether a share they set is reached, so runs on their computer stop. */
     stopped: boolean;
+    /** The limit that is reached, by their share or because nothing is left. */
+    reached: 'five_hours' | 'week' | null;
 }
 
 interface Place {
@@ -165,13 +171,17 @@ export default function Index({ chatgpt, claude, sign_in, days, models, organiza
     );
 }
 
-/** Claude Code on the person's own computer: allow it, start a run, and see the week it reports. */
+/** Claude Code on the person's own computer: allow it, start a run, and see the limits it reports. */
 function ClaudePlan({ claude, organizations }: { claude: Claude | null; organizations: Place[] }) {
     const allowed = organizations.some((place) => place.own_computer.allowed);
     const mine = organizations.find((place) => place.own_computer.rule_set !== null);
-    const used = claude?.week_used_percent ?? null;
-    const [text, style, icon] = claude?.stopped
-        ? (['Weekly limit reached', 'bg-amber text-ink', 'warning'] as const)
+    const limits = claude ? limitsOf(claude) : [];
+    const [text, style, icon] = claude?.reached
+        ? ([
+              claude.reached === 'week' ? 'Weekly limit reached' : '5-hour limit reached',
+              'bg-amber text-ink',
+              'warning',
+          ] as const)
         : allowed
           ? (['Ready', 'bg-good/60 text-ink', 'connected'] as const)
           : (['Not allowed yet', 'bg-rule/50 text-muted', 'lock'] as const);
@@ -215,22 +225,23 @@ function ClaudePlan({ claude, organizations }: { claude: Claude | null; organiza
 
             <div className="grid gap-6 p-5 lg:grid-cols-[3fr_2fr] lg:gap-8">
                 <div className="min-w-0">
-                    {used === null ? (
+                    {limits.length === 0 ? (
                         <div className="flex items-start gap-3">
                             <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-tint text-sign">
                                 <Icon name="gauge" className="size-5" />
                             </span>
                             <div className="text-sm">
                                 <p className="font-medium">
-                                    {claude?.reported_at ? 'A new week has started' : 'Your week shows here'}
+                                    {claude?.reported_at ? 'Your limits have reset' : 'Your limits show here'}
                                 </p>
                                 <p className="mt-0.5 text-muted">
-                                    Claude Code says how much of your week is used after its first answer in a run.
+                                    Claude Code says how much of your 5 hours and your week is used after its first
+                                    answer in a run.
                                 </p>
                             </div>
                         </div>
                     ) : (
-                        <Week claude={claude!} used={used} />
+                        <Limits claude={claude!} limits={limits} />
                     )}
                     <div className="mt-5">
                         {allowed ? (
@@ -260,7 +271,7 @@ function ClaudePlan({ claude, organizations }: { claude: Claude | null; organiza
                 </div>
 
                 <div className="grid content-start gap-5">
-                    <WeekShare limit={claude?.week_limit_percent ?? null} />
+                    <Shares claude={claude} />
                     <ul className="grid gap-2 text-sm text-muted">
                         <li className="flex items-start gap-2">
                             <Icon name="lock" className="mt-0.5 size-4 shrink-0 text-sign" />
@@ -278,40 +289,56 @@ function ClaudePlan({ claude, organizations }: { claude: Claude | null; organiza
     );
 }
 
-/** The week as Claude Code reported it, with a mark where the person wants it to stop. */
-function Week({ claude, used }: { claude: Claude; used: number }) {
-    const limit = claude.week_limit_percent;
-    const when = (at: string) =>
-        new Date(at).toLocaleString([], { weekday: 'long', hour: 'numeric', minute: '2-digit' });
-    const label = limit === null ? `${used}% of your week used` : `${used}% of your week used, stops at ${limit}%`;
+interface Limit {
+    key: 'five_hours' | 'week';
+    name: string;
+    used: number;
+    share: number | null;
+    resets_at: string | null;
+}
+
+/** The limits under way that Claude Code reported, the shorter first. */
+function limitsOf(claude: Claude): Limit[] {
+    const limits: (Omit<Limit, 'used'> & { used: number | null })[] = [
+        {
+            key: 'five_hours',
+            name: 'These 5 hours',
+            used: claude.five_hour_used_percent,
+            share: claude.five_hour_limit_percent,
+            resets_at: claude.five_hour_resets_at,
+        },
+        {
+            key: 'week',
+            name: 'This week',
+            used: claude.week_used_percent,
+            share: claude.week_limit_percent,
+            resets_at: claude.week_resets_at,
+        },
+    ];
+    return limits.flatMap((limit) => (limit.used === null ? [] : [{ ...limit, used: limit.used }]));
+}
+
+const clock = (at: string) => {
+    const [then, now] = [new Date(at), new Date()];
+    const today = then.toDateString() === now.toDateString();
+    return then.toLocaleString([], { weekday: today ? undefined : 'long', hour: 'numeric', minute: '2-digit' });
+};
+
+/** Both limits as Claude Code reported them, each with a mark where the person wants it to stop. */
+function Limits({ claude, limits }: { claude: Claude; limits: Limit[] }) {
     return (
         <>
-            <p className="mb-2">
-                <span className="text-3xl font-semibold tabular-nums">{used}%</span>{' '}
-                <span className="text-sm text-muted">of your Claude week is used</span>
-            </p>
-            <div className="relative" role="img" aria-label={label} title={label}>
-                <div className="h-2.5 overflow-hidden rounded-full bg-paper">
-                    <div
-                        className={`h-full rounded-full ${claude.stopped ? 'bg-amber' : 'bg-sign'}`}
-                        style={{ width: `${Math.min(100, Math.max(used, 1.5))}%` }}
-                    />
-                </div>
-                {limit !== null && (
-                    <span
-                        className="absolute -top-1 -bottom-1 w-0.5 -translate-x-1/2 rounded bg-ink"
-                        style={{ left: `${limit}%` }}
-                    />
-                )}
-            </div>
-            <div className="mt-2 flex flex-wrap justify-between gap-x-4 gap-y-1 text-xs text-muted">
-                <span>{claude.week_resets_at && <>Resets {when(claude.week_resets_at)}</>}</span>
-                <span>{limit !== null && <>Stops at {limit}%</>}</span>
-            </div>
-            {claude.stopped && (
-                <p className="mt-3 flex items-start gap-2 rounded-lg border border-amber bg-amber/15 px-3 py-2 text-sm">
+            <ul className="grid gap-5">
+                {limits.map((limit) => (
+                    <Gauge key={limit.key} limit={limit} />
+                ))}
+            </ul>
+            {claude.reached && (
+                <p className="mt-4 flex items-start gap-2 rounded-lg border border-amber bg-amber/15 px-3 py-2 text-sm">
                     <Icon name="warning" className="mt-0.5 size-4 shrink-0" />
-                    Runs on your computer stop here until the week resets or you raise the limit.
+                    {claude.stopped
+                        ? 'Runs on your computer stop here until it resets or you raise your limit. What was done is kept.'
+                        : 'Nothing is left of this limit. What Claude Code did in your runs is kept, and you can go on once it resets.'}
                 </p>
             )}
             <p className="mt-3 text-xs text-muted">
@@ -324,6 +351,40 @@ function Week({ claude, used }: { claude: Claude; used: number }) {
     );
 }
 
+function Gauge({ limit: { name, used, share, resets_at } }: { limit: Limit }) {
+    const full = used >= (share ?? 100);
+    const label = `${name}: ${used}% used${share === null ? '' : `, stops at ${share}%`}`;
+    return (
+        <li>
+            <p className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-3">
+                <span className="text-sm font-medium">{name}</span>
+                <span>
+                    <span className="text-2xl font-semibold tabular-nums">{used}%</span>{' '}
+                    <span className="text-sm text-muted">used</span>
+                </span>
+            </p>
+            <div className="relative" role="img" aria-label={label} title={label}>
+                <div className="h-2.5 overflow-hidden rounded-full bg-paper">
+                    <div
+                        className={`h-full rounded-full ${full ? 'bg-amber' : 'bg-sign'}`}
+                        style={{ width: `${Math.min(100, Math.max(used, 1.5))}%` }}
+                    />
+                </div>
+                {share !== null && (
+                    <span
+                        className="absolute -top-1 -bottom-1 w-0.5 -translate-x-1/2 rounded bg-ink"
+                        style={{ left: `${share}%` }}
+                    />
+                )}
+            </div>
+            <div className="mt-1.5 flex flex-wrap justify-between gap-x-4 gap-y-1 text-xs text-muted">
+                <span>{resets_at && <>Resets {clock(resets_at)}</>}</span>
+                <span>{share !== null && <>Stops at {share}%</>}</span>
+            </div>
+        </li>
+    );
+}
+
 const shares = [
     { label: '50%', value: '50' },
     { label: '80%', value: '80' },
@@ -331,55 +392,72 @@ const shares = [
     { label: 'No limit', value: '' },
 ];
 
-function WeekShare({ limit }: { limit: number | null }) {
-    const saved = limit === null ? '' : `${limit}`;
-    const form = useForm({ week_limit_percent: saved });
-    const save = (value: string) => {
-        form.setData('week_limit_percent', value);
-        form.transform(() => ({ week_limit_percent: value }));
+const shareFields = [
+    { key: 'five_hour_limit_percent', id: 'share-hours', of: 'each 5 hours' },
+    { key: 'week_limit_percent', id: 'share-week', of: 'each week' },
+] as const;
+
+/** Where the person wants Claude Code to stop, in each of the plan's limits. */
+function Shares({ claude }: { claude: Claude | null }) {
+    const text = (percent: number | null | undefined) => (percent == null ? '' : `${percent}`);
+    const saved = {
+        five_hour_limit_percent: text(claude?.five_hour_limit_percent),
+        week_limit_percent: text(claude?.week_limit_percent),
+    };
+    const form = useForm(saved);
+    const save = (next: typeof saved) => {
+        form.setData(next);
+        form.transform(() => next);
         form.put('/accounts/claude', { preserveScroll: true });
     };
     return (
         <form
             onSubmit={(event) => {
                 event.preventDefault();
-                save(form.data.week_limit_percent);
+                save(form.data);
             }}
         >
-            <label htmlFor="share" className="mb-2 block text-sm font-medium">
-                Stop at this much of your week
-            </label>
-            <div className="mb-2 flex flex-wrap gap-1.5">
-                {shares.map((share) => (
-                    <Preset
-                        key={share.label}
-                        label={share.label}
-                        chosen={saved === share.value}
-                        disabled={form.processing}
-                        onChoose={() => save(share.value)}
-                    />
-                ))}
-            </div>
-            <div className="flex items-center gap-2 text-sm">
-                <input
-                    id="share"
-                    inputMode="numeric"
-                    value={form.data.week_limit_percent}
-                    onChange={(event) => form.setData('week_limit_percent', event.target.value)}
-                    placeholder="none"
-                    className="w-20 rounded-lg border border-rule px-3 py-1.5 tabular-nums"
-                />
-                <span className="text-muted">% of the week</span>
-                {form.data.week_limit_percent !== saved && (
-                    <button type="submit" disabled={form.processing} className={secondary}>
-                        Save
-                    </button>
-                )}
-            </div>
-            {form.errors.week_limit_percent && (
-                <p className="mt-1 text-xs text-stop">{form.errors.week_limit_percent}</p>
-            )}
-            <p className="mt-2 text-xs text-muted">Leaves the rest of your week for your own work.</p>
+            <p className="text-sm font-medium">Stop at this much of</p>
+            {shareFields.map(({ key, id, of }) => (
+                <div key={key} className="mt-3">
+                    <label htmlFor={id} className="mb-1.5 block text-sm text-muted">
+                        {of}
+                    </label>
+                    <div className="flex flex-wrap items-center gap-1.5 text-sm">
+                        {shares.map((share) => (
+                            <Preset
+                                key={share.label}
+                                label={share.label}
+                                chosen={saved[key] === share.value}
+                                disabled={form.processing}
+                                onChoose={() => save({ ...saved, [key]: share.value })}
+                            />
+                        ))}
+                        <input
+                            id={id}
+                            inputMode="numeric"
+                            value={form.data[key]}
+                            onChange={(event) => form.setData(key, event.target.value)}
+                            placeholder="none"
+                            className="w-16 rounded-lg border border-rule px-2.5 py-1.5 tabular-nums"
+                        />
+                        <span className="text-muted">%</span>
+                        {form.data[key] !== saved[key] && (
+                            <button type="submit" disabled={form.processing} className={secondary}>
+                                Save
+                            </button>
+                        )}
+                    </div>
+                    {form.errors[key] && <p className="mt-1 text-xs text-stop">{form.errors[key]}</p>}
+                </div>
+            ))}
+            <p className="mt-3 text-xs text-muted">
+                Leaves the rest for your own work.{' '}
+                <Link href="/notifications" className="text-sign hover:underline">
+                    Choose how you hear
+                </Link>{' '}
+                when a limit is reached or resets.
+            </p>
         </form>
     );
 }

@@ -2,6 +2,7 @@ use laravel::cache;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde_json::{Value, json};
+use tollgate_core::own_computer::{PlanUse, Window};
 use tollgate_core::plan::{Standing, WEEK_DAYS};
 
 use crate::actions::{own_computer, plans, rules};
@@ -50,13 +51,20 @@ pub async fn index(Authenticated(user): Authenticated<User>, session: Session) -
     let days = days(user.id).await?;
     let chatgpt = account.as_ref().map(|account| shown(account, standing, week_used));
     let claude = own_computer::account(user.id).await?.map(|account| {
-        let week = account.week();
+        let (week, hours) = (account.used(Window::Week), account.used(Window::FiveHours));
         json!({
             "week_limit_percent": account.week_limit_percent,
-            "week_used_percent": week.map(|week| week.percent()),
+            "week_used_percent": week.map(PlanUse::percent),
             "week_resets_at": week.and(account.week_resets_at),
+            "five_hour_limit_percent": account.five_hour_limit_percent,
+            "five_hour_used_percent": hours.map(PlanUse::percent),
+            "five_hour_resets_at": hours.and(account.five_hour_resets_at),
             "reported_at": account.reported_at,
             "stopped": account.stopped(),
+            "reached": account.reached().map(|reached| match reached.used.window() {
+                Window::FiveHours => "five_hours",
+                Window::Week => "week",
+            }),
         })
     });
     Ok(inertia::render(

@@ -30,17 +30,33 @@ pub enum NotificationEvent {
     /// A run broke a scope rule, or delivery found its change altered.
     #[serde(rename = "run.blocked")]
     RunBlocked,
+    /// A limit of a person's own Claude plan is reached.
+    #[serde(rename = "plan.limit_reached")]
+    PlanLimitReached,
+    /// That limit has reset.
+    #[serde(rename = "plan.limit_reset")]
+    PlanLimitReset,
 }
 
 impl NotificationEvent {
-    pub const ALL: [NotificationEvent; 6] = [
+    pub const ALL: [NotificationEvent; 8] = [
         NotificationEvent::RunAwaitingApproval,
         NotificationEvent::RunWaitingForPerson,
         NotificationEvent::RuleVersionAwaitingApproval,
         NotificationEvent::ProposalWaiting,
         NotificationEvent::RunFailed,
         NotificationEvent::RunBlocked,
+        NotificationEvent::PlanLimitReached,
+        NotificationEvent::PlanLimitReset,
     ];
+
+    /// Whether it is about a person's own plan, which nobody else hears about.
+    pub fn is_private(self) -> bool {
+        matches!(
+            self,
+            NotificationEvent::PlanLimitReached | NotificationEvent::PlanLimitReset
+        )
+    }
 
     /// The name webhooks and the console use, such as `run.awaiting_approval`.
     pub fn name(self) -> &'static str {
@@ -51,6 +67,8 @@ impl NotificationEvent {
             NotificationEvent::ProposalWaiting => "proposal.waiting",
             NotificationEvent::RunFailed => "run.failed",
             NotificationEvent::RunBlocked => "run.blocked",
+            NotificationEvent::PlanLimitReached => "plan.limit_reached",
+            NotificationEvent::PlanLimitReset => "plan.limit_reset",
         }
     }
 }

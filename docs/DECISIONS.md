@@ -1128,3 +1128,17 @@ Sending a change back meant reading all of it again, and an AI reviewer's findin
 - **A finding stands at its line** and its place in the list leads there. It still only adds points and approvals.
 
 **Trade-off:** a comparison with an attempt from another source, such as a new run for the same ticket, isn't made.
+
+## 0083 Both limits of a Claude plan are watched, and their person is told
+
+**Decided:** December 2026.
+
+Tollgate read the weekly limit of a person's Claude plan and not the one for each five hours, which people meet far more often. Nothing said that a limit was reached or had reset.
+
+- **Both are read** from what Claude Code gives its status line, each on its own, since either may be missing. A person can set a share of each at which Claude Code stops. The trust core decides, by the same rule for both.
+- **Only a share a person set stops Claude Code.** A plan that is used up is told and stops nobody: Claude Code decides that itself, and some plans go on past the limit for money.
+- **They are told once when a limit is reached and once when it has reset,** with the runs that wait for their Claude Code. If the other limit is still reached, they are told that instead. Whoever raises their share is told nothing later.
+- **Nobody else hears about it.** How much of a plan is used is its owner's to know, so these two messages never go to a shared channel or a webhook.
+- **`serve` looks every minute** for limits that have reset. After the computer slept, it says so when it wakes.
+
+**Trade-off:** the figures are as old as Claude Code's last answer in a run, so use elsewhere shows only after the next one. The ChatGPT plan has its own weekly limit, counted over the last seven days, which has no moment it resets, so nothing is said about it.

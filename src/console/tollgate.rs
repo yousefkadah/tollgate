@@ -6,8 +6,8 @@ use crate::actions::evidence::{self, SigningKey};
 use crate::actions::projects::{self, NewProject, Settings};
 use crate::actions::runs::{self, NewRun};
 use crate::actions::{
-    audits, connections, exports, improvements, journal, marked_tickets, merges, outside_checks, policy_repository,
-    request_follow_ups, tokens,
+    audits, connections, exports, improvements, journal, marked_tickets, merges, outside_checks, own_computer,
+    policy_repository, request_follow_ups, tokens,
 };
 use crate::integrations::{datadog, pagerduty, sentry};
 use crate::models::{
@@ -364,6 +364,18 @@ pub async fn check_requests(console: &mut Console) -> laravel::Result<u8> {
         "Read the checks of {} open requests, {} could not be read.",
         looked.asked - looked.failed.len(),
         looked.failed.len()
+    ));
+    Ok(0)
+}
+
+/// Tell people whose Claude limit has reset since they were told it was reached. The
+/// scheduler runs this every minute.
+#[command("tollgate:check-limits")]
+pub async fn check_limits(console: &mut Console) -> laravel::Result<u8> {
+    let told = own_computer::tell_resets().await?;
+    console.line(format!(
+        "Told {told} {} that their limit has reset.",
+        if told == 1 { "person" } else { "people" }
     ));
     Ok(0)
 }

@@ -10,8 +10,9 @@
 //! more than a worker's answer: the change is rebuilt on the seal (`bundle`), checked
 //! against the scope (`scope`) and verified in a sandbox (`verify`) like any other.
 //!
-//! Claude Code reports how much of the person's week is used. They can set a share at
-//! which it stops ([`week_reached`]), to keep the rest for themselves.
+//! A plan has two limits: one for each five hours and one for each week ([`Window`]). Claude
+//! Code reports how much of each is used. A person can set a share of either at which it
+//! stops ([`share_reached`]), to keep the rest for themselves.
 //!
 //! Checked December 2026 against <https://code.claude.com/docs/en/statusline> and
 //! <https://code.claude.com/docs/en/legal-and-compliance>.
@@ -22,9 +23,6 @@ use crate::rules::Mode;
 
 /// What a run's records name as its sandbox. It is none, and no rule can list it as one.
 pub const NAME: &str = "own-computer";
-
-/// The seconds in the week a plan's limit covers.
-pub const WEEK: u64 = 7 * 24 * 60 * 60;
 
 /// What one level of the rules says about runs on a person's own computer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,26 +76,69 @@ pub fn may_run(allowed: bool, mode: Mode) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// How much of their week a person has used, on everything their plan covers.
+/// The time one of a plan's limits covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct WeekUse {
+pub enum Window {
+    /// Five hours, from the first message in them.
+    FiveHours,
+    /// A week.
+    Week,
+}
+
+impl Window {
+    /// Both, the shorter first.
+    pub const ALL: [Window; 2] = [Window::FiveHours, Window::Week];
+
+    /// How long it is.
+    pub fn seconds(self) -> u64 {
+        match self {
+            Window::FiveHours => 5 * 60 * 60,
+            Window::Week => 7 * 24 * 60 * 60,
+        }
+    }
+
+    /// Its name among the limits Claude Code reports to its status line.
+    pub fn field(self) -> &'static str {
+        match self {
+            Window::FiveHours => "five_hour",
+            Window::Week => "seven_day",
+        }
+    }
+}
+
+/// How much of one of their plan's limits a person has used, on everything it covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlanUse {
+    window: Window,
     percent: u8,
     resets_at: u64,
 }
 
-impl WeekUse {
-    /// What Claude Code reported at `now`: a percentage, rounded up, and when the week
-    /// starts over, in seconds since the epoch. `None` if it isn't a week under way.
-    pub fn reported(used_percentage: f64, resets_at: u64, now: u64) -> Option<WeekUse> {
+impl PlanUse {
+    /// What Claude Code reported at `now`: a percentage, rounded up but 100 only when all of
+    /// it is used, and when the window starts over, in seconds since the epoch. `None` if it
+    /// isn't a window under way.
+    pub fn reported(window: Window, used_percentage: f64, resets_at: u64, now: u64) -> Option<PlanUse> {
         // An hour's grace, for a clock that is behind.
-        let under_way = resets_at > now && resets_at - now <= WEEK + 3600;
+        let under_way = resets_at > now && resets_at - now <= window.seconds() + 3600;
         if !under_way || !used_percentage.is_finite() || used_percentage < 0.0 {
             return None;
         }
-        Some(WeekUse {
-            percent: used_percentage.ceil().min(100.0) as u8,
+        let percent = if used_percentage >= 100.0 {
+            100
+        } else {
+            used_percentage.ceil().min(99.0) as u8
+        };
+        Some(PlanUse {
+            window,
+            percent,
             resets_at,
         })
+    }
+
+    /// Which limit it is.
+    pub fn window(self) -> Window {
+        self.window
     }
 
     /// The percentage used, from 0 to 100.
@@ -105,18 +146,24 @@ impl WeekUse {
         self.percent
     }
 
-    /// When the week starts over, in seconds since the epoch.
+    /// When the window starts over, in seconds since the epoch.
     pub fn resets_at(self) -> u64 {
         self.resets_at
     }
+
+    /// Whether nothing of it is left at `now`. Claude Code decides what happens then: some
+    /// plans go on for money, so this alone never stops anyone.
+    pub fn used_up(self, now: u64) -> bool {
+        self.resets_at > now && self.percent >= 100
+    }
 }
 
-/// Whether the person's `limit`, a percentage of their week, has been reached at `now`.
-/// Without a report there is nothing to hold it to, except that a limit of 0 always is.
-pub fn week_reached(limit: Option<u8>, used: Option<WeekUse>, now: u64) -> bool {
-    match (limit, used) {
+/// Whether the person's `share` of a limit, a percentage of it, has been reached at `now`.
+/// Without a report there is nothing to hold it to, except that a share of 0 always is.
+pub fn share_reached(share: Option<u8>, used: Option<PlanUse>, now: u64) -> bool {
+    match (share, used) {
         (Some(0), _) => true,
-        (Some(limit), Some(used)) => used.resets_at > now && used.percent >= limit,
+        (Some(share), Some(used)) => used.resets_at > now && used.percent >= share,
         _ => false,
     }
 }

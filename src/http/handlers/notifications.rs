@@ -93,8 +93,16 @@ fn events() -> Vec<Value> {
                     "Your run was blocked",
                     "When a run you started breaks a scope rule or its delivery is refused.",
                 ),
+                NotificationEvent::PlanLimitReached => (
+                    "Your Claude limit is reached",
+                    "When Claude Code on your own computer reaches a limit of your plan, or the share you set.",
+                ),
+                NotificationEvent::PlanLimitReset => (
+                    "Your Claude limit has reset",
+                    "When you can go on after that, with the runs that wait for you.",
+                ),
             };
-            json!({ "key": event, "label": label, "detail": detail })
+            json!({ "key": event, "label": label, "detail": detail, "private": event.is_private() })
         })
         .collect()
 }

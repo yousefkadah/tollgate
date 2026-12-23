@@ -28,7 +28,7 @@ pub use agent_run::{
 pub use api_token::{ApiToken, Scope, TokenScopes};
 pub use budget::{Budget, GatewayRequest};
 pub use chatgpt_account::ChatgptAccount;
-pub use claude_account::ClaudeAccount;
+pub use claude_account::{ClaudeAccount, Reached, resets_in};
 pub use export::{ExportDestination, ExportDestinationPolicy, ExportKind, ExportSettings, ObjectLock};
 pub use github_app_setup::GithubAppSetup;
 pub use helper::{HelperCall, HelperMessage};

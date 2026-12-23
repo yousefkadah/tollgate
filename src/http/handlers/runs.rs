@@ -16,6 +16,7 @@ use crate::models::{
     User,
 };
 use crate::support::artifacts::StoredRequirement;
+use tollgate_core::own_computer::Window;
 use tollgate_core::review::DEFAULT_ATTEMPTS;
 
 /// Which tracker ticket to preview on the start-run page.
@@ -440,7 +441,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
     let week = match agent_run.on_own_computer() && agent_run.requested_by_id == user.id {
         true => own_computer::account(user.id).await?.map(|account| {
             json!({
-                "used_percent": account.week().map(|week| week.percent()),
+                "used_percent": account.used(Window::Week).map(|week| week.percent()),
                 "limit_percent": account.week_limit_percent,
             })
         }),

@@ -14,18 +14,19 @@ use app::actions::runs::{self, NewRun};
 use app::actions::{own_computer, scorecards};
 use app::config::tollgate::Tollgate;
 use app::models::{
-    AgentRun, AutomaticDocument, ByItself, ClaudeAccount, Integration, JobKind, JobStatus, ModelProvider, ModelRoute,
-    NotificationEvent, Organization, Project, Provider, Role, RuleDocument, RuleLevel, RuleSet, RuleStatus,
-    RuleVersion, RunEvent, RunMode, RunStatus, User, Worker, WorkerJob, WorkerLocation,
+    AgentRun, AutomaticDocument, ByItself, ChannelKind, ClaudeAccount, Integration, JobKind, JobStatus, ModelProvider,
+    ModelRoute, NotificationChannel, NotificationEvent, Organization, Project, Provider, Role, RuleDocument, RuleLevel,
+    RuleSet, RuleStatus, RuleVersion, RunEvent, RunMode, RunStatus, User, Worker, WorkerJob, WorkerLocation,
 };
-use app::notifications::{Notice, Person};
+use app::notifications::{Notice, Person, PlanNotice};
 use app::workers::coordinator;
 use laravel::http::client::{self, Request};
 use laravel::model::{create, update};
-use laravel::notification;
+use laravel::notification::{self, NotificationFake};
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 use serde_json::{Value, json};
+use tollgate_core::own_computer::Window;
 use tollgate_core::rules::DataClass;
 
 use common::{Scratch, active_rules, demo_repo, docker_ready, member, org_rules, project, unique_dir};
@@ -64,13 +65,23 @@ fn own() -> PathBuf {
 /// Puts a stand-in for Claude Code on this computer. It notes how it was started, reports
 /// `week` percent of the week as used the way the status line is told, and does `work`.
 fn claude(scratch: &mut Scratch, week: Option<f64>, work: &str) -> PathBuf {
+    let limits: Vec<_> = week.map(|week| (Window::Week, week, 86_400)).into_iter().collect();
+    claude_with(scratch, &limits, work)
+}
+
+/// The same for any of the plan's limits: how much is used, and the seconds until it resets.
+fn claude_with(scratch: &mut Scratch, limits: &[(Window, f64, i64)], work: &str) -> PathBuf {
     let seen = scratch.keep(own().parent().unwrap().to_path_buf());
     fs::create_dir_all(seen.join("bin")).unwrap();
-    let resets_at = laravel::now().timestamp().as_second() + 86_400;
-    let limits = match week {
-        Some(week) => format!(r#""seven_day":{{"used_percentage":{week},"resets_at":{resets_at}}}"#),
-        None => String::new(),
-    };
+    let now = laravel::now().timestamp().as_second();
+    let limits: Vec<String> = limits
+        .iter()
+        .map(|(window, used, left)| {
+            let (name, resets_at) = (window.field(), now + left);
+            format!(r#""{name}":{{"used_percentage":{used},"resets_at":{resets_at}}}"#)
+        })
+        .collect();
+    let limits = limits.join(",");
     let script = format!(
         r#"#!/bin/sh
 [ "$1" = --version ] && {{ echo '2.1.353 (Claude Code)'; exit 0; }}
@@ -264,7 +275,7 @@ async fn a_person_runs_claude_code_themselves_and_only_the_change_comes_back(app
 
     // The person's week was kept for them, and their computer is clean again.
     let account = own_computer::account(place.person.id).await?.unwrap();
-    assert_eq!(account.week().map(|week| week.percent()), Some(42));
+    assert_eq!(account.used(Window::Week).map(|week| week.percent()), Some(42));
     assert!(read(seen.join("line")).contains("42% of your week used"));
     assert_eq!(read(seen.join("on-tool")), "");
     assert_eq!(runs_here(), 0);
@@ -598,7 +609,7 @@ async fn claude_code_stops_at_the_share_of_the_week_the_person_set(app: Applicat
     .await?;
     app.travel(2.days());
     let account = own_computer::account(place.person.id).await?.unwrap();
-    assert!(!account.stopped() && account.week().is_none());
+    assert!(!account.stopped() && account.used(Window::Week).is_none());
     Ok(())
 }
 
@@ -786,6 +797,193 @@ async fn a_run_on_ones_own_computer_never_looks_free(app: Application) -> larave
     Ok(())
 }
 
+/// What was said about plans so far, all of it to `person`: the event and the text.
+async fn told(notifications: &NotificationFake, person: &User) -> laravel::Result<Vec<(NotificationEvent, String)>> {
+    let sent = notifications.sent::<PlanNotice>();
+    if !sent.is_empty() {
+        notifications.assert_sent_to::<PlanNotice>(&Person::of(person).await?);
+    }
+    Ok(sent
+        .iter()
+        .map(|sent| {
+            let notice = sent.notification();
+            (notice.event, format!("{}. {}", notice.heading, notice.detail))
+        })
+        .collect())
+}
+
+// Acceptance (V20): Claude Code stops at the share of its 5-hour limit the person set. They,
+// and nobody else, are told once that it is reached and once that it has reset.
+#[laravel::test(app = local_app)]
+async fn the_five_hour_limit_stops_claude_code_and_its_person_is_told(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let place = place(&mut scratch, rules()).await?;
+    create!(NotificationChannel {
+        organization_id: place.organization.id,
+        kind: ChannelKind::Webhook,
+        name: "Everything",
+        url: "https://example.com/hook",
+        secret: Some("a secret of thirty-two characters".to_string()),
+        hint: "example.com",
+        events: NotificationEvent::ALL.to_vec(),
+    })
+    .await?;
+    let seen = claude_with(
+        &mut scratch,
+        &[(Window::Week, 20.0, 86_400), (Window::FiveHours, 49.5, 7200)],
+        FIX,
+    );
+    app.put("/accounts/claude")
+        .from("/accounts")
+        .acting_as(&place.person)
+        .json(json!({ "week_limit_percent": 80, "five_hour_limit_percent": 50 }))
+        .await
+        .assert_redirect_back();
+    let notifications = notification::fake();
+    let run = start(&place).await?;
+    app.command(&format!("tollgate:claude {}", run.id))
+        .await
+        .assert_successful();
+    let on_prompt: Value = serde_json::from_str(&read(seen.join("on-prompt")))?;
+    let reason = on_prompt["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("50% of your Claude 5-hour limit") && reason.contains("resets in 2 hours"),
+        "{reason}"
+    );
+    let line = read(seen.join("line"));
+    assert!(
+        line.contains("20% of your week used, stops at 80%") && line.contains("50% of your 5 hours used, stops at 50%"),
+        "{line}"
+    );
+    let next = start(&place).await?;
+    app.command(&format!("tollgate:claude {}", next.id))
+        .await
+        .assert_failed()
+        .assert_error_output_contains("5-hour limit");
+
+    let heard = told(&notifications, &place.person).await?;
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert_eq!(heard[0].0, NotificationEvent::PlanLimitReached);
+    assert!(
+        heard[0].1.contains("5-hour limit is reached") && heard[0].1.contains("in 2 hours"),
+        "{heard:?}"
+    );
+    notifications.assert_sent_times::<PlanNotice>(1);
+
+    // Nothing to say until it resets, and then once.
+    app.command("tollgate:check-limits").await.assert_successful();
+    notifications.assert_sent_times::<PlanNotice>(1);
+    app.travel(3.hours());
+    for _ in 0..2 {
+        app.command("tollgate:check-limits").await.assert_successful();
+    }
+    let heard = told(&notifications, &place.person).await?;
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    assert_eq!(heard[1].0, NotificationEvent::PlanLimitReset);
+    assert!(heard[1].1.contains(&format!("Run #{} waits", next.id)), "{heard:?}");
+    notifications.assert_sent_times::<PlanNotice>(2);
+    assert!(!own_computer::account(place.person.id).await?.unwrap().stopped());
+    Ok(())
+}
+
+// Acceptance (V20): a plan that is used up is told and stops nobody who set no share, since
+// some plans go on past it. Raising a share says nothing later.
+#[laravel::test(app = local_app)]
+async fn a_used_up_plan_is_told_and_stops_only_who_set_a_share(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let place = place(&mut scratch, rules()).await?;
+    let seen = claude_with(&mut scratch, &[(Window::FiveHours, 100.0, 7200)], FIX);
+    let notifications = notification::fake();
+    let run = start(&place).await?;
+    app.command(&format!("tollgate:claude {}", run.id))
+        .await
+        .assert_successful();
+    assert_eq!(read(seen.join("on-tool")), "", "nothing stops it");
+    assert!(read(seen.join("line")).contains("100% of your 5 hours used, resets in 2 hours"));
+    let heard = told(&notifications, &place.person).await?;
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert!(heard[0].1.contains("All of it is used"), "{heard:?}");
+    app.get("/accounts")
+        .acting_as(&place.person)
+        .await
+        .assert_inertia()
+        .equals("claude.five_hour_used_percent", 100)
+        .equals("claude.reached", "five_hours")
+        .equals("claude.stopped", false);
+
+    // Reached by a share, then raised: they know they can go on.
+    let mut account = own_computer::account(place.person.id).await?.unwrap();
+    update!(account {
+        five_hour_used_percent: Some(60),
+        five_hour_limit_percent: Some(60),
+    })
+    .await?;
+    app.put("/accounts/claude")
+        .from("/accounts")
+        .acting_as(&place.person)
+        .json(json!({ "five_hour_limit_percent": 90 }))
+        .await
+        .assert_redirect_back();
+    app.travel(3.hours());
+    app.command("tollgate:check-limits").await.assert_successful();
+    notifications.assert_sent_times::<PlanNotice>(1);
+    Ok(())
+}
+
+// Acceptance (V20): when the 5-hour limit resets while the week is still used up, the person
+// is told what still holds, not that they can go on.
+#[laravel::test(app = local_app)]
+async fn a_limit_that_resets_under_another_one_is_no_good_news(app: Application) -> laravel::Result<()> {
+    let organization = Organization::factory().create().await?;
+    let person = member(&organization, Role::Engineer).await?;
+    let now = laravel::now();
+    create!(ClaudeAccount {
+        user_id: person.id,
+        week_used_percent: Some(90),
+        week_limit_percent: Some(90),
+        week_resets_at: Some((now.clone() + 2.days()).timestamp()),
+        five_hour_used_percent: Some(100),
+        five_hour_resets_at: Some((now.clone() + 1.hours()).timestamp()),
+        told_until: Some((now + 1.hours()).timestamp()),
+    })
+    .await?;
+    let notifications = notification::fake();
+    app.travel(2.hours());
+    app.command("tollgate:check-limits").await.assert_successful();
+    let heard = told(&notifications, &person).await?;
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert!(heard[0].1.contains("weekly limit is reached"), "{heard:?}");
+    app.travel(2.days());
+    app.command("tollgate:check-limits").await.assert_successful();
+    assert_eq!(
+        told(&notifications, &person).await?[1].0,
+        NotificationEvent::PlanLimitReset
+    );
+    Ok(())
+}
+
+// Acceptance (V20): a shared channel can't be set to hear about anyone's plan.
+#[laravel::test(app = local_app)]
+async fn no_shared_channel_hears_about_a_persons_plan(app: Application) -> laravel::Result<()> {
+    let organization = Organization::factory().create().await?;
+    let chief = member(&organization, Role::ChiefEngineer).await?;
+    app.post("/notification-channels")
+        .acting_as(&chief)
+        .from("/notifications")
+        .json(json!({
+            "organization_id": organization.id,
+            "kind": "slack",
+            "name": "Team",
+            "url": "https://hooks.slack.com/services/T0/B0/abc",
+            "events": ["run.failed", "plan.limit_reached", "plan.limit_reset"],
+        }))
+        .await
+        .assert_redirect_back_without_errors();
+    let channel = NotificationChannel::query().first().await?.unwrap();
+    assert_eq!(channel.events.0, [NotificationEvent::RunFailed]);
+    Ok(())
+}
+
 #[laravel::test(app = local_app)]
 async fn a_person_sets_their_own_limit_and_sees_only_their_own_week(app: Application) -> laravel::Result<()> {
     let organization = Organization::factory().create().await?;
@@ -798,6 +996,12 @@ async fn a_person_sets_their_own_limit_and_sees_only_their_own_week(app: Applica
             .json(json!({ "week_limit_percent": bad }))
             .await
             .assert_invalid(&["week_limit_percent"]);
+        app.put("/accounts/claude")
+            .from("/accounts")
+            .acting_as(&person)
+            .json(json!({ "five_hour_limit_percent": bad }))
+            .await
+            .assert_invalid(&["five_hour_limit_percent"]);
     }
     app.put("/accounts/claude")
         .from("/accounts")

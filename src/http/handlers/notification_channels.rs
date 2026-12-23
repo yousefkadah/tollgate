@@ -73,7 +73,7 @@ pub async fn store(
         .map(str::to_string);
     let events: Vec<NotificationEvent> = NotificationEvent::ALL
         .into_iter()
-        .filter(|event| form.events.contains(event))
+        .filter(|event| !event.is_private() && form.events.contains(event))
         .collect();
 
     create!(NotificationChannel {
