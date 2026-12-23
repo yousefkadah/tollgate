@@ -12,9 +12,9 @@ mod common;
 use std::sync::{Arc, Mutex};
 
 use app::integrations::Connection;
-use app::models::{Integration, Organization, Provider, Role, User};
+use app::models::{CodeHost, Integration, Organization, PolicyRepository, Project, Provider, Role, TicketWatch, User};
 use laravel::http::client::{self, FakeResponse, HttpFake, Request};
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
@@ -414,6 +414,86 @@ async fn a_problem_is_named_beside_the_field_it_is_about(app: Application) -> la
             .await?,
         0
     );
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn each_connection_names_what_stops_without_it(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let elsewhere = Organization::factory().create().await?;
+    let project = async |organization: &Organization, name: &str, code_host| {
+        create!(Project {
+            organization_id: organization.id,
+            name,
+            code_host,
+            repo: format!("acme/{name}"),
+            default_branch: "main",
+            data_class: "internal",
+            image: format!("busybox@sha256:{}", "a".repeat(64)),
+            agent_command: vec!["true".to_string()],
+        })
+        .await
+    };
+    let web = project(&organization, "web", CodeHost::Github).await?;
+    let mut api = project(&organization, "api", CodeHost::Local).await?;
+    let mut gone = project(&organization, "gone", CodeHost::Github).await?;
+    project(&elsewhere, "theirs", CodeHost::Github).await?;
+    update!(api {
+        sentry_project: Some("api".to_string())
+    })
+    .await?;
+    update!(gone {
+        removed_at: Some(laravel::now().timestamp())
+    })
+    .await?;
+    for (project, provider) in [
+        (&web, Provider::Github),
+        (&api, Provider::Github),
+        (&gone, Provider::Linear),
+    ] {
+        create!(TicketWatch {
+            project_id: project.id,
+            started_by_id: person.id,
+            provider,
+            place: "acme/tickets",
+            agent: "command",
+        })
+        .await?;
+    }
+    create!(PolicyRepository {
+        organization_id: organization.id,
+        code_host: CodeHost::Gitlab,
+        repo: "acme/policy",
+        branch: "main",
+        directory: "",
+        files: laravel::db::Json(Default::default()),
+        problems: laravel::db::Json(Vec::new()),
+        linked_by_id: person.id,
+    })
+    .await?;
+    for provider in [Provider::Github, Provider::Gitlab, Provider::Sentry, Provider::Linear] {
+        connected(&organization, provider, json!({})).await?;
+    }
+
+    let page = app.get("/integrations").acting_as(&person).await;
+    page.assert_ok().assert_dont_see("theirs");
+    page.assert_inertia()
+        .equals(
+            "integrations.0.uses",
+            json!({
+                "projects": [
+                    { "id": web.id, "name": "web", "for": ["code", "tickets"] },
+                    { "id": api.id, "name": "api", "for": ["tickets"] },
+                ],
+                "rules": null,
+            }),
+        )
+        .equals("integrations.1.uses", json!({ "projects": [], "rules": "acme/policy" }))
+        .equals(
+            "integrations.2.uses",
+            json!({ "projects": [{ "id": api.id, "name": "api", "for": ["signals"] }], "rules": null }),
+        )
+        .equals("integrations.3.uses", json!({ "projects": [], "rules": null }));
     Ok(())
 }
 

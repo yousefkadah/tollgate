@@ -1,11 +1,10 @@
-import { Link, router } from '@inertiajs/react';
+import { Link } from '@inertiajs/react';
 import { type FormEvent, type ReactNode, useState } from 'react';
 
 import { send, words } from '../api';
 import { Icon } from '../icons';
 import { Logo } from '../logos';
-import Disconnect from './Disconnect';
-import type { GithubSetup, IntegrationRow } from './services';
+import type { GithubSetup } from './services';
 
 /** Takes the person to GitHub, with everything the app needs filled in there. */
 async function allow(organization: number, owner: string) {
@@ -75,7 +74,7 @@ const primary =
     'inline-flex items-center justify-center gap-2 rounded-lg bg-sign px-5 py-2.5 font-medium text-white shadow-sm hover:bg-sign-deep disabled:opacity-60';
 
 /** Presses that take the person to GitHub, for their own account or an organization's. */
-function Connect({ organization, label }: { organization: number; label: string }) {
+export function Connect({ organization, label }: { organization: number; label: string }) {
     const [team, setTeam] = useState(false);
     const [owner, setOwner] = useState('');
     const [busy, setBusy] = useState(false);
@@ -154,72 +153,41 @@ function Fact({ children }: { children: ReactNode }) {
     );
 }
 
-/** GitHub, connected by allowing it there. */
+/** The way to connect GitHub, by allowing it there. */
 export default function GitHubCard({
     organization,
-    row,
     setup,
-    addsProjects,
     byHand,
 }: {
     organization: number;
-    row: IntegrationRow | undefined;
+    /** The app that is made, but on no repository yet. */
     setup: GithubSetup | undefined;
-    addsProjects: boolean;
     /** Opens the form for a token or a GitHub Enterprise server. */
     byHand: () => void;
 }) {
-    const working = row?.has_token ?? false;
-    const account = row?.settings.account;
-    const problem = working ? row?.settings.problem : null;
     const manual = (
         <button type="button" onClick={byHand} className="text-sm text-muted hover:text-sign hover:underline">
-            {working && !account ? 'Change the token' : 'Use a token, or GitHub Enterprise'}
+            Use a token, or GitHub Enterprise
         </button>
     );
     return (
-        <section
-            aria-label="GitHub"
-            className={`rounded-2xl border bg-white p-5 shadow-sm sm:p-6 ${
-                working && !setup && !problem ? 'border-good ring-1 ring-good/50' : 'border-rule'
-            }`}
-        >
+        <section aria-label="GitHub" className="rounded-2xl border border-rule bg-white p-5 shadow-sm sm:p-6">
             <div className="flex flex-wrap items-center gap-4">
                 <Logo service="github" name="GitHub" size="size-14" />
                 <div className="min-w-0 flex-1 basis-56">
-                    <h2 className="text-lg font-semibold">
-                        {setup ? 'One more step on GitHub' : working ? 'GitHub is connected' : 'Connect GitHub'}
-                    </h2>
+                    <h3 className="text-lg font-semibold">{setup ? 'One more step on GitHub' : 'Connect GitHub'}</h3>
                     <p className="mt-0.5 text-sm text-muted">
                         {setup
                             ? 'The app is made. Choose which repositories Tollgate may use.'
-                            : account
-                              ? `${account} · ${row?.settings.repositories === 'all' ? 'all repositories' : 'the repositories you chose'}`
-                              : working
-                                ? `With a token${row?.settings.url ? ` · ${row.settings.url}` : ''}`
-                                : 'Allow it on GitHub and choose your repositories. There is no token to copy.'}
+                            : 'Allow it on GitHub and choose your repositories. There is no token to copy.'}
                     </p>
                 </div>
-                {working && !setup && (
-                    <span
-                        className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-medium ${
-                            problem ? 'bg-stop/10 text-stop' : 'bg-tint text-sign'
-                        }`}
-                    >
-                        <Icon name={problem ? 'warning' : 'connected'} className="size-4" />
-                        {problem ? 'Stopped' : 'Connected'}
-                    </span>
-                )}
             </div>
-            {problem && !setup && (
-                <p role="alert" className="mt-3 text-sm text-stop">
-                    {problem}
-                </p>
-            )}
-
+            <div className="mt-5">
+                <Way at={setup ? 1 : 0} />
+            </div>
             {setup ? (
                 <div className="mt-5 space-y-5">
-                    <Way at={1} />
                     <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
                         <a href={`https://github.com/apps/${setup.slug}/installations/new`} className={primary}>
                             Choose repositories
@@ -231,10 +199,7 @@ export default function GitHubCard({
                         >
                             I already chose them
                         </Link>
-                        <span className="ml-auto flex flex-wrap gap-x-5 gap-y-2">
-                            {manual}
-                            {row && <Disconnect row={row} name="GitHub" />}
-                        </span>
+                        <span className="ml-auto">{manual}</span>
                     </div>
                     <details className="text-sm">
                         <summary className="cursor-pointer text-muted">Something went wrong? Start again</summary>
@@ -243,47 +208,8 @@ export default function GitHubCard({
                         </div>
                     </details>
                 </div>
-            ) : working ? (
-                <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-3">
-                    {addsProjects && (
-                        <Link href={`/organizations/${organization}/projects/create?host=github`} className={primary}>
-                            <Icon name="plus" className="size-4" />
-                            Add a project
-                        </Link>
-                    )}
-                    {row?.settings.manage_url && (
-                        <a
-                            href={row.settings.manage_url}
-                            className="rounded-lg border border-rule px-4 py-2 text-sm hover:bg-paper"
-                        >
-                            Change repositories
-                        </a>
-                    )}
-                    {!account && !row?.settings.url && (
-                        <details className="text-sm">
-                            <summary className="cursor-pointer text-sign">Connect without a token</summary>
-                            <div className="mt-3">
-                                <Connect organization={organization} label="Connect GitHub" />
-                            </div>
-                        </details>
-                    )}
-                    {row && (
-                        <button
-                            type="button"
-                            onClick={() => router.post(`/integrations/${row.id}/check`, {}, { preserveScroll: true })}
-                            className="rounded-lg border border-rule px-4 py-2 text-sm hover:bg-paper"
-                        >
-                            Check<span className="sr-only"> GitHub</span>
-                        </button>
-                    )}
-                    <span className="ml-auto flex flex-wrap gap-x-5 gap-y-2">
-                        {manual}
-                        {row && <Disconnect row={row} name="GitHub" />}
-                    </span>
-                </div>
             ) : (
-                <div className="mt-5">
-                    <Way at={0} />
+                <>
                     <div className="mt-5 flex flex-wrap items-end justify-between gap-x-5 gap-y-3">
                         <Connect organization={organization} label="Connect GitHub" />
                         {manual}
@@ -305,7 +231,7 @@ export default function GitHubCard({
                         <Fact>It opens draft pull requests, and never merges.</Fact>
                         <Fact>You can take it back on GitHub at any time.</Fact>
                     </Facts>
-                </div>
+                </>
             )}
         </section>
     );

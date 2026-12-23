@@ -345,6 +345,7 @@ Pasting tokens is the slowest and riskiest part of the setup. V10 connects a ser
 
 - [x] One click for GitHub: it makes a private app with only the permissions Tollgate uses, the person chooses the repositories, and the key goes straight to Tollgate (0062)
 - [x] A new Integrations page: what is connected, what isn't, and a panel for each other service that opens the right page there. Any service can be disconnected (0062)
+- [x] What is connected stands first and names the projects that use it, and Disconnect says what stops before it happens (0092)
 - [x] A project on GitHub is picked from the repositories the connection reaches, with its branch filled in (0062)
 - [x] Tollgate looks inside a repository on GitHub before adding it, as in a folder, so the check and the protected paths fit what is there. The live run showed why: the form suggested `tests/**` for a repository whose tests are in `test/` (0062)
 - [x] The one click tried with the real GitHub, from a Tollgate on `localhost`: it made the app, handed over the key and came back connected (2026-12-21)
@@ -352,6 +353,7 @@ Pasting tokens is the slowest and riskiest part of the setup. V10 connects a ser
 
 Acceptance tests:
 
+- [x] Each connection names the projects that use it and what for, and none of another organization or a removed one (`tests/connect_services.rs`)
 - [x] Allowing Tollgate on GitHub connects it without a token, and no page shows the key. An answer that is forged, late, used before, another person's or for another organization is refused, and an installation named in the address isn't believed. The earlier connection works until the new one does. Only a chief engineer in a browser session connects or disconnects. A repository's own test folders are the ones suggested, and one that can't be read is explained (`tests/connect_github.rs`, `crates/tollgate-core/tests/connect.rs`)
 
 ### V11 Dashboard

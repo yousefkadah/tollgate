@@ -4,6 +4,8 @@
 //! And connecting one by allowing Tollgate there: the person goes to the service, says
 //! yes, and comes back connected.
 
+use std::collections::BTreeMap;
+
 use laravel::model::{create, update};
 use laravel::str;
 use laravel::time::{Timestamp, ToSpan};
@@ -14,7 +16,7 @@ use crate::actions::github_connection;
 use crate::integrations::reach::{self, About, Problem, Reach};
 use crate::integrations::sign_in::{self, Service, Tokens};
 use crate::integrations::{Connection, sentry};
-use crate::models::{Integration, Organization, Provider, User};
+use crate::models::{Integration, Organization, PolicyRepository, Project, Provider, TicketWatch, User};
 
 /// What one round of checks found.
 #[derive(Debug, Default)]
@@ -22,6 +24,84 @@ pub struct Checked {
     pub asked: usize,
     /// Connections their service refused.
     pub broken: usize,
+}
+
+/// What works only while one of an organization's services is connected.
+#[derive(Debug, Default, Serialize)]
+pub struct Uses {
+    pub projects: Vec<UsedBy>,
+    /// The repository the organization's rules are read from.
+    pub rules: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UsedBy {
+    pub id: u64,
+    pub name: String,
+    #[serde(rename = "for")]
+    pub purposes: Vec<Purpose>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Purpose {
+    /// Its runs start from the code there, and approved changes go there.
+    Code,
+    /// Marked tickets there start its runs.
+    Tickets,
+    /// What goes wrong in production there proposes improvements.
+    Signals,
+}
+
+/// What in `organization` uses each of `providers`, in their order.
+pub async fn uses(organization: &Organization, providers: &[Provider]) -> laravel::Result<Vec<Uses>> {
+    let projects = Project::kept()
+        .filter(Project::organization_id.eq(organization.id))
+        .order_by(Project::id.asc())
+        .get()
+        .await?;
+    let watched: BTreeMap<u64, Provider> = TicketWatch::query()
+        .filter(TicketWatch::project_id.is_in(projects.iter().map(|project| project.id).collect::<Vec<_>>()))
+        .get()
+        .await?
+        .iter()
+        .map(|watch| (watch.project_id, watch.provider))
+        .collect();
+    let rules = PolicyRepository::first_where(PolicyRepository::organization_id.eq(organization.id)).await?;
+    let purposes = |project: &Project, provider| {
+        let signals = match provider {
+            Provider::Sentry => project.sentry_project.is_some(),
+            Provider::Pagerduty => project.pagerduty_service.is_some(),
+            Provider::Datadog => project.datadog_monitor_tag.is_some(),
+            _ => false,
+        };
+        [
+            (project.code_host.provider() == Some(provider), Purpose::Code),
+            (watched.get(&project.id) == Some(&provider), Purpose::Tickets),
+            (signals, Purpose::Signals),
+        ]
+        .into_iter()
+        .filter_map(|(uses, purpose)| uses.then_some(purpose))
+        .collect::<Vec<_>>()
+    };
+    Ok(providers
+        .iter()
+        .map(|&provider| Uses {
+            projects: projects
+                .iter()
+                .map(|project| UsedBy {
+                    id: project.id,
+                    name: project.name.clone(),
+                    purposes: purposes(project, provider),
+                })
+                .filter(|used| !used.purposes.is_empty())
+                .collect(),
+            rules: rules
+                .as_ref()
+                .filter(|kept| kept.code_host.provider() == Some(provider))
+                .map(|kept| kept.repo.clone()),
+        })
+        .collect())
 }
 
 /// Puts what the service said into a connection's settings, for the page.

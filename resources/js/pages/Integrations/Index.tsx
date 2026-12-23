@@ -1,15 +1,12 @@
-import { Link, router } from '@inertiajs/react';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 
 import Layout from '../../components/Layout';
-import { words } from '../../components/api';
 import DraftNote from '../../components/helper/DraftNote';
 import { useDraft } from '../../components/helper/store';
 import { Icon } from '../../components/icons';
-import Disconnect from '../../components/integrations/Disconnect';
+import Connected from '../../components/integrations/Connected';
 import GitHubCard from '../../components/integrations/GitHubCard';
 import ServiceSheet from '../../components/integrations/ServiceSheet';
-import { signIn } from '../../components/integrations/SignIn';
 import {
     type GithubSetup,
     type IntegrationRow,
@@ -17,132 +14,73 @@ import {
     families,
     services,
 } from '../../components/integrations/services';
+import { inOrder, stateOf } from '../../components/integrations/state';
+import { useConnect } from '../../components/integrations/useConnect';
 import { Logo } from '../../components/logos';
 
-/** One service: whose connection it is and what it reaches, or the way to connect it. */
+/** A service that isn't connected, and the way to connect it. */
 function Tile({
     provider,
     organization,
-    row,
     registered,
-    addsProjects,
     open,
 }: {
     provider: string;
     organization: number;
-    row: IntegrationRow | undefined;
     /** Whether Tollgate has an app there, so one press goes straight to it. */
     registered: boolean;
-    addsProjects: boolean;
     open: (provider: string) => void;
 }) {
     const service = services[provider];
-    const [busy, setBusy] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-    const problem = row && !row.has_token ? 'Its token is missing.' : (row?.settings.problem ?? null);
-    const state = !row ? 'off' : problem ? 'broken' : 'on';
-    const straight = service.app && registered && !service.address?.everyone && !service.app.code && !row?.settings.url;
-    const connect = async () => {
-        if (!straight) return open(provider);
-        setBusy(true);
-        setError(null);
-        try {
-            await signIn(organization, provider);
-        } catch (failed) {
-            setError(words(failed));
-        }
-        setBusy(false);
-    };
-    const check = () =>
-        row &&
-        router.post(
-            `/integrations/${row.id}/check`,
-            {},
-            { preserveScroll: true, onStart: () => setBusy(true), onFinish: () => setBusy(false) },
-        );
-    const about = [row?.settings.who, row?.settings.reaches].filter(Boolean).join(' · ');
-    const host = families[0].services.includes(provider);
+    const { connect, busy, error } = useConnect({ provider, organization, registered, open });
     return (
-        <li
-            className={`flex flex-col rounded-2xl border bg-white p-5 shadow-sm ${
-                { on: 'border-good ring-1 ring-good/50', off: 'border-rule', broken: 'border-stop/60' }[state]
-            }`}
-        >
+        <li className="group flex flex-col rounded-2xl border border-dashed border-muted/50 p-4 hover:border-solid hover:border-sign hover:bg-white">
             <div className="flex items-start gap-3">
-                <Logo service={provider} name={service.name} size="size-11" />
+                <span className="opacity-50 grayscale group-hover:opacity-100 group-hover:grayscale-0">
+                    <Logo service={provider} name={service.name} size="size-11" />
+                </span>
                 <div className="min-w-0 flex-1">
-                    <h3 className="font-semibold">{service.name}</h3>
-                    <p className="mt-0.5 text-xs break-words text-muted">
-                        {row ? about || row.settings.url || 'With a token' : service.purpose}
-                    </p>
+                    <h4 className="font-semibold">{service.name}</h4>
+                    <p className="mt-0.5 text-xs text-muted">{service.purpose}</p>
                 </div>
-                {row && (
-                    <span
-                        className={`flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
-                            problem ? 'bg-stop/10 text-stop' : 'bg-tint text-sign'
-                        }`}
-                    >
-                        <Icon name={problem ? 'warning' : 'connected'} className="size-3.5" />
-                        {problem ? 'Stopped' : 'Connected'}
-                    </span>
-                )}
             </div>
-            {(problem ?? error) && (
+            {error && (
                 <p role="alert" className="mt-3 text-xs text-stop">
-                    {problem ?? error}
+                    {error}
                 </p>
             )}
-            <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-2 pt-4">
-                {state === 'on' ? (
-                    <>
-                        {host && addsProjects && (
-                            <Link
-                                href={`/organizations/${organization}/projects/create?host=${provider}`}
-                                className="inline-flex items-center gap-1.5 rounded-lg bg-sign px-3 py-1.5 text-sm font-medium text-white hover:bg-sign-deep"
-                            >
-                                <Icon name="plus" className="size-3.5" />
-                                Add a project
-                            </Link>
-                        )}
-                        <button
-                            type="button"
-                            onClick={check}
-                            disabled={busy}
-                            className="rounded-lg border border-rule px-3 py-1.5 text-sm hover:bg-paper disabled:opacity-60"
-                        >
-                            {busy ? 'Checking…' : 'Check'}
-                            <span className="sr-only"> {service.name}</span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => open(provider)}
-                            className="text-sm text-muted hover:text-sign hover:underline"
-                        >
-                            Change
-                            <span className="sr-only"> {service.name}</span>
-                        </button>
-                    </>
-                ) : (
-                    <button
-                        type="button"
-                        onClick={() => void connect()}
-                        disabled={busy}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-sign px-4 py-1.5 text-sm font-medium text-white hover:bg-sign-deep disabled:opacity-60"
-                    >
-                        {busy ? 'Opening…' : row ? 'Connect again' : 'Connect'}
-                        <span className="sr-only"> {service.name}</span>
-                        {service.app && !busy && <Icon name="arrow" className="size-3.5" />}
-                    </button>
-                )}
-                {row && (
-                    <span className="ml-auto">
-                        <Disconnect row={row} name={service.name} />
-                    </span>
-                )}
+            <div className="mt-auto flex items-center justify-between gap-3 pt-4">
+                <span className="text-xs text-muted">Not connected</span>
+                <button
+                    type="button"
+                    onClick={() => void connect()}
+                    disabled={busy}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-sign bg-white px-4 py-1.5 text-sm font-medium text-sign hover:bg-sign hover:text-white disabled:opacity-60"
+                >
+                    {busy ? 'Opening…' : 'Connect'}
+                    <span className="sr-only"> {service.name}</span>
+                    {service.app && !busy && <Icon name="arrow" className="size-3.5" />}
+                </button>
             </div>
         </li>
     );
 }
+
+function Heading({ id, title, count, children }: { id: string; title: string; count?: number; children?: ReactNode }) {
+    return (
+        <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h2 id={id} className="text-lg font-semibold">
+                {title}
+            </h2>
+            {count !== undefined && (
+                <span className="rounded-full bg-tint px-2.5 py-0.5 text-sm font-semibold text-sign">{count}</span>
+            )}
+            {children}
+        </div>
+    );
+}
+
+const all = ['github', ...families.flatMap((family) => family.services)];
 
 export default function Index({
     organizations,
@@ -165,7 +103,13 @@ export default function Index({
     const oneClick = draft?.fields.provider === 'github' && !draft.fields.url;
     const [open, setOpen] = useState<string | null>(draft && !oneClick ? draft.fields.provider : null);
     const here = (row: { organization_id: number }) => row.organization_id === chosen;
-    const row = (provider: string) => integrations.find((row) => here(row) && row.provider === provider);
+    const connected = inOrder(integrations.filter(here), all);
+    const row = (provider: string) => connected.find((row) => row.provider === provider);
+    const stopped = connected.filter((row) => stateOf(row) === 'stopped').length;
+    const setup = github_setups.find(here);
+    const missing = families
+        .map((family) => ({ ...family, services: family.services.filter((provider) => !row(provider)) }))
+        .filter((family) => family.services.length > 0);
     return (
         <Layout title="Integrations">
             <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
@@ -202,36 +146,83 @@ export default function Index({
                     {oneClick && !row('github')?.has_token && (
                         <DraftNote next="Press Connect GitHub, and allow it there." />
                     )}
-                    <GitHubCard
-                        key={`github-${chosen}`}
-                        organization={chosen}
-                        row={row('github')}
-                        setup={github_setups.find(here)}
-                        addsProjects={adds_projects.includes(chosen)}
-                        byHand={() => setOpen('github')}
-                    />
-                    <div className="mt-8 space-y-7">
-                        {families.map((family) => (
-                            <section key={family.label} aria-label={family.label}>
-                                <div className="mb-2 flex flex-wrap items-baseline gap-x-3">
-                                    <h2 className="font-semibold">{family.label}</h2>
-                                    <p className="text-xs text-muted">{family.note}</p>
-                                </div>
-                                <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                                    {family.services.map((provider) => (
-                                        <Tile
-                                            key={`${provider}-${chosen}`}
-                                            provider={provider}
-                                            organization={chosen}
-                                            row={row(provider)}
-                                            registered={registered.includes(provider)}
+                    <div className="space-y-10">
+                        {setup && (
+                            <section aria-labelledby="almost">
+                                <Heading id="almost" title="Almost connected" />
+                                <GitHubCard
+                                    key={`github-${chosen}`}
+                                    organization={chosen}
+                                    setup={setup}
+                                    byHand={() => setOpen('github')}
+                                />
+                            </section>
+                        )}
+                        <section aria-labelledby="connected">
+                            <Heading id="connected" title="Connected" count={connected.length - stopped}>
+                                {stopped > 0 && (
+                                    <span className="flex items-center gap-1.5 text-sm font-medium text-stop">
+                                        <Icon name="warning" />
+                                        {stopped} stopped working
+                                    </span>
+                                )}
+                            </Heading>
+                            {connected.length > 0 ? (
+                                <ul className="space-y-4">
+                                    {connected.map((row) => (
+                                        <Connected
+                                            key={row.id}
+                                            row={row}
+                                            registered={registered.includes(row.provider)}
                                             addsProjects={adds_projects.includes(chosen)}
                                             open={setOpen}
                                         />
                                     ))}
                                 </ul>
+                            ) : (
+                                <p className="rounded-2xl border border-dashed border-muted/50 p-5 text-sm text-muted">
+                                    Nothing yet. What you connect below moves up here.
+                                </p>
+                            )}
+                        </section>
+                        {(missing.length > 0 || !row('github')) && (
+                            <section aria-labelledby="missing">
+                                <Heading
+                                    id="missing"
+                                    title="Not connected"
+                                    count={all.filter((provider) => !row(provider)).length}
+                                />
+                                <div className="space-y-7">
+                                    {!row('github') && !setup && (
+                                        <GitHubCard
+                                            key={`github-${chosen}`}
+                                            organization={chosen}
+                                            setup={undefined}
+                                            byHand={() => setOpen('github')}
+                                        />
+                                    )}
+                                    {missing.map((family) => (
+                                        <div key={family.label}>
+                                            <div className="mb-2 flex flex-wrap items-baseline gap-x-3">
+                                                <h3 className="text-sm font-semibold">{family.label}</h3>
+                                                <p className="text-xs text-muted">{family.note}</p>
+                                            </div>
+                                            <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                                                {family.services.map((provider) => (
+                                                    <Tile
+                                                        key={`${provider}-${chosen}`}
+                                                        provider={provider}
+                                                        organization={chosen}
+                                                        registered={registered.includes(provider)}
+                                                        open={setOpen}
+                                                    />
+                                                ))}
+                                            </ul>
+                                        </div>
+                                    ))}
+                                </div>
                             </section>
-                        ))}
+                        )}
                     </div>
                     {open && (
                         <ServiceSheet
