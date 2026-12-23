@@ -162,6 +162,7 @@ Git runs with the caller's `GIT_*` variables removed, replace objects and fsmoni
 
 - **Both drivers are built in,** chosen by the `DATABASE_URL` scheme. The schema builder, the one raw condition in budgets and every test work on both, and CI runs the whole application suite on each.
 - **`.env.example` defaults to SQLite and the `sync` queue,** so the quickstart needs one binary, Docker and Git. Production should use Postgres and a queue worker: SQLite takes one writer at a time.
+- **With the `sync` queue, no page waits for a run it starts.** That queue runs a workflow right where it is started. A page's request ends when the page is closed, and its run stopped there, still marked as at work. So a run started from a page, the API or a timer goes on beside the request, and what a person decides about a change is carried to its end whether or not they stay. A command still waits for its run. A run that goes on inside `serve` is lost if `serve` is killed, which a queue worker avoids.
 - **The quickstart is a command, `tollgate:quickstart`,** not a separate demo build. It refuses to run in production, because it creates people with a known password.
 - **The work directory is always absolute.** A release binary's storage path is relative to where it runs, and the sandbox only mounts absolute paths. The quickstart found this.
 

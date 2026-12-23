@@ -16,14 +16,13 @@ use app::models::{
 use app::workflows::RunAgent;
 use laravel::db::Json;
 use laravel::model::{create, update};
-use laravel::testing::TestRun;
 use laravel::testing::prelude::*;
 use laravel::workflow;
 use serde_json::Value;
 use tollgate_core::hash::Digest;
 use tollgate_core::routing::draws_challenger;
 
-use common::{Scratch, active_rules, awaiting_approval_in, demo_repo, member, org_rules};
+use common::{Scratch, active_rules, awaiting_approval_in, demo_repo, member, org_rules, waiting_workflow};
 
 const NOTES: &str = "Keep the old signature for callers outside this crate.";
 
@@ -106,21 +105,6 @@ fn draw_of(run: &AgentRun) -> ChallengerDraw {
         .as_ref()
         .map(|draw| draw.0.clone())
         .unwrap_or_else(|| panic!("run {} drew no challenger", run.id))
-}
-
-async fn waiting_workflow(app: &Application, run: &AgentRun, candidate: &str) -> TestRun {
-    app.workflow(RunAgent {
-        agent_run_id: run.id,
-        mode: RunMode::Build,
-        on_workers: false,
-        on_own_computer: false,
-    })
-    .with_step("seal", ())
-    .with_step("agent", true)
-    .with_step("inspect", true)
-    .with_step("verify", true)
-    .with_step("candidate", candidate.to_string())
-    .await
 }
 
 /// Sends `run` back and returns its next attempt.

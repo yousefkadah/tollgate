@@ -241,7 +241,7 @@ pub async fn start(improvement: &Improvement, user: &User, agent: String) -> lar
         digest: improvement.digest.clone(),
         internal_id: Some(improvement.external_id.clone()),
     };
-    let submitted = stages::submit(
+    let submitted = stages::submit_beside(
         &project,
         user,
         NewRun {
@@ -255,6 +255,7 @@ pub async fn start(improvement: &Improvement, user: &User, agent: String) -> lar
             team: None,
             tests_first: false,
         },
+        None,
     )
     .await;
     let run = match submitted {

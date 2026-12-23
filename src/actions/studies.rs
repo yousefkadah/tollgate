@@ -125,7 +125,7 @@ pub async fn start(organization: &Organization, person: &User, projects: &[Proje
         .collect();
     let study = keep(organization, person, studied, Some(run.id)).await?;
     journal::record(&run, "study", json!({ "study": study.id, "reads": read })).await?;
-    runs::launch(run, on_workers).await?;
+    runs::launch_beside(run, on_workers).await?;
     Ok(study)
 }
 

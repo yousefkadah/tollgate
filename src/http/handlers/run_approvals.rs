@@ -16,7 +16,8 @@ pub async fn store(
     agent_run: AgentRun,
     Valid(form): Valid<ApproveRun>,
 ) -> laravel::Result<Redirect> {
-    let still_needed = stages::approve(&agent_run, &user, &form.code).await?;
+    let run = agent_run.clone();
+    let still_needed = stages::carry_out(async move { stages::approve(&run, &user, &form.code).await }).await?;
     let status = if still_needed.is_empty() {
         "Approved. Tollgate is delivering the change.".to_string()
     } else {

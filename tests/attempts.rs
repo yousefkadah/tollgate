@@ -5,30 +5,13 @@ mod common;
 
 use app::actions::runs::{self, RunDirs, approval_token};
 use app::actions::tokens;
-use app::models::{AgentRun, Approval, ReviewDocument, Role, RunEvent, RunMode, RunStatus, Scope};
+use app::models::{AgentRun, Approval, ReviewDocument, Role, RunEvent, RunStatus, Scope};
 use app::workflows::RunAgent;
 use laravel::model::{create, update};
-use laravel::testing::TestRun;
 use laravel::testing::prelude::*;
 use laravel::workflow;
 
-use common::{Scratch, awaiting_approval, member};
-
-/// The run's workflow, stubbed up to the point where it waits for approval of `candidate`.
-async fn waiting_workflow(app: &Application, run: &AgentRun, candidate: &str) -> TestRun {
-    app.workflow(RunAgent {
-        agent_run_id: run.id,
-        mode: RunMode::Build,
-        on_workers: false,
-        on_own_computer: false,
-    })
-    .with_step("seal", ())
-    .with_step("agent", true)
-    .with_step("inspect", true)
-    .with_step("verify", true)
-    .with_step("candidate", candidate.to_string())
-    .await
-}
+use common::{Scratch, awaiting_approval, member, waiting_workflow};
 
 #[laravel::test(app = common::app)]
 async fn a_declined_change_ends_the_run_with_who_and_why_and_is_never_delivered(
@@ -272,6 +255,7 @@ async fn sending_a_change_back_starts_its_next_attempt_from_the_same_seal_with_t
         (next.ticket.as_str(), next.base_ref.as_str(), next.agent.as_str()),
         (first.ticket.as_str(), first.base_ref.as_str(), first.agent.as_str())
     );
+    common::launched().await?;
     workflows.assert_started_where::<RunAgent>(|run| run.agent_run_id == next.id);
 
     let sent_back = journal_entry(&first, "sent_back")

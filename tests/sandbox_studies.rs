@@ -15,7 +15,7 @@ use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
-use common::{IMAGE, Scratch, active_rules, demo_repo, docker_ready, member, org_rules, project, unique_dir};
+use common::{IMAGE, Scratch, active_rules, demo_repo, docker_ready, launched, member, org_rules, project, unique_dir};
 
 /// Answers only if it was given both projects and the task that names them.
 const STUDIES: &str = r#"
@@ -126,7 +126,7 @@ async fn the_agent_the_rules_name_studies_the_projects_in_the_sandbox(app: Appli
     ask(&app, &place, &viewer).await.assert_forbidden();
     ask(&app, &place, &place.person).await.assert_redirect_to("/structure");
 
-    let run = AgentRun::query().first().await?.unwrap();
+    let run = launched().await?;
     assert_eq!(
         (run.mode, run.status),
         (RunMode::Analyze, RunStatus::Completed),
@@ -213,14 +213,14 @@ async fn a_run_keeps_the_rules_of_every_project_it_reads(app: Application) -> la
     })
     .await?;
     ask(&app, &place, &place.person).await.assert_redirect();
-    let run = AgentRun::query().first().await?.unwrap();
+    let run = launched().await?;
     // The most sensitive project's class decides which routes and workers may see it all.
     assert_eq!(run.project_id, place.web.id);
     let web = &mut place.web;
     update!(web { data_class: "public" }).await?;
 
     ask(&app, &place, &place.person).await.assert_redirect();
-    let run = AgentRun::query().latest(AgentRun::id).first().await?.unwrap();
+    let run = launched().await?;
     assert_eq!(run.project_id, place.demo.id);
     let held = rules::for_run(&run).await?;
     assert_eq!(held.models, Some(vec!["only-this".to_string()]));
@@ -270,7 +270,7 @@ async fn a_study_that_changes_a_file_or_answers_badly_is_none(app: Application) 
         )
         .await?;
         ask(&app, &place, &place.person).await.assert_redirect();
-        let run = AgentRun::query().latest(AgentRun::id).first().await?.unwrap();
+        let run = launched().await?;
         assert_eq!(run.status, status, "{script}");
         let page = app.get("/structure").acting_as(&place.person).await;
         page.assert_inertia()
@@ -304,7 +304,7 @@ async fn in_docker_the_agent_cannot_change_what_it_reads(app: Application) -> la
     )
     .await?;
     ask(&app, &place, &place.person).await.assert_redirect();
-    let run = AgentRun::query().first().await?.unwrap();
+    let run = launched().await?;
     let study = Study::query().first().await?.unwrap();
     assert_eq!(
         (run.status, study.failure),

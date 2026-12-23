@@ -333,6 +333,7 @@ async fn a_person_reads_a_proposal_and_starts_it_once_through_the_same_gate(app:
     start(&app, &watched.engineer, first, &first.digest, true)
         .await
         .assert_redirect();
+    common::launched().await?;
     workflows.assert_started::<RunAgent>();
     let run = AgentRun::first_where(AgentRun::project_id.eq(watched.project.id))
         .await?

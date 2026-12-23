@@ -15,7 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use app::actions::runs::{self, RunDirs};
 use app::config::tollgate::Tollgate;
@@ -23,8 +23,12 @@ use app::models::{
     AgentRun, CheckSpec, CodeHost, Integration, Membership, Organization, Project, Provider, Role, RuleDocument,
     RuleLevel, RuleSet, RuleStatus, RuleVersion, RunMode, RunStatus, User,
 };
+use app::workflows::RunAgent;
 use laravel::Application;
 use laravel::model::{create, update};
+use laravel::task;
+use laravel::testing::TestRun;
+use laravel::testing::prelude::*;
 use serde_json::json;
 use tollgate_core::sandbox::Exit;
 use tollgate_core::verify::{CheckResult, Report};
@@ -263,6 +267,40 @@ async fn hosted_project(
     })
     .await?;
     Ok((project, head))
+}
+
+/// The run's workflow, stubbed up to the point where it waits for approval of `candidate`.
+pub async fn waiting_workflow(app: &Application, run: &AgentRun, candidate: &str) -> TestRun {
+    app.workflow(RunAgent {
+        agent_run_id: run.id,
+        mode: RunMode::Build,
+        on_workers: false,
+        on_own_computer: false,
+    })
+    .with_step("seal", ())
+    .with_step("agent", true)
+    .with_step("inspect", true)
+    .with_step("verify", true)
+    .with_step("candidate", candidate.to_string())
+    .await
+}
+
+/// The newest run, once its workflow was started. A page answers before that, and the `sync` queue
+/// has by then gone through it as far as it goes without anyone.
+pub async fn launched() -> laravel::Result<AgentRun> {
+    let started = Instant::now();
+    loop {
+        let run = AgentRun::query().latest(AgentRun::id).first().await?.expect("a run");
+        if run.workflow_run_id.is_some() {
+            return Ok(run);
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "run {} was never started",
+            run.id
+        );
+        task::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 /// Like [`awaiting_approval_under`], for a run on `project`.
