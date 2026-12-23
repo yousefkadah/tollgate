@@ -138,6 +138,17 @@ export function settings(document: Partial<RuleDocument>): Setting[] {
             unset: document.own_computer == null,
         },
         {
+            key: 'team_size',
+            label: 'Agents on one task',
+            value:
+                document.team_size == null
+                    ? 'Left to other levels'
+                    : document.team_size === 1
+                      ? 'One, no teams'
+                      : `Up to ${document.team_size} as a team`,
+            unset: document.team_size == null,
+        },
+        {
             key: 'agents',
             label: 'Agents',
             value: (document.agents ?? []).map((agent) => agentLabels[agent] ?? agent),

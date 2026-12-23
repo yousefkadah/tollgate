@@ -225,8 +225,13 @@ async fn record(project: &Project, kind: &str, by: Option<&User>, mut said: serd
 
 /// How many of the project's runs haven't ended.
 async fn open_changes(project: &Project) -> laravel::Result<u64> {
-    let open = [RunStatus::Queued, RunStatus::Running, RunStatus::AwaitingApproval];
-    AgentRun::query()
+    let open = [
+        RunStatus::Queued,
+        RunStatus::Running,
+        RunStatus::AwaitingPlan,
+        RunStatus::AwaitingApproval,
+    ];
+    AgentRun::whole()
         .filter(AgentRun::project_id.eq(project.id) & AgentRun::status.is_in(open))
         .count()
         .await

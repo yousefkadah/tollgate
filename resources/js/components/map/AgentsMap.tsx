@@ -43,14 +43,14 @@ export function AgentsMap({ map, waiting }: { map: SystemMapData; waiting: Waiti
     const [picked, setPicked] = useState<number | null>(null);
     const [paused, setPaused] = useState(false);
     const yours = (run: PlacedRun) =>
-        waiting.some((item) => item.id === run.id && (item.kind === 'change' || item.kind === 'own_computer'));
+        waiting.some((item) => item.id === run.id && ['change', 'plan', 'own_computer'].includes(item.kind));
     const chosen = runs.find((run) => run.id === picked) ?? runs.find(yours) ?? runs[0];
     const forYou = runs.filter(yours).length;
 
     const lit: Partial<Record<Place, Tone>> = {};
     for (const run of runs) lit[placeOf[run.at]] = placeOf[run.at] === 'you' ? 'you' : (lit[placeOf[run.at]] ?? 'now');
     const has = (...at: PlacedRun['at'][]) => runs.some((run) => at.includes(run.at));
-    const atWork = runs.filter((run) => run.at === 'agent' && !run.unopened).length;
+    const atWork = runs.filter((run) => run.at === 'agent' && !run.unopened && run.status !== 'awaiting_plan').length;
     const only = (names: string[], several: string) => (new Set(names).size === 1 ? names[0] : several);
 
     return (

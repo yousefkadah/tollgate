@@ -4,6 +4,15 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 ## Not released yet
 
+**A team on one task**
+
+- **Several agents share a big task, and you approve one change.** When you start a run, choose **A team** instead of **One agent**. One agent, the lead, reads the code and plans who does what. You read the plan, change what you like, and start it. The agents work at the same time where they can, each in its own copy, and each may change only its part. Tollgate puts the parts together into one change, holds all of it to your rules, runs your checks on all of it, and asks you once.
+- **Watch it happen.** The run's page draws the team: who has which part, where each one is, and what they made together. Press **See how it will go** before you start the plan, or play the run from its start afterwards.
+- **With your own Claude plan,** one command does it all: `./tollgate tollgate:claude` has Claude Code plan, shows you the plan, and runs the agents side by side. They can read and edit files in their own copy, and can run nothing.
+- **When something goes wrong,** a part that fails stops the team, and stopping one agent stops them all. After failed checks or notes from you, one agent goes on from what the team made.
+- **Your rules set how many may share a task,** under **Agents and models**: up to 8, 4 when no rule says, or 1 for no teams.
+- A team uses more of your plan or budget than one agent. It suits a big task that splits well, such as an API, its page and its docs.
+
 **Help on every page**
 
 - **Ask your own Claude Code about the page you are on.** Every page starts with questions that fit it, such as **Explain this change**, **What should I check before I approve?**, **Which rules am I missing?** or **What needs me now?** Press one, paste the line in Claude Code, and the answer appears beside the page, on the Claude plan you already have. It can fill in a form for you to read and send: a task, stricter rules, or the notes to send a change back with. It can't approve, save or start anything. For now this is for someone who works alone, on the computer Tollgate runs on.

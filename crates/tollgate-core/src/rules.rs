@@ -251,6 +251,13 @@ impl EffectiveScope {
         self.writable_layers.iter().map(|(_, patterns)| patterns.as_slice())
     }
 
+    /// These rules with one more list of writable paths, set by `level`. It never allows more.
+    pub(crate) fn narrowed(&self, level: &str, writable: Vec<Pattern>) -> EffectiveScope {
+        let mut narrowed = self.clone();
+        narrowed.writable_layers.push((level.to_string(), writable));
+        narrowed
+    }
+
     /// A stable hash of the resolved rules.
     ///
     /// Two scopes that enforce the same rules get the same fingerprint, whatever the

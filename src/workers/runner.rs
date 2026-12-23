@@ -2,6 +2,7 @@
 //! agent, the checks or the reviewers in this machine's sandbox, and send back what came
 //! of it.
 
+use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
@@ -44,6 +45,19 @@ fn run(assignment: &Assignment, seal: &[u8], dir: &Path, machine: &Machine) -> l
 
     match &assignment.work {
         Work::Agent(job) => {
+            if let Some(before) = &job.goes_on_from {
+                let seal = Seal {
+                    base_commit: assignment.base_commit.clone(),
+                    included: Vec::new(),
+                    manifest: manifest.clone(),
+                    submodules: Vec::new(),
+                    dir: tree.clone(),
+                };
+                let changed = dir.join("changed");
+                patch(&before.patch, &before.tree)?.apply(&seal, &changed)?;
+                runs::remove(&tree)?;
+                fs::rename(&changed, &tree)?;
+            }
             let task = job.task(&machine.gateway_url())?;
             let spec = match task.spec(&tree) {
                 Ok(spec) => spec,

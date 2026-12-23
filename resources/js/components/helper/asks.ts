@@ -13,7 +13,16 @@ const after: Record<RunStatus, (run: number) => Ask[]> = {
     queued: () => [{ says: 'What happens to a run before I see it?' }],
     running: (run) => [
         { says: 'What is it doing now?', typed: `What is run ${run} doing now?`, reads: true },
-        { says: 'What happens after the agent is done?' },
+        { says: 'What happens after this?', typed: `What happens to run ${run} when its agent is done?`, reads: true },
+    ],
+    awaiting_plan: (run) => [
+        { says: 'Explain this plan', typed: `Explain the team’s plan in run ${run}`, reads: true },
+        {
+            says: 'Is this a good split?',
+            typed: `Is the plan in run ${run} a good way to split the task?`,
+            reads: true,
+        },
+        { says: 'When is one agent better than a team?' },
     ],
     awaiting_approval: (run) => [
         { says: 'Explain this change', typed: `Explain the change in run ${run}`, reads: true },
@@ -91,11 +100,17 @@ const pages: Record<string, (props: Record<string, unknown>) => Ask[]> = {
     ],
     'Runs/Create': () => [
         { says: 'Write the task with me' },
-        { says: 'What is a good first task?' },
+        { says: 'Is this a task for one agent or a team?' },
         { says: 'What should an agent do next?', reads: true },
     ],
     'Runs/Show': ({ run }) => {
-        const { id, status } = run as AgentRun;
+        const { id, status, team_run_id } = run as AgentRun;
+        if (status === 'completed' && team_run_id) {
+            return [
+                { says: 'What did this agent change?', typed: `Explain what run ${id} changed`, reads: true },
+                { says: 'How do the parts fit together?', typed: `Explain what run ${team_run_id} does`, reads: true },
+            ];
+        }
         return after[status](id);
     },
     'Improvements/Index': () => [

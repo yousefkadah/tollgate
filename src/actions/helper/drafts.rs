@@ -477,6 +477,8 @@ struct RunFields {
     project: String,
     task: String,
     mode: Option<RunMode>,
+    /// Whether the task is big enough for several agents to share. The person still picks.
+    team: Option<bool>,
 }
 
 async fn run(organization: &Organization, fields: RunFields) -> laravel::Result<Result<Draft, String>> {
@@ -502,6 +504,7 @@ async fn run(organization: &Organization, fields: RunFields) -> laravel::Result<
             ("project_id", Some(json!(project.id))),
             ("task", Some(json!(task))),
             ("mode", Some(json!(fields.mode.unwrap_or(RunMode::Build)))),
+            ("team", fields.team.map(|team| json!(team))),
         ],
     )))
 }

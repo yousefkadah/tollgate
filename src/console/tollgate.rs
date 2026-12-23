@@ -5,6 +5,7 @@ use laravel::prelude::*;
 use crate::actions::evidence::{self, SigningKey};
 use crate::actions::projects::{self, NewProject, Settings};
 use crate::actions::runs::{self, NewRun};
+use crate::actions::teams::Wanted;
 use crate::actions::{
     audits, connections, exports, improvements, journal, marked_tickets, merges, outside_checks, own_computer,
     policy_repository, request_follow_ups, tokens,
@@ -37,6 +38,13 @@ pub async fn run(
     /// The branch, tag or commit to start from. Defaults to the project's default branch.
     #[arg(long)]
     base: Option<String>,
+    /// Have a team of agents share the task. Its plan waits on the run's page until someone
+    /// starts it.
+    #[arg(long)]
+    team: bool,
+    /// Let the team start without anyone having read its plan.
+    #[arg(long, requires = "team")]
+    start_at_once: bool,
     console: &mut Console,
 ) -> laravel::Result<u8> {
     let Some(mode) = parse_mode(&mode) else {
@@ -64,6 +72,9 @@ pub async fn run(
             ticket_source: None,
             improvement: None,
             by_itself: None,
+            team: team.then_some(Wanted {
+                see_first: !start_at_once,
+            }),
         },
     )
     .await?;

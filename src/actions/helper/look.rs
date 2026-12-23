@@ -13,7 +13,7 @@ use super::instructions;
 use crate::actions::notifications::app_url;
 use crate::actions::runs::run_url;
 use crate::actions::waiting::{self, Kind};
-use crate::actions::{metrics, own_computer, progress, rules, studies};
+use crate::actions::{metrics, own_computer, progress, rules, studies, teams};
 use crate::models::{
     AgentRun, Improvement, ImprovementState, Organization, Project, RuleSet, RuleVersion, RunEvent, RunStatus, User,
 };
@@ -114,7 +114,7 @@ async fn everything(organization: &Organization, user: &User) -> laravel::Result
         .iter()
         .map(|item| {
             let page = match item.kind {
-                Kind::Change | Kind::OwnComputer => run_url(item.id),
+                Kind::Change | Kind::Plan | Kind::OwnComputer => run_url(item.id),
                 Kind::Rules => format!("{}/rule-versions/{}", app_url(), item.id),
                 Kind::Proposal => format!("{}/improvements/{}", app_url(), item.id),
                 Kind::Ticket => format!("{}/autopilot", app_url()),
@@ -129,7 +129,7 @@ async fn everything(organization: &Organization, user: &User) -> laravel::Result
             })
         })
         .collect();
-    let latest = AgentRun::query()
+    let latest = AgentRun::whole()
         .filter(AgentRun::project_id.is_in(projects.iter().map(|project| project.id).collect::<Vec<_>>()))
         .latest(AgentRun::id)
         .limit(LISTED)
@@ -298,8 +298,34 @@ async fn run(organization: &Organization, id: u64) -> laravel::Result<Result<Str
     .filter(|text| !text.trim().is_empty())
     .collect::<Vec<_>>()
     .join("\n");
+    let team = match run.team {
+        true => teams::of(run.id).await?,
+        false => None,
+    };
+    let plan = team.as_ref().and_then(|team| team.plan.as_ref()).map(|plan| {
+        let parts = plan.parts.iter().map(|part| {
+            format!(
+                "Step {}: {}\nMay change only {}\n{}",
+                part.step,
+                part.title,
+                part.paths.join(", "),
+                part.task
+            )
+        });
+        [plan.summary.clone()]
+            .into_iter()
+            .chain(parts)
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    });
     let mut parts = vec![
         Part::of("The task", Some(&run.ticket), TASK),
+        Part::of("The plan its team of agents works by", plan.as_deref(), TASK),
+        Part::of(
+            "Why the lead's answer held no plan",
+            team.as_ref().and_then(|team| team.failure.as_deref()),
+            PRINTED,
+        ),
         Part::of("The notes it was sent back with", run.notes.as_deref(), TASK),
         Part::of("Why it stopped", Some(&stopped), PRINTED),
         Part::of("What the agent found", run.findings.as_deref(), TASK),

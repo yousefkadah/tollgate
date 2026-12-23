@@ -318,7 +318,7 @@ function System({ map, waiting }: { map: SystemMapData; waiting: WaitingRef[] })
     // Without a pick, the map shows what waits for this person, or else where the work is.
     const forYou = waiting.some((item) => item.kind === 'change')
         ? APPROVE
-        : waiting.some((item) => item.kind === 'own_computer')
+        : waiting.some((item) => item.kind === 'own_computer' || item.kind === 'plan')
           ? AGENTS
           : proposals.length > 0
             ? START

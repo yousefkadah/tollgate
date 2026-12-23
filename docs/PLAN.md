@@ -554,6 +554,26 @@ Acceptance tests:
 - [x] A prepared project with links can be tried, and says whether they look like an accident (`tests/submodules.rs`)
 - [x] A path a repository made up never becomes a command (`resources/js/components/projects/removal.test.ts`)
 
+### V25 A team on one task
+
+- [x] A lead splits a task into parts, a person reads the plan and starts it, and several agents work at once (0088)
+- [x] The parts become one change, which is checked, approved and delivered like any other
+- [x] The run's page draws the team: who does what, where each one is, and what they made together
+- [x] It works on a person's own Claude plan with one command, in the sandbox and on workers
+- [x] A failed or sent-back team change goes on with one agent, from the joined change
+
+Acceptance tests:
+
+- [x] A plan whose parts could meet, reach outside the rules or don't read exactly is no plan (`crates/tollgate-core/tests/team.rs`)
+- [x] Joined parts are exactly what each part changed, and nothing a part doesn't own gets in (`crates/tollgate-core/tests/team.rs`, `crates/tollgate-core/tests/random_inputs.rs`)
+- [x] A team's change waits for one approval, and is checked against the whole scope and every check (`tests/teams.rs`)
+- [x] A part never waits for approval, is never delivered and never counts as a run of its own in the numbers (`tests/teams.rs`)
+- [x] A part that fails stops the team, and stopping the team stops every part (`tests/teams.rs`)
+- [x] A step that was cut short goes on with the parts it had made, and a stop leaves no part at work, whenever it comes (`tests/teams.rs`)
+- [x] The rules cap a team at the lowest level's number, and a rule that isn't there changes no fingerprint (`tests/teams.rs`)
+- [x] On workers, no machine that ran one of the agents runs the checks (`tests/teams.rs`)
+- [x] On a person's own computer, the parts can edit their folder and run nothing (`tests/teams.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

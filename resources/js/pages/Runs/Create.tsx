@@ -27,6 +27,8 @@ interface Props {
     previewError: string | null;
     /** The projects whose rules let people run Claude Code on their own computer. */
     ownComputer: number[];
+    /** How many agents the rules let share a task in each project. */
+    teamSizes: Record<number, number>;
     /** The organization this person may add a project to here, if there is one. */
     addProject: number | null;
 }
@@ -72,6 +74,7 @@ function Choice({
     mark,
     label,
     note,
+    onPick,
 }: {
     name: string;
     value: string;
@@ -79,10 +82,18 @@ function Choice({
     mark: ReactNode;
     label: string;
     note: string;
+    onPick?: () => void;
 }) {
     return (
         <label className="block cursor-pointer">
-            <input type="radio" name={name} value={value} defaultChecked={defaultChecked} className="peer sr-only" />
+            <input
+                type="radio"
+                name={name}
+                value={value}
+                defaultChecked={defaultChecked}
+                onChange={onPick}
+                className="peer sr-only"
+            />
             <span className="flex h-full items-start gap-3 rounded-xl border border-rule bg-white p-3 transition peer-checked:border-sign peer-checked:ring-2 peer-checked:ring-sign/20 peer-focus-visible:outline-3 peer-focus-visible:outline-amber hover:border-sign/50">
                 {mark}
                 <span className="min-w-0">
@@ -148,6 +159,105 @@ export function AgentPicker({
     );
 }
 
+/** One agent for the whole task, or several that share it, as many as the rules let. */
+function Workers({ most, asked = false }: { most: number; asked?: boolean }) {
+    const [team, setTeam] = useState(asked);
+    const [atOnce, setAtOnce] = useState(false);
+    if (most < 2) return null;
+    const card = (chosen: boolean) =>
+        `flex w-full items-center gap-4 rounded-xl border bg-white p-3 text-left transition hover:border-sign/50 ${
+            chosen ? 'border-sign ring-2 ring-sign/20' : 'border-rule'
+        }`;
+    return (
+        <fieldset className="mt-5">
+            <legend className="mb-2 text-sm font-medium">Who works on it</legend>
+            <div className="grid gap-2 sm:grid-cols-2">
+                <button type="button" aria-pressed={!team} onClick={() => setTeam(false)} className={card(!team)}>
+                    <Shape agents={1} on={!team} />
+                    <span className="min-w-0">
+                        <span className="block text-sm font-medium">One agent</span>
+                        <span className="block text-xs text-muted">Best for a small or narrow task</span>
+                    </span>
+                </button>
+                <button type="button" aria-pressed={team} onClick={() => setTeam(true)} className={card(team)}>
+                    <Shape agents={Math.min(most, 4)} on={team} />
+                    <span className="min-w-0">
+                        <span className="block text-sm font-medium">A team of up to {most}</span>
+                        <span className="block text-xs text-muted">
+                            Split a big task, work at the same time, approve one change
+                        </span>
+                    </span>
+                </button>
+            </div>
+            {team && (
+                <div className="mt-2 rounded-xl bg-paper p-3 text-sm">
+                    <input type="hidden" name="team" value="1" />
+                    {atOnce && <input type="hidden" name="start_at_once" value="1" />}
+                    <p className="text-muted">
+                        One agent, the lead, reads the code and plans who does what. It uses more of your plan or budget
+                        than one agent would.
+                    </p>
+                    <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                        {[
+                            {
+                                at: false,
+                                label: 'Show me the plan first',
+                                note: 'Change what you like, then start them',
+                            },
+                            { at: true, label: 'Start at once', note: 'As soon as there is a plan' },
+                        ].map((choice) => (
+                            <button
+                                key={choice.label}
+                                type="button"
+                                aria-pressed={atOnce === choice.at}
+                                onClick={() => setAtOnce(choice.at)}
+                                className={`rounded-lg border bg-white px-3 py-2 text-left ${
+                                    atOnce === choice.at ? 'border-sign ring-2 ring-sign/20' : 'border-rule'
+                                }`}
+                            >
+                                <span className="block font-medium">{choice.label}</span>
+                                <span className="block text-xs text-muted">{choice.note}</span>
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            )}
+        </fieldset>
+    );
+}
+
+/** How a task goes through one agent, or is split and comes together again. */
+function Shape({ agents, on }: { agents: number; on: boolean }) {
+    const rows = Array.from({ length: agents }, (_, index) => 24 + (index - (agents - 1) / 2) * 11);
+    return (
+        <svg viewBox="0 0 84 48" className="h-12 w-21 shrink-0" aria-hidden="true">
+            {rows.map((y) => (
+                <path
+                    key={y}
+                    d={`M8 24 C24 24 22 ${y} 36 ${y} H48 C62 ${y} 60 24 76 24`}
+                    fill="none"
+                    strokeWidth="2"
+                    strokeDasharray={on ? '6 5' : undefined}
+                    className={on ? 'map-flow stroke-live' : 'stroke-rule'}
+                />
+            ))}
+            <circle cx="8" cy="24" r="4" className={on ? 'fill-sign' : 'fill-muted/50'} />
+            {rows.map((y) => (
+                <rect
+                    key={y}
+                    x="36"
+                    y={y - 4}
+                    width="12"
+                    height="8"
+                    rx="2.5"
+                    className={on ? 'fill-sign' : 'fill-muted/50'}
+                />
+            ))}
+            <circle cx="76" cy="24" r="4" className={on ? 'fill-amber' : 'fill-muted/50'} />
+        </svg>
+    );
+}
+
 /** An icon in the same tile a logo sits in. */
 function IconTile({ name }: { name: IconName }) {
     return (
@@ -166,6 +276,7 @@ export default function Create({
     suggested,
     previewError,
     ownComputer,
+    teamSizes,
     addProject,
 }: Props) {
     const [projectId, setProjectId] = useState<number | undefined>(preview.project_id ?? projects[0]?.id);
@@ -179,6 +290,8 @@ export default function Create({
     const written = followOn ?? suggestion;
     const opened = useDraft('run');
     const draft = opened && !fromTicket && opened.fields.project_id === projectId ? opened.fields : null;
+    const [mode, setMode] = useState<string>(draft?.mode ?? 'build');
+    const most = projectId === undefined ? 1 : (teamSizes[projectId] ?? 1);
 
     const loadTicket = () =>
         router.get(
@@ -389,10 +502,15 @@ export default function Create({
                                         mark={<IconTile name={mode.icon} />}
                                         label={mode.label}
                                         note={mode.note}
+                                        onPick={() => setMode(mode.value)}
                                     />
                                 ))}
                             </div>
                         </fieldset>
+
+                        {mode !== 'analyze' && (
+                            <Workers key={`${most}-${draft?.team}`} most={most} asked={draft?.team} />
+                        )}
 
                         <fieldset className="mt-5">
                             <legend className="mb-2 text-sm font-medium">Agent</legend>
@@ -418,7 +536,7 @@ export default function Create({
                             </div>
                         </div>
                         {Object.entries(errors)
-                            .filter(([field]) => ['mode', 'agent', 'base_ref', 'project_id'].includes(field))
+                            .filter(([field]) => ['mode', 'agent', 'team', 'base_ref', 'project_id'].includes(field))
                             .map(([field, message]) => (
                                 <p key={field} className="mt-1 text-sm text-stop">
                                     {message}

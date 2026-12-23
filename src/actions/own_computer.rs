@@ -12,10 +12,10 @@
 //! is told when a limit is reached, and when it has reset.
 
 use std::collections::BTreeSet;
-use std::fs;
+use std::fs::{self, File};
 use std::os::unix::fs::{DirBuilderExt, symlink};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use laravel::db::Builder;
@@ -26,15 +26,17 @@ use serde_json::{Value, json};
 use tollgate_core::bundle::Bundle;
 use tollgate_core::hash::sha256;
 use tollgate_core::own_computer::{self as core, PlanUse, Window};
+use tollgate_core::review::MAX_ANSWER;
 use tollgate_core::sandbox::Exit;
 use tollgate_core::scope::{self, Inspection};
 use tollgate_core::tree::{Manifest, remove_tree};
 
+use crate::actions::agents::Agent;
 use crate::actions::runs::{self, AgentRan, RunDirs};
-use crate::actions::{journal, notifications, rules};
+use crate::actions::{guides, journal, notifications, rules, teams};
 use crate::models::{
-    AgentRun, ByItself, ClaudeAccount, JobKind, JobStatus, ModelRoute, Project, RunStatus, Study, User, WorkerJob,
-    resets_in,
+    AgentRun, ByItself, ClaudeAccount, JobKind, JobStatus, ModelRoute, Project, RunStatus, Study, TeamPlan, User,
+    WorkerJob, resets_in,
 };
 use crate::support::artifacts::exit_code;
 use crate::support::program_here;
@@ -42,6 +44,17 @@ use crate::workers::coordinator;
 
 /// What Claude Code and the system leave in a folder that is never part of a change.
 const LEFTOVERS: [&str; 2] = [".claude/settings.local.json", ".DS_Store"];
+
+/// What Claude Code is started with when nobody sits beside it: to print one answer, with
+/// reading and editing inside the folder it starts in, and nothing else.
+const EDITS_ONLY: [&str; 6] = [
+    "--print",
+    "--restricted",
+    "--strict-mcp-config",
+    "--no-session-persistence",
+    "--permission-mode=acceptEdits",
+    "--tools=Read,Grep,Glob,Edit,Write",
+];
 
 /// Said when a session is opened again with nothing done in it. Claude Code may stop before
 /// it has begun, for example when it restarts itself, and would then only wait.
@@ -72,6 +85,17 @@ pub struct Made {
     changes: Vec<u8>,
 }
 
+/// What a person makes of a team's plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decided {
+    /// The team starts as planned.
+    Start,
+    /// One agent does the whole task.
+    Alone,
+    /// Nothing starts yet.
+    Later,
+}
+
 /// What a person does once they leave Claude Code.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Next {
@@ -81,9 +105,31 @@ pub enum Next {
     GiveUp,
 }
 
-/// The runs waiting for their person, oldest first.
+/// What the agents of a team, all on their person's computer, need from them now.
+pub enum Turn {
+    /// The lead's job: to read the code and plan.
+    Lead,
+    /// Someone reads the plan and decides about it.
+    Decide(Box<TeamPlan>),
+    /// The agents of these parts work, at the same time.
+    Work(Vec<AgentRun>),
+    /// Tollgate is busy with what was handed over.
+    Wait,
+    /// No agent has anything left to do.
+    Done,
+}
+
+/// The runs waiting for their person, oldest first. A team waits as one, also with a plan
+/// nobody has read.
 pub async fn waiting() -> laravel::Result<Vec<AgentRun>> {
-    waiting_in(AgentRun::query()).await
+    let mut runs = waiting_in(AgentRun::query()).await?;
+    let plans = AgentRun::query()
+        .filter(AgentRun::agent.eq(Agent::OWN_COMPUTER) & AgentRun::status.eq(RunStatus::AwaitingPlan))
+        .get()
+        .await?;
+    runs.extend(plans);
+    runs.sort_by_key(|run| run.id);
+    Ok(runs)
 }
 
 /// The ones that wait for `user`.
@@ -98,10 +144,60 @@ async fn waiting_in(runs: Builder<AgentRun>) -> laravel::Result<Vec<AgentRun>> {
         .get()
         .await?;
     let ids: Vec<u64> = jobs.iter().map(|job| job.agent_run_id).collect();
-    runs.filter(AgentRun::id.is_in(ids) & AgentRun::status.eq(RunStatus::Running))
+    let at_work = AgentRun::query()
+        .filter(AgentRun::id.is_in(ids) & AgentRun::status.eq(RunStatus::Running))
+        .get()
+        .await?;
+    let whole: Vec<u64> = at_work.iter().map(|run| run.team_run_id.unwrap_or(run.id)).collect();
+    runs.filter(AgentRun::id.is_in(whole))
         .order_by(AgentRun::id.asc())
         .get()
         .await
+}
+
+/// Has this terminal alone work on the team of `run`, until the file is dropped. `None` if
+/// another one does.
+pub fn hold(run: &AgentRun) -> laravel::Result<Option<fs::File>> {
+    let held = fs::File::open(RunDirs::of(run.id).root)?;
+    match held.try_lock() {
+        Ok(()) => Ok(Some(held)),
+        Err(fs::TryLockError::WouldBlock) => Ok(None),
+        Err(fs::TryLockError::Error(error)) => Err(error.into()),
+    }
+}
+
+/// Whose turn it is in the team of `run`.
+pub async fn turn(run: &AgentRun) -> laravel::Result<Turn> {
+    let Some(team) = teams::of(run.id).await? else {
+        return Ok(Turn::Done);
+    };
+    match run.status {
+        RunStatus::AwaitingPlan => return Ok(Turn::Decide(Box::new(team))),
+        RunStatus::Queued => return Ok(Turn::Wait),
+        RunStatus::Running => {}
+        _ => return Ok(Turn::Done),
+    }
+    if coordinator::persons_job(run).await?.is_some() {
+        return Ok(Turn::Lead);
+    }
+    let mut open = Vec::new();
+    for part in teams::parts(run.id).await? {
+        if coordinator::persons_job(&part).await?.is_some() {
+            open.push(part);
+        }
+    }
+    if !open.is_empty() {
+        return Ok(Turn::Work(open));
+    }
+    let steps = team
+        .plan
+        .as_ref()
+        .and_then(|plan| plan.parts.iter().map(|part| part.step).max());
+    let joined = u32::try_from(team.joined_steps).unwrap_or_default();
+    Ok(match steps {
+        Some(steps) if joined >= steps => Turn::Done,
+        _ => Turn::Wait,
+    })
 }
 
 /// The attempt Tollgate prepared by itself after run `id` failed its checks, if it waits for
@@ -174,24 +270,31 @@ impl Session {
     async fn lay_out(&self) -> laravel::Result<()> {
         let rules = rules::for_run(&self.run).await?;
         let sealed = runs::sealed(&self.run)?;
+        let before = runs::change_before(&self.run).await?;
         let dirs = RunDirs::of(self.run.id);
-        let mode = self.run.mode.core();
         let (root, folder, control) = (self.root.clone(), self.folder.clone(), self.control.clone());
-        let read_only = task::spawn_blocking(move || -> laravel::Result<Vec<String>> {
+        task::spawn_blocking(move || -> laravel::Result<()> {
             // Source code, so for this person's eyes only.
             fs::DirBuilder::new().recursive(true).mode(0o700).create(&root)?;
             fs::create_dir_all(&control)?;
             if fs::symlink_metadata(&folder).is_err() {
-                runs::load_seal(&dirs, &sealed)?.restore(&folder)?;
+                runs::lay_out(&runs::load_seal(&dirs, &sealed)?, before.as_ref(), &folder)?;
             }
-            Ok(scope::read_only_paths(mode, &rules.scope, &folder)?)
+            Ok(())
         })
         .await??;
+        let read_only = teams::read_only(&self.run, &rules, self.folder.clone()).await?;
 
         let task = runs::agent_task(&self.run).await?;
         fs::write(
             self.control.join("task.md"),
-            prompt(&self.run, &self.project, &read_only, &task),
+            prompt(
+                &self.run,
+                &self.project,
+                &read_only,
+                &task,
+                teams::unattended(&self.run).await?,
+            ),
         )?;
         fs::write(
             self.control.join("settings.json"),
@@ -287,6 +390,56 @@ impl Session {
         Ok(command)
     }
 
+    /// Has Claude Code plan a team's work in the run's folder, where it can only read.
+    /// Returns its answer, or why there is none.
+    pub async fn plan(&self) -> laravel::Result<Result<String, String>> {
+        let rules = rules::for_run(&self.run).await?;
+        let task = teams::lead_task(&runs::agent_task(&self.run).await?, &rules);
+        fs::write(self.root.join("task"), task)?;
+        guides::ask(&self.root, &self.folder, self.patience()).await
+    }
+
+    /// Claude Code for one of a team's parts, in that part's own folder. Nobody sits beside
+    /// it to say yes to anything, so it can read and edit files there and has nothing to run
+    /// a command with. It starts without the settings and instructions that are in the folder.
+    pub fn unattended(&self, withheld: &BTreeSet<String>) -> laravel::Result<Command> {
+        let mut command = Command::new(runs::settings().claude);
+        command
+            .args(EDITS_ONLY)
+            .arg("--settings")
+            .arg(self.control.join("settings.json"))
+            .current_dir(&self.folder)
+            .stdin(File::open(self.control.join("task.md"))?)
+            .stdout(File::create(self.said_at())?)
+            .stderr(Stdio::null());
+        for name in withheld {
+            command.env_remove(name);
+        }
+        Ok(command)
+    }
+
+    fn said_at(&self) -> PathBuf {
+        self.control.join("said")
+    }
+
+    /// What an unattended Claude Code said last.
+    pub fn said(&self) -> Option<String> {
+        let said = fs::read(self.said_at()).ok()?;
+        let kept = &said[..said.len().min(MAX_ANSWER)];
+        Some(String::from_utf8_lossy(kept).into_owned()).filter(|said| !said.trim().is_empty())
+    }
+
+    /// How long nobody waits for more than.
+    pub fn patience(&self) -> Duration {
+        Duration::from_secs(runs::settings().agent_timeout_seconds)
+    }
+
+    /// Throws away whatever was made here and lays the source out again.
+    pub async fn begin_again(&self) -> laravel::Result<()> {
+        remove_tree(&self.root)?;
+        self.lay_out().await
+    }
+
     /// Reads what Claude Code last reported, keeps it, and tells it whether to stop.
     pub async fn watch(&self) -> laravel::Result<()> {
         let user_id = self.run.requested_by_id;
@@ -347,9 +500,16 @@ impl Session {
     }
 
     /// Hands the change to the control plane, which takes the run on from there, and
-    /// removes it from this computer.
-    pub async fn hand_over(self, made: Made, exit: Exit, worked: Duration) -> laravel::Result<AgentRun> {
-        // Nobody recorded what was said: it is the person's own conversation.
+    /// removes it from this computer. Returns the run the person started: the team's, for one
+    /// of its parts.
+    pub async fn hand_over(
+        self,
+        made: Made,
+        exit: Exit,
+        worked: Duration,
+        said: Option<String>,
+    ) -> laravel::Result<AgentRun> {
+        // Nobody recorded what was said to a person: it is their own conversation.
         let nothing = sha256(b"").to_hex();
         let ran = AgentRan {
             sandbox: core::NAME.to_string(),
@@ -360,12 +520,12 @@ impl Session {
             stdout: nothing.clone(),
             stderr: nothing,
             truncated: false,
-            answer: None,
+            answer: said,
             failure: None,
         };
         coordinator::accept_from_person(&self.run, &self.job, ran, made.changes).await?;
         remove_tree(&self.root)?;
-        AgentRun::find_or_fail(self.run.id).await
+        AgentRun::find_or_fail(self.run.team_run_id.unwrap_or(self.run.id)).await
     }
 }
 
@@ -411,13 +571,21 @@ pub async fn tidy() -> laravel::Result<()> {
     Ok(())
 }
 
-/// Where the person stands with a run that waits for them, for its page.
+/// Where the person stands with a run that waits for them, for its page. One command is for
+/// a whole team.
 pub async fn standing(run: &AgentRun) -> laravel::Result<Option<Value>> {
-    let Some(job) = coordinator::persons_job(run).await? else {
-        return Ok(None);
-    };
+    let mut job = coordinator::persons_job(run).await?;
+    if job.is_none() && run.team {
+        for part in teams::parts(run.id).await? {
+            job = coordinator::persons_job(&part).await?;
+            if job.is_some() {
+                break;
+            }
+        }
+    }
+    let Some(job) = job else { return Ok(None) };
     Ok(Some(json!({
-        "command": typed("tollgate:claude", run)?,
+        "command": typed_for("tollgate:claude", run.team_run_id.unwrap_or(run.id))?,
         "opened_at": job.claimed_at,
         "waits_until": job.created_at + coordinator::patience(JobKind::Person),
     })))
@@ -643,9 +811,15 @@ fn line(run_id: u64, account: Option<&ClaudeAccount>) -> String {
 
 /// The task as Claude Code gets it. It never starts with the ticket's own words, so a
 /// ticket can't pass for a command or an option.
-fn prompt(run: &AgentRun, project: &Project, read_only: &[String], task: &str) -> String {
+fn prompt(run: &AgentRun, project: &Project, read_only: &[String], task: &str, unattended: bool) -> String {
+    let then = match unattended {
+        true => {
+            "Nobody is here to answer, so decide what you must and go on until it is done. You can read and edit files and run nothing: Tollgate runs the checks."
+        }
+        false => "When it is done, tell me to leave with /exit: Tollgate then checks the change.",
+    };
     let mut text = format!(
-        "This is Tollgate run {} on {}. Do the task below in this folder, which holds a copy of the source without its Git history. When it is done, tell me to leave with /exit: Tollgate then checks the change.\n",
+        "This is Tollgate run {} on {}. Do the task below in this folder, which holds a copy of the source without its Git history. {then}\n",
         run.id, project.name
     );
     if !read_only.is_empty() {

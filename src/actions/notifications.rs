@@ -68,6 +68,19 @@ pub async fn person_wanted(run: &AgentRun) {
     log(event, result.await);
 }
 
+/// The plan a lead made waits for whoever started the run: tell them.
+pub async fn plan_waiting(run: &AgentRun) {
+    let event = NotificationEvent::RunWaitingForPerson;
+    let result = async {
+        let project = Project::find_or_fail(run.project_id).await?;
+        let person = User::find_or_fail(run.requested_by_id).await?;
+        let needed = "Read how the task is split, then start the team on the run's page.".to_string();
+        let notice = run_notice(run, &project, event, needed, None).await?;
+        tell(notice, vec![person]).await
+    };
+    log(event, result.await);
+}
+
 /// A run failed, broke a scope rule or had its delivery refused: tell the person who
 /// started it, and for a refused delivery the chief engineers too.
 pub async fn run_stopped(run: &AgentRun, status: RunStatus) {

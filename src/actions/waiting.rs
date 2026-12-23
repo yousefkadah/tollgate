@@ -45,6 +45,8 @@ pub struct Item {
 pub enum Kind {
     /// A change to read, and approve, decline or send back.
     Change,
+    /// A team's plan to read and start.
+    Plan,
     /// A run that starts once they open Claude Code on their computer.
     OwnComputer,
     /// A rule version another admin proposed.
@@ -94,6 +96,22 @@ pub async fn of(user: &User, projects: &[Project], organizations: &BTreeMap<u64,
             for_you.push(of_run(Kind::Change, run));
         } else {
             for_others += 1;
+        }
+    }
+
+    let plans = AgentRun::query()
+        .filter(
+            AgentRun::project_id.is_in(ids.clone())
+                & AgentRun::requested_by_id.eq(user.id)
+                & AgentRun::status.eq(RunStatus::AwaitingPlan),
+        )
+        .latest(AgentRun::id)
+        .limit(LOOKED_AT)
+        .get()
+        .await?;
+    for run in plans {
+        if user.can(AgentRunPolicy::plan, &run).await? {
+            for_you.push(of_run(Kind::Plan, run));
         }
     }
 

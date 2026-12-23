@@ -195,6 +195,8 @@ pub async fn for_organization(organization: &Organization, days: i64) -> laravel
         .filter(AgentRun::project_id.is_in(projects.clone()) & AgentRun::created_at.ge(since))
         .get()
         .await?;
+    // A team's run is one change, whose cost is what every one of its agents spent.
+    let (runs, parts): (Vec<AgentRun>, Vec<AgentRun>) = runs.into_iter().partition(|run| !run.is_part());
     let run_ids: Vec<u64> = runs.iter().map(|run| run.id).collect();
     let events = RunEvent::query()
         .filter(
@@ -284,13 +286,17 @@ pub async fn for_organization(organization: &Organization, days: i64) -> laravel
         .filter(ReviewerRun::agent_run_id.is_in(run_ids.clone()))
         .get()
         .await?;
-    let spent_cents: i64 = runs.iter().map(|run| run.budget_spent_cents).sum::<i64>()
+    let agents = || runs.iter().chain(&parts);
+    let spent_cents: i64 = agents().map(|run| run.budget_spent_cents).sum::<i64>()
         + reviewers
             .iter()
             .map(|reviewer| reviewer.budget_spent_cents)
             .sum::<i64>();
     let plan_tokens: Option<i64> = GatewayRequest::query()
-        .filter(GatewayRequest::agent_run_id.is_in(run_ids) & GatewayRequest::plan_user_id.is_not_null())
+        .filter(
+            GatewayRequest::agent_run_id.is_in(agents().map(|run| run.id).collect::<Vec<_>>())
+                & GatewayRequest::plan_user_id.is_not_null(),
+        )
         .sum(GatewayRequest::plan_tokens)
         .await?;
     // A change made on someone's plan cost the organization nothing, which would make the
@@ -328,7 +334,7 @@ pub async fn for_organization(organization: &Organization, days: i64) -> laravel
 }
 
 async fn calibration(projects: &[u64], since: Timestamp) -> laravel::Result<Calibration> {
-    let mut audited = AgentRun::query()
+    let mut audited = AgentRun::whole()
         .filter(
             AgentRun::project_id.is_in(projects.to_vec())
                 & AgentRun::audit.is_not_null()

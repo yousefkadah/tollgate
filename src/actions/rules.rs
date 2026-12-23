@@ -11,11 +11,12 @@ use tollgate_core::rules::{DataClass, EffectiveScope, ScopeRules};
 use tollgate_core::sandbox::{Image, Service, Services};
 use tollgate_core::scope;
 use tollgate_core::solo::ApprovedBy;
+use tollgate_core::team::{self, Part};
 use tollgate_core::tree::Change;
 use tollgate_core::verify::{self, Checks, RequiredCheck};
 
 use crate::actions::agents::Agent;
-use crate::actions::{journal, notifications, studies};
+use crate::actions::{journal, notifications, studies, teams};
 use crate::models::{
     AgentRun, ChallengerDocument, GuideSpec, ImprovementKind, ImprovementsDocument, Organization, Project,
     ReviewerSpec, Role, RuleDocument, RuleLevel, RuleSet, RuleStatus, RuleVersion, StudiedProject, User,
@@ -34,6 +35,11 @@ pub struct Rules {
     pub agent_services: bool,
     /// Whether people may run Claude Code on their own computer, outside the sandbox.
     pub own_computer: bool,
+    /// How many agents may share one task. One means there are no teams. Not in the
+    /// fingerprint: a team's change is checked and approved like any other.
+    pub team_size: usize,
+    /// The part of its team's task the run does, which `scope` is narrowed to.
+    pub part: Option<Part>,
     /// Agents every level allows. `None` when no level restricts agents.
     pub agents: Option<Vec<String>>,
     /// Models every level allows. `None` when no level restricts models.
@@ -162,6 +168,7 @@ fn combine_documents(
     let mut services = Vec::new();
     let mut agent_services = None;
     let mut own_levels = Vec::new();
+    let mut team_levels = Vec::new();
     let mut automatic_levels = Vec::new();
     let mut request_levels = Vec::new();
     let mut reviews = Vec::new();
@@ -197,6 +204,7 @@ fn combine_documents(
             says: document.own_computer,
             restricts: !document.sandboxes.is_empty() || !document.models.is_empty(),
         });
+        team_levels.push(document.team_size);
         automatic_levels.push(automatic_level(document)?);
         request_levels.push(request_level(document)?);
         let (review, specs) = review_rules(label, document)?;
@@ -278,6 +286,8 @@ fn combine_documents(
         agent_services: agent_services.unwrap_or(false) && !services.is_empty(),
         services,
         own_computer: own_computer::allowed(&own_levels),
+        team_size: team::most(&team_levels).map_err(invalid_rules)?,
+        part: None,
         agents,
         models,
         sandboxes,
@@ -379,6 +389,10 @@ pub async fn for_run(run: &AgentRun) -> laravel::Result<Rules> {
     let mut rules = combine_for(&pinned(&run.rule_version_ids).await?, run.improvement)?;
     if let Some(study) = studies::done_by(run).await? {
         narrow_to(&mut rules, &study.projects).await?;
+    }
+    if let Some(part) = teams::part_of(run, &rules.scope).await? {
+        rules.scope = part.narrow(&rules.scope)?;
+        rules.part = Some(part);
     }
     Ok(rules)
 }
@@ -574,7 +588,7 @@ pub struct Replay {
 pub async fn replay(version: &RuleVersion) -> laravel::Result<Vec<Replay>> {
     let set = RuleSet::find_or_fail(version.rule_set_id).await?;
     let since = laravel::now() - 30.days();
-    let runs = AgentRun::query()
+    let runs = AgentRun::whole()
         .filter(AgentRun::created_at.ge(since))
         .filter(AgentRun::changes.is_not_null())
         .latest(AgentRun::created_at)

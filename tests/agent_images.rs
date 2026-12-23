@@ -363,6 +363,7 @@ fn build(agent: &str) -> NewRun {
         ticket_source: None,
         improvement: None,
         by_itself: None,
+        team: None,
     }
 }
 

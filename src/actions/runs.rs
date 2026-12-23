@@ -7,6 +7,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use laravel::auth::Authorizable;
 use laravel::model::{create, update};
 use laravel::task;
@@ -35,7 +37,7 @@ use tollgate_core::verify::{self, Findings, Report};
 
 use crate::actions::agents::{Agent, Gateway};
 use crate::actions::own_computer::word;
-use crate::actions::{budgets, evidence, journal, notifications, outside_checks, reviewers, rules, studies};
+use crate::actions::{budgets, evidence, journal, notifications, outside_checks, reviewers, rules, studies, teams};
 use crate::config::tollgate::Tollgate;
 use crate::integrations::code_host::{self, Earlier, Proposal};
 use crate::integrations::repository::fetch_commit;
@@ -53,10 +55,11 @@ use crate::support::artifacts::{
 use crate::support::{docker, e2b};
 use crate::telemetry;
 use crate::workers::{self, coordinator};
-use crate::workflows::RunAgent;
+use crate::workflows::{RunAgent, RunTeam};
 
 /// Where a run keeps its files while it is in flight. All of it is removed when the
 /// run ends; only the delivered patch is kept.
+#[derive(Clone)]
 pub struct RunDirs {
     pub root: PathBuf,
     pub sealed: PathBuf,
@@ -133,6 +136,8 @@ pub struct NewRun {
     pub improvement: Option<ImprovementKind>,
     /// Why Tollgate starts it by itself, if no person does.
     pub by_itself: Option<ByItself>,
+    /// What is asked of a team of agents, if one shares the task.
+    pub team: Option<teams::Wanted>,
 }
 
 /// The most of a sent-back change its next attempt's task quotes. Bigger changes are
@@ -155,6 +160,18 @@ struct NextAttempt {
     base_commit: String,
     /// The delivered run whose open request the change goes to.
     updates: Option<u64>,
+    /// Whether the agent finds the previous attempt's change in its copy and goes on from it.
+    carries_on: bool,
+}
+
+/// Whether the attempt after `run` starts from its change instead of the original source: a
+/// team's change is more than one agent could be told, so whoever comes after it goes on from
+/// it, as long as the rules in force now still allow all of it.
+fn carries_on(run: &AgentRun, rules: &rules::Rules) -> laravel::Result<bool> {
+    if !(run.team || run.carries_on) || run.patch.is_none() {
+        return Ok(false);
+    }
+    Ok(scope::check(&rules.scope, &rules::stored_changes(run)?).passed())
 }
 
 /// Records a run under the rules in force now and starts its workflow. Callers authorize.
@@ -246,6 +263,9 @@ async fn record(
     if let Some(refusal) = local_sandbox.as_deref().and_then(|name| rules.sandbox_refusal(name)) {
         return Err(laravel::abort_with(422, refusal));
     }
+    if new.team.is_some() {
+        teams::may_start(&rules, new.mode)?;
+    }
     if new.mode.core().verifies() && rules.checks.is_empty() {
         return Err(laravel::abort_with(
             422,
@@ -293,6 +313,8 @@ async fn record(
         base_commit: attempt.as_ref().map(|next| next.base_commit.clone()),
         updates_run_id: attempt.as_ref().and_then(|next| next.updates),
         follows_run_id: follows,
+        team: new.team.is_some(),
+        carries_on: attempt.as_ref().is_some_and(|next| next.carries_on),
     })
     .await;
     let mut run = match created {
@@ -306,6 +328,9 @@ async fn record(
             return Err(error);
         }
     };
+    if let Some(wanted) = new.team {
+        teams::prepare(&run, wanted).await?;
+    }
     let previous = match &attempt {
         Some(next) => Some(AgentRun::find_or_fail(next.previous).await?),
         None => None,
@@ -342,12 +367,18 @@ async fn record(
     if let Some(why) = run.by_itself {
         submitted["by_itself"] = json!(why);
     }
+    if let Some(wanted) = new.team {
+        submitted["team"] = json!({ "at_most": rules.team_size, "see_first": wanted.see_first });
+    }
     if let Some(next) = &attempt {
         submitted["attempt"] = json!({
             "number": next.number,
             "previous": next.previous,
             "base_commit": next.base_commit,
         });
+        if next.carries_on {
+            submitted["attempt"]["carries_on"] = json!(true);
+        }
         let hash = |text: &String| sha256(text.as_bytes()).to_hex();
         if let Some(notes) = &next.notes {
             submitted["attempt"]["notes"] = json!(hash(notes));
@@ -374,8 +405,9 @@ async fn draw_challenger(
     previous: Option<&AgentRun>,
     sandbox: Option<&str>,
 ) -> laravel::Result<Option<ChallengerDraw>> {
-    // Whoever asked to run the agent themselves gets to.
-    if run.mode != RunMode::Build || run.on_own_computer() {
+    // Whoever asked to run the agent themselves gets to, and what a team makes says nothing
+    // about one agent or route.
+    if run.mode != RunMode::Build || run.on_own_computer() || run.team {
         return Ok(None);
     }
     let named = rules.challenger.as_ref();
@@ -453,26 +485,123 @@ async fn draw_challenger(
     Ok(Some(draw))
 }
 
+/// Records the run that does part `index` of the task of `team`, under the same rules, with a
+/// budget of its own. It is at work from the start: its source is `seal_hash`, what the team
+/// has made so far.
+pub(crate) async fn record_part(
+    team: &AgentRun,
+    rules: &rules::Rules,
+    index: usize,
+    task: String,
+    seal_hash: &str,
+) -> laravel::Result<AgentRun> {
+    let project = Project::find_or_fail(team.project_id).await?;
+    let provider = Agent::named(&team.agent).and_then(Agent::provider);
+    let reservation = match team.on_own_computer() {
+        true => None,
+        false => budgets::route_and_reserve(&project, team.requested_by_id, rules, provider).await?,
+    };
+    let created = create!(AgentRun {
+        project_id: team.project_id,
+        requested_by_id: team.requested_by_id,
+        ticket: task,
+        mode: team.mode,
+        status: RunStatus::Running,
+        rule_version_ids: team.rule_version_ids.clone(),
+        agent: team.agent.clone(),
+        image: team.image.clone(),
+        base_ref: team.base_ref.clone(),
+        base_commit: team.base_commit.clone(),
+        seal_hash: seal_hash.to_string(),
+        submodules: team.submodules.clone(),
+        improvement: team.improvement,
+        team_run_id: team.id,
+        team_part: i32::try_from(index).unwrap_or(i32::MAX),
+        route: reservation.as_ref().map(|r| r.route.clone()),
+        budget_reserved_cents: reservation
+            .as_ref()
+            .map_or(0, |r| i64::try_from(r.cents).unwrap_or(i64::MAX)),
+        budget_month: reservation.as_ref().and_then(|r| r.month.clone()),
+        plan_token_limit: reservation
+            .as_ref()
+            .and_then(|r| r.plan_tokens)
+            .map(|limit| i64::try_from(limit).unwrap_or(i64::MAX)),
+        routing: reservation.as_ref().map(|r| laravel::db::Json(r.considered.clone())),
+    })
+    .await;
+    let run = match created {
+        Ok(run) => run,
+        Err(error) => {
+            if let Some(budgets::Reservation {
+                month: Some(month),
+                cents,
+                ..
+            }) = &reservation
+            {
+                budgets::release(project.organization_id, month, *cents).await?;
+            }
+            return Err(error);
+        }
+    };
+    journal::record(
+        &run,
+        "run.submitted",
+        json!({
+            "requested_by": requester_identity(&run),
+            "mode": run.mode,
+            "agent": run.agent,
+            "base_ref": run.base_ref,
+            "rule_versions": run.rule_version_ids.0,
+            "route": run.route,
+            "reserved_cents": run.budget_reserved_cents,
+            "part": { "run": team.id, "number": index + 1 },
+        }),
+    )
+    .await?;
+    let sealed = json!({ "base_commit": run.base_commit, "seal": seal_hash });
+    journal::record(&run, "sealed", sealed).await?;
+    Ok(run)
+}
+
 /// Starts a recorded run's workflow.
 pub(crate) async fn launch(mut run: AgentRun, on_workers: bool) -> laravel::Result<AgentRun> {
-    let mut start = RunAgent {
-        agent_run_id: run.id,
-        mode: run.mode,
-        on_workers,
-        on_own_computer: run.on_own_computer(),
-    }
-    .start();
+    let (agent_run_id, mode, on_own_computer) = (run.id, run.mode, run.on_own_computer());
+    // Whoever answers may be fast and answer before the run starts waiting, so the run owns
+    // its tokens from the start.
+    let job = |kind| workers::finished(run.id, kind).as_ref().to_string();
+    let mut tokens = Vec::new();
     if on_workers {
-        // A fast worker may answer before the run starts waiting, so the run owns the
-        // tokens from the start.
-        start = start
-            .claim(workers::finished(run.id, JobKind::Agent))
-            .claim(workers::finished(run.id, JobKind::Checks));
+        tokens.extend([job(JobKind::Agent), job(JobKind::Checks)]);
     }
-    if run.on_own_computer() {
-        start = start.claim(workers::finished(run.id, JobKind::Person));
+    if on_own_computer {
+        tokens.push(job(JobKind::Person));
     }
-    let workflow_run_id = start.await?;
+    if run.team {
+        tokens.push(teams::plan_token(run.id).as_ref().to_string());
+        tokens.push(teams::parts_token(run.id).as_ref().to_string());
+    }
+    let workflow_run_id = if run.team {
+        let start = RunTeam {
+            agent_run_id,
+            mode,
+            on_workers,
+            on_own_computer,
+            // Waiting for an answer from elsewhere ends the queue job as well, and the `sync`
+            // queue has no worker that would go on after a rest.
+            rests: !on_workers && !on_own_computer && laravel::config().queue.default != "sync",
+        }
+        .start();
+        tokens.iter().fold(start, |start, token| start.claim(token)).await?
+    } else {
+        let start = RunAgent {
+            agent_run_id,
+            mode,
+            on_workers,
+            on_own_computer,
+        }
+        .start();
+        tokens.iter().fold(start, |start, token| start.claim(token)).await?
+    };
     update!(run {
         workflow_run_id: workflow_run_id
     })
@@ -500,7 +629,8 @@ pub(crate) async fn launch_beside(run: AgentRun, on_workers: bool) -> laravel::R
 pub async fn seal(run_id: u64) -> laravel::Result<()> {
     let mut run = AgentRun::find_or_fail(run_id).await?;
     let project = Project::find_or_fail(run.project_id).await?;
-    let going = AgentRun::query().filter(AgentRun::id.eq(run_id) & AgentRun::status.is_in(STOPPABLE));
+    let open = [RunStatus::Queued, RunStatus::Running];
+    let going = AgentRun::query().filter(AgentRun::id.eq(run_id) & AgentRun::status.is_in(open));
     if update!(going {
         status: RunStatus::Running
     })
@@ -599,7 +729,7 @@ pub async fn run_agent(run_id: u64) -> laravel::Result<bool> {
         return Ok(false);
     }
     let work = prepare_work_tree(&run).await?;
-    let read_only = scope::read_only_paths(run.mode.core(), &rules.scope, &work)?;
+    let read_only = teams::read_only(&run, &rules, work.clone()).await?;
     let Some(job) = agent_job(&mut run, read_only).await? else {
         return Ok(false);
     };
@@ -674,7 +804,7 @@ pub async fn agent_job(run: &mut AgentRun, read_only: Vec<String>) -> laravel::R
         None => None,
     };
     let study = studies::done_by(run).await?;
-    let (image, command, ticket) = match (&study, &rules.study) {
+    let (image, command, mut ticket) = match (&study, &rules.study) {
         (Some(study), Some(named)) => (
             named
                 .image
@@ -689,17 +819,34 @@ pub async fn agent_job(run: &mut AgentRun, read_only: Vec<String>) -> laravel::R
             agent_task(run).await?,
         ),
     };
+    let mut mode = run.mode;
+    if run.team {
+        // A lead only reads and plans.
+        (ticket, mode) = (teams::lead_task(&ticket, &rules), RunMode::Analyze);
+    }
     Ok(Some(AgentJob {
         agent: run.agent.clone(),
         image,
         command,
         ticket,
-        mode: run.mode,
+        mode,
         read_only,
         timeout_seconds: settings().agent_timeout_seconds,
         gateway,
         services,
+        goes_on_from: change_before(run).await?.map(|patch| StartingChange {
+            patch: STANDARD.encode(patch.bytes()),
+            tree: patch.tree().to_hex(),
+        }),
     }))
+}
+
+/// The change of the attempt before `run`, if its agent finds that in its copy.
+pub(crate) async fn change_before(run: &AgentRun) -> laravel::Result<Option<Patch>> {
+    match run.previous_run_id.filter(|_| run.carries_on) {
+        Some(previous) => Ok(Some(stored_patch(&AgentRun::find_or_fail(previous).await?)?)),
+        None => Ok(None),
+    }
 }
 
 /// What a run's agent is asked to do: the ticket, what its copy leaves out and, for a later
@@ -723,10 +870,18 @@ pub async fn agent_task(run: &AgentRun) -> laravel::Result<String> {
         ));
     }
     if let Some(failed) = &run.failed_checks {
+        let again = match run.carries_on {
+            true => "Go on from the change so far until every required check passes.",
+            false => "Make the change again so that every required check passes.",
+        };
         task.push_str(&format!(
-            "\n\n---\n\nThis is attempt {} at the task above. Make the change again so that every required check passes. Don't change what a check tests to make it pass.\n\n{failed}",
+            "\n\n---\n\nThis is attempt {} at the task above. {again} Don't change what a check tests to make it pass.\n\n{failed}",
             run.attempt
         ));
+    }
+    if run.carries_on {
+        task.push_str("\n\n---\n\nYour copy already holds the change so far, which several agents may have made. Don't start over: read what is there, keep what is right and finish it.\n");
+        return Ok(task);
     }
     if let Some(previous) = run.previous_run_id
         && let Some(patch) = AgentRun::find_or_fail(previous).await?.patch_text()
@@ -767,6 +922,9 @@ pub fn task_with_notes(run: &AgentRun) -> String {
     }
 }
 
+/// The most that is kept of what an agent of a team said, in characters.
+const MOST_SAID: usize = 8000;
+
 /// Records what the agent did and whether the run goes on: the journal entry, an analyze
 /// run's findings, and why the agent failed, if it did. `worker` is where it ran, if
 /// not here.
@@ -799,6 +957,23 @@ pub async fn agent_finished(run: &mut AgentRun, ran: &AgentRan, worker: Option<&
         .await?;
         journal::record(run, "findings", json!({ "hash": findings.hash().to_hex() })).await?;
     }
+    if run.team {
+        teams::answered(run, ran.answer.as_deref()).await?;
+    }
+    if run.is_part() {
+        // What it says is for the agents after it, which get the start of it.
+        let said: String = ran
+            .answer
+            .as_deref()
+            .unwrap_or_default()
+            .chars()
+            .take(MOST_SAID)
+            .collect();
+        update!(run {
+            findings: (!said.trim().is_empty()).then_some(said),
+        })
+        .await?;
+    }
 
     if let Some(failure) = &ran.failure {
         end(run, RunStatus::Failed, &shortened(failure)).await?;
@@ -828,6 +1003,18 @@ pub struct AgentJob {
     /// The agent's own copies of the services, where the rules allow them.
     #[serde(default)]
     pub services: Vec<ServiceSpec>,
+    /// The change already in the agent's copy when it starts, if it goes on from one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goes_on_from: Option<StartingChange>,
+}
+
+/// A change to the sealed source, as a worker applies it before the agent starts.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StartingChange {
+    /// The patch's bytes, base64.
+    pub patch: String,
+    /// The tree hash the patched source must have.
+    pub tree: String,
 }
 
 /// The run's way to its model, without the address: each machine knows how its own
@@ -1101,17 +1288,28 @@ async fn open_gateway(run: &mut AgentRun, project: &Project, route_name: &str) -
     })
 }
 
-/// Restores a fresh copy of the seal for the agent to work in.
+/// Restores a fresh copy of the seal for the agent to work in, with the change it goes on
+/// from.
 pub async fn prepare_work_tree(run: &AgentRun) -> laravel::Result<PathBuf> {
     let dirs = RunDirs::of(run.id);
     let sealed = sealed(run)?;
+    let before = change_before(run).await?;
     task::spawn_blocking(move || -> laravel::Result<PathBuf> {
         let seal = load_seal(&dirs, &sealed)?;
         remove(&dirs.work)?;
-        seal.restore(&dirs.work)?;
+        lay_out(&seal, before.as_ref(), &dirs.work)?;
         Ok(dirs.work)
     })
     .await?
+}
+
+/// Puts the source an agent starts from at `at`: the seal, or the seal with the change it
+/// goes on from.
+pub(crate) fn lay_out(seal: &Seal, before: Option<&Patch>, at: &Path) -> tollgate_core::Result<()> {
+    match before {
+        Some(patch) => patch.apply(seal, at).map(drop),
+        None => seal.restore(at).map(drop),
+    }
 }
 
 /// Checks what the agent changed against the rules and, if they allow it, builds the
@@ -1154,7 +1352,10 @@ pub async fn inspect(run_id: u64) -> laravel::Result<bool> {
         json!({ "passed": inspection.report.passed(), "changes": changes.len(), "violations": violations }),
     )
     .await?;
-    record_shadows(&run, &project, &inspection.changes).await?;
+    // Rules that are only being tried out are for the whole change.
+    if !run.is_part() {
+        record_shadows(&run, &project, &inspection.changes).await?;
+    }
 
     if !inspection.report.passed() {
         end(&mut run, RunStatus::Rejected, &violations.join("; ")).await?;
@@ -1178,7 +1379,7 @@ pub async fn inspect(run_id: u64) -> laravel::Result<bool> {
         .await?;
     }
 
-    if run.mode == RunMode::Analyze {
+    if run.mode == RunMode::Analyze || run.is_part() {
         end(&mut run, RunStatus::Completed, "").await?;
     }
     Ok(true)
@@ -1429,6 +1630,7 @@ async fn attempt_after(
         ));
     }
     let base_commit = sealed(run)?.base_commit;
+    let rules = rules::combine_for(&rules::in_force(&project).await?, run.improvement)?;
     let next = NextAttempt {
         previous: run.id,
         number: run.attempt + 1,
@@ -1436,6 +1638,7 @@ async fn attempt_after(
         failed_checks,
         base_commit,
         updates,
+        carries_on: carries_on(run, &rules)?,
     };
     let again = NewRun {
         by_itself: Some(why),
@@ -1458,6 +1661,8 @@ fn same_again(run: &AgentRun) -> NewRun {
         ticket_source: run.ticket_source.as_ref().map(|source| source.0.clone()),
         improvement: run.improvement,
         by_itself: None,
+        // One agent goes on from what a team made.
+        team: None,
     }
 }
 
@@ -1885,6 +2090,9 @@ pub async fn send_back(run: &AgentRun, by: &User, notes: &str) -> laravel::Resul
         ));
     }
     let base_commit = sealed(run)?.base_commit;
+    let project = Project::find_or_fail(run.project_id).await?;
+    let in_force = rules::combine_for(&rules::in_force(&project).await?, run.improvement)?;
+    let carries_on = carries_on(run, &in_force)?;
     let token = approval_token(run.id, &candidate);
     if workflow::waiting_for(&token).await?.is_none() {
         return Err(laravel::abort_with(409, "No run is waiting for this approval."));
@@ -1897,8 +2105,6 @@ pub async fn send_back(run: &AgentRun, by: &User, notes: &str) -> laravel::Resul
     if claimed == 0 {
         return Err(laravel::abort_with(409, "This run is no longer waiting for approval."));
     }
-
-    let project = Project::find_or_fail(run.project_id).await?;
     let requester = User::find_or_fail(run.requested_by_id).await?;
     let next = NextAttempt {
         previous: run.id,
@@ -1907,6 +2113,7 @@ pub async fn send_back(run: &AgentRun, by: &User, notes: &str) -> laravel::Resul
         failed_checks: None,
         base_commit,
         updates: run.updates_run_id,
+        carries_on,
     };
     let (next, on_workers) = match record(
         &project,
@@ -2245,7 +2452,7 @@ pub async fn fail(run_id: u64, message: &str) -> laravel::Result<()> {
 
 /// What a run may be when a person stops it. One that waits for approval is declined
 /// instead, and an approved one is already on its way.
-const STOPPABLE: [RunStatus; 2] = [RunStatus::Queued, RunStatus::Running];
+const STOPPABLE: [RunStatus; 3] = [RunStatus::Queued, RunStatus::Running, RunStatus::AwaitingPlan];
 
 const FINISHED: [RunStatus; 8] = [
     RunStatus::Rejected,
@@ -2273,8 +2480,11 @@ const LOOK_AGAIN_SECONDS: i64 = 2;
 /// Stops a run that is queued or at work. It ends at once: its budget settles, so its
 /// agent can spend nothing more, a worker's job for it is called off, and nothing after the
 /// stage under way runs. That stage notices within a few seconds and kills what it runs.
-/// Callers authorize.
+/// Stopping one part of a team stops the team. Callers authorize.
 pub async fn stop(run: &AgentRun, by: &User) -> laravel::Result<()> {
+    if let Some(team) = run.team_run_id {
+        return Box::pin(stop(&AgentRun::find_or_fail(team).await?, by)).await;
+    }
     let going = AgentRun::query().filter(AgentRun::id.eq(run.id) & AgentRun::status.is_in(STOPPABLE));
     if update!(going {
         status: RunStatus::Stopped
@@ -2297,6 +2507,13 @@ pub async fn stop(run: &AgentRun, by: &User) -> laravel::Result<()> {
             .await?;
     }
     Ok(())
+}
+
+/// Gives `run` its last status before [`close`] ends it, unless it ended already. Returns
+/// whether it did, so two that stop it at once don't both end it.
+pub(crate) async fn claim(run: &AgentRun, status: RunStatus) -> laravel::Result<bool> {
+    let open = AgentRun::query().filter(AgentRun::id.eq(run.id) & AgentRun::status.is_not_in(FINISHED));
+    Ok(update!(open { status }).await? > 0)
 }
 
 /// Whether a run ended while one of its stages was at work or about to start: a person
@@ -2350,17 +2567,20 @@ fn agent_identity(run: &AgentRun) -> String {
 /// Ends a run with `status`, and why if it failed. A run that ended some other way
 /// meanwhile, because a person stopped it, stays as it is.
 pub(crate) async fn end(run: &mut AgentRun, status: RunStatus, failure: &str) -> laravel::Result<()> {
-    if close(run, status, failure).await? {
+    // Whoever started a team hears about its run, not about each part.
+    if close(run, status, failure).await? && !run.is_part() {
         notifications::run_stopped(run, status).await;
     }
     Ok(())
 }
 
 /// [`end`], without telling anyone. Returns whether the run ended this way.
-async fn close(run: &mut AgentRun, status: RunStatus, failure: &str) -> laravel::Result<bool> {
+pub(crate) async fn close(run: &mut AgentRun, status: RunStatus, failure: &str) -> laravel::Result<bool> {
     let failure = (!failure.is_empty()).then(|| failure.to_string());
-    // A decision claims its status before it ends the run, so that one may be there already.
-    let others = FINISHED.into_iter().filter(|finished| *finished != status);
+    // A person's decision claims its status before it ends the run, so that one may be there
+    // already. Nothing else does, and two parts of a team may fail at the same moment.
+    let claimed = matches!(status, RunStatus::Declined | RunStatus::SentBack | RunStatus::Stopped);
+    let others = FINISHED.into_iter().filter(|finished| !claimed || *finished != status);
     let open = AgentRun::query().filter(AgentRun::id.eq(run.id) & AgentRun::status.is_not_in(others));
     let ended = update!(open {
         status,
@@ -2377,6 +2597,7 @@ async fn close(run: &mut AgentRun, status: RunStatus, failure: &str) -> laravel:
     budgets::settle_reviewers(run).await?;
     // Reads the sealed source, so before it goes.
     studies::run_ended(run).await?;
+    teams::run_ended(run).await?;
     cleanup(run.id);
     Ok(true)
 }
@@ -2416,6 +2637,7 @@ async fn record_shadows(
 }
 
 /// What was recorded of a run's seal when it was made.
+#[derive(Clone)]
 pub(crate) struct Sealed {
     pub base_commit: String,
     pub hash: String,

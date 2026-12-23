@@ -13,6 +13,7 @@ const statuses: RunStatus[] = [
     'rejected',
     'failed',
     'completed',
+    'awaiting_plan',
     'awaiting_approval',
     'approved',
     'delivered',
@@ -28,6 +29,11 @@ const props = (status: RunStatus = 'queued') => ({
     run: { id: 6, status, ticket: bait, ticket_source: { title: bait } },
     version: { id: 4, number: 2 },
     improvement: { id: 3, title: bait, reference: bait },
+});
+
+test('one agent of a team is asked about its part and the whole change', () => {
+    const part = asksOn('Runs/Show', { run: { ...props('completed').run, team_run_id: 5 } }, true);
+    expect(part.map((ask) => ask.typed)).toEqual(['Explain what run 6 changed', 'Explain what run 5 does']);
 });
 
 test('every page has something to ask, and no more than a line of it', () => {

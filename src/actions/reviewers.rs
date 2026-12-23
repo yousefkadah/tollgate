@@ -183,6 +183,7 @@ pub async fn jobs(run: &mut AgentRun, rules: &Rules, sandbox: &str) -> laravel::
                 timeout_seconds: runs::settings().agent_timeout_seconds,
                 gateway,
                 services: Vec::new(),
+                goes_on_from: None,
             },
         });
     }

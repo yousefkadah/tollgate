@@ -123,6 +123,8 @@ struct Tally {
 struct Added {
     to_delivery: Option<i64>,
     plan_tokens: i64,
+    /// What the other agents of its team spent.
+    team_cents: i64,
 }
 
 type Key = (String, Option<String>);
@@ -130,7 +132,7 @@ type Key = (String, Option<String>);
 impl Tally {
     fn add(&mut self, run: &AgentRun, added: Added) {
         self.runs += 1;
-        self.spent_cents += run.budget_spent_cents;
+        self.spent_cents += run.budget_spent_cents + added.team_cents;
         self.own_plan += usize::from(run.on_own_plan());
         self.unmeasured += usize::from(run.on_own_computer());
         self.plan_tokens += added.plan_tokens;
@@ -143,9 +145,11 @@ impl Tally {
             | RunStatus::Blocked
             | RunStatus::Completed
             | RunStatus::Stopped => self.stopped += 1,
-            RunStatus::Queued | RunStatus::Running | RunStatus::AwaitingApproval | RunStatus::Approved => {
-                self.going += 1
-            }
+            RunStatus::Queued
+            | RunStatus::Running
+            | RunStatus::AwaitingPlan
+            | RunStatus::AwaitingApproval
+            | RunStatus::Approved => self.going += 1,
         }
         // Integrity blocks happen at delivery, so a blocked run had been approved.
         let approved = matches!(
@@ -223,6 +227,7 @@ pub async fn for_projects(projects: &[Project], since: Timestamp) -> laravel::Re
         .filter(AgentRun::project_id.is_in(ids) & AgentRun::mode.eq(RunMode::Build) & AgentRun::created_at.ge(since))
         .get()
         .await?;
+    let (runs, parts): (Vec<AgentRun>, Vec<AgentRun>) = runs.into_iter().partition(|run| !run.is_part());
     let delivered: Vec<u64> = runs
         .iter()
         .filter(|run| run.status == RunStatus::Delivered)
@@ -242,6 +247,7 @@ pub async fn for_projects(projects: &[Project], since: Timestamp) -> laravel::Re
 
     let on_plans: Vec<u64> = runs
         .iter()
+        .chain(&parts)
         .filter(|run| run.plan_token_limit.is_some())
         .map(|run| run.id)
         .collect();
@@ -256,9 +262,12 @@ pub async fn for_projects(projects: &[Project], since: Timestamp) -> laravel::Re
             Some(at) => Some(first_started(run, &known).await?.diff_in_seconds(at)),
             None => None,
         };
+        let team = || parts.iter().filter(|part| part.team_run_id == Some(run.id));
+        let tokens = |run: &AgentRun| plan_tokens.get(&run.id).copied().unwrap_or(0);
         let added = Added {
             to_delivery,
-            plan_tokens: plan_tokens.get(&run.id).copied().unwrap_or(0),
+            plan_tokens: tokens(run) + team().map(tokens).sum::<i64>(),
+            team_cents: team().map(|part| part.budget_spent_cents).sum(),
         };
         if let Some(draw) = &run.challenger {
             let draw = &draw.0;

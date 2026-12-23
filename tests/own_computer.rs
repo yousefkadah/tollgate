@@ -155,6 +155,7 @@ fn asked() -> NewRun {
         ticket_source: None,
         improvement: None,
         by_itself: None,
+        team: None,
     }
 }
 
@@ -508,7 +509,7 @@ async fn the_control_plane_refuses_what_the_rules_do(app: Application) -> larave
     let session = own_computer::open(run.id, "test").await?;
     let made = session.made().await?;
     let exit = tollgate_core::sandbox::Exit::Code(0);
-    let run = session.hand_over(made, exit, std::time::Duration::ZERO).await?;
+    let run = session.hand_over(made, exit, std::time::Duration::ZERO, None).await?;
     assert_eq!(run.status, RunStatus::Rejected);
     assert!(run.failure.unwrap().contains("tests/add.rs"));
     Ok(())
@@ -539,7 +540,7 @@ async fn a_folder_behind_a_symlink_never_comes_along(app: Application) -> larave
         .collect();
     assert_eq!(paths, ["src", "src/lib.rs"]);
     let exit = tollgate_core::sandbox::Exit::Code(0);
-    let run = session.hand_over(made, exit, std::time::Duration::ZERO).await?;
+    let run = session.hand_over(made, exit, std::time::Duration::ZERO, None).await?;
     assert!(
         matches!(run.status, RunStatus::Rejected | RunStatus::Failed),
         "{:?}",
@@ -1116,7 +1117,7 @@ async fn a_marked_ticket_waits_for_the_claude_code_of_whoever_switched_it_on(app
     notifications.assert_sent_to_where::<Notice>(&Person::of(&place.person).await?, |sent| {
         let notice = sent.notification();
         notice.event == NotificationEvent::RunWaitingForPerson
-            && notice.heading(true).ends_with("waits for your Claude Code")
+            && notice.heading(true).ends_with("waits for you")
             && notice.url == runs::run_url(run.id)
     });
     notifications.assert_not_sent_to::<Notice>(&Person::of(&colleague).await?);

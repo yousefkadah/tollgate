@@ -1221,3 +1221,29 @@ A commit can hold a link to a commit of another repository: a submodule or, more
 **Trade-off:** a project whose checks need a submodule's files can't be checked, and an agent can't move a submodule to a newer commit. A person does that.
 
 See THREAT-MODEL.md, T49.
+
+## 0088 A team of agents shares one task, and a person approves one change
+
+**Decided:** December 2026.
+
+One agent works through a big task alone and in order. The change it makes is as big as the task, and one mistake late in it costs the whole attempt. Microsoft's agensh gives such a task to several agents, each in a place of its own, and joins what they made. Tollgate can do that without a second way to approve, because everything after the agent looks at one tree and one patch.
+
+- **A team is one run whose agent step is several agents.** The seal, the scope check, the required checks, the reviewers, the approval and the delivery are the ones every run has. A person approves one change, bound to one candidate.
+- **A lead plans first.** It is the run's own agent, asked to read the code and change nothing. It answers with a plan: a few parts, each with a title, a task, the paths it may write and a step. Parts of one step work at the same time. Each later step starts from what the earlier ones made together.
+- **The trust core reads the plan** (`team::Plan`), as strictly as a study. A part's path is a file, a folder or everything, never another pattern, so whether two parts could write the same file is a yes or a no and not a guess. Two parts of one step never may. Names count as the same the way macOS and Windows compare them.
+- **A person starts it.** The run waits with the plan drawn on its page. They change it, start it, or have one agent do it all. Whoever wants it to go on alone says so when they start the run. The plan decides who does what and never what is allowed, so starting one is no approval.
+- **Every part is a run of its own,** with its own sandbox, budget, journal and page, under the rules of the task's run and narrowed further to the part's paths. What lies outside them is mounted read-only. A part ends after its scope check. It is never checked, approved or delivered by itself.
+- **The trust core joins them** (`team::join`). It applies each part's patch to the tree the step started from, refuses a path a part doesn't own and a path two parts changed, copies exactly those changes over, and scans the result. The joined tree must be the one those changes add up to. Nothing is merged line by line, so nothing is ever merged wrongly.
+- **Then the whole change is checked like one agent's:** against the full scope, with the limit on changed files, and by every required check. That the parts passed on their own counts for nothing.
+- **When a part fails, the team stops** and says which one and why. The others are called off.
+- **When the checks fail, or a person sends the change back, one agent goes on from the joined change.** It finds it in its copy, since a big change is more than a task can quote. What it hands back is compared with the original source, like every change.
+- **On a person's own Claude plan, the team works from one command.** `tollgate:claude` has their Claude Code plan, shows the plan, and then works on the parts of a step at the same time, each in a folder of its own. Nobody sits beside those, so they may read and edit files there and run no command at all. The checks run where they always do. With nobody at the terminal to ask, the plan goes on waiting. One terminal at a time works on a team.
+- **A team can be cut short anywhere.** A workflow step runs again if the server went away before it was recorded, so opening and joining a step go on with what is there, and one part of a plan is one run in the database. A stop may come while parts are being made, so whoever makes them looks again afterwards and ends what the stop missed. With a queue worker the run rests a second around each step, because one queue job has an hour.
+- **The rules say how many agents may share a task** (`team_size`). The lowest level wins, 1 turns teams off, and with no rule it is 4. The most is 8. A rule that isn't there changes no fingerprint.
+- **An AI on the page may suggest a team** when it fills in a run's form (0061, 0086). The person reads the form and starts the run.
+- **On workers,** the checks and the reviewers never run on a machine that ran any of the team's agents.
+- No dependency was added.
+
+**Trade-off:** a team costs more than one agent, up to a run's budget for each part and one for the lead. A part can't fix a file it doesn't own: it says what is missing, and a later part or the next attempt does it.
+
+See THREAT-MODEL.md, T50.

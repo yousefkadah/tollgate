@@ -252,6 +252,10 @@ pub struct RuleDocument {
     /// nothing anywhere means no. Left out of the fingerprint when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub own_computer: Option<bool>,
+    /// How many agents may share one task, from 1, which turns teams off, to 8. The lowest
+    /// any level names wins, and 4 when none does. Left out of the fingerprint when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_size: Option<u32>,
     /// Another agent, model route or both that a share of build runs goes to, so the
     /// scorecards can set it beside the usual route. The most specific level that names
     /// one decides. Left out of the fingerprint when absent, like `sandboxes`.

@@ -33,5 +33,6 @@ pub mod runs;
 pub mod scorecards;
 pub mod setup;
 pub mod studies;
+pub mod teams;
 pub mod tokens;
 pub mod waiting;

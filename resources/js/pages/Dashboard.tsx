@@ -14,7 +14,7 @@ import { UsageBar, tokens } from '../components/tokens';
 import type { Provider, Risk, RunStatus, RunStep, SharedProps } from '../types';
 
 interface Waiting {
-    kind: 'change' | 'own_computer' | 'rules' | 'proposal' | 'ticket';
+    kind: 'change' | 'plan' | 'own_computer' | 'rules' | 'proposal' | 'ticket';
     id: number;
     title: string;
     /** The project it is about, or the organization whose rules they are. */
@@ -221,6 +221,7 @@ function Nothing({ icon, children }: { icon: IconName; children: ReactNode }) {
 
 const kinds: Record<Waiting['kind'], { icon: IconName; says: string; action: string; href: (id: number) => string }> = {
     change: { icon: 'check', says: 'Change to approve', action: 'Review', href: (id) => `/runs/${id}` },
+    plan: { icon: 'team', says: 'Plan to start', action: 'Read it', href: (id) => `/runs/${id}` },
     own_computer: {
         icon: 'terminal',
         says: 'Waits for your Claude Code',

@@ -15,7 +15,8 @@ pub enum NotificationEvent {
     /// A change waits for someone who may approve it.
     #[serde(rename = "run.awaiting_approval")]
     RunAwaitingApproval,
-    /// A run Tollgate prepared by itself waits for its person's own Claude Code.
+    /// A run waits for its person: to read its team's plan, or to open their own Claude Code
+    /// for one Tollgate prepared by itself.
     #[serde(rename = "run.waiting_for_person")]
     RunWaitingForPerson,
     /// A rule version waits for a second admin.

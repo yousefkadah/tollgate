@@ -32,7 +32,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         projects.push(describe(&user, project, connected, rule_set).await?);
     }
 
-    let runs = AgentRun::query()
+    let runs = AgentRun::whole()
         .filter(AgentRun::project_id.is_in(ids) & AgentRun::by_itself.is_not_null())
         .latest(AgentRun::id)
         .limit(20)

@@ -50,7 +50,7 @@ The person sees the form's values and a button that opens it, instead of the blo
 
 "channel" sends notifications to a shared channel. Fields: kind (slack, teams or webhook); name; team; events, a list of run.awaiting_approval, run.waiting_for_person, rule_version.awaiting_approval, proposal.waiting, run.failed and run.blocked. The person pastes the address.
 
-"run" prepares a task for an agent. Fields: project, its name; task, what the agent should do, written clearly; mode (analyze, assist or build). The person picks the agent and starts it.
+"run" prepares a task for an agent. Fields: project, its name; task, what the agent should do, written clearly; mode (analyze, assist or build); team, true only for a big task that splits into parts in different files, which several agents then share: one plans, the person starts the plan, and they approve one change. The person picks the agent and starts it.
 
 "page" only opens a page. Field: page, one of the paths below."#;
 

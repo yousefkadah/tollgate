@@ -77,8 +77,8 @@ fn events() -> Vec<Value> {
                     "When a change is ready and your approval would count toward it.",
                 ),
                 NotificationEvent::RunWaitingForPerson => (
-                    "A run waits for your Claude Code",
-                    "When Tollgate prepares a run by itself that you do on your own computer.",
+                    "A run waits for you",
+                    "When a team’s plan is ready for you to read, or Tollgate prepares a run by itself that you do on your own computer.",
                 ),
                 NotificationEvent::RuleVersionAwaitingApproval => (
                     "Rules wait for your approval",

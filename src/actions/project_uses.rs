@@ -39,6 +39,10 @@ pub async fn related(run: &AgentRun) -> laravel::Result<Vec<Related>> {
 /// The task that brings `project` up to date with `run`'s change, for a person to read,
 /// change and start. `None` unless `project` uses the one `run` changed.
 pub async fn follow_on(run: &AgentRun, project: &Project) -> laravel::Result<Option<String>> {
+    // What a part makes is delivered only with the rest of its team's change.
+    if run.is_part() {
+        return Ok(None);
+    }
     let Some(link) =
         ProjectUse::first_where(ProjectUse::project_id.eq(project.id) & ProjectUse::used_project_id.eq(run.project_id))
             .await?

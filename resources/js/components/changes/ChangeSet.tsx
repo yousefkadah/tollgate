@@ -33,6 +33,8 @@ function lookOf(change: ChangeInSet): Look {
     if (change.standing === 'stopped') return { says: 'Stopped', icon: 'stop', look: 'bg-stop text-white' };
     if (change.status === 'awaiting_approval')
         return { says: 'Waiting for approval', icon: 'waiting', look: 'bg-amber text-ink' };
+    if (change.status === 'awaiting_plan')
+        return { says: 'Its plan waits', icon: 'waiting', look: 'bg-amber text-ink' };
     if (change.url) return { says: 'Pull request open', icon: 'merged', look: 'bg-live/20 text-ink' };
     return { says: 'Under way', icon: 'progress', look: 'bg-live/20 text-ink' };
 }

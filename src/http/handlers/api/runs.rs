@@ -3,6 +3,7 @@ use laravel::validation::ValidRequest;
 use serde::Serialize;
 
 use crate::actions::runs::{self as stages, NewRun};
+use crate::actions::teams::Wanted;
 use crate::integrations::{Connection, tickets};
 use crate::models::{
     AgentRun, AgentRunPolicy, Project, ProjectPolicy, Provider, RunMode, RunStatus, Scope, TokenScopes, User,
@@ -25,6 +26,13 @@ pub struct SubmitRun {
     agent: String,
     #[validate(max_length(255))]
     base_ref: Option<String>,
+    /// Whether a team of agents shares the task.
+    #[serde(default)]
+    team: bool,
+    /// Whether the team starts without a person having read its plan. A plan that waits is
+    /// started on the run's page.
+    #[serde(default)]
+    start_at_once: bool,
 }
 
 /// What an API client may read about a run: its progress and hashes, never the patch,
@@ -108,6 +116,9 @@ pub async fn store(input: ValidRequest<SubmitRun>) -> laravel::Result<(StatusCod
             ticket_source,
             improvement: None,
             by_itself: None,
+            team: form.team.then_some(Wanted {
+                see_first: !form.start_at_once,
+            }),
         },
     )
     .await?;
