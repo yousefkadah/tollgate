@@ -209,7 +209,7 @@ async fn hosted(organization: &Organization, provider: Provider) -> laravel::Res
         Provider::Gitlab => (CodeHost::Gitlab, gitlab::API),
         _ => (CodeHost::Github, github::API),
     };
-    create!(Integration {
+    let account = create!(Integration {
         organization_id: organization.id,
         provider,
         settings: json!({ "api_url": api }),
@@ -220,6 +220,7 @@ async fn hosted(organization: &Organization, provider: Provider) -> laravel::Res
         organization_id: organization.id,
         name: "demo",
         code_host,
+        integration_id: Some(account.id),
         repo: "acme/demo",
         default_branch: "main",
         data_class: "internal",

@@ -9,14 +9,14 @@ mod common;
 use std::sync::{Arc, Mutex};
 
 use app::integrations::Connection;
-use app::models::{GithubAppSetup, Integration, Organization, Provider, Role, User};
+use app::models::{CodeHost, GithubAppSetup, Integration, Organization, Project, Provider, Role, User};
 use aws_lc_rs::encoding::{AsDer, Pkcs8V1Der};
 use aws_lc_rs::rsa::KeySize;
 use aws_lc_rs::signature::RsaKeyPair;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use laravel::http::client::{self, HttpFake, Request};
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
@@ -148,7 +148,7 @@ async fn connected(organization: &Organization, github: &Github) -> laravel::Res
     create!(Integration {
         organization_id: organization.id,
         provider: Provider::Github,
-        settings: json!({ "app_id": "12345", "installation_id": "99" }),
+        settings: json!({ "app_id": "12345", "installation_id": "99", "account": "dev" }),
         token: github.key.clone(),
     })
     .await?;
@@ -438,11 +438,13 @@ async fn what_worked_before_keeps_working_until_the_new_connection_does(app: App
     app.get(installation_path(&organization)).acting_as(&person).await;
     assert_eq!((token().await?, setups().await?), (github.key.clone(), 0));
 
-    // A token pasted later takes the app's place. Saving without one keeps the app.
+    // A token pasted on its card takes the app's place. Saving without one keeps the app.
     let organization_id = organization.id.to_string();
+    let id = integration(&organization).await?.unwrap().id.to_string();
     let save = |token: &'static str| {
         app.post("/integrations").acting_as(&person).form([
             ("organization_id", organization_id.as_str()),
+            ("integration_id", id.as_str()),
             ("provider", "github"),
             ("token", token),
         ])
@@ -456,6 +458,71 @@ async fn what_worked_before_keeps_working_until_the_new_connection_does(app: App
     assert_eq!(replaced.settings["app_id"], Value::Null);
     assert_eq!(replaced.settings["account"], Value::Null);
     assert_eq!(replaced.token.unwrap().to_string(), "a-new-token");
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn an_app_takes_no_tokens_place_that_carries_more(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    // Someone's token reaches their employer's repositories too. Their app won't.
+    let token = create!(Integration {
+        organization_id: organization.id,
+        provider: Provider::Github,
+        settings: json!({ "who": "dev" }),
+        token: "the-old-token".to_string(),
+    })
+    .await?;
+    let on = async |name: &str, repo: &str| {
+        create!(Project {
+            organization_id: organization.id,
+            name,
+            code_host: CodeHost::Github,
+            integration_id: Some(token.id),
+            repo,
+            default_branch: "main",
+            data_class: "internal",
+            image: common::IMAGE,
+            agent_command: vec!["true".to_string()],
+        })
+        .await
+    };
+    let own = on("site", "dev/site").await?;
+    let mut works = on("shop", "acme/shop").await?;
+    let github = Github::new();
+    let (started, _, state) = start(&app, &organization, &person).await;
+    let answer = format!("code=the-code&state={state}");
+    come_back(&app, &started, &organization, &person, &answer).await;
+    github.install();
+
+    app.get(installation_path(&organization))
+        .acting_as(&person)
+        .await
+        .assert_redirect_to("/integrations")
+        .assert_session_has(
+            "problem",
+            "Nothing changed. The new connection reaches only dev's own repositories, so shop would stop. Connect the \
+             account that owns its repository and choose it for shop first.",
+        );
+    let kept = integration(&organization).await?.unwrap();
+    assert_eq!(kept.token.unwrap().to_string(), "the-old-token");
+    assert_eq!(setups().await?, 1, "it can still be finished");
+
+    // Once nothing would stop, it takes the token's place.
+    update!(works {
+        integration_id: None::<u64>
+    })
+    .await?;
+    app.get(installation_path(&organization))
+        .acting_as(&person)
+        .await
+        .assert_session_missing("problem");
+    let kept = integration(&organization).await?.unwrap();
+    assert_eq!(
+        (kept.id, kept.token.unwrap().to_string()),
+        (token.id, github.key.clone())
+    );
+    assert_eq!(Project::find_or_fail(own.id).await?.integration_id, Some(token.id));
+    assert_eq!(setups().await?, 0);
     Ok(())
 }
 
@@ -562,6 +629,7 @@ async fn a_new_project_picks_from_the_repositories_tollgate_may_use(app: Applica
     let (organization, person) = alone().await?;
     let github = Github::new();
     connected(&organization, &github).await?;
+    let account = integration(&organization).await?.unwrap();
 
     let page = app
         .get(format!("/organizations/{}/projects/create", organization.id))
@@ -571,7 +639,11 @@ async fn a_new_project_picks_from_the_repositories_tollgate_may_use(app: Applica
     github.http.assert_nothing_sent();
     page.assert_inertia().reload_only(&["offered"]).await.equals(
         "offered",
-        json!({ "host": "github", "repositories": [{ "name": "dev/parking-fees", "branch": "trunk" }] }),
+        json!({
+            "host": "github",
+            "integration_id": account.id,
+            "repositories": [{ "name": "dev/parking-fees", "branch": "trunk" }],
+        }),
     );
     Ok(())
 }

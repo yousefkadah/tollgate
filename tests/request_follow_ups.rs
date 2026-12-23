@@ -387,7 +387,7 @@ async fn an_approved_attempt_is_not_delivered_over_commits_someone_added(app: Ap
 /// A project on `host` whose integration answers at `api`.
 async fn hosted(host: CodeHost, provider: Provider, api: &str) -> laravel::Result<(Connection, Project)> {
     let organization = Organization::factory().create().await?;
-    create!(Integration {
+    let account = create!(Integration {
         organization_id: organization.id,
         provider,
         settings: json!({ "url": api, "api_url": api }),
@@ -398,6 +398,7 @@ async fn hosted(host: CodeHost, provider: Provider, api: &str) -> laravel::Resul
         organization_id: organization.id,
         name: "demo",
         code_host: host,
+        integration_id: Some(account.id),
         repo: "acme/demo",
         default_branch: "main",
         data_class: "internal",

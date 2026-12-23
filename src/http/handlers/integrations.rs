@@ -1,14 +1,15 @@
 use laravel::inertia::{self, Page, props};
-use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 use tollgate_core::solo::Source;
 
-use crate::actions::{connections, github_connection};
+use crate::actions::connections::{self, Answered, NotKept, Place};
+use crate::actions::github_connection;
 use crate::integrations::reach::{self, About};
-use crate::integrations::{datadog, sentry, sign_in};
+use crate::integrations::{accounts, datadog, sentry, sign_in};
 use crate::models::{
-    GithubAppSetup, Integration, IntegrationPolicy, Membership, Organization, OrganizationPolicy, Provider, User,
+    GithubAppSetup, Integration, IntegrationPolicy, Membership, Organization, OrganizationPolicy, Project, Provider,
+    User,
 };
 
 #[laravel::input]
@@ -18,6 +19,10 @@ pub struct SaveIntegration {
     organization_id: u64,
     #[validate(required)]
     provider: Provider,
+    /// The connection this renews. Left out to connect one more account.
+    integration_id: Option<u64>,
+    /// That it may be of another account from now on, with everything that goes through it.
+    other_account: Option<bool>,
     #[validate(max_length(2048))]
     url: Option<String>,
     /// Only for a GitHub Enterprise or GitLab server whose API is not at the usual path.
@@ -66,6 +71,8 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     let mut github_setups: Vec<GithubAppSetup> = Vec::new();
     // Where this person may add a project from what they just connected.
     let mut adds_projects = Vec::new();
+    // Whose account was disconnected, or never connected.
+    let mut without_account = Vec::new();
     for organization in &managed {
         github_setups.extend(github_connection::under_way(organization).await?);
         if user.can(OrganizationPolicy::add_projects, organization).await?
@@ -73,18 +80,28 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         {
             adds_projects.push(organization.id);
         }
-        let rows = Integration::query()
-            .filter(Integration::organization_id.eq(organization.id))
-            .order_by(Integration::id.asc())
+        let waiting = Project::kept()
+            .filter(Project::organization_id.eq(organization.id) & Project::integration_id.is_null())
+            .order_by(Project::id.asc())
             .get()
             .await?;
-        let providers: Vec<Provider> = rows.iter().map(|row| row.provider).collect();
-        let uses = connections::uses(organization, &providers).await?;
+        without_account.extend(waiting.iter().filter_map(|project| {
+            Some(json!({
+                "id": project.id,
+                "name": project.name,
+                "organization_id": organization.id,
+                "provider": project.code_host.provider()?,
+                "repo": project.repo,
+            }))
+        }));
+        let rows = accounts::of_organization(organization.id).await?;
+        let uses = connections::uses(organization, &rows).await?;
         integrations.extend(rows.iter().zip(uses).map(|(row, uses)| {
             json!({
                 "id": row.id,
                 "organization_id": row.organization_id,
                 "provider": row.provider,
+                "account": row.called(),
                 "settings": row.settings,
                 "has_token": row.token.is_some(),
                 "uses": uses,
@@ -99,6 +116,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             integrations,
             github_setups,
             adds_projects,
+            without_account,
             // The services Tollgate has an app with, so connecting them is one press.
             registered => sign_in::registered(),
         },
@@ -167,11 +185,19 @@ pub async fn store(
         form.token.clone()
     };
     let token = token.filter(|token| !token.is_empty());
-    let existing = Integration::query()
-        .filter(Integration::organization_id.eq(organization.id))
-        .filter(Integration::provider.eq(form.provider))
-        .first()
-        .await?;
+    let connected = accounts::of_organization(organization.id).await?;
+    let mut there = connected.into_iter().filter(|one| one.provider == form.provider);
+    let existing = match form.integration_id {
+        Some(id) => {
+            let Some(renewed) = there.find(|one| one.id == id) else {
+                laravel::validation::invalid!(token => NotKept::Gone.says());
+            };
+            Some(renewed)
+        }
+        // Saving without a token changes the one there is.
+        None if token.is_none() || !form.provider.is_code_host() => there.next().filter(|_| there.next().is_none()),
+        None => None,
+    };
     let mut settings = json!({
         "url": form.url,
         "api_url": form.api_url,
@@ -214,39 +240,46 @@ pub async fn store(
             About::Organization => laravel::validation::invalid!(organization => problem.says),
         },
     }
+    let place = match &existing {
+        Some(renewed) => Place::Of {
+            id: renewed.id,
+            any_account: form.other_account.unwrap_or(false),
+        },
+        None => Place::New,
+    };
+    let new = Answered {
+        provider: form.provider,
+        settings,
+        token: secret,
+    };
+    let kept = match connections::keep(&organization, &user, new, place).await? {
+        Ok(kept) => kept,
+        Err(refused @ NotKept::AnotherAccount { .. }) => {
+            laravel::validation::invalid!(other_account => refused.says())
+        }
+        Err(refused) => laravel::validation::invalid!(token => refused.says()),
+    };
     if form.provider == Provider::Github && token.is_some() {
-        github_connection::give_up(&organization).await?;
+        github_connection::give_up_for(&kept.integration).await?;
     }
-
-    match existing {
-        Some(mut integration) => {
-            update!(integration { settings }).await?;
-            if let Some(token) = &token {
-                update!(integration { token: token }).await?;
-            }
-        }
-        None => {
-            create!(Integration {
-                organization_id: organization.id,
-                provider: form.provider,
-                settings,
-                token,
-            })
-            .await?;
-        }
-    }
-
-    Ok(Redirect::back().with("status", format!("{} is connected.", form.provider.label())))
+    Ok(Redirect::back().with("status", kept.says()))
 }
 
-/// Forgets a connection and its token. Projects on that host stay, and need it again.
+/// Forgets a connection and its token. Projects that went through it stay, and need an
+/// account again.
 pub async fn destroy(Authenticated(user): Authenticated<User>, integration: Integration) -> laravel::Result<Redirect> {
     let organization = Organization::find_or_fail(integration.organization_id).await?;
     user.authorize(IntegrationPolicy::manage, &organization).await?;
     let service = integration.provider.label();
     if integration.provider == Provider::Github {
-        github_connection::give_up(&organization).await?;
+        github_connection::give_up_for(&integration).await?;
     }
-    integration.delete().await?;
-    Ok(Redirect::back().with("status", format!("{service} is disconnected and its token is deleted.")))
+    let others = accounts::of_organization(organization.id).await?;
+    let one_of_several = others.iter().filter(|one| one.provider == integration.provider).count() > 1;
+    let named = match integration.called().filter(|_| one_of_several) {
+        Some(account) => format!("{account}'s {service}"),
+        None => service.to_string(),
+    };
+    connections::disconnect(integration, &user).await?;
+    Ok(Redirect::back().with("status", format!("{named} is disconnected and its token is deleted.")))
 }

@@ -7,14 +7,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::models::{CodeHost, Organization};
 
-/// The repository an organization keeps its rules in, read on one branch through the
-/// organization's code host integration. Tollgate drafts rule versions from what it
+/// The repository an organization keeps its rules in, read on one branch through one of
+/// the organization's code host accounts. Tollgate drafts rule versions from what it
 /// reads there, and drafts change nothing until two admins act on them in the console.
 #[model]
 pub struct PolicyRepository {
     pub id: u64,
     pub organization_id: u64,
     pub code_host: CodeHost,
+    /// The account it is read with. None once that account is disconnected.
+    pub integration_id: Option<u64>,
+    /// The server that account was on, as for a project.
+    pub waits_on: Option<String>,
     /// The repository as the code host names it, such as `acme/policy`.
     pub repo: String,
     pub branch: String,

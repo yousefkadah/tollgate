@@ -13,13 +13,13 @@ export function stateOf(row: IntegrationRow | undefined): State {
     return problemOf(row) ? 'stopped' : 'on';
 }
 
-/** Whose connection it is and what it reaches, in one line. */
-export function reached({ settings }: IntegrationRow): string {
+/** Whose connection it is, unless that is `said` already, and what it reaches, in one line. */
+export function reached({ settings }: IntegrationRow, said = false): string {
     const chosen =
         settings.repositories && (settings.repositories === 'all' ? 'all repositories' : 'the repositories you chose');
     // GitHub's own count says more than how they were picked.
-    const said = [settings.account ?? settings.who, settings.reaches ?? chosen, settings.url];
-    return said.filter(Boolean).join(' · ') || 'With a token';
+    const whose = said ? null : (settings.account ?? settings.who);
+    return [whose, settings.reaches ?? chosen, settings.url].filter(Boolean).join(' · ') || 'With a token';
 }
 
 /** The connected ones, with those that stopped first, since they need someone. */

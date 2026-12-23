@@ -5,6 +5,7 @@ import Layout from '../../components/Layout';
 import DraftNote from '../../components/helper/DraftNote';
 import { useDraft } from '../../components/helper/store';
 import { Icon, type IconName } from '../../components/icons';
+import { type Account, called } from '../../components/integrations/accounts';
 import { Logo } from '../../components/logos';
 import { type Build, Field, ImageField, input } from '../../components/projects/fields';
 import type { Organization } from '../../types';
@@ -36,13 +37,15 @@ interface Props {
     folder: string | null;
     repository: string | null;
     host: Host;
+    /** The account that read it, once one did. */
+    integration_id: number | null;
     found: Found | null;
     /** Why it couldn't be read. */
     unread: string | null;
-    /** The code hosts connected on the Integrations page. */
-    hosts: Host[];
-    /** The repositories Tollgate may use on a code host, read once it is picked. */
-    offered?: { host: Host; repositories: { name: string; branch: string }[] };
+    /** The accounts connected on the Integrations page. */
+    accounts: Account[];
+    /** The repositories Tollgate may use on an account, read once it is picked. */
+    offered?: { host: Host; integration_id: number | null; repositories: { name: string; branch: string }[] };
 }
 
 const hostNames: Record<Host, { name: string; example: string }> = {
@@ -121,36 +124,52 @@ export default function Create({
     repository,
     found: read,
     unread,
-    hosts,
+    accounts,
     host: about,
+    integration_id: answeredBy,
     offered,
 }: Props) {
     const { url } = usePage();
-    const choices: Host[] = [...(folders ? (['local'] as const) : []), ...hosts];
+    const choices: { host: Host; account?: Account }[] = [
+        ...(folders ? [{ host: 'local' as const }] : []),
+        ...accounts.map((account) => ({ host: account.host, account })),
+    ];
     const draft = useDraft('project')?.fields;
     const asked = draft?.host ?? new URLSearchParams(url.split('?')[1]).get('host');
-    const [host, setHost] = useState<Host | undefined>(choices.find((choice) => choice === asked) ?? choices[0]);
+    const there = choices.filter((choice) => choice.host === asked);
+    const [chosen, setChosen] = useState(
+        there.find(({ account }) => account && account.id === answeredBy) ??
+            there.find(({ account }) => account?.account && account.account === draft?.account) ??
+            there[0] ??
+            choices[0],
+    );
+    const host = chosen?.host;
+    const through = chosen?.account?.id;
     const local = host === 'local';
-    const repositories = offered?.host === host ? offered?.repositories : undefined;
+    const repositories = offered && offered.integration_id === through ? offered.repositories : undefined;
     const listed = repositories !== undefined;
     useEffect(() => {
-        if (host && !local && !listed) router.reload({ only: ['offered'], data: { host } });
-    }, [host, local, listed]);
+        if (through !== undefined && !listed) {
+            router.reload({ only: ['offered'], data: { host, integration_id: through } });
+        }
+    }, [host, through, listed]);
     const [path, setPath] = useState(folder ?? draft?.folder ?? '');
     const [name, setName] = useState(repository ?? (draft?.host === 'local' ? undefined : draft?.repo) ?? '');
     const [looking, setLooking] = useState(false);
     const base = `/organizations/${organization.id}/projects`;
     // The answer may be about another place, from before the person switched.
-    const answered = local ? folder !== null : folder === null && repository !== null && about === host;
+    const answered = local
+        ? folder !== null
+        : folder === null && repository !== null && about === host && (answeredBy ?? through) === through;
     const found = answered ? read : null;
     const ready = found !== null;
     const drafted = draft?.host === host ? draft : undefined;
     // What the helper asks for comes on top of the paths Tollgate found worth protecting.
     const guarded = [...new Set([...(found?.protected ?? []), ...(drafted?.protected?.split('\n') ?? [])])];
 
-    const look = (what: { folder: string } | { host: Host; repository: string }) =>
-        router.get(`${base}/create`, what, {
-            only: ['folder', 'repository', 'host', 'found', 'unread'],
+    const look = (what: { folder: string } | { repository: string }) =>
+        router.get(`${base}/create`, 'folder' in what ? what : { host, integration_id: through, ...what }, {
+            only: ['folder', 'repository', 'host', 'integration_id', 'found', 'unread'],
             preserveScroll: true,
             preserveState: true,
             onStart: () => setLooking(true),
@@ -158,13 +177,13 @@ export default function Create({
         });
     const submit = (event: FormEvent) => {
         event.preventDefault();
-        if (host) look(local ? { folder: path } : { host, repository: name });
+        if (host) look(local ? { folder: path } : { repository: name });
     };
     const type = (value: string) => {
         if (local) return setPath(value);
         setName(value);
         // Picked from the list, so there is nothing left to type.
-        if (host && repositories?.some((listed) => listed.name === value)) look({ host, repository: value });
+        if (host && repositories?.some((listed) => listed.name === value)) look({ repository: value });
     };
 
     return (
@@ -218,38 +237,40 @@ export default function Create({
                     </p>
                 ) : (
                     <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label="Where the repository is">
-                        {choices.map((choice) => (
-                            <button
-                                key={choice}
-                                type="button"
-                                aria-pressed={host === choice}
-                                onClick={() => {
-                                    if (choice !== host) setName('');
-                                    setHost(choice);
-                                }}
-                                className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm ${
-                                    host === choice
-                                        ? 'border-sign bg-tint font-medium text-sign'
-                                        : 'border-rule hover:bg-paper'
-                                }`}
-                            >
-                                {choice === 'local' ? (
-                                    <Icon name="folder" />
-                                ) : (
-                                    <Logo service={choice} name={hostNames[choice].name} bare size="size-4" />
-                                )}
-                                {hostNames[choice].name}
-                            </button>
-                        ))}
-                        {hosts.length === 0 && (
-                            <Link
-                                href="/integrations"
-                                className="flex items-center gap-2 rounded-lg border border-dashed border-rule px-3 py-2 text-sm text-muted hover:border-sign hover:text-sign"
-                            >
-                                <Icon name="integrations" />
-                                Connect GitHub or another host
-                            </Link>
-                        )}
+                        {choices.map((choice) => {
+                            const pressed = choice.host === host && choice.account?.id === through;
+                            return (
+                                <button
+                                    key={choice.account?.id ?? choice.host}
+                                    type="button"
+                                    aria-pressed={pressed}
+                                    onClick={() => {
+                                        // Nobody read it yet, so another account of the same host may.
+                                        if (choice.host !== host || found) setName('');
+                                        setChosen(choice);
+                                    }}
+                                    className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm ${
+                                        pressed
+                                            ? 'border-sign bg-tint font-medium text-sign'
+                                            : 'border-rule hover:bg-paper'
+                                    }`}
+                                >
+                                    {choice.account ? (
+                                        <Logo service={choice.host} name="" bare size="size-4" />
+                                    ) : (
+                                        <Icon name="folder" />
+                                    )}
+                                    {choice.account ? called(choice.account, accounts) : hostNames.local.name}
+                                </button>
+                            );
+                        })}
+                        <Link
+                            href="/integrations"
+                            className="flex items-center gap-2 rounded-lg border border-dashed border-rule px-3 py-2 text-sm text-muted hover:border-sign hover:text-sign"
+                        >
+                            <Icon name={accounts.length === 0 ? 'integrations' : 'plus'} />
+                            {accounts.length === 0 ? 'Connect GitHub or another host' : 'Another account'}
+                        </Link>
                     </div>
                 )}
                 {host && (
@@ -321,7 +342,7 @@ export default function Create({
             {ready && host && (
                 // Another folder or host starts the form over with what was found there.
                 <Form
-                    key={`${host}:${found?.repo}:${drafted ? 'drafted' : ''}`}
+                    key={`${host}:${through}:${found?.repo}:${drafted ? 'drafted' : ''}`}
                     action={base}
                     method="post"
                     options={{ preserveScroll: 'errors' }}
@@ -329,6 +350,7 @@ export default function Create({
                     {({ errors, processing }) => (
                         <>
                             <input type="hidden" name="host" value={host} />
+                            {through !== undefined && <input type="hidden" name="integration_id" value={through} />}
                             <input type="hidden" name="repo" value={found?.repo ?? ''} />
                             <Step
                                 number={2}

@@ -13,6 +13,8 @@ pub struct AddSuggested {
     /// Where its changes go.
     #[validate(required)]
     host: CodeHost,
+    /// The account there it goes through, where there are several.
+    integration_id: Option<u64>,
 }
 
 /// Adds a project someone's own Claude Code prepared, as they read it.
@@ -23,10 +25,11 @@ pub async fn store(
 ) -> laravel::Result<Redirect> {
     let organization = Organization::find_or_fail(suggestion.organization_id).await?;
     user.authorize(OrganizationPolicy::add_projects, &organization).await?;
-    let project = match project_suggestions::add(&mut suggestion, &user, &form.seen, form.host).await? {
-        Ok(project) => project,
-        Err(problem) => invalid!(seen => problem),
-    };
+    let project =
+        match project_suggestions::add(&mut suggestion, &user, &form.seen, form.host, form.integration_id).await? {
+            Ok(project) => project,
+            Err(problem) => invalid!(seen => problem),
+        };
     Ok(Redirect::to("/projects").with(
         "status",
         format!(

@@ -19,7 +19,12 @@ interface Next {
 export async function signIn(
     organization: number,
     provider: string,
-    given: { url?: string; client_id?: string } = {},
+    given: {
+        url?: string;
+        client_id?: string;
+        /** The connection it renews, where it isn't a new one. */
+        integration_id?: number;
+    } = {},
 ): Promise<Next> {
     const next = (await send('POST', '/integrations/sign-in', 'Tollgate could not start this. Try again.', {
         organization_id: organization,
@@ -106,6 +111,7 @@ function Allow({ name, next, again }: { name: string; next: Next; again: () => v
 export default function SignIn({
     provider,
     organization,
+    renews,
     settings,
     registered,
     drafted,
@@ -113,6 +119,8 @@ export default function SignIn({
 }: {
     provider: string;
     organization: number;
+    /** The connection it renews. */
+    renews: number | undefined;
     settings: Partial<IntegrationRow['settings']>;
     /** Whether Tollgate has an app at the service's own cloud. */
     registered: boolean;
@@ -139,6 +147,7 @@ export default function SignIn({
             const started = await signIn(organization, provider, {
                 url: address.trim() || undefined,
                 client_id: needsApp ? clientId.trim() : undefined,
+                integration_id: renews,
             });
             if (started.code) setNext(started);
         } catch (problem) {

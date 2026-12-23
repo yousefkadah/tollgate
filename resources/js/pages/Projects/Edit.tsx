@@ -2,20 +2,25 @@ import { Form, Link, router } from '@inertiajs/react';
 
 import Layout from '../../components/Layout';
 import { Icon } from '../../components/icons';
+import type { Account } from '../../components/integrations/accounts';
 import { Logo } from '../../components/logos';
 import { hostNames } from '../../components/map/LoopScene';
 import BringBack from '../../components/projects/BringBack';
 import { type Build, Field, ImageField, input } from '../../components/projects/fields';
+import ThroughAccount from '../../components/projects/ThroughAccount';
 import type { Project } from '../../types';
 
 interface Props {
     project: Project;
+    /** Those connected on its code host. */
+    accounts: Account[];
+    mayChooseAccount: boolean;
     /** Why only whoever runs Tollgate changes it, where that is so. */
     refusal: string | null;
     build: Build | null;
 }
 
-export default function Edit({ project, refusal, build }: Props) {
+export default function Edit({ project, accounts, mayChooseAccount, refusal, build }: Props) {
     const removed = project.removed_at !== null;
     return (
         <Layout title={project.name}>
@@ -64,6 +69,7 @@ export default function Edit({ project, refusal, build }: Props) {
                                 <Settings key={project.image} project={project} build={build} />
                             )}
                         </section>
+                        <ThroughAccount project={project} accounts={accounts} mayChoose={mayChooseAccount} />
                         <section className="rounded-xl border border-rule bg-white p-5 shadow-sm">
                             <h2 className="font-semibold">Remove this project</h2>
                             <p className="mt-1 mb-4 text-sm text-muted">

@@ -753,7 +753,7 @@ pub async fn seal_source(
     root: PathBuf,
     sealed: PathBuf,
 ) -> laravel::Result<Seal> {
-    let Some(provider) = project.code_host.provider() else {
+    if project.code_host == CodeHost::Local {
         let repo = PathBuf::from(&project.repo);
         let base = pinned.unwrap_or_else(|| base.to_string());
         return task::spawn_blocking(move || -> laravel::Result<Seal> {
@@ -761,8 +761,8 @@ pub async fn seal_source(
             Ok(Seal::create(&repo, &base, &[], &sealed)?)
         })
         .await?;
-    };
-    let connection = Connection::for_organization(project.organization_id, provider).await?;
+    }
+    let connection = Connection::for_project(project).await?;
     let commit = match pinned {
         Some(commit) => commit,
         None => code_host::resolve(&connection, project, base).await?,
@@ -1897,8 +1897,8 @@ async fn review(run: &AgentRun) -> laravel::Result<Review> {
             .map(|(line, reason)| format!("line {line}: {reason}"))
             .collect();
     }
-    if let Some(provider) = project.code_host.provider() {
-        let rules = match Connection::for_organization(project.organization_id, provider).await {
+    if project.code_host != CodeHost::Local {
+        let rules = match Connection::for_project(&project).await {
             Ok(connection) => code_host::branch_rules(&connection, &project).await,
             Err(error) => Err(error),
         };
@@ -2378,16 +2378,7 @@ pub async fn deliver(run_id: u64, approval_id: u64) -> laravel::Result<bool> {
     let project = Project::find_or_fail(run.project_id).await?;
     let mut record = None;
     if let Some(provider) = project.code_host.provider() {
-        match deliver_to_code_host(
-            &run,
-            &project,
-            provider,
-            &commit_base,
-            &approval.candidate_hash,
-            &patched,
-        )
-        .await
-        {
+        match deliver_to_code_host(&run, &project, &commit_base, &approval.candidate_hash, &patched).await {
             Ok(delivered) => record = Some(delivered),
             Err(error) => {
                 let reason = format!("Delivery to {} failed: {error}", provider.label());
@@ -2502,12 +2493,11 @@ async fn opens_ready(run: &AgentRun, project: &Project) -> laravel::Result<bool>
 async fn deliver_to_code_host(
     run: &AgentRun,
     project: &Project,
-    provider: crate::models::Provider,
     base_commit: &str,
     candidate: &str,
     patched: &Path,
 ) -> laravel::Result<crate::integrations::DeliveryRecord> {
-    let connection = Connection::for_organization(project.organization_id, provider).await?;
+    let connection = Connection::for_project(project).await?;
     let changes: Vec<StoredChange> = run
         .changes
         .as_ref()
@@ -2594,7 +2584,7 @@ async fn announce(run: &AgentRun, message: String) -> laravel::Result<()> {
         return Ok(());
     };
     let project = Project::find_or_fail(run.project_id).await?;
-    let posted = match Connection::for_organization(project.organization_id, source.provider).await {
+    let posted = match Connection::for_ticket(&project, source.provider, &source.reference).await {
         Ok(connection) => tickets::comment(&connection, source, &message).await,
         Err(error) => Err(error),
     };

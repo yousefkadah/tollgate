@@ -6,13 +6,16 @@ use tollgate_core::glob::normalize_path;
 
 use crate::actions::{journal, policy_repository};
 use crate::http::handlers::rule_sets;
-use crate::models::{CodeHost, Integration, Organization, OrganizationPolicy, PolicyRepository, User};
+use crate::integrations::accounts;
+use crate::models::{CodeHost, Organization, OrganizationPolicy, PolicyRepository, User};
 
 #[laravel::input]
 #[validate(authenticated)]
 pub struct LinkRepository {
     #[validate(required, max_length(32))]
     code_host: String,
+    /// The account there it is read with, where there are several.
+    integration_id: Option<u64>,
     #[validate(required, max_length(200))]
     repo: String,
     #[validate(required, max_length(200))]
@@ -38,18 +41,15 @@ pub async fn store(
         "bitbucket" => CodeHost::Bitbucket,
         _ => invalid!(code_host => "Choose GitHub, GitLab, Azure DevOps or Bitbucket."),
     };
-    let provider = code_host.provider().or_abort(422)?;
-    if !Integration::query()
-        .filter(Integration::organization_id.eq(organization.id) & Integration::provider.eq(provider))
-        .exists()
-        .await?
-    {
-        invalid!(code_host => format!("Set up the {} integration first.", provider.label()));
-    }
     let repo = form.repo.trim().trim_matches('/').to_string();
     if !valid_repo(&repo) {
         invalid!(repo => "Name the repository as the code host does, such as acme/policy.");
     }
+    let connected = accounts::of_organization(organization.id).await?;
+    let account = match accounts::for_repository(&connected, code_host, &repo, form.integration_id) {
+        Ok(account) => account,
+        Err(problem) => invalid!(code_host => problem),
+    };
     let branch = form.branch.trim().to_string();
     if !valid_branch(&branch) {
         invalid!(branch => "This is not a branch name.");
@@ -72,6 +72,8 @@ pub async fn store(
         Some(mut link) => {
             update!(link {
                 code_host,
+                integration_id: Some(account.id),
+                waits_on: None::<String>,
                 repo,
                 branch,
                 directory,
@@ -89,6 +91,7 @@ pub async fn store(
             create!(PolicyRepository {
                 organization_id: organization.id,
                 code_host,
+                integration_id: Some(account.id),
                 repo,
                 branch,
                 directory,
@@ -104,6 +107,7 @@ pub async fn store(
         "policy_repository.linked",
         serde_json::json!({
             "code_host": link.code_host,
+            "account": account.named(),
             "repo": link.repo,
             "branch": link.branch,
             "directory": link.directory,

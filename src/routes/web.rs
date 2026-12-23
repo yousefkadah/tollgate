@@ -8,10 +8,11 @@ use crate::http::handlers::{
     improvement_runs, improvements, integration_checks, integration_sign_ins, integrations, lesson_keeps, lessons,
     metrics, model_routes, notification_channels, notification_settings, notifications, organization_budgets,
     organization_exports, organization_policy_repositories, organization_retention, organization_rule_packs,
-    policy_repository_checks, project_restorations, project_suggestions, project_uses, projects, rule_draft_proposals,
-    rule_drafts, rule_sets, rule_version_approvals, rule_version_files, rule_version_replays, rule_versions,
-    run_approvals, run_declines, run_evidence, run_follows, run_send_backs, run_stops, run_teams, runs, sessions,
-    setups, single_sign_on, studies, suggested_projects, suggestion_dismissals, ticket_watch_checks, ticket_watches,
+    policy_repository_checks, project_accounts, project_restorations, project_suggestions, project_uses, projects,
+    rule_draft_proposals, rule_drafts, rule_sets, rule_version_approvals, rule_version_files, rule_version_replays,
+    rule_versions, run_approvals, run_declines, run_evidence, run_follows, run_send_backs, run_stops, run_teams, runs,
+    sessions, setups, single_sign_on, studies, suggested_projects, suggestion_dismissals, ticket_watch_checks,
+    ticket_watches,
 };
 use crate::http::middleware::require_browser_session;
 
@@ -129,6 +130,7 @@ pub fn routes(route: &mut Router) {
             route.get("/projects/{project}/edit", projects::edit);
             route.put("/projects/{project}", projects::update);
             route.delete("/projects/{project}", projects::destroy);
+            route.put("/projects/{project}/account", project_accounts::update);
             route.post("/projects/{project}/restoration", project_restorations::store);
             route.delete(
                 "/project-suggestions/{project_suggestion}",

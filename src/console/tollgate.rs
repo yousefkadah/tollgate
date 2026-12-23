@@ -10,7 +10,7 @@ use crate::actions::{
     audits, connections, exports, improvements, journal, marked_tickets, merges, outside_checks, own_computer,
     policy_repository, request_follow_ups, tokens,
 };
-use crate::integrations::{datadog, pagerduty, sentry};
+use crate::integrations::{accounts, datadog, pagerduty, sentry};
 use crate::models::{
     AgentRun, CodeHost, Organization, Project, ProjectPolicy, RunMode, RunStatus, Scope, User, Worker, WorkerLocation,
 };
@@ -104,6 +104,10 @@ pub async fn project(
     /// The organization needs the matching integration before runs can start.
     #[arg(long, default_value = "local")]
     host: String,
+    /// The account on that code host its code goes through, such as `acme`, where the
+    /// organization connected several and none of them owns the repository.
+    #[arg(long)]
+    account: Option<String>,
     /// The container image agents and checks run in, pinned by digest.
     #[arg(long)]
     image: String,
@@ -170,9 +174,18 @@ pub async fn project(
         }
     };
 
+    let integration_id = match account_on(&organization, code_host, &repo, account.as_deref()).await? {
+        Ok(found) => found,
+        Err(problem) => {
+            console.error(problem);
+            return Ok(2);
+        }
+    };
+
     let new = NewProject {
         name,
         code_host,
+        integration_id,
         repo,
         default_branch: branch,
         data_class,
@@ -459,6 +472,42 @@ pub async fn follow_up_proposals(console: &mut Console) -> laravel::Result<u8> {
         followed.failed.len()
     ));
     Ok(0)
+}
+
+/// The account a project's code goes through: the one `named`, or else the one that is
+/// meant. None while nothing is connected there, which a connection made later changes.
+async fn account_on(
+    organization: &Organization,
+    host: CodeHost,
+    repo: &str,
+    named: Option<&str>,
+) -> laravel::Result<Result<Option<u64>, String>> {
+    let Some(provider) = host.provider() else {
+        return Ok(match named {
+            Some(_) => Err("A repository on this computer goes through no account.".to_string()),
+            None => Ok(None),
+        });
+    };
+    let mut there = accounts::of_organization(organization.id).await?;
+    there.retain(|one| one.provider == provider);
+    let chose = match named {
+        Some(name) => {
+            let found: Vec<_> = there.iter().filter(|one| one.goes_by(name)).collect();
+            match found.as_slice() {
+                [account] => Some(account.id),
+                [] => return Ok(Err(format!("{name} isn't connected on {}.", provider.label()))),
+                several => return Ok(Err(format!("Say which one: {}.", accounts::listed(several)))),
+            }
+        }
+        None if there.is_empty() => return Ok(Ok(None)),
+        None => None,
+    };
+    Ok(accounts::for_repository(&there, host, repo, chose)
+        .map(|account| Some(account.id))
+        .map_err(|problem| match named {
+            Some(_) => problem,
+            None => format!("{problem} Name it with --account."),
+        }))
 }
 
 /// The project `project` names in the organization with the slug `organization`.

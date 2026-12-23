@@ -73,10 +73,11 @@ async fn trackers(organizations: &[u64]) -> laravel::Result<BTreeMap<u64, Vec<Pr
         .await?;
     for integration in connected {
         if marked::lists(integration.provider) {
-            trackers
-                .entry(integration.organization_id)
-                .or_default()
-                .push(integration.provider);
+            // A code host may be connected several times, once for each account.
+            let listed = trackers.entry(integration.organization_id).or_default();
+            if !listed.contains(&integration.provider) {
+                listed.push(integration.provider);
+            }
         }
     }
     Ok(trackers)

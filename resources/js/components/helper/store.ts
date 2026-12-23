@@ -12,6 +12,8 @@ export interface DraftFields {
     integration: { provider: string; url?: string; email?: string; organization?: string };
     project: {
         host: string;
+        /** Whose account on that host, where it has several. */
+        account?: string;
         folder?: string;
         repo?: string;
         name?: string;

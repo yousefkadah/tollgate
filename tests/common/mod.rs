@@ -248,7 +248,7 @@ async fn hosted_project(
         CodeHost::Gitlab => (Provider::Gitlab, gitlab::API),
         _ => (Provider::Github, github::API),
     };
-    create!(Integration {
+    let account = create!(Integration {
         organization_id: organization.id,
         provider,
         settings: json!({ "url": format!("file://{}", host.display()), "api_url": api }),
@@ -259,6 +259,7 @@ async fn hosted_project(
         organization_id: organization.id,
         name: "demo",
         code_host,
+        integration_id: Some(account.id),
         repo: "acme/demo",
         default_branch: "main",
         data_class: "internal",

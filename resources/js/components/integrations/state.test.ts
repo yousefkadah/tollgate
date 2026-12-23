@@ -7,6 +7,7 @@ const row = (provider: string, settings: IntegrationRow['settings'] = {}, has_to
     id: 1,
     organization_id: 1,
     provider,
+    account: settings.account ?? null,
     settings,
     has_token,
     uses: { projects: [], rules: null },
@@ -33,6 +34,8 @@ test('says whose it is and what it reaches', () => {
     expect(reached(row('github', { account: 'dev', repositories: 'all', reaches: '91 repositories' }))).toBe(
         'dev · 91 repositories',
     );
+    // Its name is in the card's title where there are several.
+    expect(reached(row('github', { account: 'dev', reaches: '91 repositories' }), true)).toBe('91 repositories');
     expect(reached(row('github', { account: 'dev', repositories: 'selected' }))).toBe(
         'dev · the repositories you chose',
     );

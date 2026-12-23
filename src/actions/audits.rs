@@ -103,12 +103,12 @@ pub async fn check() -> laravel::Result<Audited> {
 
 /// Reads the branch `run`'s change merged into and audits the change against its tip.
 async fn audit(run: &AgentRun, days_after_merge: i64) -> laravel::Result<StoredAudit> {
-    let Some(delivery) = run.delivery.as_ref().map(|delivery| delivery.0.clone()) else {
+    if run.delivery.is_none() {
         return Err(laravel::Error::msg("the run delivered nothing to a code host"));
-    };
+    }
     let patch = runs::stored_patch(run)?;
     let project = Project::find_or_fail(run.project_id).await?;
-    let connection = Connection::for_organization(project.organization_id, delivery.provider).await?;
+    let connection = Connection::for_project(&project).await?;
     let remote = code_host::remote_url(&connection, &project);
     let authorization = connection.git_authorization();
     let protocols = runs::settings().git_protocols.clone();

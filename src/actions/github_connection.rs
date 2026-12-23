@@ -2,12 +2,13 @@
 //! only the permissions Tollgate uses, and hands its key over; the person chooses the
 //! repositories; and GitHub, asked with that key, says where the app is.
 
-use laravel::model::{create, update};
+use laravel::model::create;
 use laravel::str;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tollgate_core::connect::{self, Answer};
 
+use crate::actions::connections::{self, Answered, Kept, NotKept, Place};
 use crate::integrations::github_app::{self, MadeApp};
 use crate::models::{GithubAppSetup, Integration, Organization, Provider, User};
 
@@ -65,6 +66,20 @@ pub async fn give_up(organization: &Organization) -> laravel::Result<()> {
     Ok(())
 }
 
+/// [`give_up`], if the app is for the account `connection` is on: that is settled another way
+/// now. One for another account goes on.
+pub async fn give_up_for(connection: &Integration) -> laravel::Result<()> {
+    let under_way = GithubAppSetup::first_where(GithubAppSetup::organization_id.eq(connection.organization_id)).await?;
+    if let Some(setup) = under_way
+        && connection
+            .account()
+            .is_none_or(|account| account.eq_ignore_ascii_case(&setup.owner))
+    {
+        setup.delete().await?;
+    }
+    Ok(())
+}
+
 /// Keeps the app GitHub just made, in place of an earlier one.
 pub async fn keep(organization: &Organization, app: MadeApp) -> laravel::Result<GithubAppSetup> {
     give_up(organization).await?;
@@ -78,12 +93,16 @@ pub async fn keep(organization: &Organization, app: MadeApp) -> laravel::Result<
     .await
 }
 
-/// Connects the organization with the app under way, if GitHub says it is on an account.
-/// Returns whether it did.
-pub async fn finish(organization: &Organization, setup: GithubAppSetup) -> laravel::Result<bool> {
+/// Connects the account the app under way is on, if GitHub says it is on one. `Err` says why
+/// it wasn't kept, and then it stays under way.
+pub async fn finish(
+    organization: &Organization,
+    by: &User,
+    setup: GithubAppSetup,
+) -> laravel::Result<Result<Option<Kept>, NotKept>> {
     let key = setup.private_key.to_string();
     let Some(installation) = github_app::installation(&setup.app_id, &setup.owner, &key).await? else {
-        return Ok(false);
+        return Ok(Ok(None));
     };
     let settings = json!({
         "app_id": setup.app_id,
@@ -93,24 +112,14 @@ pub async fn finish(organization: &Organization, setup: GithubAppSetup) -> larav
         "repositories": installation.repositories,
         "manage_url": installation.manage_url,
     });
-    let existing = Integration::first_where(
-        Integration::organization_id.eq(organization.id) & Integration::provider.eq(Provider::Github),
-    )
-    .await?;
-    match existing {
-        Some(mut integration) => {
-            update!(integration { settings, token: key }).await?;
-        }
-        None => {
-            create!(Integration {
-                organization_id: organization.id,
-                provider: Provider::Github,
-                settings,
-                token: key,
-            })
-            .await?;
-        }
+    let new = Answered {
+        provider: Provider::Github,
+        settings,
+        token: key,
+    };
+    let kept = connections::keep(organization, by, new, Place::Account).await?;
+    if kept.is_ok() {
+        setup.delete().await?;
     }
-    setup.delete().await?;
-    Ok(true)
+    Ok(kept.map(Some))
 }

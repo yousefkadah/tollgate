@@ -41,7 +41,7 @@ pub async fn store(
     if !marked::is_place(form.provider, place) {
         invalid!(place => place_hint(form.provider));
     }
-    if let Err(error) = Connection::for_organization(project.organization_id, form.provider).await {
+    if let Err(error) = Connection::for_ticket(&project, form.provider, place).await {
         invalid!(provider => error.to_string());
     }
 

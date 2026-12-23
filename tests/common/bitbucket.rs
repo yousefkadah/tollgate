@@ -61,7 +61,7 @@ pub async fn project(organization: &Organization, scratch: &mut Scratch) -> lara
     );
     git(&bare, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
     let head = git_output(&repo, &["rev-parse", "HEAD"]);
-    create!(Integration {
+    let account = create!(Integration {
         organization_id: organization.id,
         provider: Provider::Bitbucket,
         settings: json!({ "url": format!("file://{}", host.display()), "api_url": API }),
@@ -72,6 +72,7 @@ pub async fn project(organization: &Organization, scratch: &mut Scratch) -> lara
         organization_id: organization.id,
         name: "demo",
         code_host: CodeHost::Bitbucket,
+        integration_id: Some(account.id),
         repo: "acme/demo",
         default_branch: "main",
         data_class: "internal",

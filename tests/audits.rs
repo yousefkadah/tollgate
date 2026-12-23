@@ -31,6 +31,7 @@ const LIB: &str =
 struct Host {
     organization: Organization,
     engineer: User,
+    account: Integration,
     dir: PathBuf,
 }
 
@@ -39,7 +40,7 @@ impl Host {
         let organization = Organization::factory().create().await?;
         let engineer = member(&organization, Role::Engineer).await?;
         let dir = scratch.keep(unique_dir("host"));
-        create!(Integration {
+        let account = create!(Integration {
             organization_id: organization.id,
             provider: Provider::Github,
             settings: json!({ "url": format!("file://{}", dir.display()), "api_url": github::API }),
@@ -49,6 +50,7 @@ impl Host {
         Ok(Host {
             organization,
             engineer,
+            account,
             dir,
         })
     }
@@ -81,6 +83,7 @@ impl Host {
             organization_id: self.organization.id,
             name,
             code_host: CodeHost::Github,
+            integration_id: Some(self.account.id),
             repo: format!("acme/{name}"),
             default_branch: "main",
             data_class: "internal",

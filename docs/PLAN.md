@@ -643,6 +643,28 @@ Acceptance tests:
 - [x] On a person's own computer the lessons come back beside the change and are no part of it (`tests/own_computer.rs`)
 - [x] Ask Claude Code reads the lessons and words one, and saves nothing (`tests/claude_help.rs`)
 
+### V29 Several accounts on one code host
+
+- [x] An organization connects several GitHub, GitLab, Azure DevOps or Bitbucket accounts side by side (0093)
+- [x] Each project goes through its own account, and so does the repository the rules are read from
+- [x] The Integrations page has a card for each account, draws which projects go through which, and lists those without one
+- [x] A new project is picked from an account's repositories, and a project's page can move it to another
+- [ ] Tried with two real accounts. So far the tests use a stand-in for GitHub
+
+Acceptance tests:
+
+- [x] A second account joins the first, and neither its token nor its projects change (`tests/several_accounts.rs`)
+- [x] A token goes only to the connection the person put it on (`tests/several_accounts.rs`)
+- [x] Each project is read and delivered with its own account's token (`tests/several_accounts.rs`)
+- [x] Disconnecting one moves no project to the other (`tests/several_accounts.rs`)
+- [x] A project without an account takes up one that owns its repository, and no other while there are several (`tests/several_accounts.rs`)
+- [x] An app carries nothing of another account, nor a connection anything of another organization (`crates/tollgate-core/tests/connect.rs`, `tests/several_accounts.rs`)
+- [x] Only a chief engineer moves a project, to an account that can read it, and the journal says so (`tests/several_accounts.rs`)
+- [x] A ticket is read with the account that owns its repository (`tests/several_accounts.rs`)
+- [x] The same name on another server is another account, and takes up nothing of the first (`tests/several_accounts.rs`)
+- [x] An app doesn't take the place of a token that carries more (`tests/connect_github.rs`)
+- [x] Trackers and signals are still connected once (`tests/several_accounts.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

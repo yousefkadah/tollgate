@@ -24,6 +24,8 @@ pub struct StartSignIn {
     /// The ID of the app they made for Tollgate, where Tollgate has none.
     #[validate(max_length(200))]
     client_id: Option<String>,
+    /// The connection this renews. Left out to connect one more account.
+    integration_id: Option<u64>,
 }
 
 /// What the service adds to the address it sends the person back to.
@@ -59,7 +61,7 @@ pub async fn store(
         invalid!(client_id => "That isn't an app's ID: it is letters and digits.");
     }
     let origin = form.request().origin();
-    let started = Attempt::begin(&user, &organization, &service, client_id, &origin).await?;
+    let started = Attempt::begin(&user, &organization, &service, client_id, &origin, form.integration_id).await?;
     let (attempt, next) = match started {
         Ok(started) => started,
         Err(problem) => invalid!(provider => problem),
@@ -77,7 +79,7 @@ pub async fn update(Authenticated(user): Authenticated<User>, session: Session) 
     if !attempt.is_from(&user, &organization) {
         invalid!(provider => "That took too long. Connect it again.");
     }
-    match attempt.ask(&organization).await? {
+    match attempt.ask(&user, &organization).await? {
         Ok(connected) => {
             if connected {
                 session.forget(SESSION_KEY);
@@ -112,14 +114,14 @@ pub async fn show(
     session.forget(SESSION_KEY);
     let name = attempt.provider.label();
     let finished = match answer.code.filter(|code| !code.is_empty()) {
-        Some(code) => attempt.exchange(&organization, &code).await?,
+        Some(code) => attempt.exchange(&user, &organization, &code).await?,
         None if answer.error.as_deref() == Some("access_denied") => {
             Err(format!("Nothing was connected, because it wasn't allowed at {name}."))
         }
         None => Err(format!("{name} didn't accept the sign-in. Connect it again.")),
     };
     Ok(match finished {
-        Ok(()) => back.with("status", format!("{name} is connected.")),
+        Ok(said) => back.with("status", said),
         Err(problem) => back.with("problem", problem),
     })
 }

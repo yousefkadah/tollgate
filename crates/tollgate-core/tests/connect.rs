@@ -1,7 +1,8 @@
 //! Acceptance: an answer from a code host connects it only for whoever started that
-//! connection, and an app counts only on the account it was made on.
+//! connection, an app counts only on the account it was made on, and an account carries
+//! only the repositories it may.
 
-use tollgate_core::connect::{ANSWER_SECONDS, Answer, Attempt, accept, counts};
+use tollgate_core::connect::{ANSWER_SECONDS, Account, Answer, Attempt, Mismatch, Repository, accept, carries, counts};
 
 const ATTEMPT: Attempt<'static> = Attempt {
     state: "a-long-random-value",
@@ -57,4 +58,66 @@ fn an_app_counts_only_where_its_owner_installed_it() {
     assert!(!counts("dev", "stranger", false));
     assert!(!counts("dev", "dev", true), "suspended");
     assert!(!counts("", "", false));
+}
+
+const PERSONAL: Account<'static> = Account {
+    organization: 3,
+    host: "github",
+    only: Some("dev"),
+};
+
+const SITE: Repository<'static> = Repository {
+    organization: 3,
+    host: "github",
+    path: "dev/site",
+};
+
+#[test]
+fn an_app_carries_only_the_repositories_of_the_account_it_is_on() {
+    assert_eq!(carries(&PERSONAL, &SITE), Ok(()));
+    let shouted = Account {
+        only: Some("Dev"),
+        ..PERSONAL
+    };
+    assert_eq!(carries(&shouted, &SITE), Ok(()), "GitHub ignores case in names");
+    for path in ["acme/site", "devious/site", "dev", "", "/site", "dev/", "/dev/site"] {
+        assert_eq!(
+            carries(&PERSONAL, &Repository { path, ..SITE }),
+            Err(Mismatch::Account),
+            "{path:?}"
+        );
+    }
+    let nameless = Account {
+        only: Some(""),
+        ..PERSONAL
+    };
+    for path in ["/site", "", "dev/site"] {
+        assert_eq!(
+            carries(&nameless, &Repository { path, ..SITE }),
+            Err(Mismatch::Account),
+            "{path:?}"
+        );
+    }
+}
+
+#[test]
+fn a_token_carries_what_its_host_lets_it() {
+    let token = Account { only: None, ..PERSONAL };
+    for path in ["dev/site", "acme/site", "group/team/site"] {
+        assert_eq!(carries(&token, &Repository { path, ..SITE }), Ok(()), "{path:?}");
+    }
+}
+
+#[test]
+fn nothing_is_carried_for_another_organization_or_on_another_host() {
+    for only in [None, Some("dev")] {
+        let account = Account { only, ..PERSONAL };
+        let theirs = Repository {
+            organization: 4,
+            ..SITE
+        };
+        assert_eq!(carries(&account, &theirs), Err(Mismatch::Organization));
+        let elsewhere = Repository { host: "gitlab", ..SITE };
+        assert_eq!(carries(&account, &elsewhere), Err(Mismatch::Host));
+    }
 }

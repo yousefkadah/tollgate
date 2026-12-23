@@ -30,10 +30,10 @@ use tollgate_core::{patch::Patch, solo::Source};
 
 use crate::actions::projects::{self, NewProject};
 use crate::actions::{rules, runs};
-use crate::integrations::Connection;
+use crate::integrations::{Connection, accounts};
 use crate::models::{
-    CameTo, CheckSpec, CodeHost, Integration, Organization, Project, ProjectSuggestion, ProjectUse, RequestDocument,
-    ReviewDocument, RuleDocument, ServiceSpec, SuggestedUse, Trial, TrialStep, TriedCheck, User,
+    CameTo, CheckSpec, CodeHost, Organization, Project, ProjectSuggestion, ProjectUse, RequestDocument, ReviewDocument,
+    RuleDocument, ServiceSpec, SuggestedUse, Trial, TrialStep, TriedCheck, User,
 };
 use crate::support::slug_or;
 
@@ -574,13 +574,14 @@ async fn asked(stop: &Stop) {
 
 /// Adds the project a person read, with the rules it came with, in force at once as their
 /// own approval. `seen` is the [`ProjectSuggestion::fingerprint`] of what they read, and
-/// `host` is where its changes go: to its code host, or to the folder. `Err` says why not.
-/// Callers authorize.
+/// `host` is where its changes go: to its code host, through the account they `chose` if
+/// there are several, or to the folder. `Err` says why not. Callers authorize.
 pub async fn add(
     suggestion: &mut ProjectSuggestion,
     person: &User,
     seen: &str,
     host: CodeHost,
+    chose: Option<u64>,
 ) -> laravel::Result<Result<Project, String>> {
     let organization = Organization::find_or_fail(suggestion.organization_id).await?;
     if let Err(refusal) = organization.may_add_project(Source::Folder).await? {
@@ -603,21 +604,24 @@ pub async fn add(
     }
 
     let mut document = suggestion.document.0.clone();
-    let repo = match (host, &suggestion.host_repo) {
+    let (repo, integration_id) = match (host, &suggestion.host_repo) {
         (CodeHost::Local, _) => {
             // No pull request is opened from a folder, so there is nothing to wait for on one.
             document.request = None;
-            suggestion.folder.clone()
+            (suggestion.folder.clone(), None)
         }
-        (host, Some(repo)) if suggestion.code_host == Some(host) => match on_host(&organization, host, repo).await? {
-            Ok(repo) => repo,
-            Err(problem) => return Ok(Err(problem)),
-        },
+        (host, Some(repo)) if suggestion.code_host == Some(host) => {
+            match on_host(&organization, host, repo, chose).await? {
+                Ok((repo, account)) => (repo, Some(account)),
+                Err(problem) => return Ok(Err(problem)),
+            }
+        }
         _ => return Ok(Err("Its repository isn't on that code host.".to_string())),
     };
     let new = NewProject {
         name: suggestion.name.clone(),
         code_host: host,
+        integration_id,
         repo,
         default_branch: suggestion.branch.clone(),
         data_class: "internal".to_string(),
@@ -638,25 +642,32 @@ pub async fn add(
     .map(Ok)
 }
 
-/// The repository as its code host spells it, if the organization's connection reaches it.
-async fn on_host(organization: &Organization, host: CodeHost, repo: &str) -> laravel::Result<Result<String, String>> {
+/// The repository as its code host spells it, and the account it goes through, if that
+/// account reaches it.
+async fn on_host(
+    organization: &Organization,
+    host: CodeHost,
+    repo: &str,
+    chose: Option<u64>,
+) -> laravel::Result<Result<(String, u64), String>> {
     let Some(provider) = host.provider() else {
         return Ok(Err("That isn't a code host.".to_string()));
     };
-    let connected = Integration::query()
-        .filter(Integration::organization_id.eq(organization.id) & Integration::provider.eq(provider))
-        .exists()
-        .await?;
-    if !connected {
+    let connected = accounts::of_organization(organization.id).await?;
+    if !connected.iter().any(|one| one.provider == provider) {
         return Ok(Err(format!(
             "Connect {} on the Integrations page first.",
             provider.label()
         )));
     }
-    let connection = Connection::for_organization(organization.id, provider).await?;
+    let account = match accounts::for_repository(&connected, host, repo, chose) {
+        Ok(account) => account,
+        Err(problem) => return Ok(Err(problem)),
+    };
+    let connection = Connection::of(account).await?;
     Ok(projects::look_on(host, &connection, repo)
         .await?
-        .map(|found| found.repo))
+        .map(|found| (found.repo, account.id)))
 }
 
 /// Links `project` to the ones added before that it uses, and those that use it.

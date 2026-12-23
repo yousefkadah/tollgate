@@ -7,10 +7,11 @@ use tollgate_core::solo::Source;
 
 use crate::actions::projects::{self, Found, NewProject, Refused, Settings};
 use crate::actions::{claude_code, project_suggestions};
-use crate::integrations::Connection;
 use crate::integrations::code_host::browse::{self, Repository};
+use crate::integrations::{Connection, accounts};
 use crate::models::{
-    CodeHost, Integration, Membership, Organization, OrganizationPolicy, Project, ProjectPolicy, ProjectUse, User,
+    CodeHost, Integration, IntegrationPolicy, Membership, Organization, OrganizationPolicy, Project, ProjectPolicy,
+    ProjectUse, User,
 };
 
 /// What to read on the page that adds a project.
@@ -20,6 +21,8 @@ pub struct Look {
     folder: Option<String>,
     /// The code host a repository is on: GitHub, unless it says so.
     host: Option<CodeHost>,
+    /// The account there it goes through, where there are several.
+    integration_id: Option<u64>,
     #[validate(max_length(255))]
     repository: Option<String>,
 }
@@ -29,6 +32,8 @@ pub struct Look {
 pub struct AddProject {
     #[validate(required)]
     host: CodeHost,
+    /// The account on that code host it goes through, where there are several.
+    integration_id: Option<u64>,
     /// A folder's path on this computer, or the repository on its code host.
     #[validate(required, max_length(1024))]
     repo: String,
@@ -84,6 +89,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             "name": organization.name,
             "projects": projects,
             "removed": removed,
+            "accounts": of_code_hosts(&accounts::of_organization(organization.id).await?),
             "uses": uses,
             "may_link": user.can(OrganizationPolicy::propose_rules, &organization).await?,
             "may_add": may_add,
@@ -97,14 +103,15 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 
 /// The projects someone's own Claude Code prepared, with everything adding one would do.
 async fn suggestions(organization: &Organization) -> laravel::Result<Vec<Value>> {
-    let hosts = connected(organization).await?;
+    let connected = accounts::of_organization(organization.id).await?;
     let mut shown = Vec::new();
     for suggestion in project_suggestions::open(organization).await? {
         let document = &suggestion.document;
         let on_host = suggestion
             .code_host
             .zip(suggestion.host_repo.as_deref())
-            .map(|(host, repo)| json!({ "host": host, "repo": repo, "connected": hosts.contains(&host) }));
+            .map(|(host, repo)| places(&connected, host, repo))
+            .unwrap_or_default();
         let here = json!({ "host": CodeHost::Local, "repo": suggestion.folder, "connected": true });
         shown.push(json!({
             "id": suggestion.id,
@@ -138,6 +145,32 @@ async fn suggestions(organization: &Organization) -> laravel::Result<Vec<Value>>
     Ok(shown)
 }
 
+/// Where a project at `repo` on `host` could be added: once for each account it could go
+/// through, which is named where there are several.
+fn places(connected: &[Integration], host: CodeHost, repo: &str) -> Vec<Value> {
+    let there: Vec<&Integration> = host
+        .provider()
+        .map(|provider| accounts::candidates(connected, provider, Some(repo)))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|one| one.carries(one.organization_id, host, repo).is_ok())
+        .collect();
+    if there.is_empty() {
+        return vec![json!({ "host": host, "repo": repo, "connected": false })];
+    }
+    let place = |one: &Integration| json!({ "host": host, "repo": repo, "connected": true, "integration_id": one.id, "account": one.called() });
+    there.into_iter().map(place).collect()
+}
+
+/// The accounts on code hosts among `connected`, for a person to pick one.
+pub fn of_code_hosts(connected: &[Integration]) -> Vec<Value> {
+    connected
+        .iter()
+        .filter(|one| one.provider.is_code_host())
+        .map(|one| json!({ "id": one.id, "host": one.provider, "account": one.called() }))
+        .collect()
+}
+
 pub async fn create(
     user: Authenticated<User>,
     organization: Organization,
@@ -145,15 +178,22 @@ pub async fn create(
 ) -> laravel::Result<Page> {
     user.authorize(OrganizationPolicy::add_projects, &organization).await?;
     let folders = organization.may_add_project(Source::Folder).await?.is_ok();
-    let hosts = connected(&organization).await?;
+    let connected = accounts::of_organization(organization.id).await?;
     let host = look.host.unwrap_or(CodeHost::Github);
+    let mut account = look.integration_id;
     let given = |asked: &Option<String>| asked.clone().filter(|asked| !asked.trim().is_empty());
     let looked = if folders && let Some(folder) = given(&look.folder) {
         Some(projects::look(&folder).await?)
-    } else if hosts.contains(&host)
+    } else if connected.iter().any(|one| Some(one.provider) == host.provider())
         && let Some(repository) = given(&look.repository)
     {
-        Some(look_on(organization.id, host, &repository).await)
+        match accounts::for_repository(&connected, host, repository.trim(), look.integration_id) {
+            Ok(through) => {
+                account = Some(through.id);
+                Some(look_on(host, through, &repository).await)
+            }
+            Err(problem) => Some(Err(problem)),
+        }
     } else {
         None
     };
@@ -163,7 +203,10 @@ pub async fn create(
         None => (None, None),
     };
 
-    let id = organization.id;
+    let from = connected
+        .iter()
+        .find(|one| Some(one.provider) == host.provider() && account.is_none_or(|id| id == one.id))
+        .cloned();
     Ok(inertia::render(
         "Projects/Create",
         props! {
@@ -172,11 +215,12 @@ pub async fn create(
             folder => look.folder,
             repository => look.repository,
             host,
+            integration_id => account,
             found,
             // Said beside the field, unlike the `problem` every page shares.
             unread => problem,
-            hosts,
-            offered => inertia::optional(async move || offered(id, host).await),
+            accounts => of_code_hosts(&connected),
+            offered => inertia::optional(async move || offered(host, from).await),
         },
     ))
 }
@@ -186,7 +230,7 @@ pub async fn store(
     organization: Organization,
     Valid(form): Valid<AddProject>,
 ) -> laravel::Result<Redirect> {
-    let repo = if form.host == CodeHost::Local {
+    let (repo, integration_id) = if form.host == CodeHost::Local {
         if let Err(refusal) = organization.may_add_project(Source::Folder).await? {
             return Err(laravel::abort_with(403, refusal.to_string()));
         }
@@ -197,18 +241,23 @@ pub async fn store(
         if !projects::has_branch(&found.repo, &form.branch).await? {
             invalid!(branch => format!("The repository has no branch named {}.", form.branch));
         }
-        found.repo
+        (found.repo, None)
     } else {
-        if !connected(&organization).await?.contains(&form.host) {
+        let connected = accounts::of_organization(organization.id).await?;
+        if !connected.iter().any(|one| Some(one.provider) == form.host.provider()) {
             invalid!(host => "Connect this code host on the Integrations page first.");
         }
-        if !projects::hosted_repository(form.repo.trim(), form.host) {
+        let repo = form.repo.trim().to_string();
+        if !projects::hosted_repository(&repo, form.host) {
             invalid!(repo => format!("That isn't a repository's path: {}", projects::REPOSITORY_FORMS));
         }
         if !projects::is_branch(&form.branch) {
             invalid!(branch => "That isn't a branch's name.");
         }
-        form.repo.trim().to_string()
+        match accounts::for_repository(&connected, form.host, &repo, form.integration_id) {
+            Ok(account) => (repo, Some(account.id)),
+            Err(problem) => invalid!(host => problem),
+        }
     };
     let name = form.name.trim();
     let taken = Project::first_where(Project::organization_id.eq(organization.id) & Project::name.eq(name)).await?;
@@ -236,6 +285,7 @@ pub async fn store(
     let new = NewProject {
         name: name.to_string(),
         code_host: form.host,
+        integration_id,
         repo,
         default_branch: form.branch,
         data_class: "internal".to_string(),
@@ -271,54 +321,42 @@ pub async fn store(
 
 /// Reads a repository on its code host. One that doesn't answer is a problem like any
 /// other, so the page still opens.
-async fn look_on(organization_id: u64, host: CodeHost, repository: &str) -> Result<Found, String> {
-    let Some(provider) = host.provider() else {
-        return Err("That isn't a code host.".to_string());
-    };
+pub async fn look_on(host: CodeHost, account: &Integration, repository: &str) -> Result<Found, String> {
     let looked = async {
-        let connection = Connection::for_organization(organization_id, provider).await?;
+        let connection = Connection::of(account).await?;
         projects::look_on(host, &connection, repository).await
     };
     looked.await.unwrap_or_else(|error: laravel::Error| {
         tracing::warn!(%error, "a repository on a code host could not be read");
-        Err(format!("{} didn't answer. Try again in a moment.", provider.label()))
+        Err(format!(
+            "{} didn't answer. Try again in a moment.",
+            account.provider.label()
+        ))
     })
 }
 
-/// The repositories on `host` to pick from.
+/// The repositories of an account on `host` to pick from.
 #[derive(Serialize)]
 struct Offered {
     host: CodeHost,
+    integration_id: Option<u64>,
     repositories: Vec<Repository>,
 }
 
 /// The path can always be typed instead, so a host that doesn't answer offers none.
-async fn offered(organization_id: u64, host: CodeHost) -> laravel::Result<Offered> {
+async fn offered(host: CodeHost, account: Option<Integration>) -> laravel::Result<Offered> {
     let mut repositories = Vec::new();
-    if let Some(provider) = host.provider()
-        && let Ok(connection) = Connection::for_organization(organization_id, provider).await
+    if let Some(account) = &account
+        && let Ok(connection) = Connection::of(account).await
     {
         repositories = browse::repositories(&connection).await.unwrap_or_default();
         repositories.retain(|repository| projects::hosted_repository(&repository.name, host));
     }
-    Ok(Offered { host, repositories })
-}
-
-/// The code hosts the organization has a credential for.
-async fn connected(organization: &Organization) -> laravel::Result<Vec<CodeHost>> {
-    let integrations = Integration::query()
-        .filter(Integration::organization_id.eq(organization.id))
-        .get()
-        .await?;
-    Ok([
-        CodeHost::Github,
-        CodeHost::Gitlab,
-        CodeHost::AzureDevops,
-        CodeHost::Bitbucket,
-    ]
-    .into_iter()
-    .filter(|host| integrations.iter().any(|i| Some(i.provider) == host.provider()))
-    .collect())
+    Ok(Offered {
+        host,
+        integration_id: account.map(|account| account.id),
+        repositories,
+    })
 }
 
 /// The project's settings, for someone who may change them, and how to remove it.
@@ -332,10 +370,16 @@ pub async fn edit(user: Authenticated<User>, project: Project) -> laravel::Resul
     } else {
         None
     };
+    let mut there = accounts::of_organization(organization.id).await?;
+    there.retain(|one| Some(one.provider) == project.code_host.provider());
+    let may_choose = user.can(IntegrationPolicy::manage, &organization).await?;
     Ok(inertia::render(
         "Projects/Edit",
         props! {
             project,
+            // The accounts on its code host, one of which its code goes through.
+            accounts => of_code_hosts(&there),
+            mayChooseAccount => may_choose,
             // Why it takes the command line, where it does.
             refusal => refusal.map(|refusal| refusal.to_string()),
             build,

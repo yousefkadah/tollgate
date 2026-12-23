@@ -91,7 +91,7 @@ pub async fn store(input: ValidRequest<SubmitRun>) -> laravel::Result<(StatusCod
             (inspected.visible, None)
         }
         (None, Some(provider), Some(reference)) => {
-            let connection = Connection::for_organization(project.organization_id, provider).await?;
+            let connection = Connection::for_ticket(&project, provider, &reference).await?;
             let imported = tickets::fetch(&connection, &reference).await?;
             let source = imported.source();
             // No person reviews an API submission, so hidden text stops it here. Someone

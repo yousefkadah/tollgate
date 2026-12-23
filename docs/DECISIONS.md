@@ -1329,3 +1329,27 @@ Every service had the same tile, and a connected one differed by a pale label. T
 - **Disconnect is a button, and asks first.** The question lists what stops, by project, and what stays. Keeping the connection is the choice already selected.
 
 No dependency was added.
+
+## 0093 Several accounts on one code host, and each project names its own
+
+**Decided:** December 2026. Changes 0062 and 0092.
+
+An organization had one connection to each service, so connecting a second GitHub account took the first one's place, and its projects stopped. One person has their own repositories under one account and their company's under another, and a company has several organizations on GitHub.
+
+- **Code hosts can be connected once for each account**: GitHub, GitLab, Azure DevOps and Bitbucket. A new account joins the others and never replaces one. Jira, Linear, Sentry, PagerDuty and Datadog stay connected once, which a database index holds, since a project names their things without saying whose.
+- **Each project names its account**, and so does the repository the rules are read from. Runs, deliveries, merges, audits, follow-ups and status reports all go through that one. Until now the connection was found by its service, which is a guess as soon as there are two.
+- **There is no fallback.** A project without an account starts no run and delivers nothing, and says so. Trying the next account would send code out under a name nobody chose.
+- **The trust core says what an account carries** (`connect::carries`): repositories of its own organization here, on its own host, and for a GitHub App only those of the account it was made on. It is asked every time a connection is used, so a wrong row in the database carries nothing.
+- **The same account renews its connection, and another one doesn't.** Signing in again as an account that is connected renews it in place, with its projects. A token pasted for one is refused when it belongs to another, until the person says that the projects should move to it. A pasted token of an account that is connected already is sent to that account's card: two tokens of one login may reach different repositories.
+- **An app doesn't take the place of a token that carries more.** A token reaches what its owner was let into, and an app only its own account's repositories. If a project would stop, nothing changes and the message names it.
+- **The same name on another server is another account**, and the pages name the server. The path of a repository doesn't say which server it is on, so where two could own it, Tollgate asks. Neither does a path on Azure DevOps say whose it is: it starts with a project, which any organization can have.
+- **A new project is picked from an account.** Where only a repository's name is known, such as from the console or from Claude Code, the account that owns it is taken. When none does and there are several, Tollgate asks and never picks.
+- **A ticket is read with the account that owns its repository**, else with the project's own.
+- **Projects whose account was disconnected wait for one.** They take up a new connection by themselves if it is on the same server and owns their repository, or is the only one on that host. The message names them. Otherwise the Integrations page lists them, with a button to choose.
+- **Moving a project to another account** takes a chief engineer in a browser session, and an account that can read the repository. The journal keeps both names, here and wherever else an account changes, also for the repository the rules are read from.
+
+No dependency was added.
+
+**Trade-off:** disconnecting an account and connecting another no longer moves every project by itself. Someone chooses, once for each project that the new account doesn't own.
+
+See THREAT-MODEL.md, T53.
