@@ -4,7 +4,7 @@
 
 Tollgate is an open-source control plane for AI coding agents. A chief engineer sets one set of rules for every agent and repository. Tollgate then runs each agent in a sandbox under those rules, verifies its work independently, and delivers only the exact diff a human approved.
 
-> **Status: 1.0 beta.** Every feature planned for 1.0 is built and tested, and [v1.0.0-beta.2](https://github.com/yousefkadah/tollgate/releases/tag/v1.0.0-beta.2) is out. Try it on real projects, but don't rely on it in production yet.
+> **Status: 1.0 beta.** Every feature planned for 1.0 is built and tested, and [v1.0.0-beta.3](https://github.com/yousefkadah/tollgate/releases/tag/v1.0.0-beta.3) is out. Try it on real projects, but don't rely on it in production yet.
 
 What it does today:
 
@@ -54,13 +54,13 @@ Tollgate is a neutral layer that works across code hosts and agents, and you run
 
 See the gate stop an agent in about ten minutes, with one binary and a SQLite file. Needs a Mac or Linux, Git, and Docker installed and running. Tollgate doesn't run on Windows.
 
-Download [the beta](https://github.com/yousefkadah/tollgate/releases/tag/v1.0.0-beta.2) for your computer. With the [GitHub CLI](https://cli.github.com) 2.49 or newer, signed in with `gh auth login`, on a Mac with an Apple chip:
+Download [the beta](https://github.com/yousefkadah/tollgate/releases/tag/v1.0.0-beta.3) for your computer. With the [GitHub CLI](https://cli.github.com) 2.49 or newer, signed in with `gh auth login`, on a Mac with an Apple chip:
 
 ```sh
-gh release download v1.0.0-beta.2 --repo yousefkadah/tollgate --pattern '*aarch64-apple-darwin*'
-gh attestation verify tollgate-v1.0.0-beta.2-aarch64-apple-darwin.tar.gz --repo yousefkadah/tollgate
-tar -xzf tollgate-v1.0.0-beta.2-aarch64-apple-darwin.tar.gz
-cd tollgate-v1.0.0-beta.2-aarch64-apple-darwin
+gh release download v1.0.0-beta.3 --repo yousefkadah/tollgate --pattern '*aarch64-apple-darwin*'
+gh attestation verify tollgate-v1.0.0-beta.3-aarch64-apple-darwin.tar.gz --repo yousefkadah/tollgate
+tar -xzf tollgate-v1.0.0-beta.3-aarch64-apple-darwin.tar.gz
+cd tollgate-v1.0.0-beta.3-aarch64-apple-darwin
 ```
 
 On Linux, put `x86_64-unknown-linux-gnu` or `aarch64-unknown-linux-gnu` in place of `aarch64-apple-darwin`, and get the GitHub CLI from its own site: the one some distributions ship is too old for the second command. That command checks that this repository's release workflow built the file ([SECURITY.md](SECURITY.md#verifying-a-release)). A Mac may refuse to open the program if you download it in a browser instead, because it isn't signed with an Apple certificate.

@@ -4147,7 +4147,7 @@ dependencies = [
 
 [[package]]
 name = "tollgate"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "aws-lc-rs",
  "base64",
@@ -4164,7 +4164,7 @@ dependencies = [
 
 [[package]]
 name = "tollgate-core"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 
 [[package]]
 name = "tower"
