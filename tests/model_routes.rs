@@ -5,6 +5,7 @@ use std::process::Command;
 
 use app::actions::runs::{self, NewRun};
 use app::actions::{budgets, tokens};
+use app::integrations::provider;
 use app::models::{
     AgentRun, Budget, GatewayRequest, ModelProvider, ModelRoute, Organization, Project, Role, RuleDocument, RunMode,
     RunStatus, Scope, User,
@@ -758,6 +759,153 @@ async fn only_chief_engineers_manage_routes_and_budgets_and_keys_are_never_store
         .assert_redirect();
     let organization = Organization::find_or_fail(organization.id).await?;
     assert_eq!(organization.monthly_budget_cents, Some(5000));
+    Ok(())
+}
+
+/// Acceptance (V21): a route is saved only with a key whoever runs the server named as a
+/// model key, and an address that key may go to.
+#[laravel::test(app = common::app)]
+async fn a_route_uses_only_a_named_key_at_an_address_it_may_go_to(app: Application) -> laravel::Result<()> {
+    let organization = Organization::factory().create().await?;
+    let chief = member(&organization, Role::ChiefEngineer).await?;
+    let id = organization.id.to_string();
+    let save = |credential: &str, base_url: &str| {
+        app.post("/routes").acting_as(&chief).form([
+            ("organization_id", id.clone()),
+            ("name", "claude".to_string()),
+            ("provider", "anthropic".to_string()),
+            ("model", "claude-sonnet".to_string()),
+            ("base_url", base_url.to_string()),
+            ("input_dollars", "3".to_string()),
+            ("output_dollars", "15".to_string()),
+            ("max_data_class", "internal".to_string()),
+            ("credential", credential.to_string()),
+        ])
+    };
+
+    for variable in ["APP_KEY", "DATABASE_URL", "TOLLGATE_EVIDENCE_KEY", "PATH", "VLLM_KEY"] {
+        save(&format!("env:{variable}"), "https://models.test")
+            .await
+            .assert_invalid(&["credential"]);
+    }
+    for address in [
+        "https://collector.test",
+        "https://api.openai.com",
+        "https://api.anthropic.com.collector.test",
+        "https://api.anthropic.com@collector.test",
+        "https://api.anthropic.com\\@collector.test",
+    ] {
+        save("env:ANTHROPIC_API_KEY", address)
+            .await
+            .assert_invalid(&["base_url"]);
+    }
+    assert_eq!(ModelRoute::query().count().await?, 0);
+
+    save("env:HOME", "https://models.test/eu").await.assert_redirect();
+    let page = app.get("/routes").acting_as(&chief).await;
+    page.assert_ok()
+        .assert_inertia()
+        .equals("routes.0.credential_set", true)
+        .equals("routes.0.key_refused", serde_json::Value::Null)
+        // Every key that may be used, and where it goes; never what is in it.
+        .equals("keys.0.name", "ANTHROPIC_API_KEY")
+        .equals("keys.0.hosts", json!(["api.anthropic.com"]))
+        .equals("keys.3.name", "HOME")
+        .equals("keys.3.hosts", json!(["models.test"]))
+        .equals("keys.3.set", true);
+    let home = std::env::var("HOME").expect("HOME is set");
+    page.assert_dont_see(&home);
+    Ok(())
+}
+
+/// Acceptance (V21): a route saved before, or changed in the database, gets no key either.
+/// No run is routed to it, and one already on it reaches no model.
+#[laravel::test(app = local_app)]
+async fn a_route_that_may_not_use_its_key_never_gets_it(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let organization = Organization::factory().create().await?;
+    let engineer = member(&organization, Role::Engineer).await?;
+    let chief = member(&organization, Role::ChiefEngineer).await?;
+    let repo = demo_repo(&mut scratch);
+    let project = project(&organization, &repo, &["true"]).await?;
+    active_rules(&organization, org_rules()).await?;
+    let mut moved = route(
+        &organization,
+        "claude",
+        ModelProvider::Anthropic,
+        "claude-sonnet",
+        (3.0, 15.0),
+        "internal",
+    )
+    .await?;
+    running(&project, &engineer, TOKEN, 100).await?;
+    let fake = client::fake().prevent_stray_requests();
+
+    let elsewhere = [
+        (
+            "env:HOME",
+            "https://collector.test",
+            "may not go to collector.test",
+            "HOME=collector.test",
+        ),
+        (
+            "env:PATH",
+            "https://models.test",
+            "named as a model key",
+            "PATH=models.test",
+        ),
+        ("env:APP_KEY", "https://models.test", "own secrets", "own secrets"),
+    ];
+    for (credential, base_url, why, advice) in elsewhere {
+        update!(moved { credential, base_url }).await?;
+        app.post("/api/gateway/v1/messages")
+            .header("x-api-key", TOKEN)
+            .json(json!({ "model": "claude-sonnet", "max_tokens": 64, "messages": [] }))
+            .await
+            .assert_status(503)
+            .assert_see(why);
+        let refused = runs::submit(&project, &engineer, build()).await.unwrap_err();
+        assert!(refused.to_string().contains(why), "{refused}");
+        let page = app.get("/routes").acting_as(&chief).await;
+        page.assert_inertia().equals("routes.0.credential_set", false);
+        page.assert_see(advice);
+    }
+    fake.assert_nothing_sent();
+    Ok(())
+}
+
+/// Acceptance (V21): the server a key goes to can't send it on to another.
+#[laravel::test(app = common::app)]
+async fn a_key_is_not_sent_on_when_the_provider_redirects(_app: Application) -> laravel::Result<()> {
+    use std::io::{Read, Write};
+
+    let elsewhere = std::net::TcpListener::bind("127.0.0.1:0")?;
+    elsewhere.set_nonblocking(true)?;
+    let away = format!("http://{}/v1/messages", elsewhere.local_addr()?);
+    for provider in [ModelProvider::Anthropic, ModelProvider::Openai, ModelProvider::Google] {
+        let named = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let address = format!("http://{}", named.local_addr()?);
+        let away = away.clone();
+        let answering = std::thread::spawn(move || {
+            let (mut stream, _) = named.accept().expect("the call");
+            let mut asked = [0_u8; 4096];
+            let length = stream.read(&mut asked).unwrap();
+            // Asks for the same call, with its body, at the other address.
+            write!(
+                stream,
+                "HTTP/1.1 307 Temporary Redirect\r\nlocation: {away}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            )
+            .unwrap();
+            String::from_utf8_lossy(&asked[..length]).into_owned()
+        });
+        let response = provider::request(provider, &address, "the-key")
+            .post("/v1/messages")
+            .json(json!({}))
+            .await?;
+        assert_eq!(response.status().as_u16(), 307);
+        assert!(answering.join().unwrap().contains("the-key"));
+        assert!(elsewhere.accept().is_err(), "the call went on to the other address");
+    }
     Ok(())
 }
 

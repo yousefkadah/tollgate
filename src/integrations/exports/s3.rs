@@ -135,7 +135,7 @@ pub async fn put(
 
     let mut request = client::put(format!("{}{path}", endpoint_base(endpoint)))
         .redact_url()
-        .configure_transport(super::no_redirects)
+        .configure_transport(crate::integrations::no_redirects)
         .timeout(30.seconds())
         .header("User-Agent", "Tollgate")
         .header("Authorization", authorization);

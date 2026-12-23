@@ -139,7 +139,7 @@ async fn ai(organization: &Organization, user: &User) -> laravel::Result<Step> {
     let plan_route = routes.iter().any(ModelRoute::on_own_plan);
     let signed_in = plans::standing(user.id).await?;
     let connected = matches!(signed_in, Standing::Ready | Standing::WeekUsed);
-    let done = (plan_route && connected) || routes.iter().any(|route| route.api_key().is_some());
+    let done = (plan_route && connected) || routes.iter().any(|route| route.api_key().is_ok());
     let own_claude = !done
         && rules::of_organization(organization.id)
             .await

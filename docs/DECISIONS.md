@@ -1142,3 +1142,18 @@ Tollgate read the weekly limit of a person's Claude plan and not the one for eac
 - **`serve` looks every minute** for limits that have reset. After the computer slept, it says so when it wakes.
 
 **Trade-off:** the figures are as old as Claude Code's last answer in a run, so use elsewhere shows only after the next one. The ChatGPT plan has its own weekly limit, counted over the last seven days, which has no moment it resets, so nothing is said about it.
+
+## 0084 Each model key goes only to the servers named for it
+
+**Decided:** December 2026.
+
+A model route names the variable its key is in and the address its calls go to. A chief engineer sets both in the browser, while the environment they point into belongs to whoever runs the server. Those can be two people.
+
+- **Whoever runs the server says which variables hold a model key, and which servers each goes to.** The usual three (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`) go to their own providers without any setup. Others are `NAME=server` pairs in `TOLLGATE_MODEL_KEY_HOSTS`.
+- **A route picks among those pairs.** The Models page lists them, with the server each key goes to and whether it is set, and never its value.
+- **Tollgate's own secrets are never model keys,** even if someone names one in that list.
+- **The trust core decides (`model_key`),** when a route is saved and again before each call, so a route saved earlier or changed in the database follows the same rule. A run isn't routed to a route whose key may not be used, and is told why.
+- **An address must read the same to every client:** `https://`, a plain server name, perhaps a port and a path. Calls that carry a key follow no redirects.
+- **An entry that can't be read is dropped without a word in the log,** since it may be a key pasted in the wrong place.
+
+**Trade-off:** a route with a key of another name, or with its own address, needs one more line in `.env` and a restart. The page gives the line.

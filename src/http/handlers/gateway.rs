@@ -10,7 +10,6 @@
 //! metered and recorded before they are returned, so a dropped connection can't skip
 //! the accounting.
 
-use laravel::http::client;
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde_json::{Value, json};
@@ -20,7 +19,7 @@ use tollgate_core::routing::{self, Usage};
 use tracing::Instrument;
 
 use crate::actions::{budgets, plans};
-use crate::integrations::chatgpt;
+use crate::integrations::{chatgpt, provider};
 use crate::models::{AgentRun, GatewayRequest, ModelProvider, ModelRoute, Project, ReviewerRun, RunStatus};
 use crate::telemetry;
 
@@ -125,12 +124,9 @@ pub async fn forward(Params(path): Params<String>, request: Request) -> laravel:
     let key = if route.on_own_plan() {
         plans::access_token(requester).await?.map_err(|none| none.to_string())
     } else {
-        route.api_key().ok_or_else(|| {
-            format!(
-                "The route's credential, {}, is not set on this server.",
-                route.credential
-            )
-        })
+        route
+            .api_key()
+            .map_err(|none| format!("The route {} has no key: {none}.", route.name))
     };
     let key = match key {
         Ok(key) => key,
@@ -162,23 +158,14 @@ pub async fn forward(Params(path): Params<String>, request: Request) -> laravel:
     })
     .await?;
 
-    let mut upstream = client::base_url(route.upstream())
-        .timeout(600.seconds())
-        .header("content-type", "application/json");
-    upstream = match route.provider {
-        ModelProvider::Anthropic => {
-            let version = request.header("anthropic-version").unwrap_or("2023-06-01").to_string();
-            let mut upstream = upstream
-                .header("x-api-key", key.as_str())
-                .header("anthropic-version", version.as_str());
-            if let Some(beta) = request.header("anthropic-beta") {
-                upstream = upstream.header("anthropic-beta", beta);
-            }
-            upstream
+    let mut upstream = provider::request(route.provider, route.upstream(), &key).timeout(600.seconds());
+    if route.provider == ModelProvider::Anthropic {
+        let version = request.header("anthropic-version").unwrap_or("2023-06-01").to_string();
+        upstream = upstream.header("anthropic-version", version.as_str());
+        if let Some(beta) = request.header("anthropic-beta") {
+            upstream = upstream.header("anthropic-beta", beta);
         }
-        ModelProvider::Openai => upstream.token(&key),
-        ModelProvider::Google => upstream.header("x-goog-api-key", key.as_str()),
-    };
+    }
     let server = route
         .upstream()
         .trim_start_matches("https://")

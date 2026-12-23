@@ -26,6 +26,11 @@ pub fn configure() -> ApplicationBuilder {
             ("SEARCH_ENGINE", "database"),
             ("SESSION_DRIVER", "memory"),
             ("SMS_SENDER", "log"),
+            // Two variables every test process has stand in for provider keys.
+            (
+                "TOLLGATE_MODEL_KEY_HOSTS",
+                "HOME=models.test,CARGO_PKG_NAME=api.anthropic.com",
+            ),
             ("WORKFLOW_STORE", "memory"),
         ])
         .with_env("TOLLGATE_WORK_DIR", work_dir.display().to_string())

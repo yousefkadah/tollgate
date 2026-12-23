@@ -376,7 +376,7 @@ export interface ModelRoute {
     id: number;
     organization_id: number;
     name: string;
-    provider: 'anthropic' | 'openai';
+    provider: 'anthropic' | 'openai' | 'google';
     model: string;
     base_url: string;
     input_price: number;

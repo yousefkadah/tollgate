@@ -35,7 +35,7 @@ pub use helper::{HelperCall, HelperMessage};
 pub use improvement::{Improvement, ImprovementKind, ImprovementOutcome, ImprovementPolicy, ImprovementState};
 pub use integration::{Integration, IntegrationPolicy, Provider};
 pub use marked_ticket::{MarkedTicket, MarkedTicketState, TicketWatch, TicketWatchPolicy};
-pub use model_route::{ModelProvider, ModelRoute, ModelRoutePolicy, RouteConsidered};
+pub use model_route::{ModelProvider, ModelRoute, ModelRoutePolicy, NoKey, RouteConsidered, key_in, model_keys};
 pub use notification::{
     ChannelKind, Choices, NotificationChannel, NotificationChannelPolicy, NotificationEvent, NotificationSetting,
 };

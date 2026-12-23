@@ -36,6 +36,8 @@
 //! - [`connect`]: which answers connect a code host, and where its app counts.
 //! - [`gateway`]: which model calls the gateway may forward: the run's model and
 //!   endpoints only, and no tool that runs at the provider.
+//! - [`model_key`]: which variable a route may read its key from, and the only servers that
+//!   key may go to.
 //! - [`ticket`]: the ticket text an agent reads, with hidden parts removed and reported.
 //! - [`codeowners`]: who owns each changed path, read from the sealed base revision.
 //! - [`journal`]: a hash-chained, tamper-evident log of run events.
@@ -67,6 +69,7 @@ pub mod helper;
 pub mod improvement;
 pub mod journal;
 mod json;
+pub mod model_key;
 pub mod own_computer;
 pub mod patch;
 pub mod plan;

@@ -170,7 +170,7 @@ async fn post(
     let timestamp = laravel::now().timestamp().as_second();
     let mut request = client::post(url)
         .redact_url()
-        .configure_transport(no_redirects)
+        .configure_transport(super::no_redirects)
         .timeout(30.seconds())
         .header("User-Agent", "Tollgate")
         .header("Tollgate-Delivery", batch.id.as_str())
@@ -187,12 +187,6 @@ async fn post(
     } else {
         Err(format!("The collector answered {}.", response.status().as_u16()))
     }
-}
-
-/// A destination's answer is final: following a redirect would let whoever answers for
-/// it send the record, and its credentials, somewhere a chief engineer never named.
-pub(crate) fn no_redirects(transport: client::reqwest::ClientBuilder) -> client::reqwest::ClientBuilder {
-    transport.redirect(client::reqwest::redirect::Policy::none())
 }
 
 /// Elasticsearch answers a bulk request with each item's own status. A record already
