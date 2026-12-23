@@ -308,6 +308,13 @@ export interface LoopRules {
     retries_checks: boolean;
 }
 
+/** The last attempt at a change before this one, from the same source. */
+export interface AttemptBefore {
+    number: number;
+    hash: string;
+    patch: string;
+}
+
 export interface GuidePlace {
     path: string;
     line: number | null;

@@ -7,6 +7,7 @@ use app::actions::runs::{self, RunDirs, approval_token};
 use app::actions::tokens;
 use app::models::{AgentRun, Approval, ReviewDocument, Role, RunEvent, RunMode, RunStatus, Scope};
 use app::workflows::RunAgent;
+use laravel::model::{create, update};
 use laravel::testing::TestRun;
 use laravel::testing::prelude::*;
 use laravel::workflow;
@@ -480,5 +481,65 @@ async fn only_people_who_may_approve_can_send_back_and_never_with_an_api_token(
         RunStatus::AwaitingApproval
     );
     assert_eq!(AgentRun::query().count().await?, 1);
+    Ok(())
+}
+
+// Acceptance (V20): the page has the last attempt's change to compare with, skips one that
+// made none, and compares nothing that starts from another source.
+#[laravel::test(app = common::app)]
+async fn the_next_attempt_is_shown_beside_the_last_one_that_made_a_change(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let fixture = awaiting_approval(&mut scratch).await?;
+    let first = AgentRun::find_or_fail(fixture.run.id).await?;
+    let page = async |run: &AgentRun| {
+        app.get(format!("/runs/{}", run.id))
+            .acting_as(&fixture.engineer)
+            .await
+            .assert_ok()
+            .assert_inertia()
+    };
+    page(&first).await.equals("before", serde_json::Value::Null);
+
+    let _waiting = waiting_workflow(&app, &first, &fixture.candidate).await;
+    let _workflows = workflow::fake();
+    app.post(format!("/runs/{}/send-back", first.id))
+        .acting_as(&fixture.engineer)
+        .form([("notes", NOTES)])
+        .await
+        .assert_redirect();
+    let next = AgentRun::first_where(AgentRun::previous_run_id.eq(first.id))
+        .await?
+        .expect("the next attempt");
+    // It has nothing to compare yet.
+    page(&next).await.equals("before", serde_json::Value::Null);
+    let next = common::verify_fix(next.id).await?;
+    page(&next)
+        .await
+        .equals("before.number", 1)
+        .equals("before.hash", first.patch_hash.as_deref())
+        .equals("before.patch", first.patch_text());
+
+    // An attempt that failed before it made a change is passed over.
+    let empty = create!(AgentRun {
+        previous_run_id: next.id,
+        attempt: 3,
+        patch: None,
+        patch_hash: None,
+        ..next.replicate()
+    })
+    .await?;
+    let mut third = create!(AgentRun {
+        previous_run_id: empty.id,
+        attempt: 4,
+        ..next.replicate()
+    })
+    .await?;
+    page(&third).await.equals("before.hash", next.patch_hash.as_deref());
+
+    update!(third {
+        base_commit: "0".repeat(40)
+    })
+    .await?;
+    page(&third).await.equals("before", serde_json::Value::Null);
     Ok(())
 }

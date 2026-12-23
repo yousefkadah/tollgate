@@ -1114,3 +1114,17 @@ Only a run on a person's own computer could be given up. One in the sandbox went
 - **A release proves it.** The sandbox's tests run on Linux, on both architectures, before the images are published.
 
 **Trade-off:** a firewall that blocks containers from the host blocks this too, and has to let Docker's bridge in. Rootless Docker's bridge is in a network of its own, so `TOLLGATE_GATEWAY_HOST` still has to be set there.
+
+## 0082 A later attempt is shown against the last one, and in doubt a line is new
+
+**Decided:** December 2026.
+
+Sending a change back meant reading all of it again, and an AI reviewer's findings named a file and line somewhere else on the page.
+
+- **Two attempts can be compared exactly,** because every attempt starts from the same sealed source. The page compares this attempt with the last one that made a change, in the browser, from the two stored patches.
+- **A file is "the same" only if Git wrote the very same change for it,** which names the hash of the result. Such files are folded, and keep the tick of someone who read them in the attempt before. A tick was never an approval.
+- **A line counts as known only if the last attempt changed it in the same place.** Moved, repeated or unclear lines are marked new, so the marks can show too much and never too little. Lines the last attempt had and this one doesn't are counted, and files it no longer changes are named.
+- **The whole change stays one click away and is what is approved.** Showing only what's new is a choice the reader makes, never the start.
+- **A finding stands at its line** and its place in the list leads there. It still only adds points and approvals.
+
+**Trade-off:** a comparison with an attempt from another source, such as a new run for the same ticket, isn't made.

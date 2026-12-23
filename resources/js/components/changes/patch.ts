@@ -13,6 +13,18 @@ export interface DiffLine {
     /** The line's parts, when it replaces another line much like it. */
     words?: Part[];
     noNewline?: boolean;
+    /** Whether the attempt before didn't add or remove this line here. */
+    fresh?: boolean;
+}
+
+/** How a file's change compares with the one the attempt before made to it. */
+export interface Since {
+    /** `new` when the attempt before left the file alone. */
+    state: 'same' | 'changed' | 'new';
+    /** Lines this attempt adds or removes and the one before didn't. */
+    fresh: number;
+    /** Lines the attempt before added or removed and this one doesn't. */
+    gone: number;
 }
 
 export interface Hunk {
@@ -33,6 +45,9 @@ export interface DiffFile {
     removed: number;
     /** Lines of the patch this reader doesn't know. They are shown as they are. */
     unread: string[];
+    /** The file's own part of the patch, as Git wrote it. */
+    raw: string;
+    since?: Since;
 }
 
 const ENDS_EARLY = 'The change ends early here.';
@@ -44,12 +59,14 @@ export function readPatch(patch: string): DiffFile[] {
     let at = 0;
     while (at < all.length) {
         const file = blank();
+        const start = at;
         if (all[at].startsWith('diff --git ')) {
             file.path = pathOf(all[at].slice('diff --git '.length));
             at += 1;
         }
         files.push(file);
         at = readFile(all, at, file);
+        file.raw = all.slice(start, at).join('\n');
     }
     return files;
 }
@@ -62,6 +79,7 @@ const blank = (): DiffFile => ({
     added: 0,
     removed: 0,
     unread: [],
+    raw: '',
 });
 
 function readFile(all: string[], start: number, file: DiffFile): number {
@@ -198,6 +216,123 @@ export function words(before: string, after: string): [Part[], Part[]] {
     const letters = (text: string) => text.replace(/[^\p{L}\p{N}_]/gu, '').length;
     const alike = same * 2 >= Math.min(letters(before), letters(after));
     return alike ? [left, right] : [whole(before), whole(after)];
+}
+
+/** Lines changed together, and the lines of the source they stand for. */
+interface Block {
+    from: number;
+    /** The first line of the source after them. */
+    to: number;
+    added: DiffLine[];
+}
+
+/**
+ * This attempt's files compared with the ones of the attempt before, whose change starts
+ * from the same source, and the files only that one changed.
+ *
+ * A file is the same only if Git wrote the very same change for it. A line counts as known
+ * only if the attempt before changed it in the same place, so in doubt it is new.
+ */
+export function since(now: DiffFile[], before: DiffFile[]): { files: DiffFile[]; dropped: string[] } {
+    const known = new Map(before.map((file) => [file.path, file]));
+    const files = now.map((file): DiffFile => {
+        const old = known.get(file.path);
+        if (!old) return { ...file, since: { state: 'new', fresh: 0, gone: 0 } };
+        if (old.raw === file.raw) return { ...file, since: { state: 'same', fresh: 0, gone: 0 } };
+        return compareLines(file, old);
+    });
+    const kept = new Set(now.map((file) => file.path));
+    return { files, dropped: before.filter((file) => !kept.has(file.path)).map((file) => file.path) };
+}
+
+function compareLines(file: DiffFile, old: DiffFile): DiffFile {
+    const removed = new Set(
+        old.hunks.flatMap((hunk) => hunk.lines.filter((line) => line.op === '-').map((line) => line.before)),
+    );
+    const left = blocksOf(old);
+    const known = new Set<DiffLine>();
+    for (const block of blocksOf(file)) {
+        const near = left.filter((one) => one.from <= block.to && block.from <= one.to);
+        const [mine, theirs] = inCommon(
+            block.added,
+            near.flatMap((one) => one.added),
+        );
+        mine.forEach((line) => known.add(line));
+        // Each line of the attempt before answers for one line only.
+        near.forEach((one) => (one.added = one.added.filter((line) => !theirs.has(line))));
+    }
+    let [fresh, kept] = [0, 0];
+    const hunks = file.hunks.map((hunk) => ({
+        ...hunk,
+        lines: hunk.lines.map((line) => {
+            if (line.op === ' ') return line;
+            if (line.op === '-' ? removed.has(line.before) : known.has(line)) {
+                kept += 1;
+                return line;
+            }
+            fresh += 1;
+            return { ...line, fresh: true };
+        }),
+    }));
+    return { ...file, hunks, since: { state: 'changed', fresh, gone: old.added + old.removed - kept } };
+}
+
+function blocksOf(file: DiffFile): Block[] {
+    const blocks: Block[] = [];
+    for (const hunk of file.hunks) {
+        let next = hunk.lines.find((line) => line.before !== null)?.before ?? 1;
+        let block: Block | null = null;
+        for (const line of hunk.lines) {
+            if (line.op === ' ') {
+                block = null;
+            } else {
+                if (!block) blocks.push((block = { from: next, to: next, added: [] }));
+                if (line.op === '+') block.added.push(line);
+                else block.to = next + 1;
+            }
+            if (line.op !== '+') next += 1;
+        }
+    }
+    return blocks;
+}
+
+/** Comparing more lines than this with as many others would hold the page up. */
+const MOST_PAIRS = 4_000_000;
+
+/** The lines both lists have in the same order: those of the first, and those of the second. */
+function inCommon(now: DiffLine[], old: DiffLine[]): [Set<DiffLine>, Set<DiffLine>] {
+    const same = (a: DiffLine, b: DiffLine) => a.text === b.text && a.noNewline === b.noNewline;
+    const [mine, theirs] = [new Set<DiffLine>(), new Set<DiffLine>()];
+    const match = (a: DiffLine, b: DiffLine) => {
+        mine.add(a);
+        theirs.add(b);
+    };
+    let start = 0;
+    let [end, stop] = [now.length, old.length];
+    while (start < Math.min(end, stop) && same(now[start], old[start])) {
+        match(now[start], old[start]);
+        start += 1;
+    }
+    while (end > start && stop > start && same(now[end - 1], old[stop - 1])) match(now[--end], old[--stop]);
+    const [rows, columns] = [end - start, stop - start];
+    if (rows * columns === 0 || rows * columns > MOST_PAIRS) return [mine, theirs];
+
+    const wide = columns + 1;
+    const common = new Uint32Array((rows + 1) * wide);
+    for (let i = rows - 1; i >= 0; i -= 1) {
+        for (let j = columns - 1; j >= 0; j -= 1) {
+            common[i * wide + j] = same(now[start + i], old[start + j])
+                ? common[(i + 1) * wide + j + 1] + 1
+                : Math.max(common[(i + 1) * wide + j], common[i * wide + j + 1]);
+        }
+    }
+    let [i, j] = [0, 0];
+    while (i < rows && j < columns) {
+        if (same(now[start + i], old[start + j])) match(now[start + i++], old[start + j++]);
+        else if (common[(i + 1) * wide + j] >= common[i * wide + j + 1]) i += 1;
+        else j += 1;
+    }
+    return [mine, theirs];
 }
 
 /** Characters that show nothing, or change the order text is shown in. As in the trust core's `ticket.rs`. */
