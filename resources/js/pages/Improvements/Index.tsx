@@ -7,6 +7,8 @@ import { Logo } from '../../components/logos';
 import { Dot, FilterTabs, StatTile } from '../../components/overview';
 import { StepStrip, ago } from '../../components/progress';
 import { kindLabels, signalName } from '../../components/proposals';
+import { ProjectName } from '../../components/projects/Mark';
+import { useChoice } from '../../components/projects/choice';
 import type {
     ImprovementKind,
     ImprovementOutcome,
@@ -20,6 +22,7 @@ import type {
 interface Listed {
     id: number;
     project: string | null;
+    project_id: number;
     kind: ImprovementKind;
     provider: Provider;
     reference: string;
@@ -104,6 +107,7 @@ const kindStyles: Record<ImprovementKind, string> = {
 };
 
 export default function Index({ improvements }: { improvements: Listed[] }) {
+    const { project: narrowed } = useChoice();
     const [filter, setFilter] = useState<Group | 'all'>('all');
     const [kind, setKind] = useState<ImprovementKind | 'all'>('all');
     const count = (group: Group) => improvements.filter((improvement) => groupOf(improvement) === group).length;
@@ -130,7 +134,7 @@ export default function Index({ improvements }: { improvements: Listed[] }) {
             </p>
             {improvements.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-rule bg-white p-10 text-center text-muted">
-                    No proposals yet. A project needs a source, set with{' '}
+                    No proposals {narrowed && `for ${narrowed.name} `}yet. A project needs a source, set with{' '}
                     <code className="font-mono">tollgate:signals</code>, and rules that turn that kind of proposal on
                     under &ldquo;Proposals from production&rdquo;.
                 </p>
@@ -229,7 +233,10 @@ export default function Index({ improvements }: { improvements: Listed[] }) {
                                                             size="mr-1.5 size-3.5 align-[-3px]"
                                                         />
                                                         {signalName(improvement.provider, improvement.reference)} ·{' '}
-                                                        {improvement.project ?? '—'}
+                                                        <ProjectName
+                                                            id={improvement.project_id}
+                                                            name={improvement.project}
+                                                        />
                                                         {improvement.agent_run_id &&
                                                             ` · run #${improvement.agent_run_id}`}{' '}
                                                         · {ago(improvement.created_at)}

@@ -5,6 +5,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use crate::actions::agents::Agent;
+use crate::actions::project_choice::Choice;
 use crate::actions::rules::{self, Rules};
 use crate::actions::{progress, waiting};
 use crate::integrations::marked;
@@ -14,13 +15,15 @@ use crate::models::{
 };
 
 /// What Tollgate starts by itself in each project, and what it started last.
-pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
+    let choice = Choice::of(&request, &user).await?;
     let organizations: Vec<u64> = Membership::of(&user).await?.iter().map(|m| m.organization_id).collect();
     let owned = Project::kept()
         .filter(Project::organization_id.is_in(organizations.clone()))
         .order_by(Project::name.asc())
         .get()
         .await?;
+    let owned = choice.among(owned);
     let ids: Vec<u64> = owned.iter().map(|project| project.id).collect();
     let trackers = trackers(&organizations).await?;
     let changeable = changeable_rules(&user, &organizations).await?;
@@ -47,6 +50,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
                 "id": run.id,
                 "title": waiting::title(run),
                 "project": owned.iter().find(|project| project.id == run.project_id).map(|project| &project.name),
+                "project_id": run.project_id,
                 "by_itself": run.by_itself,
                 "attempt": run.attempt,
                 "status": run.status,

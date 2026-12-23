@@ -3,6 +3,8 @@ import { Link } from '@inertiajs/react';
 import Layout, { Hash } from '../../components/Layout';
 import { Icon, type IconName } from '../../components/icons';
 import { Dot } from '../../components/overview';
+import { ProjectLink } from '../../components/projects/Mark';
+import { useChoice } from '../../components/projects/choice';
 import type { RuleSet, RuleStatus, RuleVersion } from '../../types';
 
 interface Props {
@@ -49,6 +51,8 @@ const statuses: Record<RuleStatus, { label: string; node: string; icon: IconName
 const day = (at: string) => new Date(at).toLocaleDateString([], { dateStyle: 'medium' });
 
 export default function Show({ ruleSet, versions, canPropose, policy, alone }: Props) {
+    const { find } = useChoice();
+    const project = ruleSet.project_id === null ? undefined : find(ruleSet.project_id);
     return (
         <Layout title={ruleSet.name}>
             <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
@@ -60,6 +64,11 @@ export default function Show({ ruleSet, versions, canPropose, policy, alone }: P
                         / {ruleSet.level}
                     </p>
                     <h1 className="mt-1 text-2xl font-semibold">{ruleSet.name}</h1>
+                    {project && (
+                        <p className="mt-2">
+                            <ProjectLink id={project.id} name={project.name} />
+                        </p>
+                    )}
                 </div>
                 {canPropose && (
                     <Link

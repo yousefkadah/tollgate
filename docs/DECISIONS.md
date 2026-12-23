@@ -1271,3 +1271,23 @@ An agent that writes both the code and its tests grades its own work. Protected 
 **Trade-off:** it costs a second agent and one more run of the checks. Tests that live inside a source file, such as a Rust module's own, are the coder's. A challenger (0057) is not drawn for these runs, since two agents made the change. The same agent and model write both sides for now, so they may share a blind spot, but not a file.
 
 See THREAT-MODEL.md, T51.
+
+## 0090 One project switcher that every page follows
+
+**Decided:** December 2026.
+
+With several projects, the lists mixed them all and named the project in small print. Runs had no filter, Metrics had one of its own, and no page was about one project. A person has to see at once where they are, and which project needs them.
+
+- **One choice, for every page.** A switcher at the top of the menu narrows the dashboard, Runs, Proposals, Structure, Autopilot, Rules and Metrics to one project, or shows them all. It is there from the second project on.
+- **The choice is in the page's address** (`?project=4`), so a link shows a colleague the same page and two tabs can show two projects. The session remembers it for pages opened without one. A page that refreshes itself changes nothing there, or a tab in the background would switch the others.
+- **It narrows and never permits.** The server filters among the projects the person may see anyway. An address that names any other project, a removed one or none at all, shows every project and says so in the same words, so it tells nothing about what exists. No policy, rule or approval reads the choice.
+- **The server filters, not the page.** Runs lists the newest hundred. Filtering those in the browser would hide a quiet project's runs behind a busy one's.
+- **Nothing that needs a person is hidden.** The switcher counts, for each project, what waits for the person who reads it: the same list as on their dashboard, by the same checks. One number means one thing everywhere, so a card, the switcher and the page behind them never disagree. While one project is chosen, a mark on the switcher and a line on the dashboard and on Runs name the others where something waits.
+- **Pages that aren't about one project say so** (Models, Integrations, Notifications, Exports, Projects, the person's accounts) and keep the choice for the next page.
+- **Rules show every level that holds for the project**: the organization's, its team's and its own. Leaving the organization's out would make a project look freer than it is.
+- **Each project has a mark**, two letters and a color, the same for everyone in the organization and on every list. It is worked out from the projects in the order they were added, removed ones too, so adding or removing one changes no other's. The letters and the name carry the meaning, never the color alone. Amber and red stay for what waits and what went wrong.
+- **One project's dashboard is its home**: its repository, the projects it works with and its rules come first, then the same cards as before for it alone. A separate page would show the same things twice.
+- **Metrics lost its own picker.** Two filters on one page would leave open which one a number follows. The scorecards of one project are now the page narrowed to it.
+- **Pinned projects are kept in the browser**, like the menu's width. They are a convenience of one screen.
+
+**Trade-off:** every page now works out what waits for the person, which costs a check for each entry. It looks at about fifty of each kind, as the dashboard does (0063). When more than that waits, each project gives its newest ones, so a busy project never hides a quiet one, and a number that may be too small carries a plus: `50+`.

@@ -1,8 +1,9 @@
 //! What waits for a person, for their dashboard. It decides nothing: every entry is there
 //! because the check behind its own page would let them act on it now.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use laravel::db::Builder;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::Serialize;
@@ -13,9 +14,9 @@ use crate::models::{
     Project, ProjectPolicy, RuleLevel, RuleSet, RuleStatus, RuleVersion, RuleVersionPolicy, RunStatus, User,
 };
 
-/// How many changes and proposals are looked at, newest first. What a person has to do
-/// is a short list, and each entry costs a check.
-const LOOKED_AT: u64 = 50;
+/// About how many entries of each kind are looked at. What a person has to do is a short
+/// list, and each entry costs a check.
+const LOOKED_AT: usize = 50;
 
 #[derive(Debug, Serialize)]
 pub struct Waiting {
@@ -23,6 +24,8 @@ pub struct Waiting {
     pub for_you: Vec<Item>,
     /// How many changes wait for someone else's approval.
     pub for_others: usize,
+    /// The projects with more entries than were looked at, so their numbers are too small.
+    pub more: BTreeSet<u64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -33,7 +36,7 @@ pub struct Item {
     pub title: String,
     /// The project it is about, or the rules' organization.
     pub place: String,
-    /// The project whose work it names, if it names any.
+    /// The project it is about. `None` for the rules of a whole organization or team.
     pub project: Option<u64>,
     /// How risky the change is, once that was scored.
     pub tier: Option<String>,
@@ -83,13 +86,14 @@ pub async fn of(user: &User, projects: &[Project], organizations: &BTreeMap<u64,
 
     let mut for_you = Vec::new();
     let mut for_others = 0;
-    let changes = AgentRun::query()
-        .filter(AgentRun::project_id.is_in(ids.clone()) & AgentRun::status.eq(RunStatus::AwaitingApproval))
-        .latest(AgentRun::id)
-        .limit(LOOKED_AT)
-        .get()
-        .await?;
-    for run in changes {
+    let mut more = BTreeSet::new();
+    let changes = |of: Vec<u64>| {
+        AgentRun::query()
+            .filter(AgentRun::project_id.is_in(of) & AgentRun::status.eq(RunStatus::AwaitingApproval))
+            .latest(AgentRun::id)
+    };
+    let places = changes(ids.clone()).pluck(AgentRun::project_id).await?;
+    for run in newest(places, changes, |run| run.id, &mut more).await? {
         // A run whose rules no longer read can't be approved by anyone. Its own page says
         // why, so the first page still opens.
         if user.can(AgentRunPolicy::approve, &run).await? && runs::may_approve(&run, user).await.unwrap_or(false) {
@@ -106,7 +110,7 @@ pub async fn of(user: &User, projects: &[Project], organizations: &BTreeMap<u64,
                 & AgentRun::status.eq(RunStatus::AwaitingPlan),
         )
         .latest(AgentRun::id)
-        .limit(LOOKED_AT)
+        .limit(LOOKED_AT as u64)
         .get()
         .await?;
     for run in plans {
@@ -140,27 +144,31 @@ pub async fn of(user: &User, projects: &[Project], organizations: &BTreeMap<u64,
         let Some(set) = sets.iter().find(|set| set.id == version.rule_set_id) else {
             continue;
         };
+        let project = set.project_id.filter(|_| set.level == RuleLevel::Repo);
+        if project.is_some_and(|id| !ids.contains(&id)) {
+            continue;
+        }
         for_you.push(Item {
             kind: Kind::Rules,
             id: version.id,
             title: format!("{}, version {}", set.name, version.number),
-            place: match (set.level, set.project_id) {
-                (RuleLevel::Repo, Some(project)) => place(project),
-                _ => organizations.get(&set.organization_id).cloned().unwrap_or_default(),
+            place: match project {
+                Some(project) => place(project),
+                None => organizations.get(&set.organization_id).cloned().unwrap_or_default(),
             },
-            project: None,
+            project,
             tier: None,
             since: version.created_at,
         });
     }
 
-    let proposals = Improvement::query()
-        .filter(Improvement::project_id.is_in(ids.clone()) & Improvement::state.eq(ImprovementState::Proposed))
-        .latest(Improvement::id)
-        .limit(LOOKED_AT)
-        .get()
-        .await?;
-    for improvement in proposals {
+    let proposals = |of: Vec<u64>| {
+        Improvement::query()
+            .filter(Improvement::project_id.is_in(of) & Improvement::state.eq(ImprovementState::Proposed))
+            .latest(Improvement::id)
+    };
+    let places = proposals(ids.clone()).pluck(Improvement::project_id).await?;
+    for improvement in newest(places, proposals, |improvement| improvement.id, &mut more).await? {
         if user.can(ImprovementPolicy::decide, &improvement).await? {
             for_you.push(Item {
                 kind: Kind::Proposal,
@@ -173,13 +181,13 @@ pub async fn of(user: &User, projects: &[Project], organizations: &BTreeMap<u64,
             });
         }
     }
-    let held = MarkedTicket::query()
-        .filter(MarkedTicket::project_id.is_in(ids.clone()) & MarkedTicket::state.eq(MarkedTicketState::Held))
-        .latest(MarkedTicket::id)
-        .limit(LOOKED_AT)
-        .get()
-        .await?;
-    for ticket in held {
+    let held = |of: Vec<u64>| {
+        MarkedTicket::query()
+            .filter(MarkedTicket::project_id.is_in(of) & MarkedTicket::state.eq(MarkedTicketState::Held))
+            .latest(MarkedTicket::id)
+    };
+    let places = held(ids.clone()).pluck(MarkedTicket::project_id).await?;
+    for ticket in newest(places, held, |ticket| ticket.id, &mut more).await? {
         let Some(project) = projects.iter().find(|project| project.id == ticket.project_id) else {
             continue;
         };
@@ -195,7 +203,49 @@ pub async fn of(user: &User, projects: &[Project], organizations: &BTreeMap<u64,
             });
         }
     }
-    Ok(Waiting { for_you, for_others })
+    Ok(Waiting {
+        for_you,
+        for_others,
+        more,
+    })
+}
+
+/// The entries `of` finds in the projects named in `places`, once for each entry, newest
+/// first. When there are too many to look at, each project gives its newest ones, so a busy
+/// project never hides a quiet one, and those with entries left over are added to `more`.
+async fn newest<M: laravel::model::Model>(
+    places: Vec<u64>,
+    of: impl Fn(Vec<u64>) -> Builder<M>,
+    id: impl Fn(&M) -> u64,
+    more: &mut BTreeSet<u64>,
+) -> laravel::Result<Vec<M>> {
+    let mut counts: BTreeMap<u64, usize> = BTreeMap::new();
+    for project in places {
+        *counts.entry(project).or_default() += 1;
+    }
+    if counts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let each = share(&counts.values().copied().collect::<Vec<_>>(), LOOKED_AT);
+    if counts.values().all(|count| *count <= each) {
+        return of(counts.into_keys().collect()).get().await;
+    }
+    let mut found = Vec::new();
+    for (project, count) in counts {
+        found.extend(of(vec![project]).limit(each as u64).get().await?);
+        if count > each {
+            more.insert(project);
+        }
+    }
+    found.sort_by_key(|entry| std::cmp::Reverse(id(entry)));
+    Ok(found)
+}
+
+/// How many entries each project may give so that together they are at most `most`. It is
+/// never none, however many projects there are.
+fn share(counts: &[usize], most: usize) -> usize {
+    let taken = |each: usize| counts.iter().map(|count| each.min(*count)).sum::<usize>();
+    (1..=most).rev().find(|each| taken(*each) <= most).unwrap_or(1)
 }
 
 /// What a run is called in a list: its ticket's title, or the first line of its task.
@@ -203,5 +253,22 @@ pub fn title(run: &AgentRun) -> String {
     match &run.ticket_source {
         Some(source) => source.title.clone(),
         None => run.ticket.lines().next().unwrap_or_default().to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::share;
+
+    #[test]
+    fn a_busy_project_leaves_room_for_the_quiet_ones() {
+        // Nothing to share out while everything fits.
+        assert_eq!(share(&[3, 2, 1], 50), 50);
+        assert_eq!(share(&[50], 50), 50);
+        // The busy one gives way: 47 of its own beside 3.
+        assert_eq!(share(&[900, 2, 1], 50), 47);
+        assert_eq!(share(&[900, 900, 1], 50), 24);
+        // Even with more projects than entries to look at, each shows its newest.
+        assert_eq!(share(&[4; 80], 50), 1);
     }
 }

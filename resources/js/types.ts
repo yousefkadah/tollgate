@@ -14,7 +14,33 @@ export interface SharedProps {
     guide: Guide | null;
     /** Set for whoever sets Tollgate up, who may ask an AI. `claude` is whether that can be their own Claude Code. */
     helper: { claude: boolean } | null;
+    /** The project the pages are narrowed to, and those to choose from. `null` for a guest. */
+    choice: ProjectChoice | null;
     [key: string]: unknown;
+}
+
+export interface ProjectChoice {
+    /** The chosen project, or `null` for all of them. */
+    id: number | null;
+    /** Whether the address names a project that isn't there for this person. */
+    missing: boolean;
+    /** Every project of theirs, removed ones too, in the order they were added. */
+    projects: ListedProject[];
+}
+
+export interface ListedProject {
+    id: number;
+    name: string;
+    organization_id: number;
+    organization: string;
+    team: string | null;
+    code_host: 'local' | PolicyCodeHost;
+    removed: boolean;
+    /** What waits in it for this person. */
+    waiting: number;
+    /** Whether more waits there than was looked at. */
+    more: boolean;
+    running: number;
 }
 
 /** One step of setting Tollgate up, with the page it is done on. */
@@ -510,6 +536,8 @@ export interface RuleSet {
     organization_id: number;
     level: RuleLevel;
     team: string | null;
+    /** The project a repository's rules are for. */
+    project_id: number | null;
     name: string;
 }
 

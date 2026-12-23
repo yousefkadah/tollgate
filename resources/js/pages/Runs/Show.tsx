@@ -45,6 +45,7 @@ import { Icon, type IconName } from '../../components/icons';
 import { Logo, agentLogos } from '../../components/logos';
 import { OWN_COMPUTER, agentLabels } from '../../components/rules/summary';
 import { tokens, UsageBar } from '../../components/tokens';
+import { ProjectLink } from '../../components/projects/Mark';
 import { HiddenText } from './Create';
 
 interface RuleRef {
@@ -199,6 +200,9 @@ export default function Show({
                     <h1 className="mt-1 text-2xl font-semibold break-words">
                         {part?.title ?? run.ticket_source?.title ?? title}
                     </h1>
+                    <p className="mt-2">
+                        <ProjectLink id={project.id} name={project.name} />
+                    </p>
                     {!run.ticket_source && details && (
                         <details className="mt-1 text-sm">
                             <summary className="cursor-pointer text-sign">The whole task</summary>
@@ -555,7 +559,6 @@ export default function Show({
             )}
 
             <dl className="mb-8 grid grid-cols-2 gap-x-8 gap-y-3 rounded-lg border border-rule bg-white p-5 text-sm md:grid-cols-4">
-                <Fact label="Project">{project.name}</Fact>
                 <Fact label="Mode">{run.mode}</Fact>
                 <Fact label="Agent">
                     {agentLogos[run.agent] && (

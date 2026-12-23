@@ -7,9 +7,13 @@ import HelperPanel from './helper/Panel';
 import { useHelper } from './helper/store';
 import { Icon } from './icons';
 import { SideMenu, TopBar, useIconsOnly } from './Menu';
+import { ChoiceNote } from './projects/Switcher';
+import { isShared, useChoiceInAddress } from './projects/choice';
 
 export default function Layout({ title, children }: { title: string; children: ReactNode }) {
-    const { status, problem, helper } = usePage<SharedProps>().props;
+    const { url, props } = usePage<SharedProps>();
+    const { status, problem, helper } = props;
+    useChoiceInAddress();
     const { open } = useHelper();
     const [iconsOnly, toggle] = useIconsOnly();
     const helping = helper !== null && open;
@@ -52,6 +56,7 @@ export default function Layout({ title, children }: { title: string; children: R
                             {problem}
                         </p>
                     )}
+                    <ChoiceNote shared={isShared(url)} />
                     {helper && !open && <AskBar claude={helper.claude} />}
                     {children}
                 </main>

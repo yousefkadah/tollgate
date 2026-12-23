@@ -8,6 +8,7 @@ import { Icon, type IconName } from '../../components/icons';
 import { Logo } from '../../components/logos';
 import { OWN_COMPUTER } from '../../components/rules/summary';
 import { Pair } from '../../components/teams/Pair';
+import { useChoice } from '../../components/projects/choice';
 import type { Project, Provider, TicketSource } from '../../types';
 
 interface Props {
@@ -393,7 +394,10 @@ export default function Create({
     testWriters,
     addProject,
 }: Props) {
-    const [projectId, setProjectId] = useState<number | undefined>(preview.project_id ?? projects[0]?.id);
+    const { id: chosen } = useChoice();
+    const [projectId, setProjectId] = useState<number | undefined>(
+        preview.project_id ?? projects.find((project) => project.id === chosen)?.id ?? projects[0]?.id,
+    );
     const project = projects.find((candidate) => candidate.id === projectId);
     const [provider, setProvider] = useState<Provider>(preview.provider ?? 'github');
     const [reference, setReference] = useState(preview.reference ?? '');

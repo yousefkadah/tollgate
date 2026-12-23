@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tollgate_core::structure::MAX_PROJECTS;
 
+use crate::actions::project_choice::Choice;
 use crate::actions::{own_computer, studies};
 use crate::models::{Membership, Organization, OrganizationPolicy, Project, Study, User};
 
@@ -31,10 +32,18 @@ pub enum StudyPlace {
     Sandbox,
 }
 
-pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
+    let choice = Choice::of(&request, &user).await?;
     let mut organizations = Vec::new();
     for membership in Membership::of(&user).await? {
         let organization = Organization::find_or_fail(membership.organization_id).await?;
+        if choice
+            .project
+            .as_ref()
+            .is_some_and(|project| project.organization_id != organization.id)
+        {
+            continue;
+        }
         let projects = Project::kept()
             .filter(Project::organization_id.eq(organization.id))
             .order_by(Project::name.asc())
@@ -71,7 +80,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         organizations.push(json!({
             "id": organization.id,
             "name": organization.name,
-            "suggestions": studies::suggestions(&projects).await?,
+            "suggestions": studies::suggestions(&choice.among(projects.clone())).await?,
             "projects": projects,
             "readable": readable,
             "sandboxed": sandboxed,

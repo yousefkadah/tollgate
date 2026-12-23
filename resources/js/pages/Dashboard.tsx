@@ -9,6 +9,10 @@ import { SystemMap } from '../components/map/SystemMap';
 import type { SystemMapData } from '../components/map/system';
 import { Dot, StatTile } from '../components/overview';
 import { type RunGroup, StepStrip, ago, groups, whereItIs } from '../components/progress';
+import { type HomeData, Overview, type OverviewCard, ProjectHeading, ProjectHome } from '../components/projects/Home';
+import { ProjectName } from '../components/projects/Mark';
+import { Elsewhere } from '../components/projects/Switcher';
+import { useChoice } from '../components/projects/choice';
 import { agentLabels } from '../components/rules/summary';
 import { UsageBar, tokens } from '../components/tokens';
 import type { Provider, Risk, RunStatus, RunStep, SharedProps } from '../types';
@@ -19,6 +23,7 @@ interface Waiting {
     title: string;
     /** The project it is about, or the organization whose rules they are. */
     place: string;
+    project: number | null;
     tier: Risk['tier'] | null;
     since: string;
 }
@@ -27,6 +32,7 @@ interface Shown {
     id: number;
     title: string;
     project: string;
+    project_id: number;
     agent: string;
     status: RunStatus;
     attempt: number;
@@ -64,7 +70,11 @@ interface Usage {
 }
 
 interface Props {
-    waiting: { for_you: Waiting[]; for_others: number };
+    waiting: { for_you: Waiting[]; for_others: number; more: number[] };
+    /** Every project, while none is chosen. */
+    overview: OverviewCard[];
+    /** The chosen project. */
+    home: HomeData | null;
     map: SystemMapData;
     counts: Record<'in_progress' | 'awaiting_approval' | 'done_this_week' | 'stopped_this_week', number>;
     running: Running[];
@@ -94,12 +104,25 @@ function greeting() {
 }
 
 export default function Dashboard(props: Props) {
-    const { waiting, counts, map, running, delivered, history, usage, addProject, canStart } = props;
+    const { waiting, overview, home, counts, map, running, delivered, history, usage, addProject, canStart } = props;
     const { auth, guide, helper } = usePage<SharedProps>().props;
     const live = counts.in_progress > 0;
     const { start, stop } = usePoll(
         REFRESH_MS,
-        { only: ['waiting', 'counts', 'map', 'running', 'delivered', 'history', 'usage', 'guide'] },
+        {
+            only: [
+                'waiting',
+                'overview',
+                'counts',
+                'map',
+                'running',
+                'delivered',
+                'history',
+                'usage',
+                'guide',
+                'choice',
+            ],
+        },
         { autoStart: false },
     );
     useEffect(() => {
@@ -108,6 +131,7 @@ export default function Dashboard(props: Props) {
         return stop;
     }, [live, start, stop]);
 
+    const { to } = useChoice();
     const yours = waiting.for_you.length;
     // Until something ran, the way to the first run is the whole page.
     const begun = history.length > 0 || yours > 0 || live || waiting.for_others > 0 || delivered.length > 0;
@@ -115,25 +139,31 @@ export default function Dashboard(props: Props) {
         <Layout title="Dashboard">
             <div className="@container">
                 <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-                    <div>
-                        <h1 className="text-2xl font-semibold">
-                            {greeting()}
-                            {auth.user && `, ${auth.user.name.split(' ')[0]}`}
-                        </h1>
+                    <div className="min-w-0">
+                        {home ? (
+                            <ProjectHeading home={home} />
+                        ) : (
+                            <h1 className="text-2xl font-semibold">
+                                {greeting()}
+                                {auth.user && `, ${auth.user.name.split(' ')[0]}`}
+                            </h1>
+                        )}
                         <p className="mt-1 flex items-center gap-2 text-sm text-muted">
                             {live && <Dot color="bg-live" pulse size="size-2" />}
                             {guide && !begun ? (
                                 <>{many(guide.of - guide.done, 'step', 'steps')} to your first approved change.</>
                             ) : (
                                 <>
+                                    {yours > 0 && waiting.more.length > 0 && 'At least '}
                                     {yours > 0 ? many(yours, 'thing waits', 'things wait') : 'Nothing waits'} for you
+                                    {home && ' here'}
                                     {live && `, and ${many(counts.in_progress, 'run is', 'runs are')} under way`}.
                                 </>
                             )}
                         </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
-                        {addProject !== null && (canStart || !guide) && (
+                        {!home && addProject !== null && (canStart || !guide) && (
                             <Link
                                 href={`/organizations/${addProject}/projects/create`}
                                 className="flex items-center gap-1.5 rounded-lg border border-rule bg-white px-4 py-2 text-sm font-medium shadow-sm hover:border-sign hover:text-sign"
@@ -154,10 +184,14 @@ export default function Dashboard(props: Props) {
                     </div>
                 </div>
 
+                <Elsewhere />
+
                 {guide && <GuideCard guide={guide} helper={helper !== null} />}
 
                 {(begun || !guide) && (
                     <>
+                        {home && <ProjectHome home={home} />}
+                        <Overview cards={overview} />
                         <div className="mb-6 grid grid-cols-2 gap-3 @3xl:grid-cols-4">
                             {tiles.map((tile) => {
                                 const group = groups.find((g) => g.key === tile.group)!;
@@ -169,7 +203,7 @@ export default function Dashboard(props: Props) {
                                         label={group.label}
                                         value={counts[tile.count]}
                                         note={tile.note}
-                                        href={`/runs?show=${tile.group}`}
+                                        href={to(`/runs?show=${tile.group}`)}
                                     />
                                 );
                             })}
@@ -244,10 +278,11 @@ const FIRST = 5;
 
 /** What this person can act on now. */
 function ForYou({ waiting }: { waiting: Props['waiting'] }) {
+    const { to } = useChoice();
     const [all, setAll] = useState(false);
     const shown = all ? waiting.for_you : waiting.for_you.slice(0, FIRST);
     const others = waiting.for_others > 0 && (
-        <Link href="/runs?show=awaiting_approval" className="text-sign underline-offset-2 hover:underline">
+        <Link href={to('/runs?show=awaiting_approval')} className="text-sign underline-offset-2 hover:underline">
             {many(waiting.for_others, 'change waits', 'changes wait')} for someone else
         </Link>
     );
@@ -258,6 +293,7 @@ function ForYou({ waiting }: { waiting: Props['waiting'] }) {
                 waiting.for_you.length > 0 && (
                     <span className="rounded-full bg-amber px-2.5 py-0.5 text-xs font-semibold tabular-nums">
                         {waiting.for_you.length}
+                        {waiting.more.length > 0 && '+'}
                     </span>
                 )
             }
@@ -289,8 +325,12 @@ function ForYou({ waiting }: { waiting: Props['waiting'] }) {
                                                 {item.title}
                                             </span>
                                             <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted">
-                                                <span>{kind.says}</span>·<span>{item.place}</span>·
-                                                <span>{ago(item.since)}</span>
+                                                {item.project === null ? (
+                                                    <span>{item.place}</span>
+                                                ) : (
+                                                    <ProjectName id={item.project} name={item.place} />
+                                                )}
+                                                ·<span>{kind.says}</span>·<span>{ago(item.since)}</span>
                                                 {item.tier && (
                                                     <span
                                                         className={`rounded px-1.5 py-0.5 font-medium ${tierStyles[item.tier]}`}
@@ -342,6 +382,7 @@ function AgentMark({ agent }: { agent: string }) {
 
 /** The runs that need nobody now, each with how far it has got. */
 function UnderWay({ running, total, canStart }: { running: Running[]; total: number; canStart: boolean }) {
+    const { to } = useChoice();
     return (
         <Card
             title="Under way"
@@ -375,8 +416,8 @@ function UnderWay({ running, total, canStart }: { running: Running[]; total: num
                                     <AgentMark agent={run.agent} />
                                     <span className="min-w-0 flex-1">
                                         <span className="block truncate text-sm font-medium">{run.title}</span>
-                                        <span className="block truncate text-xs text-muted">
-                                            #{run.id} · {run.project}
+                                        <span className="mt-0.5 block truncate text-xs text-muted">
+                                            <ProjectName id={run.project_id} name={run.project} /> · #{run.id}
                                             {run.attempt > 1 && ` · attempt ${run.attempt}`} · {ago(run.created_at)}
                                         </span>
                                         <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -391,7 +432,7 @@ function UnderWay({ running, total, canStart }: { running: Running[]; total: num
                     {total > running.length && (
                         <footer className="border-t border-rule px-5 py-3 text-sm">
                             <Link
-                                href="/runs?show=in_progress"
+                                href={to('/runs?show=in_progress')}
                                 className="font-medium text-sign underline-offset-2 hover:underline"
                             >
                                 All {total} runs under way
@@ -545,7 +586,7 @@ function Lately({ delivered }: { delivered: Delivered[] }) {
                                         {run.title}
                                     </Link>
                                     <span className="block truncate text-xs text-muted">
-                                        {fate.says} · {run.project}
+                                        <ProjectName id={run.project_id} name={run.project} /> · {fate.says}
                                     </span>
                                 </span>
                                 {run.url && (

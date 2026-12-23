@@ -16,10 +16,8 @@ use crate::models::{AgentRun, Project, RunEvent, RunMode, RunStatus};
 
 #[derive(Debug, Serialize)]
 pub struct Scorecards {
-    /// Every project's runs together.
+    /// The runs of every project asked for together.
     pub overall: Vec<Scorecard>,
-    /// Each project with build runs in the window, by name.
-    pub projects: Vec<ProjectScorecards>,
     /// Each challenger the window's build runs drew for, beside the usual route.
     pub challengers: Vec<Comparison>,
 }
@@ -42,13 +40,6 @@ pub struct Comparison {
     pub usual: Outcomes,
     /// Runs drawn for the challenger that took the usual route instead.
     pub refused: usize,
-}
-
-#[derive(Debug, Serialize)]
-pub struct ProjectScorecards {
-    pub project_id: u64,
-    pub name: String,
-    pub scorecards: Vec<Scorecard>,
 }
 
 /// One agent on one model route. Each run counts once, under the agent and route it ran
@@ -255,7 +246,6 @@ pub async fn for_projects(projects: &[Project], since: Timestamp) -> laravel::Re
 
     let known: BTreeMap<u64, &AgentRun> = runs.iter().map(|run| (run.id, run)).collect();
     let mut overall: BTreeMap<Key, Tally> = BTreeMap::new();
-    let mut by_project: BTreeMap<u64, BTreeMap<Key, Tally>> = BTreeMap::new();
     let mut challengers: BTreeMap<(Option<String>, Option<String>), Challenged> = BTreeMap::new();
     for run in &runs {
         let to_delivery = match delivered_at.get(&run.id) {
@@ -284,20 +274,9 @@ pub async fn for_projects(projects: &[Project], since: Timestamp) -> laravel::Re
             challenged.projects.insert(run.project_id);
         }
         let key: Key = (run.agent.clone(), run.route.clone());
-        overall.entry(key.clone()).or_default().add(run, added);
-        by_project
-            .entry(run.project_id)
-            .or_default()
-            .entry(key)
-            .or_default()
-            .add(run, added);
+        overall.entry(key).or_default().add(run, added);
     }
 
-    let mut named: Vec<&Project> = projects
-        .iter()
-        .filter(|project| by_project.contains_key(&project.id))
-        .collect();
-    named.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
     let names: BTreeMap<u64, &str> = projects
         .iter()
         .map(|project| (project.id, project.name.as_str()))
@@ -326,14 +305,6 @@ pub async fn for_projects(projects: &[Project], since: Timestamp) -> laravel::Re
     Ok(Scorecards {
         challengers,
         overall: ranked(overall),
-        projects: named
-            .into_iter()
-            .map(|project| ProjectScorecards {
-                project_id: project.id,
-                name: project.name.clone(),
-                scorecards: ranked(by_project.remove(&project.id).unwrap_or_default()),
-            })
-            .collect(),
     })
 }
 

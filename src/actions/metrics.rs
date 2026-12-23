@@ -184,12 +184,22 @@ const NOT_MEASURED: [&str; 3] = [
     "Bypasses: changes that reached protected branches without Tollgate are only visible on the code host.",
 ];
 
-pub async fn for_organization(organization: &Organization, days: i64) -> laravel::Result<Metrics> {
+/// The numbers of `organization`, or of `only` one of its projects.
+pub async fn for_organization(
+    organization: &Organization,
+    days: i64,
+    only: Option<&Project>,
+) -> laravel::Result<Metrics> {
     let since: Timestamp = (laravel::now() - days.days()).timestamp();
-    let owned = Project::query()
-        .filter(Project::organization_id.eq(organization.id))
-        .get()
-        .await?;
+    let owned = match only {
+        Some(project) => vec![project.clone()],
+        None => {
+            Project::query()
+                .filter(Project::organization_id.eq(organization.id))
+                .get()
+                .await?
+        }
+    };
     let projects: Vec<u64> = owned.iter().map(|project| project.id).collect();
     let runs = AgentRun::query()
         .filter(AgentRun::project_id.is_in(projects.clone()) & AgentRun::created_at.ge(since))

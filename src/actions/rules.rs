@@ -739,7 +739,8 @@ async fn versions_for(project: &Project, status: RuleStatus) -> laravel::Result<
     Ok(levels)
 }
 
-fn applies_to(set: &RuleSet, project: &Project) -> bool {
+/// Whether the rules in `set` hold for `project`.
+pub fn applies_to(set: &RuleSet, project: &Project) -> bool {
     if set.organization_id != project.organization_id {
         return false;
     }

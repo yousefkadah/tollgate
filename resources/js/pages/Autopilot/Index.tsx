@@ -7,6 +7,7 @@ import { Dot } from '../../components/overview';
 import { StepStrip, ago, groupOf, groups, whereItIs } from '../../components/progress';
 import { selectClass, inputClass } from '../../components/rules/fields';
 import { OWN_COMPUTER, agentLabels } from '../../components/rules/summary';
+import { ProjectMark, ProjectName } from '../../components/projects/Mark';
 import type { ByItself, Provider, RunStatus, RunStep } from '../../types';
 import { AgentPicker } from '../Runs/Create';
 
@@ -55,6 +56,7 @@ interface Started {
     id: number;
     title: string;
     project: string | null;
+    project_id: number;
     by_itself: ByItself;
     attempt: number;
     status: RunStatus;
@@ -130,8 +132,8 @@ export default function Index({ projects, started, steps }: Props) {
                                                     </span>
                                                 </span>
                                                 <span className="block truncate text-xs text-muted">
-                                                    #{run.id} · {run.project} · {agentLabels[run.agent] ?? run.agent} ·{' '}
-                                                    {ago(run.at)}
+                                                    <ProjectName id={run.project_id} name={run.project} /> · #{run.id} ·{' '}
+                                                    {agentLabels[run.agent] ?? run.agent} · {ago(run.at)}
                                                 </span>
                                             </span>
                                         </span>
@@ -162,7 +164,7 @@ function ProjectCard({ project }: { project: ProjectAutopilot }) {
     return (
         <section className="rounded-2xl border border-rule bg-white p-5 shadow-sm">
             <h2 className="flex items-center gap-2 text-lg font-semibold">
-                <Icon name="folder" className="size-4.5" />
+                <ProjectMark id={project.id} size="medium" />
                 {project.name}
             </h2>
             {project.rules_problem && (

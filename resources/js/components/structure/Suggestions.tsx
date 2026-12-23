@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { Project } from '../../types';
 import { Text } from '../changes/Text';
 import { Icon } from '../icons';
+import { ProjectName } from '../projects/Mark';
 import { groupOf, groups } from '../progress';
 import type { Suggestion } from './types';
 
@@ -41,7 +42,11 @@ export function SuggestionCard({
     return (
         <li className="rounded-xl border border-rule bg-white p-5 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-                <span className="text-xs font-medium text-sign">{project?.name}</span>
+                {project && (
+                    <span className="min-w-0 text-xs">
+                        <ProjectName id={project.id} name={project.name} />
+                    </span>
+                )}
                 <Size size={suggestion.size} />
             </div>
             <h3 className="mt-1 font-medium break-words">

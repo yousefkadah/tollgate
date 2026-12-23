@@ -247,6 +247,11 @@ fn among(projects: &[u64], statuses: &[RunStatus]) -> Builder<AgentRun> {
     AgentRun::whole().filter(AgentRun::project_id.is_in(projects.to_vec()) & AgentRun::status.is_in(statuses.to_vec()))
 }
 
+/// The project of every run of `projects` in one of `statuses`, once for each such run.
+pub async fn projects_among(projects: &[u64], statuses: &[RunStatus]) -> laravel::Result<Vec<u64>> {
+    among(projects, statuses).pluck(AgentRun::project_id).await
+}
+
 /// How many runs were done and stopped in the quarter hour that starts at `at`. The
 /// browser adds them up into days, since only it knows when the person's day starts.
 #[derive(Debug, Serialize)]

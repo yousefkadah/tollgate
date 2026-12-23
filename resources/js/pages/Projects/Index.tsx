@@ -10,6 +10,8 @@ import { type Look, Picture } from '../../components/projects/Picture';
 import { Prepare, type Skill } from '../../components/projects/Prepare';
 import { type Suggestion, Suggestions } from '../../components/projects/Suggested';
 import type { ProjectUse } from '../../components/projects/columns';
+import { ProjectMark } from '../../components/projects/Mark';
+import { about } from '../../components/projects/choice';
 import type { Project } from '../../types';
 
 interface Owned {
@@ -117,9 +119,18 @@ function Row({ project, mayChange }: { project: Project; mayChange: boolean }) {
     const [image, digest] = project.image.split('@');
     return (
         <li className="flex items-center gap-3 px-4 py-3">
-            <HostIcon project={project} />
+            <ProjectMark id={project.id} size="medium" />
             <div className="min-w-0 flex-1">
-                <p className="font-medium break-words">{project.name}</p>
+                <p className="flex items-center gap-2 font-medium">
+                    <Link
+                        href={about('/dashboard', project.id)}
+                        title={`Everything in ${project.name}`}
+                        className="min-w-0 break-words hover:text-sign hover:underline"
+                    >
+                        {project.name}
+                    </Link>
+                    <HostIcon project={project} />
+                </p>
                 <p className="truncate text-xs text-muted" title={project.repo}>
                     {project.repo}
                 </p>
@@ -178,7 +189,7 @@ function Card({ project, look = 'plain' }: { project: Project; look?: Look }) {
         <span
             className={`flex h-14 items-center gap-2.5 rounded-xl border bg-white px-3 text-left shadow-sm transition-opacity ${looks[look]}`}
         >
-            <HostIcon project={project} />
+            <ProjectMark id={project.id} size="medium" />
             <span className="min-w-0">
                 <span className="block truncate text-sm font-medium">{project.name}</span>
                 <span className="block truncate text-xs text-muted" title={project.repo}>

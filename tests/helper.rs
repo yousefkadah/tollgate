@@ -319,6 +319,34 @@ async fn the_helper_remembers_the_conversation_until_it_is_started_over(app: App
 }
 
 #[laravel::test(app = common::app)]
+async fn the_helper_knows_which_project_the_page_is_narrowed_to(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let (organization, person) = ready().await?;
+    let mine = project(&organization, &common::demo_repo(&mut scratch), &["true"]).await?;
+    let elsewhere = Organization::factory().create().await?;
+    let theirs = project(&elsewhere, &common::demo_repo(&mut scratch), &["true"]).await?;
+    let http = openai(&["One.", "Two.", "Three."]);
+
+    for (nth, (page, chosen)) in [
+        (format!("/runs?show=done&project={}", mine.id), json!(mine.name)),
+        ("/runs?project=all".to_string(), Value::Null),
+        (format!("/runs?project={}", theirs.id), Value::Null),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        app.post("/helper/messages")
+            .acting_as(&person)
+            .json(json!({ "text": "What needs me now?", "page": page }))
+            .await
+            .assert_ok();
+        let told = http.sent()[nth].data().to_string().replace('\\', "");
+        assert!(told.contains(&format!("\"project_they_chose\":{chosen}")), "{told}");
+    }
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
 async fn a_secret_in_a_question_goes_nowhere(app: Application) -> laravel::Result<()> {
     let (_, person) = ready().await?;
     let http = openai(&[]);

@@ -4,6 +4,7 @@ import Layout, { Badge, Section } from '../../components/Layout';
 import { Icon } from '../../components/icons';
 import { Logo } from '../../components/logos';
 import { Stepper, type StepperItem } from '../../components/progress';
+import { ProjectLink } from '../../components/projects/Mark';
 import {
     followUp,
     kindLabels,
@@ -70,11 +71,11 @@ export default function Show({
 }: Props) {
     return (
         <Layout title={`Proposal for ${improvement.reference}`}>
-            <p className="text-sm text-muted">
+            <p className="flex flex-wrap items-center gap-2 text-sm text-muted">
                 <Link href="/improvements" className="hover:underline">
                     Proposals
-                </Link>{' '}
-                / {project.name}
+                </Link>
+                / <ProjectLink id={improvement.project_id} name={project.name} />
             </p>
             <div className="mt-1 mb-6 flex flex-wrap items-center gap-3">
                 <Logo service={improvement.provider} name={sourceName(improvement.provider)} size="size-10" />

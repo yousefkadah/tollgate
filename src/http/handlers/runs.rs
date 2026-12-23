@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::actions::live_map::LoopRules;
+use crate::actions::project_choice::Choice;
 use crate::actions::runs::{self as stages, NewRun};
 use crate::actions::{change_sets, guides, own_computer, plans, progress, project_uses, rules, studies, teams};
 use crate::integrations::{Connection, TicketSource, tickets};
@@ -68,14 +69,17 @@ pub struct StartRun {
     tests_first: bool,
 }
 
-pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
+    let choice = Choice::of(&request, &user).await?;
     let organizations: Vec<u64> = Membership::of(&user).await?.iter().map(|m| m.organization_id).collect();
     let projects = Project::query()
         .filter(Project::organization_id.is_in(organizations))
         .order_by(Project::name.asc())
         .get()
         .await?;
-    let project_ids: Vec<u64> = projects.iter().map(|p| p.id).collect();
+    let project_ids: Vec<u64> = choice
+        .id()
+        .map_or_else(|| projects.iter().map(|p| p.id).collect(), |id| vec![id]);
     // An attempt that was sent back or tried again lives on in the next one, so each change
     // is listed once, at its latest attempt.
     let answered = AgentRun::query()

@@ -24,7 +24,24 @@ pub async fn users_of(project_id: u64) -> laravel::Result<Vec<(Project, ProjectU
     Ok(users)
 }
 
-/// The same, as the guide's writer is told them.
+/// The projects that `project_id` uses, each with the link, by name.
+pub async fn used_by(project_id: u64) -> laravel::Result<Vec<(Project, ProjectUse)>> {
+    let links = ProjectUse::query()
+        .filter(ProjectUse::project_id.eq(project_id))
+        .get()
+        .await?;
+    let mut used = Vec::new();
+    for link in links {
+        let project = Project::find_or_fail(link.used_project_id).await?;
+        if project.removed_at.is_none() {
+            used.push((project, link));
+        }
+    }
+    used.sort_by(|(a, _), (b, _)| a.name.cmp(&b.name));
+    Ok(used)
+}
+
+/// Those that use `run`'s project, as the guide's writer is told them.
 pub async fn related(run: &AgentRun) -> laravel::Result<Vec<Related>> {
     Ok(users_of(run.project_id)
         .await?
