@@ -12,6 +12,7 @@ What it does today:
 - **For one developer.** Set it up from a link, have your own Claude Code prepare your projects, or add one from a folder or a repository yourself, run Claude Code on your own plan, and see on a dashboard what waits for you. A live map shows where every agent is now. On every page you can ask an AI, such as your own Claude Code, which answers and fills in the forms for you to check.
 - **Several projects, clearly apart.** One switcher narrows every page to a project, shows which ones need you, and each project has its own mark and its own dashboard.
 - **A team of agents on one task.** One agent plans, you start the plan, several work at once on their own parts, and you approve one change.
+- **Agents that learn your project.** What one agent finds out the hard way, the next one starts with, once you approved its change and kept the lesson.
 - **For a team of people.** Roles, single sign-on, rules that ask for more approvals as risk rises, AI reviewers, budgets and model routes, notifications, and rules from a Git repository.
 - **Where it works.** GitHub, GitLab, Bitbucket and Azure DevOps for code, and tickets from GitHub, GitLab, Jira and Linear. Runs can go to your own workers, gVisor or E2B.
 - **Proof.** Signed evidence for each delivered change, a hash-chained journal you can export, audits of what became of each merged change, and scorecards for each agent.
@@ -160,6 +161,19 @@ If the checks fail, the tests stay as they are and only the code is worked on ag
 
 Your rules say where tests are, under **Tests**. If they keep every agent from your tests, as Tollgate suggests for a new project, the start form offers **Let a test writer in**: a rule change you read and approve, after which whoever writes the code still can't touch them. The rules can also ask for a test writer in every run. It costs a second agent. From a terminal or the API, use `tollgate:run --tests-first` or `"tests_first": true` in `POST /api/runs` ([DECISIONS.md](docs/DECISIONS.md), 0089).
 
+### Let agents learn from each other
+
+Every agent starts from nothing, so it finds out the same things again: a command that has to run first, a setting the tests need, a place that looks right and isn't. Open **Lessons** in the menu to pass that on:
+
+1. **An agent leaves a lesson** beside its change, in a sentence or two. Most runs have none.
+2. **You approve the change** as always. If the checks fail, or you decline it, its lessons count for nothing.
+3. **You keep the lesson,** in its words or yours, or dismiss it. It waits on your dashboard too, and nothing waits for it.
+4. **The next agent is told,** below its task. The page shows the exact words it reads, and each run's page shows what its agents were told and what they left.
+
+When a later run finds that a lesson no longer holds, the page says so and you decide. You can write a lesson yourself, or have Ask AI word one. Press **What if…** on the page to see what happens when the checks fail, or when a file tries to plant an order in a lesson.
+
+Lessons are advice. They change no rule and no check, agents that review a change aren't told them, and they stay in their project, 20 at most. They work in sandboxes, in teams and with your own Claude plan. To turn them off, open **Agents and models** in the rules ([DECISIONS.md](docs/DECISIONS.md), 0091).
+
 ### Rule changes
 
 **Rule changes take two people, except when there is only one.** While you are the only member of your organization, you approve your own rule changes, after reading what they change. Each is marked as self-approved in the database, in the organization's journal and on its page. As soon as someone else joins, a second admin is needed again, also for a change you proposed before. An organization people join through single sign-on always needs two ([DECISIONS.md](docs/DECISIONS.md), 0060).
@@ -232,7 +246,7 @@ cargo run -- tollgate:run 1 --ticket 'Fix the bug' --as engineer@example.com
 
 You land on the **dashboard**. It lists what waits for you, each with the one button that opens it: a change to approve, a run that needs your own Claude Code, rules a colleague proposed, a proposal to start. Beside that it shows the runs under way with how far each has got, what the last two weeks' runs ended with, the changes delivered lately with their pull requests, and how much of your Claude or ChatGPT plan and of the month's budget is used. A change is listed as yours only if you may approve it now, by the same check as on its own page (0063). The menu is down the left side: it shrinks to icons, and slides in on a phone.
 
-With more than one project, the **project switcher** at the top of the menu narrows the dashboard, Runs, Proposals, Structure, Autopilot, Rules and Metrics to one of them. The choice stays from page to page and is in the page's link. Beside each project the switcher shows how much waits for you there and how much is under way. *All projects* gives each a card on the dashboard, those that need you first; one project's dashboard adds the projects it works with and the rules that hold there, and says when more waits for you elsewhere. Every run, proposal, ticket and rule set carries its project's mark, two letters and a color. The switcher only narrows what you may see anyway (0090).
+With more than one project, the **project switcher** at the top of the menu narrows the dashboard, Runs, Proposals, Lessons, Structure, Autopilot, Rules and Metrics to one of them. The choice stays from page to page and is in the page's link. Beside each project the switcher shows how much waits for you there and how much is under way. *All projects* gives each a card on the dashboard, those that need you first; one project's dashboard adds the projects it works with and the rules that hold there, and says when more waits for you elsewhere. Every run, proposal, ticket and rule set carries its project's mark, two letters and a color. The switcher only narrows what you may see anyway (0090).
 
 The dashboard also has a **live map** with two views. *Whole system* shows everything Tollgate connects, from where the work comes in to the look back two weeks after a merge: ten steps, which of them run by themselves, which need a person, which aren't connected yet, and what is at each now. *My agents* pins every run in the loop to where it is. The map moves only where work is under way, and stays still for people who asked their computer for less motion (0065).
 

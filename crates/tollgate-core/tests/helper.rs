@@ -255,6 +255,8 @@ fn a_long_text_is_cut_and_says_so() {
 fn it_writes_what_to_send_back_and_never_a_decision() {
     assert_eq!(Form::parse("send_back"), Some(Form::SendBack));
     assert_eq!(Form::SendBack.fields(), ["run", "notes"]);
+    // It words a lesson. Only a person keeps one, so nothing here says that it is kept.
+    assert_eq!(Form::Lesson.fields(), ["project", "text", "path"]);
     for decision in ["approve", "approval", "decline", "stop", "rules_approval", "rollback"] {
         assert_eq!(Form::parse(decision), None, "{decision}");
     }

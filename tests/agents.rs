@@ -19,9 +19,14 @@ use common::{Scratch, active_rules, demo_repo, docker_ready, member, org_rules, 
 
 /// Stands in for Claude Code. The project's command starts it, as an image with a
 /// wrapper would, so `$@` is the command line Tollgate built for the real CLI.
+/// Under the task stands only the question what it learned (0091).
 const CLAUDE_CODE: &str = r#"
 input=$(cat)
-[ "$input" = "Fix add" ] || { echo "the task is not on stdin: $input" >&2; exit 3; }
+case "$input" in "Fix add
+
+---
+
+When you are done: "*) ;; *) echo "the task is not on stdin: $input" >&2; exit 3;; esac
 [ -z "$TOLLGATE_TICKET" ] || { echo "the task is in the environment" >&2; exit 4; }
 [ -z "$TOLLGATE_GATEWAY_TOKEN" ] || { echo "a second secret" >&2; exit 4; }
 case "$ANTHROPIC_API_KEY" in tgw_*) ;; *) echo "no run token" >&2; exit 5;; esac
@@ -37,7 +42,11 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"F
 /// `-c` defines.
 const CODEX: &str = r#"
 input=$(cat)
-[ "$input" = "Fix add" ] || { echo "the task is not on stdin: $input" >&2; exit 3; }
+case "$input" in "Fix add
+
+---
+
+When you are done: "*) ;; *) echo "the task is not on stdin: $input" >&2; exit 3;; esac
 case "$CODEX_API_KEY" in tgw_*) ;; *) echo "no run token" >&2; exit 5;; esac
 base=""
 for arg in "$@"; do
@@ -57,7 +66,11 @@ printf '%s\n' '{"type":"thread.started","thread_id":"t-1"}' \
 /// names a helper model of its own in the path, as the real one does for small tasks.
 const GEMINI: &str = r#"
 input=$(cat)
-[ "$input" = "Fix add" ] || { echo "the task is not on stdin: $input" >&2; exit 3; }
+case "$input" in "Fix add
+
+---
+
+When you are done: "*) ;; *) echo "the task is not on stdin: $input" >&2; exit 3;; esac
 case "$GEMINI_API_KEY" in tgw_*) ;; *) echo "no run token" >&2; exit 5;; esac
 [ -z "$GOOGLE_API_KEY" ] || { echo "a second key" >&2; exit 4; }
 case " $* " in *" --approval-mode yolo "*" --model gemini-pro "*) ;; *) echo "not headless: $*" >&2; exit 6;; esac

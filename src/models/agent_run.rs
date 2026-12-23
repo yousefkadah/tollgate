@@ -115,6 +115,9 @@ pub struct AgentRun {
     /// parts of such a run.
     #[default]
     pub tests_first: bool,
+    /// The project's lessons as its agents were told them. `None` if there were none, and on
+    /// a part, which was told its team's.
+    pub lessons: Option<Json<Vec<crate::models::ToldLesson>>>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

@@ -17,6 +17,8 @@ import Layout, { Badge, Hash, Section } from '../../components/Layout';
 import { RunMap } from '../../components/map/RunMap';
 import { Stepper, type StepperItem, groupOf, stepDetail, whereItIs } from '../../components/progress';
 import { kindPaths } from '../../components/proposals';
+import { LessonsOnRun } from '../../components/lessons/OnRun';
+import type { RunLessons } from '../../components/lessons/types';
 import { PartNote, TeamCard } from '../../components/teams/TeamCard';
 import { TestsProof } from '../../components/teams/TestsProof';
 import { coders, isDone } from '../../components/teams/scenes';
@@ -119,6 +121,8 @@ interface Props {
     team: Team | null;
     /** Which part of a team's task this is, when it is one. */
     part: PartOf | null;
+    /** What its agents were told by earlier runs, and what they leave for later ones. */
+    lessons: RunLessons;
     /** How much of their Claude week the person reading this used, when it pays for the run. */
     week: { used_percent: number | null; limit_percent: number | null } | null;
 }
@@ -168,6 +172,7 @@ export default function Show({
     week,
     team,
     part,
+    lessons,
 }: Props) {
     const { auth } = usePage<SharedProps>().props;
     const [title, ...rest] = run.ticket.trim().split('\n');
@@ -557,6 +562,8 @@ export default function Show({
                     challenger={run.challenger && challengerRan(run.challenger) ? run.challenger : null}
                 />
             )}
+
+            <LessonsOnRun lessons={lessons} run={run} />
 
             <dl className="mb-8 grid grid-cols-2 gap-x-8 gap-y-3 rounded-lg border border-rule bg-white p-5 text-sm md:grid-cols-4">
                 <Fact label="Mode">{run.mode}</Fact>

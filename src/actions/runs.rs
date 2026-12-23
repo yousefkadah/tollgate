@@ -21,6 +21,7 @@ use tollgate_core::agent::{Report as AgentReport, acp};
 use tollgate_core::automatic::{self, FailedAttempt, NoRetry};
 use tollgate_core::candidate::{Approval as Grant, ApprovalPolicy, Attempt, Candidate};
 use tollgate_core::hash::{Digest, sha256};
+use tollgate_core::lesson::Where;
 use tollgate_core::own_computer;
 use tollgate_core::patch::Patch;
 use tollgate_core::request::OpensAs;
@@ -37,7 +38,9 @@ use tollgate_core::verify::{self, Findings, Report};
 
 use crate::actions::agents::{Agent, Gateway};
 use crate::actions::own_computer::word;
-use crate::actions::{budgets, evidence, journal, notifications, outside_checks, reviewers, rules, studies, teams};
+use crate::actions::{
+    budgets, evidence, journal, lessons, notifications, outside_checks, reviewers, rules, studies, teams,
+};
 use crate::config::tollgate::Tollgate;
 use crate::integrations::code_host::{self, Earlier, Proposal};
 use crate::integrations::repository::fetch_commit;
@@ -311,6 +314,11 @@ async fn record(
     }
 
     let rule_version_ids: Vec<u64> = levels.iter().map(|(_, version)| version.id).collect();
+    // Pinned like the rules: what is kept or retired later changes nothing about this run.
+    let told = match rules.lessons && studied.is_empty() {
+        true => lessons::for_the_next_run(project.id).await?,
+        false => Vec::new(),
+    };
     let base_ref = new.base_ref.unwrap_or_else(|| project.default_branch.clone());
     let mut reservation = if agent == Agent::OwnComputer {
         // The person's own Claude Code reaches its model by itself, so there is no route to
@@ -362,6 +370,7 @@ async fn record(
         team: new.team.is_some(),
         tests_first,
         carries_on: attempt.as_ref().is_some_and(|next| next.carries_on),
+        lessons: (!told.is_empty()).then(|| laravel::db::Json(told.clone())),
     })
     .await;
     let mut run = match created {
@@ -420,6 +429,9 @@ async fn record(
     }
     if run.tests_first {
         submitted["tests_first"] = json!({ "places": rules.tests.all(), "kept": tests_from });
+    }
+    if !told.is_empty() {
+        submitted["lessons"] = lessons::recorded(&told)?;
     }
     if let Some(next) = &attempt {
         submitted["attempt"] = json!({
@@ -882,6 +894,7 @@ pub async fn agent_job(run: &mut AgentRun, read_only: Vec<String>) -> laravel::R
         // A lead only reads and plans.
         (ticket, mode) = (teams::lead_task(run, &ticket, &rules), RunMode::Analyze);
     }
+    ticket.push_str(&lessons::ask(run, &rules, Where::Answer).await?);
     Ok(Some(AgentJob {
         agent: run.agent.clone(),
         image,
@@ -917,7 +930,7 @@ pub(crate) async fn change_before(run: &AgentRun) -> laravel::Result<Option<Patc
 
 /// What a run's agent is asked to do: the ticket, what its copy leaves out and, for a later
 /// attempt, the notes it answers, the checks that failed and the change before it, which it
-/// no longer has.
+/// no longer has. Below that stand the project's lessons.
 pub async fn agent_task(run: &AgentRun) -> laravel::Result<String> {
     let mut task = match run.is_part() {
         // Its team put all of the task but the submodules together.
@@ -939,6 +952,7 @@ pub async fn agent_task(run: &AgentRun) -> laravel::Result<String> {
             named.join("\n")
         ));
     }
+    task.push_str(&lessons::brief(&lessons::told(run).await?)?);
     Ok(task)
 }
 
@@ -1037,15 +1051,16 @@ pub async fn agent_finished(run: &mut AgentRun, ran: &AgentRan, worker: Option<&
     if run.team {
         teams::answered(run, ran.answer.as_deref()).await?;
     }
+    let said = match (&ran.answer, &ran.failure) {
+        (Some(answer), None) => {
+            let rules = rules::for_run(run).await?;
+            lessons::take(run, &rules, answer).await?
+        }
+        (answer, _) => answer.clone().unwrap_or_default(),
+    };
     if run.is_part() {
         // What it says is for the agents after it, which get the start of it.
-        let said: String = ran
-            .answer
-            .as_deref()
-            .unwrap_or_default()
-            .chars()
-            .take(MOST_SAID)
-            .collect();
+        let said: String = said.chars().take(MOST_SAID).collect();
         update!(run {
             findings: (!said.trim().is_empty()).then_some(said),
         })

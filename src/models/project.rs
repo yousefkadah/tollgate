@@ -78,6 +78,14 @@ impl ProjectPolicy {
         access(user, project.organization_id, Role::starts_runs).await
     }
 
+    /// What every agent on the project is told is for the people who approve its changes.
+    pub async fn write_lessons(user: &User, project: &Project) -> laravel::Result<Access> {
+        if project.removed_at.is_some() {
+            return Ok(Access::deny(REMOVED));
+        }
+        access(user, project.organization_id, Role::approves_changes).await
+    }
+
     /// Whether `user` may change what the project runs in and where its runs start: for
     /// someone alone, like adding it.
     pub async fn change(user: &User, project: &Project) -> laravel::Result<Access> {

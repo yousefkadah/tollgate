@@ -1292,3 +1292,27 @@ With several projects, the lists mixed them all and named the project in small p
 - **Pinned projects are kept in the browser**, like the menu's width. They are a convenience of one screen.
 
 **Trade-off:** every page now works out what waits for the person, which costs a check for each entry. It looks at about fifty of each kind, as the dashboard does (0063). When more than that waits, each project gives its newest ones, so a busy project never hides a quiet one, and a number that may be too small carries a plus: `50+`.
+
+## 0091 Runs leave short lessons, and a person keeps them
+
+**Decided:** December 2026.
+
+Every run starts knowing nothing of the ones before it, so agents find out the same things again: a command that has to run first, a setting the tests need, a place that looks right and isn't. Microsoft's agensh has its agents write down what they learned for the next ones. It is worth having, and worth attacking: a ticket or a file that talks one agent into a bad lesson would mislead every later one.
+
+- **An agent may end with a few lessons.** It is asked only in a run that makes a checked change, and told that leaving none is right. At most three from one agent and five from a run, each a sentence or two of up to 300 characters, about one file or folder if it likes.
+- **A lesson counts only with its change** (`lesson::proven`). The required checks passed, people approved it and it was delivered. If its request is closed without merging or the change is reverted, it doesn't count, and one kept earlier says so on its page.
+- **A person keeps each one.** Whoever may approve the project's changes keeps it, rewords it or dismisses it, in the browser. API tokens can't, and neither can Ask AI, which may only word one in the form. What was decided about once isn't asked again. Nothing waits for these decisions: a lesson nobody reads is told to nobody.
+- **The next agent is told the kept ones below its task, as advice** (`lesson::brief`). The words around them are the trust core's, and say that the task, the rules and the checks go first. Lessons change no rule, path, check, reviewer or approval, and no code reads them for one. Agents that review a change aren't told them, so a bad lesson can't reach both the one who writes and the one who checks.
+- **They stay in their project.** Another project's agents aren't told them, in the same organization either. At most 20 are kept, since every agent reads them all. The next one needs another retired.
+- **The trust core reads what an agent left** (`lesson::Left`). A secret, a web address, characters nobody can see or a path outside the repository are refused, each lesson by itself. The journal says why and never quotes it. The same reading holds for what a person writes.
+- **Each run keeps what it was told.** The run holds the text as it was then, and its journal the numbers and a hash. So a later edit changes no record, and both pages can name the runs that were told a lesson.
+- **A later run may say that a lesson no longer holds.** Once its change is delivered too, the lesson is marked for a person, who confirms, rewords or retires it. By itself that changes nothing, or one agent could take away what protects the next.
+- **In a team,** the lead, every part and the test writer are told the same, and what they leave belongs to the team's run. **On a person's own computer** Claude Code talks with the person, so it leaves its lessons in a file, `.tollgate-lessons.json`. Tollgate reads the file and takes it out of the change, unless the project has a file of that name itself.
+- **On, unless the rules turn it off** (`lessons: false` at any level). A rule that isn't there changes no fingerprint.
+- **The page counts, and claims nothing.** It shows how many first attempts passed their checks with lessons and without. The tasks weren't the same, so it says that this is no proof.
+
+No dependency was added.
+
+**Trade-off:** each kept lesson makes every later task a little longer, and keeping them takes a person's minute. Lessons that a model kept by itself would need no one, but then words planted in one ticket could reach every run after it.
+
+See THREAT-MODEL.md, T52.

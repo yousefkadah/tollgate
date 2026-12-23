@@ -25,6 +25,7 @@ use laravel::time::Timestamp;
 use serde_json::{Value, json};
 use tollgate_core::bundle::Bundle;
 use tollgate_core::hash::sha256;
+use tollgate_core::lesson::{self, Where};
 use tollgate_core::own_computer::{self as core, PlanUse, Window};
 use tollgate_core::review::MAX_ANSWER;
 use tollgate_core::sandbox::Exit;
@@ -33,7 +34,7 @@ use tollgate_core::tree::{Manifest, remove_tree};
 
 use crate::actions::agents::Agent;
 use crate::actions::runs::{self, AgentRan, RunDirs};
-use crate::actions::{guides, journal, notifications, rules, teams};
+use crate::actions::{guides, journal, lessons, notifications, rules, teams};
 use crate::models::{
     AgentRun, ByItself, ClaudeAccount, JobKind, JobStatus, ModelRoute, Project, RunStatus, Study, TeamPlan, User,
     WorkerJob, resets_in,
@@ -82,6 +83,8 @@ pub struct Made {
     pub inspection: Inspection,
     /// Git repositories inside the folder, which can't be part of a change.
     pub repositories: Vec<String>,
+    /// What Claude Code wrote to the file for lessons, which is no part of the change.
+    lessons: Option<String>,
     changes: Vec<u8>,
 }
 
@@ -310,16 +313,14 @@ impl Session {
         .await??;
         let read_only = teams::read_only(&self.run, &rules, self.folder.clone()).await?;
 
-        let task = runs::agent_task(&self.run).await?;
+        let unattended = teams::unattended(&self.run).await?;
+        // Nobody records what is said to a person, so what it learned goes to a file.
+        let place = if unattended { Where::Answer } else { Where::File };
+        let mut task = runs::agent_task(&self.run).await?;
+        task.push_str(&lessons::ask(&self.run, &rules, place).await?);
         fs::write(
             self.control.join("task.md"),
-            prompt(
-                &self.run,
-                &self.project,
-                &read_only,
-                &task,
-                teams::unattended(&self.run).await?,
-            ),
+            prompt(&self.run, &self.project, &read_only, &task, unattended),
         )?;
         fs::write(
             self.control.join("settings.json"),
@@ -518,6 +519,7 @@ impl Session {
             Ok(Made {
                 inspection,
                 repositories,
+                lessons: lessons_in(&folder, &seal.manifest),
                 changes,
             })
         })
@@ -545,7 +547,7 @@ impl Session {
             stdout: nothing.clone(),
             stderr: nothing,
             truncated: false,
-            answer: said,
+            answer: said.or(made.lessons),
             failure: None,
         };
         coordinator::accept_from_person(&self.run, &self.job, ran, made.changes).await?;
@@ -868,9 +870,10 @@ fn gather(folder: &Path, control: &Path, seal: &Manifest, outgoing: &Path) -> la
     let mut paths: BTreeSet<String> = seal.iter().map(|(path, _)| path.to_string()).collect();
     let mut repositories = Vec::new();
     for path in unignored(folder, control)? {
-        let leftover = LEFTOVERS
-            .iter()
-            .any(|name| path == *name || path.ends_with(&format!("/{name}")));
+        let leftover = path == lesson::FILE
+            || LEFTOVERS
+                .iter()
+                .any(|name| path == *name || path.ends_with(&format!("/{name}")));
         match path.strip_suffix('/') {
             Some(repository) => repositories.push(repository.to_string()),
             None if leftover => {}
@@ -896,6 +899,17 @@ fn gather(folder: &Path, control: &Path, seal: &Manifest, outgoing: &Path) -> la
         }
     }
     Ok(repositories)
+}
+
+/// What Claude Code wrote to the file for lessons in `folder`. A file by that name that came
+/// with the source is part of the project like any other.
+fn lessons_in(folder: &Path, seal: &Manifest) -> Option<String> {
+    let file = folder.join(lesson::FILE);
+    let found = fs::symlink_metadata(&file).ok()?;
+    let ours = found.is_file() && found.len() <= MAX_ANSWER as u64 && seal.get(lesson::FILE).is_none();
+    ours.then(|| fs::read(&file).ok())
+        .flatten()
+        .map(|written| String::from_utf8_lossy(&written).into_owned())
 }
 
 /// `path` in `folder`, unless one of its directories became a symlink: what lies behind it

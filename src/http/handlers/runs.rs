@@ -9,7 +9,9 @@ use serde_json::json;
 use crate::actions::live_map::LoopRules;
 use crate::actions::project_choice::Choice;
 use crate::actions::runs::{self as stages, NewRun};
-use crate::actions::{change_sets, guides, own_computer, plans, progress, project_uses, rules, studies, teams};
+use crate::actions::{
+    change_sets, guides, lessons, own_computer, plans, progress, project_uses, rules, studies, teams,
+};
 use crate::integrations::{Connection, TicketSource, tickets};
 use crate::models::{
     AgentRun, AgentRunPolicy, Approval, CodeHost, GatewayRequest, Membership, Organization, OrganizationPolicy,
@@ -249,6 +251,8 @@ pub async fn create(
     let mut team_sizes = BTreeMap::new();
     // Where a test writer may write in each, or why there can't be one.
     let mut test_writers = BTreeMap::new();
+    // What the agents of a run on each are told.
+    let mut told = BTreeMap::new();
     for project in &projects {
         let levels = rules::in_force(project).await?;
         let Ok(rules) = rules::combine(&levels) else { continue };
@@ -256,6 +260,9 @@ pub async fn create(
             own_computer.push(project.id);
         }
         team_sizes.insert(project.id, rules.team_size);
+        if rules.lessons {
+            told.insert(project.id, lessons::for_the_next_run(project.id).await?);
+        }
         // The levels that close them to a test writer, for whoever may propose other rules.
         let closed = rules.closed_tests();
         let mut closed_by = Vec::new();
@@ -294,6 +301,7 @@ pub async fn create(
             ownComputer => own_computer,
             teamSizes => team_sizes,
             testWriters => test_writers,
+            lessons => told,
             addProject => where_to_add(&user).await?,
         },
     ))
@@ -526,7 +534,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
         "Runs/Show",
         props! {
             run => &agent_run,
-            project,
+            project => &project,
             requester => json!({ "id": requester.id, "name": requester.name }),
             events,
             approvals,
@@ -554,6 +562,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             steps,
             team => teams::shown(&agent_run, &user).await?,
             part => teams::part_shown(&agent_run).await?,
+            lessons => lessons::of_run(&agent_run, &project, &user).await?,
             // Whether its findings are a study, which has a page of its own.
             study => studies::done_by(&agent_run).await?.is_some(),
             loopRules => in_force.as_ref().map(LoopRules::of),

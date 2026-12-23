@@ -131,6 +131,11 @@ const pages: Record<string, (props: Record<string, unknown>) => Ask[]> = {
             { says: 'Is it worth doing now?', typed: `Is proposal ${id} worth doing now?`, reads: true },
         ];
     },
+    'Lessons/Index': () => [
+        { says: 'Which lessons should I keep?', reads: true },
+        { says: 'Is any lesson out of date?', reads: true },
+        { says: 'What makes a good lesson?' },
+    ],
     'Structure/Index': () => [
         { says: 'Which suggestion first?', typed: 'Which structure suggestion should I start first?', reads: true },
         { says: 'What does a study read?' },

@@ -26,12 +26,13 @@ use crate::ticket::is_invisible;
 pub const TALK_TOKENS: u64 = 200_000;
 
 /// The console's pages the helper may point someone to.
-pub const PAGES: [&str; 10] = [
+pub const PAGES: [&str; 11] = [
     "/accounts",
     "/dashboard",
     "/exports",
     "/improvements",
     "/integrations",
+    "/lessons",
     "/metrics",
     "/notifications",
     "/routes",
@@ -56,11 +57,13 @@ pub enum Form {
     Run,
     /// Sends a change that waits for approval back to its agent, with notes.
     SendBack,
+    /// Writes a lesson every agent on a project is told.
+    Lesson,
 }
 
 impl Form {
     /// Every form.
-    pub const ALL: [Form; 7] = [
+    pub const ALL: [Form; 8] = [
         Form::Integration,
         Form::Project,
         Form::Route,
@@ -68,6 +71,7 @@ impl Form {
         Form::Channel,
         Form::Run,
         Form::SendBack,
+        Form::Lesson,
     ];
 
     /// The form called `name`, as [`Form::as_str`] writes it.
@@ -85,6 +89,7 @@ impl Form {
             Form::Channel => "channel",
             Form::Run => "run",
             Form::SendBack => "send_back",
+            Form::Lesson => "lesson",
         }
     }
 
@@ -115,6 +120,7 @@ impl Form {
             Form::Channel => &["kind", "name", "team", "events"],
             Form::Run => &["project", "task", "mode", "team", "tests_first"],
             Form::SendBack => &["run", "notes"],
+            Form::Lesson => &["project", "text", "path"],
         }
     }
 }

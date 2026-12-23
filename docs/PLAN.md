@@ -614,6 +614,31 @@ Acceptance tests:
 - [x] Rules show the organization's, the team's and the project's own, and no other project's (`tests/project_choice.rs`)
 - [x] Marks are unique in an organization and don't change when a project is added or removed (`resources/js/components/projects/marks.test.ts`)
 
+### V28 Lessons for the next run
+
+- [x] An agent that made a change can leave a few short lessons about the project (0091)
+- [x] They wait for a person once the change is approved and delivered, who keeps, rewords or dismisses each
+- [x] Every later agent on the project is told the kept ones below its task, and each run's page shows what its agents were told and what they left
+- [x] A later run can say that one no longer holds
+- [x] The Lessons page draws the loop, plays what happens when something goes wrong, and shows the exact words the next agent reads
+- [x] Ask AI can word one, and the rules can turn them off
+- [x] It works in the sandbox, on workers, in a team and on a person's own Claude plan
+
+Acceptance tests:
+
+- [x] What an agent leaves is read strictly: a few, short, on one line, with no secret, web address or hidden character, and one that can't be passed on takes no other with it (`crates/tollgate-core/tests/lesson.rs`)
+- [x] A lesson counts only while its change is checked, delivered and not taken back (`crates/tollgate-core/tests/lesson.rs`, `tests/lessons.rs`)
+- [x] A lesson reaches the next run once a person kept it, and not before (`tests/lessons.rs`)
+- [x] An agent in the sandbox leaves one and the next agent reads it (`tests/lessons.rs`)
+- [x] Only who may approve the project's changes decides, in the browser (`tests/lessons.rs`)
+- [x] The same lesson is decided about once (`tests/lessons.rs`)
+- [x] A refused lesson is named in the journal by its reason, never by its text (`tests/lessons.rs`)
+- [x] A run that says a lesson no longer holds marks it for a person and changes nothing itself (`tests/lessons.rs`)
+- [x] Agents that share a task leave theirs to the run they share (`tests/lessons.rs`)
+- [x] Any level of the rules turns lessons off, and a rule that isn't there changes no fingerprint (`tests/lessons.rs`)
+- [x] On a person's own computer the lessons come back beside the change and are no part of it (`tests/own_computer.rs`)
+- [x] Ask Claude Code reads the lessons and words one, and saves nothing (`tests/claude_help.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

@@ -19,6 +19,8 @@ pub mod improvements;
 pub mod integration_checks;
 pub mod integration_sign_ins;
 pub mod integrations;
+pub mod lesson_keeps;
+pub mod lessons;
 pub mod metrics;
 pub mod model_routes;
 pub mod notification_channels;

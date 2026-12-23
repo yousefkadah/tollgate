@@ -260,6 +260,11 @@ pub struct RuleDocument {
     /// the fingerprint when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tests: Option<TestsDocument>,
+    /// Whether agents leave lessons for the runs after them and are told the ones that were
+    /// kept. Any level saying no wins, and saying nothing anywhere means yes. Left out of the
+    /// fingerprint when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lessons: Option<bool>,
     /// Another agent, model route or both that a share of build runs goes to, so the
     /// scorecards can set it beside the usual route. The most specific level that names
     /// one decides. Left out of the fingerprint when absent, like `sandboxes`.

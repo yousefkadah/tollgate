@@ -6,7 +6,7 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 **Several projects**
 
-- **One switcher for every page.** Pick a project at the top of the menu, and the dashboard, Runs, Proposals, Structure, Autopilot, Rules and Metrics show only that one, until you pick another or **All projects**. The page's link keeps it, so you can bookmark a project or open two side by side. With many projects you can search the list and pin those you use most.
+- **One switcher for every page.** Pick a project at the top of the menu, and the dashboard, Runs, Proposals, Lessons, Structure, Autopilot, Rules and Metrics show only that one, until you pick another or **All projects**. The page's link keeps it, so you can bookmark a project or open two side by side. With many projects you can search the list and pin those you use most.
 - **See at once which project needs you.** The switcher shows what waits for you and what runs in each project. The dashboard of all projects has a card for each, with those that need you first.
 - **Each project has a page of its own:** its dashboard, with what waits for you, what runs, the projects it works with and the rules that hold there. A line says when more waits for you in another project.
 - **Two letters and a color mark each project** on every run, proposal, ticket and rule set, the same for everyone in your organization.
@@ -20,6 +20,15 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - **When something goes wrong,** a part that fails stops the team, and stopping one agent stops them all. After failed checks or notes from you, one agent goes on from what the team made.
 - **Your rules set how many may share a task,** under **Agents and models**: up to 8, 4 when no rule says, or 1 for no teams.
 - A team uses more of your plan or budget than one agent. It suits a big task that splits well, such as an API, its page and its docs.
+
+**Lessons for the next run**
+
+- **Agents start with what earlier ones learned.** An agent can leave a lesson beside its change, such as "the tests need the sample data: run the seeder first". Once you approved the change, keep the lesson, reword it or dismiss it. Every later agent on that project is told the ones you kept.
+- **A new page, Lessons,** draws how one reaches the next agent, plays what happens when something goes wrong, and shows the exact words the next agent will read. Each run's page shows what its agents were told and what they left.
+- **You stay in charge.** Nothing is passed on until you keep it. Lessons are advice below the task: they change no rule, no check and no approval, and agents that review a change aren't told them. A lesson with a secret, a web address or hidden characters is refused.
+- **Old ones don't linger.** A later run can say that a lesson no longer holds, and you decide. A project keeps at most 20.
+- **Write your own,** or have Ask AI word it. Press **Update the skills** once, so your Claude Code can read them.
+- Your rules can turn lessons off, under **Agents and models**.
 
 **Tests by another agent**
 

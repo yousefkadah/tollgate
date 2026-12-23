@@ -6,6 +6,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tollgate_core::helper::{self, Form, Limits};
+use tollgate_core::lesson::Lesson;
 use tollgate_core::rules::DataClass;
 use tollgate_core::solo::Source;
 
@@ -119,6 +120,7 @@ pub async fn draft(
         Form::Channel => Ok(fields(suggestion).map(|fields| channel(organization, fields))),
         Form::Run => and_then(fields(suggestion), async |fields| run(organization, fields).await).await,
         Form::SendBack => and_then(fields(suggestion), async |fields| send_back(organization, fields).await).await,
+        Form::Lesson => and_then(fields(suggestion), async |fields| lesson(organization, fields).await).await,
     }
 }
 
@@ -483,16 +485,21 @@ struct RunFields {
     tests_first: Option<bool>,
 }
 
-async fn run(organization: &Organization, fields: RunFields) -> laravel::Result<Result<Draft, String>> {
+/// The project of `organization` called `name`, or that there is none.
+async fn named(organization: &Organization, name: &str) -> laravel::Result<Result<Project, String>> {
     let project = Project::kept()
-        .filter(Project::organization_id.eq(organization.id) & Project::name.eq(fields.project.trim()))
+        .filter(Project::organization_id.eq(organization.id) & Project::name.eq(name.trim()))
         .first()
         .await?;
-    let Some(project) = project else {
-        return Ok(Err(format!(
-            "There is no project named {:?}. Use a name from the setup, or add the project first.",
-            fields.project
-        )));
+    Ok(project.ok_or_else(|| {
+        format!("There is no project named {name:?}. Use a name from the setup, or add the project first.")
+    }))
+}
+
+async fn run(organization: &Organization, fields: RunFields) -> laravel::Result<Result<Draft, String>> {
+    let project = match named(organization, &fields.project).await? {
+        Ok(project) => project,
+        Err(why) => return Ok(Err(why)),
     };
     let task = fields.task.trim();
     if task.is_empty() || task.chars().count() > 20_000 {
@@ -554,6 +561,37 @@ async fn send_back(organization: &Organization, fields: SendBackFields) -> larav
         organization,
         format!("/runs/{id}"),
         vec![("run", Some(json!(id))), ("notes", Some(json!(notes)))],
+    )))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LessonFields {
+    project: String,
+    text: String,
+    path: Option<String>,
+}
+
+/// A lesson in words the trust core would take, for a person to read and keep.
+async fn lesson(organization: &Organization, fields: LessonFields) -> laravel::Result<Result<Draft, String>> {
+    let project = match named(organization, &fields.project).await? {
+        Ok(project) => project,
+        Err(why) => return Ok(Err(why)),
+    };
+    let path = fields.path.as_deref().filter(|path| !path.trim().is_empty());
+    let lesson = match Lesson::new(&fields.text, path) {
+        Ok(lesson) => lesson,
+        Err(why) => return Ok(Err(why)),
+    };
+    Ok(Ok(Draft::new(
+        Form::Lesson,
+        organization,
+        "/lessons",
+        vec![
+            ("project_id", Some(json!(project.id))),
+            ("text", Some(json!(lesson.text()))),
+            ("path", lesson.path().map(|path| json!(path))),
+        ],
     )))
 }
 

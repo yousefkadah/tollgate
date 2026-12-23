@@ -9,7 +9,7 @@ use tollgate_core::own_computer::{PlanUse, Window};
 use crate::actions::budgets::current_month;
 use crate::actions::project_choice::Choice;
 use crate::actions::waiting::Waiting;
-use crate::actions::{live_map, own_computer, plans, progress, project_uses, rules, waiting};
+use crate::actions::{lessons, live_map, own_computer, plans, progress, project_uses, rules, waiting};
 use crate::http::handlers::runs;
 use crate::models::{
     AgentRun, Budget, CodeHost, Membership, ModelRoutePolicy, Organization, OrganizationPolicy, Project, ProjectUse,
@@ -161,6 +161,11 @@ async fn home(user: &User, project: &Project) -> laravel::Result<Value> {
                 "version": version.number,
             }))
             .collect::<Vec<_>>(),
+        // How many lessons every agent on it is told, unless its rules turn them off.
+        "lessons": match lessons::on(project).await? {
+            Some(true) => Some(lessons::for_the_next_run(project.id).await?.len()),
+            _ => None,
+        },
         "may_change": user.can(OrganizationPolicy::propose_rules, &organization).await?,
     }))
 }
