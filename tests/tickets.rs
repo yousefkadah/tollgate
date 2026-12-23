@@ -100,6 +100,7 @@ async fn a_ticket_with_hidden_text_starts_only_once_someone_has_read_it(app: App
         .form(form("1"))
         .await
         .assert_redirect();
+    common::launched().await?;
     workflows.assert_started::<RunAgent>();
 
     let run = AgentRun::first_where(AgentRun::project_id.eq(tracker.project.id))

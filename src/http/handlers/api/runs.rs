@@ -109,7 +109,7 @@ pub async fn store(input: ValidRequest<SubmitRun>) -> laravel::Result<(StatusCod
         }
     };
 
-    let run = stages::submit(
+    let run = stages::submit_beside(
         &project,
         &user,
         NewRun {
@@ -125,6 +125,7 @@ pub async fn store(input: ValidRequest<SubmitRun>) -> laravel::Result<(StatusCod
             }),
             tests_first: form.tests_first,
         },
+        None,
     )
     .await?;
 

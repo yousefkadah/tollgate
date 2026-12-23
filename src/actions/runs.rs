@@ -209,25 +209,22 @@ fn asks_for_tests(rules: &rules::Rules, mode: RunMode, improvement: Option<Impro
     rules.tests_always && mode.core().verifies() && improvement.is_none()
 }
 
-/// Records a run under the rules in force now and starts its workflow. Callers authorize.
+/// Records a run under the rules in force now and starts its workflow, for a command that waits
+/// for it. Callers authorize.
 pub async fn submit(project: &Project, requester: &User, new: NewRun) -> laravel::Result<AgentRun> {
-    submit_after(project, requester, new, None).await
+    let (run, on_workers) = record(project, requester, new, None, None, &[]).await?;
+    launch(run, on_workers).await
 }
 
-/// [`submit`], for a change that waits for the one `follows` is an attempt at.
-pub async fn submit_after(
+/// [`submit`], for a page or a timer, which waits for nothing: the run goes on beside it. The
+/// change may wait for the one `follows` is an attempt at.
+pub async fn submit_beside(
     project: &Project,
     requester: &User,
     new: NewRun,
     follows: Option<u64>,
 ) -> laravel::Result<AgentRun> {
     let (run, on_workers) = record(project, requester, new, None, follows, &[]).await?;
-    launch(run, on_workers).await
-}
-
-/// [`submit`], for a run no request waits for: it goes on beside whatever started it.
-pub async fn submit_beside(project: &Project, requester: &User, new: NewRun) -> laravel::Result<AgentRun> {
-    let (run, on_workers) = record(project, requester, new, None, None, &[]).await?;
     launch_beside(run.clone(), on_workers).await?;
     Ok(run)
 }
@@ -671,11 +668,11 @@ pub(crate) async fn launch(mut run: AgentRun, on_workers: bool) -> laravel::Resu
     Ok(run)
 }
 
-/// Starts a recorded run from inside another run's workflow or a timer. The `sync` queue
+/// Starts a recorded run from a page, a timer or inside another run's workflow. The `sync` queue
 /// runs a workflow right where it is started, and a run takes as long as its agent does, so
-/// there it starts beside whatever asked for it. One that waits for its person's own computer
-/// is ready as soon as its source is sealed, so that is waited for: the terminal that handed
-/// the last attempt over offers it next.
+/// there it starts beside whatever asked for it: a page that is closed takes its request along.
+/// One that waits for its person's own computer is ready as soon as its source is sealed, so that
+/// is waited for: the terminal that handed the last attempt over offers it next.
 pub(crate) async fn launch_beside(run: AgentRun, on_workers: bool) -> laravel::Result<()> {
     if laravel::config().queue.default != "sync" {
         return launch(run, on_workers).await.map(drop);
@@ -2183,6 +2180,14 @@ pub async fn approve(run: &AgentRun, approver: &User, typed_code: &str) -> larav
     Ok(still_needed)
 }
 
+/// Carries what a person decided to its end, also when the page they decided on is closed
+/// meanwhile. The `sync` queue delivers an approved change before that page gets its answer.
+pub async fn carry_out<T: Send + 'static>(
+    decision: impl Future<Output = laravel::Result<T>> + Send + 'static,
+) -> laravel::Result<T> {
+    task::spawn(decision).await?
+}
+
 /// Declines the change waiting for approval: the run ends with who declined it and why,
 /// and its workflow stops without delivering. Callers authorize. Anyone who may approve
 /// changes may decline one, the requester included, because declining only ever stops
@@ -2293,7 +2298,8 @@ pub async fn send_back(run: &AgentRun, by: &User, notes: &str) -> laravel::Resul
     .await?;
     end(&mut run, RunStatus::SentBack, "").await?;
     workflow::resume(token, Decision { approval_id: None }).await?;
-    launch(next, on_workers).await
+    launch_beside(next.clone(), on_workers).await?;
+    Ok(next)
 }
 
 /// Delivers an approved change after rebuilding its candidate from stored artifacts.

@@ -17,11 +17,11 @@ pub async fn store(
     agent_run: AgentRun,
     Valid(form): Valid<SendBackRun>,
 ) -> laravel::Result<Redirect> {
-    let notes = form.notes.trim();
+    let notes = form.notes.trim().to_string();
     if notes.is_empty() {
         invalid!(notes => "Say what to change, so the agent knows what to do differently.");
     }
-    let next = stages::send_back(&agent_run, &user, notes).await?;
+    let next = stages::carry_out(async move { stages::send_back(&agent_run, &user, &notes).await }).await?;
 
     Ok(redirect!(runs::show, &next).with(
         "status",

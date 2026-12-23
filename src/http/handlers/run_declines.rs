@@ -17,11 +17,12 @@ pub async fn store(
     agent_run: AgentRun,
     Valid(form): Valid<DeclineRun>,
 ) -> laravel::Result<Redirect> {
-    let reason = form.reason.trim();
+    let reason = form.reason.trim().to_string();
     if reason.is_empty() {
         invalid!(reason => "Say why, so the person who asked for it knows what to change.");
     }
-    stages::decline(&agent_run, &user, reason).await?;
+    let run = agent_run.clone();
+    stages::carry_out(async move { stages::decline(&run, &user, &reason).await }).await?;
 
     Ok(redirect!(runs::show, &agent_run).with("status", "Declined. The run has ended and nothing will be delivered."))
 }

@@ -110,6 +110,7 @@ async fn an_api_token_can_submit_runs_and_read_them_within_its_scopes(app: Appli
         .await;
     submitted.assert_created().assert_json_path("status", "queued");
     let id = submitted.json()["id"].as_u64().unwrap();
+    common::launched().await?;
     workflows.assert_started::<app::workflows::RunAgent>();
 
     app.get(format!("/api/runs/{id}"))

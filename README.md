@@ -302,7 +302,7 @@ Tollgate tells people when they're needed: when a change waits for someone who c
 
 Each outbound webhook request carries `Tollgate-Event`, a `Tollgate-Delivery` ID that stays the same across retries, and `Tollgate-Signature: t=<unix time>,v1=<hex>`. To check it, compute the HMAC-SHA256 of `<t>.<raw body>` with the channel's secret, compare it with `v1` in constant time, and refuse a `t` more than five minutes old.
 
-`.env.example` sets `QUEUE_CONNECTION=sync`, which runs each workflow inside the command or request that starts or approves it. With a queue worker (`cargo run -- queue:work`), set it to `database`. `AGENTS.md` lists the development commands.
+`.env.example` sets `QUEUE_CONNECTION=sync`, which needs no queue worker: a run that a page or the API starts goes on inside `serve`, so let it finish before you stop `serve`. `tollgate:run` waits for its run. With a queue worker (`cargo run -- queue:work`), set it to `database`. `AGENTS.md` lists the development commands.
 
 ## Contributing
 

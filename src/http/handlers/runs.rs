@@ -367,7 +367,7 @@ pub async fn store(
         None => None,
     };
 
-    let submitted = stages::submit_after(
+    let submitted = stages::submit_beside(
         &project,
         &user,
         NewRun {
