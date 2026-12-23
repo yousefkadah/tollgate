@@ -64,7 +64,10 @@ impl Scratch {
 impl Drop for Scratch {
     fn drop(&mut self) {
         for path in &self.0 {
-            let _ = tollgate_core::tree::remove_tree(path);
+            // Some tests keep a single file, such as the process ID of an agent they started.
+            if std::fs::remove_file(path).is_err() {
+                let _ = tollgate_core::tree::remove_tree(path);
+            }
         }
     }
 }
