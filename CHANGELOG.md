@@ -11,6 +11,11 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - **A plain message when Docker isn't running,** in the quickstart, on a run and on a worker. When Docker can't start a container, the run says why in Docker's own words.
 - **Claude's 5-hour limit beside the weekly one.** Set how much of each your runs may use. You are told when a limit is reached and when it has reset, with the runs that wait for you, by email, Slack or Teams. Only you see how much of your plan is used.
 
+**Models**
+
+- **Each model key goes only to the servers named for it.** `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `GEMINI_API_KEY` go to their own providers, with nothing to set up. The Models page lists every key, where it goes and whether it is set, and you pick one instead of typing its name.
+- **After updating:** if a route reads its key from a variable with another name, or uses another address such as a proxy or your own models, add a line to `.env` and start Tollgate again. For example, `TOLLGATE_MODEL_KEY_HOSTS=MY_MODELS_KEY=models.example.com`. Until then its runs don't start, and the Models page shows the line to add.
+
 **Projects**
 
 - **Change a project** on the Projects page: its name, branch and image. Runs already started keep the image they started with. In a team, use `tollgate:change-project`, which also sets how sensitive its code is.

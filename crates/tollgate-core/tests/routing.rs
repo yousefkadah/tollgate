@@ -21,6 +21,7 @@ fn route(name: &str, provider: &str, model: &str, (input, output): (u64, u64), c
         output_price: output * 1_000_000,
         max_data_class: class,
         payer: Payer::Organization,
+        key_refused: None,
     }
 }
 

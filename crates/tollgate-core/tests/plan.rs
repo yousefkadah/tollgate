@@ -162,6 +162,7 @@ fn route(name: &str, model: &str, payer: Payer, class: DataClass) -> Route {
         output_price: 4_000_000,
         max_data_class: class,
         payer,
+        key_refused: None,
     }
 }
 

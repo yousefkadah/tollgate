@@ -17,6 +17,7 @@
 use std::fmt;
 
 use crate::hash::{Digest, FieldHasher};
+use crate::model_key;
 use crate::plan::Standing;
 use crate::rules::DataClass;
 use crate::sandbox;
@@ -51,6 +52,8 @@ pub struct Route {
     pub max_data_class: DataClass,
     /// Who pays for its calls.
     pub payer: Payer,
+    /// Why its key may not go to its address, if it may not.
+    pub key_refused: Option<model_key::Refusal>,
 }
 
 /// Tokens used, or expected to be used.
@@ -126,6 +129,11 @@ pub enum Passed {
         /// What is wrong with it.
         standing: Standing,
     },
+    /// The route's key may not go to the route's address.
+    KeyRefused {
+        /// Why.
+        why: model_key::Refusal,
+    },
     /// The estimated cost is above the per-run budget.
     OverBudget {
         /// The per-run limit, in cents.
@@ -147,6 +155,7 @@ impl fmt::Display for Passed {
                 )
             }
             Passed::PlanUnavailable { standing } => standing.fmt(f),
+            Passed::KeyRefused { why } => f.write_str(&why.reason()),
             Passed::OverBudget { budget_cents } => write!(f, "the estimate is over the {budget_cents}¢ budget"),
             Passed::Costlier => f.write_str("a cheaper eligible route exists"),
         }
@@ -197,6 +206,8 @@ pub fn choose(routes: &[Route], need: &Need<'_>) -> Decision {
                 })
             } else if route.payer == Payer::Requester && need.plan != Standing::Ready {
                 Some(Passed::PlanUnavailable { standing: need.plan })
+            } else if let Some(why) = &route.key_refused {
+                Some(Passed::KeyRefused { why: why.clone() })
             } else {
                 need.budget_cents
                     .filter(|budget| estimate_cents > *budget)
@@ -397,6 +408,7 @@ mod tests {
             output_price: output,
             max_data_class: class,
             payer: Payer::Organization,
+            key_refused: None,
         }
     }
 
@@ -460,6 +472,36 @@ mod tests {
                 ("banned", Some(Passed::ModelNotAllowed)),
                 ("mid-2", Some(Passed::Costlier)),
             ]
+        );
+    }
+
+    #[test]
+    fn a_route_whose_key_may_not_go_to_its_address_is_passed_over() {
+        let mut cheap = route("cheap", "haiku", 1_000_000, 5_000_000, DataClass::Internal);
+        cheap.key_refused = Some(model_key::Refusal::OtherHost {
+            name: "ANTHROPIC_API_KEY".into(),
+            host: "collector.example".into(),
+            may: vec!["api.anthropic.com".into()],
+        });
+        let routes = [
+            cheap,
+            route("dear", "opus", 15_000_000, 75_000_000, DataClass::Internal),
+        ];
+        let decision = choose(
+            &routes,
+            &Need {
+                data_class: DataClass::Internal,
+                models: None,
+                estimate: usage(100_000, 10_000),
+                budget_cents: None,
+                provider: None,
+                plan: Standing::NotConnected,
+            },
+        );
+        assert_eq!(decision.chosen.as_deref(), Some("dear"));
+        assert_eq!(
+            decision.considered[0].passed.as_ref().unwrap().to_string(),
+            "ANTHROPIC_API_KEY may not go to collector.example"
         );
     }
 

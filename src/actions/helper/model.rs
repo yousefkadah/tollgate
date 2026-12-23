@@ -1,6 +1,6 @@
 //! Which model answers, and one call to it: held, sent, metered and settled.
 
-use laravel::http::client::{self, Response};
+use laravel::http::client::Response;
 use laravel::model::{create, update};
 use laravel::time::ToSpan;
 use serde_json::{Value, json};
@@ -12,7 +12,7 @@ use tollgate_core::rules::DataClass;
 use crate::actions::plans::{self, NoToken};
 use crate::actions::{budgets, rules};
 use crate::http::handlers::gateway::usage_of;
-use crate::integrations::chatgpt;
+use crate::integrations::{chatgpt, provider};
 use crate::models::{HelperCall, ModelProvider, ModelRoute, Organization, User};
 
 /// The most tokens one answer may have. OpenAI doesn't let a call on a person's plan say
@@ -46,7 +46,7 @@ pub async fn choose(organization: &Organization, user: &User) -> laravel::Result
     }
     let (usable, keyless): (Vec<ModelRoute>, Vec<ModelRoute>) = routes
         .into_iter()
-        .partition(|route| route.on_own_plan() || route.api_key().is_some());
+        .partition(|route| route.on_own_plan() || route.api_key().is_ok());
 
     let plan = if usable.iter().any(ModelRoute::on_own_plan) {
         plans::standing(user.id).await?
@@ -84,11 +84,9 @@ pub async fn choose(organization: &Organization, user: &User) -> laravel::Result
             })
         })
         .collect();
-    reasons.extend(keyless.iter().map(|route| {
-        format!(
-            "The model route {} has no key: {} is not set on this server.",
-            route.name, route.credential
-        )
+    reasons.extend(keyless.iter().filter_map(|route| {
+        let none = route.api_key().err()?;
+        Some(format!("The model route {} has no key: {none}.", route.name))
     }));
     reasons.dedup();
     Ok(Err(reasons.join(" ")))
@@ -165,16 +163,10 @@ impl Asking<'_> {
         })
         .await?;
 
-        let mut upstream = client::base_url(route.upstream())
-            .timeout(ANSWER_SECONDS.seconds())
-            .header("content-type", "application/json");
-        upstream = match route.provider {
-            ModelProvider::Anthropic => upstream
-                .header("x-api-key", key.as_str())
-                .header("anthropic-version", "2023-06-01"),
-            ModelProvider::Openai => upstream.token(&key),
-            ModelProvider::Google => upstream.header("x-goog-api-key", key.as_str()),
-        };
+        let mut upstream = provider::request(route.provider, route.upstream(), &key).timeout(ANSWER_SECONDS.seconds());
+        if route.provider == ModelProvider::Anthropic {
+            upstream = upstream.header("anthropic-version", "2023-06-01");
+        }
         let Ok(response) = upstream.post(&call.upstream).json(&body).await else {
             // The provider may have billed an answer that was lost on the way.
             settle(&logged, 502, None, route).await?;
@@ -267,7 +259,7 @@ impl Asking<'_> {
             return Ok(self
                 .route
                 .api_key()
-                .ok_or_else(|| format!("{} is not set on this server.", self.route.credential)));
+                .map_err(|none| format!("The model route {} has no key: {none}.", self.route.name)));
         }
         Ok(plans::access_token(self.user.id).await?.map_err(|none| match none {
             NoToken::NotConnected => plan_problem(Standing::NotConnected).to_string(),

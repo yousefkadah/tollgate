@@ -2,12 +2,16 @@ use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::invalid;
+use serde::Serialize;
 use serde_json::json;
+use tollgate_core::model_key::Refusal;
 use tollgate_core::plan;
 use tollgate_core::rules::DataClass;
 
 use crate::actions::budgets::current_month;
-use crate::models::{Budget, Membership, ModelProvider, ModelRoute, ModelRoutePolicy, Organization, User};
+use crate::models::{
+    Budget, Membership, ModelProvider, ModelRoute, ModelRoutePolicy, Organization, User, key_in, model_keys,
+};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -53,8 +57,9 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
                 .await?
                 .into_iter()
                 .map(|route| {
-                    let configured = route.on_own_plan() || route.api_key().is_some();
-                    json!({ "route": route, "credential_set": configured })
+                    let configured = route.on_own_plan() || route.api_key().is_ok();
+                    let refused = route.key_refused().map(|why| why.to_string());
+                    json!({ "route": route, "credential_set": configured, "key_refused": refused })
                 }),
         );
         let budget =
@@ -68,10 +73,35 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         }));
         organizations.push(organization);
     }
+    let keys = if organizations.is_empty() { Vec::new() } else { keys() };
     Ok(inertia::render(
         "Routes/Index",
-        props! { organizations, routes, budgets },
+        props! { organizations, routes, budgets, keys },
     ))
+}
+
+/// The keys a route may use on this server.
+#[derive(Serialize)]
+struct Key {
+    name: String,
+    /// The only servers it goes to.
+    hosts: Vec<String>,
+    set: bool,
+}
+
+fn keys() -> Vec<Key> {
+    let mut keys: Vec<Key> = Vec::new();
+    for (name, host) in model_keys().pairs() {
+        match keys.iter_mut().find(|key| key.name == *name) {
+            Some(key) => key.hosts.push(host.clone()),
+            None => keys.push(Key {
+                name: name.clone(),
+                hosts: vec![host.clone()],
+                set: key_in(name).is_some(),
+            }),
+        }
+    }
+    keys
 }
 
 pub async fn store(
@@ -89,17 +119,17 @@ pub async fn store(
     } else {
         form.base_url.clone().unwrap_or_default()
     };
-    if !base_url.starts_with("https://") {
-        invalid!(base_url => "Use an https:// address.");
-    }
     if DataClass::parse(&form.max_data_class).is_none() {
         invalid!(max_data_class => "Use public, internal, confidential or restricted.");
     }
     if !form.provider.api().accepts_model(&form.model) {
         invalid!(model => "Use the model's ID as the provider names it, like gemini-2.5-pro.");
     }
-    if !own_plan && !ModelRoute::valid_credential(&form.credential) {
-        invalid!(credential => "Name an environment variable, like env:ANTHROPIC_API_KEY. Keys are never stored.");
+    if !own_plan && let Err(refusal) = model_keys().variable(&form.credential, &base_url) {
+        match refusal {
+            Refusal::NotAnAddress | Refusal::OtherHost { .. } => invalid!(base_url => refusal.to_string()),
+            _ => invalid!(credential => refusal.to_string()),
+        }
     }
     let millionths = |amount: Option<f64>| {
         amount

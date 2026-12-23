@@ -11,6 +11,7 @@ pub mod exports;
 pub mod github_app;
 pub mod marked;
 pub mod pagerduty;
+pub mod provider;
 pub mod reach;
 pub mod repository;
 pub mod sentry;
@@ -25,6 +26,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::models::{CodeHost, Integration, Provider};
+
+/// Takes a redirect as the answer, for calls that carry a secret or the record: following
+/// one would let whoever answers send them on to an address nobody here named.
+pub(crate) fn no_redirects(transport: client::reqwest::ClientBuilder) -> client::reqwest::ClientBuilder {
+    transport.redirect(client::reqwest::redirect::Policy::none())
+}
 
 /// How to reach one provider on behalf of one organization.
 pub struct Connection {

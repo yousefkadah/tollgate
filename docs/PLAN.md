@@ -498,6 +498,16 @@ Acceptance tests:
 - [x] A file is the same only with the very same change, and a line is known only in the same place (`resources/js/components/changes/patch.test.ts`, `tests/attempts.rs`)
 - [x] Claude Code stops at the share of either limit, a used-up plan stops nobody, and only its person is told, once (`tests/own_computer.rs`)
 
+### V21 Model keys go where they belong
+
+- [x] Whoever runs the server names the variables that hold a model key and the servers each goes to; routes pick among them (0084)
+- [x] The Models page lists each key, where it goes and whether it is set
+
+Acceptance tests:
+
+- [x] A key goes only to a server named for it, however the address is written, and Tollgate's own secrets are never one (`crates/tollgate-core/tests/model_key.rs`)
+- [x] A route is refused on save, and again before each call if it was changed since; no run is sent to it, and no redirect takes the key along (`tests/model_routes.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use laravel::config::Section;
+use tollgate_core::model_key::KeyHosts;
 
 #[derive(Debug, Clone, Section)]
 pub struct Tollgate {
@@ -75,6 +76,12 @@ pub struct Tollgate {
     #[env("TOLLGATE_ROUTE_ESTIMATE_OUTPUT_TOKENS", default = 50000)]
     pub route_estimate_output_tokens: u64,
 
+    /// The variables that hold a model key and the servers each may go to, as
+    /// `NAME=server` pairs separated by commas, on top of the usual providers' own
+    /// (`tollgate_core::model_key`). Hidden, since someone may paste a key here.
+    #[env("TOLLGATE_MODEL_KEY_HOSTS")]
+    pub model_key_hosts: Option<Hidden>,
+
     /// The IDs of the apps Tollgate signs in to these services with, in place of the ones
     /// it comes with. They are public, not secrets: each app has none.
     #[env("TOLLGATE_GITLAB_APP_ID")]
@@ -139,6 +146,11 @@ impl Tollgate {
                 "TOLLGATE_EXECUTION={other:?} is neither local nor workers"
             ))),
         }
+    }
+
+    /// Which keys model routes may use, and where each may go.
+    pub fn model_keys(&self) -> KeyHosts {
+        KeyHosts::read(self.model_key_hosts.as_ref().map_or("", Hidden::expose))
     }
 
     /// Always absolute: sandboxes mount paths beneath it, and a release binary's storage

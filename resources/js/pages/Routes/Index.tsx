@@ -1,5 +1,7 @@
 import { Form, Link } from '@inertiajs/react';
+import { useState } from 'react';
 
+import CommandBox from '../../components/CommandBox';
 import Layout, { Section } from '../../components/Layout';
 import DraftNote from '../../components/helper/DraftNote';
 import { draftSent, useDraft } from '../../components/helper/store';
@@ -18,8 +20,24 @@ interface Budget {
 
 interface Props {
     organizations: Organization[];
-    routes: { route: ModelRoute; credential_set: boolean }[];
+    routes: Listed[];
     budgets: Budget[];
+    keys: Key[];
+}
+
+interface Listed {
+    route: ModelRoute;
+    credential_set: boolean;
+    /** Why the route's calls may not carry the key it names, and what to do about it. */
+    key_refused: string | null;
+}
+
+/** A key routes may use, named by whoever runs Tollgate. */
+interface Key {
+    name: string;
+    /** The only servers it goes to. */
+    hosts: string[];
+    set: boolean;
 }
 
 const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
@@ -102,8 +120,15 @@ const classes = ['public', 'internal', 'confidential', 'restricted'];
 
 const providerNames: Record<string, string> = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google' };
 
-/** A model route: its model, prices, the most sensitive code it may see, and whether its key is set. */
-function RouteCard({ route, credentialSet }: { route: ModelRoute; credentialSet: boolean }) {
+/** The key each provider's own server takes. */
+const usualKeys: Record<string, string> = {
+    anthropic: 'ANTHROPIC_API_KEY',
+    openai: 'OPENAI_API_KEY',
+    google: 'GEMINI_API_KEY',
+};
+
+/** A model route: its model, prices, the most sensitive code it may see, and how its key stands. */
+function RouteCard({ route, credential_set: credentialSet, key_refused: refused }: Listed) {
     const reach = classes.indexOf(route.max_data_class);
     const ownPlan = route.credential === OWN_PLAN;
     return (
@@ -171,9 +196,10 @@ function RouteCard({ route, credentialSet }: { route: ModelRoute; credentialSet:
                     <div className="min-w-0 text-xs">
                         <p className={`flex items-center gap-1.5 ${credentialSet ? 'text-sign' : 'text-stop'}`}>
                             <Icon name={credentialSet ? 'key' : 'warning'} className="size-3.5" />
-                            {credentialSet ? 'Key set' : 'Key not set on this server'}
+                            {refused ? 'Key not used' : credentialSet ? 'Key set' : 'Key not set on this server'}
                         </p>
                         <code className="block truncate font-mono text-muted">{route.credential}</code>
+                        {refused && <p className="mt-1 break-words text-ink">{refused}</p>}
                     </div>
                 )}
                 <Form action={`/routes/${route.id}`} method="delete">
@@ -186,7 +212,137 @@ function RouteCard({ route, credentialSet }: { route: ModelRoute; credentialSet:
     );
 }
 
-export default function Index({ organizations, routes, budgets }: Props) {
+/** Which keys routes may use, and the servers each goes to. */
+function Keys({ keys }: { keys: Key[] }) {
+    return (
+        <>
+            <ul className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+                {keys.map((key) => (
+                    <li key={key.name} className="rounded-xl border border-rule bg-white p-4 text-sm shadow-sm">
+                        <p className="flex items-center gap-2">
+                            <Icon name="key" className={`size-4 shrink-0 ${key.set ? 'text-sign' : 'text-muted'}`} />
+                            <code className="min-w-0 flex-1 truncate font-mono text-xs" title={key.name}>
+                                {key.name}
+                            </code>
+                            <span
+                                className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${key.set ? 'bg-tint text-sign' : 'bg-paper text-muted'}`}
+                            >
+                                {key.set ? 'Set' : 'Not set'}
+                            </span>
+                        </p>
+                        <p className="mt-2 text-xs text-muted">Goes only to</p>
+                        <ul className="text-xs">
+                            {key.hosts.map((host) => (
+                                <li key={host} className="font-mono break-all">
+                                    {host}
+                                </li>
+                            ))}
+                        </ul>
+                    </li>
+                ))}
+            </ul>
+            <details className="mt-3 text-sm">
+                <summary className="cursor-pointer text-sign">Use another key or another server</summary>
+                <p className="mt-2 mb-2 max-w-2xl text-muted">
+                    Whoever runs Tollgate adds a line like this to its <code className="font-mono">.env</code>, with
+                    commas between several, and starts it again. The key itself goes on a line of its own.
+                </p>
+                <CommandBox command="TOLLGATE_MODEL_KEY_HOSTS=MY_MODELS_KEY=models.example.com" />
+            </details>
+        </>
+    );
+}
+
+const apis = [
+    ['anthropic', 'Anthropic'],
+    ['openai', 'OpenAI'],
+    ['google', 'Google (Gemini API)'],
+] as const;
+
+/** Which API a route speaks, the key it uses and where that key goes. Picking one fills in the next. */
+function Upstream({
+    id,
+    keys,
+    drafted,
+    errors,
+}: {
+    id: number;
+    keys: Key[];
+    drafted: Record<string, string> | null;
+    errors: Partial<Record<string, string>>;
+}) {
+    const pairs = keys.flatMap((key) => key.hosts.map((host) => ({ name: key.name, host, set: key.set })));
+    const usual = (provider: string) => pairs.findIndex((pair) => pair.name === usualKeys[provider]);
+    const start = drafted?.provider ?? 'anthropic';
+    const [provider, setProvider] = useState(start);
+    const [picked, setPicked] = useState(usual(start));
+    const [address, setAddress] = useState(drafted?.base_url ?? `https://${pairs[usual(start)]?.host ?? ''}`);
+    const pick = (index: number) => {
+        setPicked(index);
+        setAddress(`https://${pairs[index]?.host ?? ''}`);
+    };
+    const select = 'w-full rounded border border-rule bg-white px-3 py-1.5';
+    return (
+        <>
+            <div>
+                <label htmlFor={`provider-${id}`} className="mb-1 block text-xs text-muted">
+                    API
+                </label>
+                <select
+                    id={`provider-${id}`}
+                    name="provider"
+                    value={provider}
+                    onChange={(event) => {
+                        setProvider(event.target.value);
+                        pick(usual(event.target.value));
+                    }}
+                    className={select}
+                >
+                    {apis.map(([value, label]) => (
+                        <option key={value} value={value}>
+                            {label}
+                        </option>
+                    ))}
+                </select>
+            </div>
+            <div>
+                <label htmlFor={`key-${id}`} className="mb-1 block text-xs text-muted">
+                    Key, and the server it goes to
+                </label>
+                <select
+                    id={`key-${id}`}
+                    value={picked}
+                    onChange={(event) => pick(Number(event.target.value))}
+                    className={select}
+                >
+                    {pairs.map((pair, index) => (
+                        <option key={`${pair.name} ${pair.host}`} value={index}>
+                            {pair.name} → {pair.host}
+                            {pair.set ? '' : ' (not set)'}
+                        </option>
+                    ))}
+                </select>
+                <input type="hidden" name="credential" value={`env:${pairs[picked]?.name ?? ''}`} />
+                {errors.credential && <p className="text-xs text-stop">{errors.credential}</p>}
+            </div>
+            <div>
+                <label htmlFor={`base_url-${id}`} className="mb-1 block text-xs text-muted">
+                    Base URL
+                </label>
+                <input
+                    id={`base_url-${id}`}
+                    name="base_url"
+                    value={address}
+                    onChange={(event) => setAddress(event.target.value)}
+                    className="w-full rounded border border-rule px-3 py-1.5"
+                />
+                {errors.base_url && <p className="text-xs text-stop">{errors.base_url}</p>}
+            </div>
+        </>
+    );
+}
+
+export default function Index({ organizations, routes, budgets, keys }: Props) {
     const draft = useDraft('route');
     if (organizations.length === 0) {
         return (
@@ -270,8 +426,8 @@ export default function Index({ organizations, routes, budgets }: Props) {
                                                 a.route.output_price -
                                                 (b.route.input_price + b.route.output_price),
                                         )
-                                        .map(({ route, credential_set }) => (
-                                            <RouteCard key={route.id} route={route} credentialSet={credential_set} />
+                                        .map((listed) => (
+                                            <RouteCard key={listed.route.id} {...listed} />
                                         ))}
                                 </ul>
                             )}
@@ -295,6 +451,10 @@ export default function Index({ organizations, routes, budgets }: Props) {
                             </div>
                         )}
 
+                        <Section title="Keys on this server">
+                            <Keys keys={keys} />
+                        </Section>
+
                         <Section title="Add or change a route with an API key">
                             {drafted && (
                                 <DraftNote next="Add the prices from the provider's page, then press Save route. The key is read from the server, never typed here." />
@@ -317,24 +477,6 @@ export default function Index({ organizations, routes, budgets }: Props) {
                                             value={drafted?.name}
                                             error={errors.name}
                                         />
-                                        <div>
-                                            <label
-                                                htmlFor={`provider-${organization.id}`}
-                                                className="mb-1 block text-xs text-muted"
-                                            >
-                                                API
-                                            </label>
-                                            <select
-                                                id={`provider-${organization.id}`}
-                                                name="provider"
-                                                defaultValue={drafted?.provider}
-                                                className="w-full rounded border border-rule px-3 py-1.5"
-                                            >
-                                                <option value="anthropic">Anthropic</option>
-                                                <option value="openai">OpenAI</option>
-                                                <option value="google">Google (Gemini API)</option>
-                                            </select>
-                                        </div>
                                         <Field
                                             id={organization.id}
                                             name="model"
@@ -342,14 +484,7 @@ export default function Index({ organizations, routes, budgets }: Props) {
                                             value={drafted?.model}
                                             error={errors.model}
                                         />
-                                        <Field
-                                            id={organization.id}
-                                            name="base_url"
-                                            label="Base URL"
-                                            placeholder="https://api.anthropic.com"
-                                            value={drafted?.base_url}
-                                            error={errors.base_url}
-                                        />
+                                        <Upstream id={organization.id} keys={keys} drafted={drafted} errors={errors} />
                                         <Field
                                             id={organization.id}
                                             name="input_dollars"
@@ -381,14 +516,6 @@ export default function Index({ organizations, routes, budgets }: Props) {
                                                 <option value="restricted">restricted</option>
                                             </select>
                                         </div>
-                                        <Field
-                                            id={organization.id}
-                                            name="credential"
-                                            label="Read the key from"
-                                            placeholder="env:ANTHROPIC_API_KEY"
-                                            value={drafted?.credential}
-                                            error={errors.credential}
-                                        />
                                         <div className="flex items-end">
                                             <button
                                                 type="submit"

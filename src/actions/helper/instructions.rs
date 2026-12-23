@@ -168,7 +168,7 @@ async fn models(organization: &Organization) -> laravel::Result<Vec<Value>> {
                 "provider": route.provider,
                 "model": route.model,
                 "paid_by": if route.on_own_plan() { "the ChatGPT plan of whoever starts the run" } else { "an API key" },
-                "ready": route.on_own_plan() || route.api_key().is_some(),
+                "ready": route.on_own_plan() || route.api_key().is_ok(),
                 "most_sensitive_code": route.max_data_class,
             })
         })

@@ -4,10 +4,12 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use tollgate_core::gateway::Api;
+use tollgate_core::model_key::{KeyHosts, Refusal};
 use tollgate_core::plan;
 use tollgate_core::routing::{Payer, Route};
 use tollgate_core::rules::DataClass;
 
+use crate::config::tollgate::Tollgate;
 use crate::models::organization::access;
 use crate::models::{Organization, Role, User};
 
@@ -91,23 +93,54 @@ impl ModelRoute {
             } else {
                 Payer::Organization
             },
+            key_refused: self.key_refused(),
         }
     }
 
-    /// The provider key, read from where `credential` points, when the gateway needs it.
-    pub fn api_key(&self) -> Option<String> {
-        let name = self.credential.strip_prefix("env:")?;
-        std::env::var(name).ok().filter(|key| !key.is_empty())
+    /// Why this route's calls may not carry the key it names, if they may not.
+    pub fn key_refused(&self) -> Option<Refusal> {
+        (!self.on_own_plan()).then(|| self.variable().err()).flatten()
     }
 
-    /// Whether `credential` is a reference Tollgate can read: `env:` and a variable name.
-    pub fn valid_credential(credential: &str) -> bool {
-        credential.strip_prefix("env:").is_some_and(|name| {
-            name.bytes().next().is_some_and(|b| b.is_ascii_uppercase() || b == b'_')
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
-        })
+    /// The provider key, read from where `credential` points, when the gateway needs it.
+    /// Asked for every call, so a route saved before the server's settings changed, or
+    /// changed in the database, gets no key they don't allow.
+    pub fn api_key(&self) -> Result<String, NoKey> {
+        let name = self.variable().map_err(NoKey::Refused)?;
+        key_in(name).ok_or_else(|| NoKey::NotSet(name.into()))
+    }
+
+    fn variable(&self) -> Result<&str, Refusal> {
+        model_keys().variable(&self.credential, self.upstream())
+    }
+}
+
+/// Which keys model routes may use on this server, and where each may go.
+pub fn model_keys() -> KeyHosts {
+    laravel::config().section::<Tollgate>().model_keys()
+}
+
+/// The key the variable `name` holds, if it holds one.
+pub fn key_in(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|key| !key.is_empty())
+}
+
+/// Why a route has no key to send.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoKey {
+    /// Its calls may not carry the key it names.
+    Refused(Refusal),
+    /// The variable it names is empty or missing.
+    NotSet(String),
+}
+
+/// In words that fit inside a sentence.
+impl std::fmt::Display for NoKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NoKey::Refused(refusal) => f.write_str(&refusal.reason()),
+            NoKey::NotSet(name) => write!(f, "{name} is not set on this server"),
+        }
     }
 }
 
