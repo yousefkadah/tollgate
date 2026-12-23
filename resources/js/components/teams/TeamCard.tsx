@@ -103,8 +103,14 @@ export function TeamCard({
                         <Icon name={led ? 'team' : 'lock'} className="size-5 shrink-0 text-sign" />
                         {heading(run, team, parts)}
                     </h2>
-                    {(editing ?? team.plan)?.summary && (
-                        <p className="mt-1 text-sm text-muted">{(editing ?? team.plan)?.summary}</p>
+                    {led ? (
+                        (editing ?? team.plan)?.summary && (
+                            <p className="mt-1 text-sm text-muted">{(editing ?? team.plan)?.summary}</p>
+                        )
+                    ) : (
+                        <p className="mt-1 text-sm text-muted">
+                            Neither can change what the other writes, so nobody grades their own work.
+                        </p>
                     )}
                 </div>
                 <div className="flex items-center gap-2">
@@ -260,7 +266,6 @@ export function TeamCard({
 
             {!waits && team.started_at && (
                 <footer className="flex flex-wrap gap-x-5 gap-y-1 border-t border-rule px-4 py-3 text-xs text-muted sm:px-5">
-                    {!led && <span>Not the same agent, so nobody grades their own work</span>}
                     <span>
                         {!led
                             ? 'Started'
@@ -271,7 +276,7 @@ export function TeamCard({
                     </span>
                     {team.spent_cents > 0 && <span>{dollars(team.spent_cents)} together</span>}
                     {team.plan_tokens > 0 && <span>{tokens(team.plan_tokens)} tokens together</span>}
-                    {own && <span>On their own Claude plan</span>}
+                    {own && <span>On a personal Claude plan</span>}
                 </footer>
             )}
         </section>
@@ -287,7 +292,11 @@ function heading(run: AgentRun, team: Team, parts: PlannedPart[]): string {
     if (!team.led) {
         if (['failed', 'stopped'].includes(run.status) && run.report === null) return 'It stopped on the way';
         const states = team.plan?.parts.map((part) => part.state) ?? [];
-        if (states[1] === 'done') return 'One agent wrote the tests, another the code';
+        if (states[1] === 'done') {
+            return team.tests?.state === 'none'
+                ? 'One agent wrote the code, and no agent wrote tests'
+                : 'One agent wrote the tests, another the code';
+        }
         return states[0] === 'done' || states[0] === 'kept'
             ? 'The tests are there. Another agent writes the code'
             : 'One agent writes the tests first';

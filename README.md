@@ -146,6 +146,19 @@ If one part fails, the team stops, and its page says which part and why. If the 
 
 With "Claude Code on your computer", one command runs the whole team: it plans, shows you the plan in the terminal, and starts the agents side by side on your own Claude plan. Nobody sits beside them, so they can read and edit files in their own copy and can run nothing. From a terminal or the API, use `tollgate:run --team` or `"team": true` in `POST /api/runs`; add `--start-at-once` or `"start_at_once": true` to skip reading the plan. The rules set how many agents may share a task: up to 8, 4 when none says, 1 for no teams ([DECISIONS.md](docs/DECISIONS.md), 0088).
 
+### Have another agent write the tests
+
+An agent that writes both the code and its tests grades its own work. Turn on **Another agent writes the tests first** when you start a run, for one agent or a team:
+
+1. **One agent writes the tests** from your task. It can change nothing but tests, and there is no code for it to copy from.
+2. **Tollgate locks them and tries them** without the code. A check that fails now shows that the tests ask for something new. If all of them pass already, the run's page says that they prove nothing about this change.
+3. **Another agent writes the code.** It finds the tests in its copy and has to make them pass. It can't change, add or delete one.
+4. **You approve one change,** with the tests and the code in it. Beside the button you see which checks failed without the code and pass with it.
+
+If the checks fail, the tests stay as they are and only the code is worked on again. If you send the change back, the test writer reads your notes first.
+
+Your rules say where tests are, under **Tests**. If they keep every agent from your tests, as Tollgate suggests for a new project, the start form offers **Let a test writer in**: a rule change you read and approve, after which whoever writes the code still can't touch them. The rules can also ask for a test writer in every run. It costs a second agent. From a terminal or the API, use `tollgate:run --tests-first` or `"tests_first": true` in `POST /api/runs` ([DECISIONS.md](docs/DECISIONS.md), 0089).
+
 ### Rule changes
 
 **Rule changes take two people, except when there is only one.** While you are the only member of your organization, you approve your own rule changes, after reading what they change. Each is marked as self-approved in the database, in the organization's journal and on its page. As soon as someone else joins, a second admin is needed again, also for a change you proposed before. An organization people join through single sign-on always needs two ([DECISIONS.md](docs/DECISIONS.md), 0060).

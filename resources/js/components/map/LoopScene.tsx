@@ -114,6 +114,21 @@ const beside: Point[] = [
     [58, -20],
 ];
 
+/**
+ * Whoever writes the tests, behind a wall from whoever writes the code. Once it is shut, only the
+ * code is still being worked on.
+ */
+function Apart({ mood, shut, others }: { mood: Mood; shut: boolean; others: boolean }) {
+    return (
+        <>
+            <Robot at={places.agent} mood={shut ? 'rest' : mood} scale={0.85} by={[-50, -50]} />
+            {others && <Robot at={places.agent} mood={shut ? mood : 'rest'} scale={0.7} by={[92, -36]} />}
+            <TestsWall at={places.agent} by={[0, -20]} shut={shut} />
+            <Robot at={places.agent} mood={shut ? mood : 'rest'} scale={0.85} by={[46, 4]} />
+        </>
+    );
+}
+
 const order: LoopWay[] = ['seal', 'talk', 'patch', 'through', 'result', 'read', 'back', 'ship'];
 
 /** The loop one change goes round: the agent, the gate, the checks and the person who decides. */
@@ -152,11 +167,16 @@ export function LoopScene(props: LoopSceneProps) {
                     </Label>
                 </>
             )}
-            {beside.slice(0, (props.crew ?? 1) - 1).map((by) => (
-                <Robot key={by[0]} at={places.agent} mood={props.agent} scale={0.7} by={by} />
-            ))}
-            {props.wall && <TestsWall at={places.agent} by={[-31, 6]} shut={props.wall === 'shut'} />}
-            <Robot at={places.agent} mood={props.agent} by={props.wall ? [10, 6] : undefined} />
+            {props.wall ? (
+                <Apart mood={props.agent} shut={props.wall === 'shut'} others={(props.crew ?? 2) > 2} />
+            ) : (
+                <>
+                    {beside.slice(0, (props.crew ?? 1) - 1).map((by) => (
+                        <Robot key={by[0]} at={places.agent} mood={props.agent} scale={0.7} by={by} />
+                    ))}
+                    <Robot at={places.agent} mood={props.agent} />
+                </>
+            )}
             <Label at={places.agent} dy={26}>
                 {names.agent}
             </Label>

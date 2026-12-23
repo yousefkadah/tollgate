@@ -134,11 +134,10 @@ function Joint({ mark, icon, says }: { mark: Mark; icon: IconName; says: string 
 function Wall({ mark, tests }: { mark: Mark; tests: TestsAlone['state'] | null }) {
     const shut = mark === 'done';
     const [note, tone] = shut && tests ? tried[tests] : [shut ? 'Nobody changes them now' : 'Keeps them apart', ''];
+    const wall = `h-7 ${shut ? 'w-1 rounded-full bg-sign' : 'w-0 border-l-2 border-dashed border-muted/50'}`;
     return (
-        <li className="flex shrink-0 items-center gap-3 @3xl:grid @3xl:w-20 @3xl:grid-rows-[1fr_auto_1fr] @3xl:justify-items-center @3xl:gap-0 @3xl:self-stretch @3xl:text-center">
-            <span
-                className={`hidden w-0.5 flex-1 @3xl:block @3xl:h-full ${shut ? 'bg-sign' : 'border-l-2 border-dashed border-rule'}`}
-            />
+        <li className="flex shrink-0 items-center gap-3 @3xl:grid @3xl:w-20 @3xl:grid-rows-[1fr_auto_1fr] @3xl:justify-items-center @3xl:gap-0 @3xl:text-center">
+            <span className={`hidden self-end @3xl:block ${wall}`} />
             <span
                 className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors duration-500 ${
                     shut ? 'bg-sign text-white' : 'border-2 border-dashed border-rule bg-white text-muted'
@@ -146,8 +145,11 @@ function Wall({ mark, tests }: { mark: Mark; tests: TestsAlone['state'] | null }
             >
                 <Icon name="lock" className="size-5" />
             </span>
-            <span className="min-w-0 self-start @3xl:pt-1.5">
-                <span className="block text-sm font-medium">{shut ? 'Tests locked' : 'The wall'}</span>
+            <span className="min-w-0 self-start">
+                <span className={`mx-auto mb-1 hidden @3xl:block ${wall}`} />
+                <span className="block text-sm font-medium">
+                    {shut ? (tests === 'none' ? 'No new tests' : 'Tests locked') : 'The wall'}
+                </span>
                 <span className={`block text-xs ${tone || 'text-muted'}`}>{note}</span>
             </span>
         </li>
@@ -155,9 +157,9 @@ function Wall({ mark, tests }: { mark: Mark; tests: TestsAlone['state'] | null }
 }
 
 const tried: Record<TestsAlone['state'], [string, string]> = {
-    none: ['There are none', 'font-medium text-ink'],
+    none: ['The old ones stay locked', 'text-muted'],
     trying: ['Being tried', 'font-medium text-live-deep'],
-    asks: ['Fail without the code', 'font-medium text-stop'],
+    asks: ['Fail without the code', 'font-medium text-sign'],
     nothing: ['Pass without the code', 'font-medium text-ink'],
     unclear: ['Didn’t finish', 'text-muted'],
     untried: ['Not tried', 'text-muted'],
@@ -267,7 +269,7 @@ export function Picture({
     const planWay = drawn.plan === 'done' ? 'passed' : 'idle';
     return (
         <div className="relative overflow-x-auto px-4 pt-3 pb-5 sm:px-5 @3xl:pt-9">
-            <ol className="flex min-w-0 flex-col @3xl:flex-row">
+            <ol className={`flex min-w-0 flex-col @3xl:flex-row ${led ? '' : '@3xl:-mt-14'}`}>
                 {led && (
                     <>
                         <Station
@@ -442,7 +444,7 @@ function Lane({
                     </span>
                     {part.tests ? (
                         <span className="mt-0.5 block truncate text-xs text-muted" title={part.paths.join('\n')}>
-                            Writes tests, nothing else
+                            Writes only tests
                         </span>
                     ) : (
                         <span

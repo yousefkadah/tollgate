@@ -1021,7 +1021,7 @@ export default function RulesEditor({ document, onChange, options, closedTests =
                             label="Another agent writes the tests"
                             value={document.tests?.always ? 'always' : 'asked'}
                             options={[
-                                { value: 'asked', label: 'When someone asks' },
+                                { value: 'asked', label: 'When asked' },
                                 { value: 'always', label: 'In every run' },
                             ]}
                             onChange={(choice) => setTests({ always: choice === 'always' })}

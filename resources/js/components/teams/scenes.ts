@@ -204,8 +204,6 @@ export function verdict(
     tests: TestsAlone,
     found: Proof[],
 ): { tone: 'now' | 'good' | 'warn'; title: string; text: string } {
-    const names = found.length === 1 ? found[0].name : `${found.length} checks`;
-    const [fails, passes] = found.length === 1 ? ['fails', 'passes'] : ['fail', 'pass'];
     switch (tests.state) {
         case 'trying':
             return {
@@ -225,7 +223,10 @@ export function verdict(
                 ? {
                       tone: 'good',
                       title: 'The tests prove something',
-                      text: `Without the code ${names} ${fails}. With it ${names} ${passes}.`,
+                      text:
+                          found.length === 1
+                              ? `The check “${found[0].name}” fails without the code and passes with it.`
+                              : `${found.length} checks fail without the code and pass with it.`,
                   }
                 : {
                       tone: 'now',

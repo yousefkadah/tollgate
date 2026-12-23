@@ -155,12 +155,22 @@ async fn waiting_in(runs: Builder<AgentRun>) -> laravel::Result<Vec<AgentRun>> {
         .await
 }
 
-/// Has this terminal alone work on the team of `run`, until the file is dropped. `None` if
-/// another one does.
-pub fn hold(run: &AgentRun) -> laravel::Result<Option<fs::File>> {
+/// A team that this terminal alone works on, until this is dropped.
+pub struct Held(fs::File);
+
+impl Drop for Held {
+    /// Closing the file isn't enough: a program that is just being started has a copy of it for a
+    /// moment, and the lock would last as long.
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+/// Has this terminal alone work on the team of `run`. `None` if another one does.
+pub fn hold(run: &AgentRun) -> laravel::Result<Option<Held>> {
     let held = fs::File::open(RunDirs::of(run.id).root)?;
     match held.try_lock() {
-        Ok(()) => Ok(Some(held)),
+        Ok(()) => Ok(Some(Held(held))),
         Err(fs::TryLockError::WouldBlock) => Ok(None),
         Err(fs::TryLockError::Error(error)) => Err(error.into()),
     }
@@ -832,8 +842,13 @@ fn prompt(run: &AgentRun, project: &Project, read_only: &[String], task: &str, u
     );
     if !read_only.is_empty() {
         let shown: Vec<&str> = read_only.iter().take(40).map(String::as_str).collect();
+        // What is closed to one agent of several may be another's to change.
+        let closed = match run.is_part() {
+            true => "Your part of the work may not touch these paths, though another agent's may",
+            false => "The rules protect these paths",
+        };
         text.push_str(&format!(
-            "The rules protect these paths, and a change that touches one is refused: {}{}\n",
+            "{closed}. A change that touches one is refused: {}{}\n",
             shown.join(", "),
             if read_only.len() > shown.len() {
                 " and more."

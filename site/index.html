@@ -454,6 +454,15 @@
             .team .you small {
                 color: var(--ink);
             }
+            .team .wall {
+                padding: 0.8rem 0.4rem;
+                color: var(--white);
+                background: var(--sign);
+                border-radius: 10px;
+            }
+            .team .wall small {
+                color: inherit;
+            }
             @media (max-width: 860px) {
                 .team {
                     flex-direction: column;
@@ -1148,6 +1157,26 @@
                     <li class="you"><b>You</b><small>Approve once</small></li>
                 </ol>
                 <p class="lede">
+                    No agent has to grade its own work. Have another one write the tests first, from your task alone.
+                    Whoever writes the code finds them locked and has to make them pass. Tollgate tries the tests before
+                    there is any code, so you see whether they prove anything.
+                </p>
+                <ol
+                    class="team"
+                    role="img"
+                    aria-label="Two agents on one task. The first writes only tests. They are locked, and they fail without the code. The second writes the code and can't change them. Your checks pass with it, and you approve the tests and the code once."
+                >
+                    <li class="step">
+                        <div class="part"><b>The tests</b><small>One agent, and nothing but tests</small></div>
+                    </li>
+                    <li class="wall"><b>Tests locked</b><small>Fail without the code</small></li>
+                    <li class="step">
+                        <div class="part"><b>The code</b><small>Another agent, and no tests</small></div>
+                    </li>
+                    <li><b>Your checks</b><small>Pass with the code</small></li>
+                    <li class="you"><b>You</b><small>Approve once</small></li>
+                </ol>
+                <p class="lede">
                     The console opens on a dashboard: what waits for you, how far each run has got, and what the last
                     two weeks brought. When a change waits for someone who can approve it, or a run fails, Tollgate
                     tells the people who can act by email, Slack or Teams, with a link back. A message never carries the
@@ -1761,6 +1790,16 @@
                             ><span class="desc"
                                 >Several agents share a big task by a plan you start, on your own Claude plan or in
                                 sandboxes, and you approve one change. In the next release</span
+                            ></span
+                        >
+                    </li>
+                    <li>
+                        <span class="state done">Done</span
+                        ><span
+                            ><span class="name">Tests by another agent</span
+                            ><span class="desc"
+                                >One agent writes the tests, another the code, and neither can change what the other
+                                wrote. The run's page shows what the tests prove. In the next release</span
                             ></span
                         >
                     </li>

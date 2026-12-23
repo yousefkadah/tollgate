@@ -393,13 +393,13 @@ export function TestsWall({ at, by: [dx, dy], shut }: { at: Point; by: Point; sh
     return (
         <g transform={moved([x + dx, y + dy])}>
             <polygon
-                points="-26,15 26,-15 26,-79 -26,-49"
+                points="-54,31 54,-31 54,-93 -54,-31"
                 fill={shut ? paint.good : paint.white}
-                fillOpacity={shut ? 0.85 : 0.6}
+                fillOpacity={shut ? 0.9 : 0.6}
                 strokeDasharray={shut ? undefined : '7 6'}
                 {...outline}
             />
-            <g transform="translate(0 -32)">
+            <g transform="translate(-20 -20)">
                 <path
                     d={shut ? 'M-6-4v-5a6 6 0 0 1 12 0v5' : 'M-6-4v-7a6 6 0 0 1 12 0'}
                     fill="none"

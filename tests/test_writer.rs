@@ -228,7 +228,8 @@ async fn one_agent_writes_the_tests_and_another_the_code(app: Application) -> la
         }))
         .await
         .assert_redirect();
-    let run = settled(&AgentRun::query().first().await?.unwrap()).await?;
+    let first = AgentRun::query().order_by(AgentRun::id.asc()).first().await?;
+    let run = settled(&first.unwrap()).await?;
     assert_eq!(run.status, RunStatus::AwaitingApproval, "{:?}", run.failure);
     assert_eq!(changed(&run), ["src/lib.rs", "tests/add.sh"]);
     assert!(run.tests_first && !run.team && passed(&run));
@@ -671,6 +672,7 @@ fn claude(scratch: &mut Scratch, agent: &str) -> PathBuf {
          *Edit,Write*) TOLLGATE_TICKET=$(cat); echo alone >> '{seen}'/started ;;\n\
          *) for last in \"$@\"; do TOLLGATE_TICKET=$last; done; echo beside >> '{seen}'/started ;;\n\
          esac\n\
+         printf '%s\\n' \"$TOLLGATE_TICKET\" >> '{seen}'/told\n\
          {agent}\n",
         seen = seen.display()
     );
@@ -712,6 +714,10 @@ async fn one_command_has_the_tests_written_and_opens_the_coder(app: Application)
     assert_eq!(changed(&run), ["src/lib.rs", "tests/add.sh"]);
     assert!(passed(&run));
     assert_eq!(fs::read_to_string(seen.join("started")).unwrap(), "alone\nbeside\n");
+    // The source is closed to the test writer only, so neither hears that the rules protect it.
+    let told = fs::read_to_string(seen.join("told")).unwrap();
+    assert_eq!(told.matches("though another agent's may").count(), 2);
+    assert!(!told.contains("The rules protect"));
     assert_eq!(journaled(&run, "tests.tried").await?[0]["failed"], json!(["tests"]));
     let left = fs::read_dir(settings().own_computer_dir.unwrap()).map_or(0, Iterator::count);
     assert_eq!(left, 0, "source was left on this computer");

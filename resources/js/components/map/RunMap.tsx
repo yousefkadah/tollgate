@@ -179,7 +179,13 @@ export function RunMap({
                                       : 'rest'
                             }
                             crew={on('plan') ? 1 : told.team?.plan?.parts.length}
-                            wall={run.tests_first && !part ? (on('tests') ? 'open' : 'shut') : undefined}
+                            wall={
+                                run.tests_first && !part && !on('plan')
+                                    ? beyond('tests')
+                                        ? 'shut'
+                                        : 'open'
+                                    : undefined
+                            }
                             waitedFor={waitedFor}
                             gate={
                                 gateShut

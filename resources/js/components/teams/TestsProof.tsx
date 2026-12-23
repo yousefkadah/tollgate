@@ -35,7 +35,7 @@ export function TestsProof({
             >
                 <Icon name={look.icon} className="size-5" />
             </span>
-            <div className="min-w-0 flex-1 basis-60">
+            <div className="min-w-0 flex-1 basis-44">
                 <p className="font-medium">{title}</p>
                 <p className="mt-0.5 break-words text-muted">
                     {text}{' '}
