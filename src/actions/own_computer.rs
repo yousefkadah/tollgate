@@ -452,6 +452,12 @@ pub fn study_folder(study: &Study) -> laravel::Result<PathBuf> {
     Ok(own_dir()?.join(format!("study-{}-{asked}", study.id)))
 }
 
+/// Whether the rules of `project` let a person's own Claude Code read its code.
+pub async fn may_read(project: &Project) -> laravel::Result<bool> {
+    let levels = rules::in_force(project).await?;
+    Ok(rules::combine(&levels).is_ok_and(|rules| rules.own_computer))
+}
+
 /// Why Tollgate leaves the person's Claude Code alone now, if it does.
 pub async fn stopped(user_id: u64) -> laravel::Result<Option<String>> {
     let account = account(user_id).await?;

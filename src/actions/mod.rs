@@ -2,6 +2,7 @@ pub mod agents;
 pub mod audits;
 pub mod budgets;
 pub mod change_sets;
+pub mod claude_code;
 pub mod connections;
 pub mod evidence;
 pub mod exports;

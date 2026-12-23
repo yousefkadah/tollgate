@@ -29,7 +29,7 @@ pub struct ProposeRules {
 pub async fn create(user: Authenticated<User>, rule_set: RuleSet) -> laravel::Result<Page> {
     user.authorize(RuleSetPolicy::propose, &rule_set).await?;
 
-    let current = current(&rule_set).await?;
+    let current = rules::active(&rule_set).await?;
     let based_on = current.as_ref().map(|version| version.number);
     let document = current.map(|version| version.document).unwrap_or_default();
     let options = options(&rule_set).await?;
@@ -100,7 +100,7 @@ pub async fn show(user: Authenticated<User>, rule_version: RuleVersion) -> larav
     user.authorize(RuleVersionPolicy::view, &rule_version).await?;
 
     let rule_set = RuleSet::find_or_fail(rule_version.rule_set_id).await?;
-    let compared = compared_with(&rule_set, &rule_version).await?;
+    let compared = rules::compared_with(&rule_set, &rule_version).await?;
     let before = compared.as_ref().map(|version| &version.document);
     let changes = diff::lines(
         &before
@@ -145,27 +145,4 @@ pub async fn show(user: Authenticated<User>, rule_version: RuleVersion) -> larav
 /// Whether one person is the whole organization, and so approves their own rules.
 async fn alone(rule_set: &RuleSet) -> laravel::Result<bool> {
     Ok(Organization::people_of(rule_set.organization_id).await?.alone())
-}
-
-/// A pending version is compared with the one it would replace; any other with the
-/// last version that took effect before it.
-async fn compared_with(rule_set: &RuleSet, version: &RuleVersion) -> laravel::Result<Option<RuleVersion>> {
-    if version.status == RuleStatus::Pending {
-        return current(rule_set).await;
-    }
-    RuleVersion::query()
-        .filter(RuleVersion::rule_set_id.eq(rule_set.id))
-        .filter(RuleVersion::number.lt(version.number))
-        .filter(RuleVersion::activated_at.is_not_null())
-        .order_by(RuleVersion::number.desc())
-        .first()
-        .await
-}
-
-async fn current(rule_set: &RuleSet) -> laravel::Result<Option<RuleVersion>> {
-    RuleVersion::query()
-        .filter(RuleVersion::rule_set_id.eq(rule_set.id))
-        .filter(RuleVersion::status.eq(RuleStatus::Active))
-        .first()
-        .await
 }

@@ -4,6 +4,12 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 ## Not released yet
 
+**Help on every page**
+
+- **Ask your own Claude Code about the page you are on.** Every page starts with questions that fit it, such as **Explain this change**, **What should I check before I approve?**, **Which rules am I missing?** or **What needs me now?** Press one, paste the line in Claude Code, and the answer appears beside the page, on the Claude plan you already have. It can fill in a form for you to read and send: a task, stricter rules, or the notes to send a change back with. It can't approve, save or start anything. For now this is for someone who works alone, on the computer Tollgate runs on.
+- **After updating,** press **Update the skills** on the Projects page or under **Ask AI**, since there are two now: `/tollgate` and `/add-to-tollgate`.
+- **Copy buttons work in every browser,** also in one that keeps pages from the clipboard.
+
 **Running agents**
 
 - **Stop a run at any time.** Press **Stop** on its page while it is queued or at work, here or on a worker. It ends at once and can't spend any more.
@@ -18,7 +24,7 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 **Projects**
 
-- **Your own Claude Code prepares your projects.** On the Projects page, press **Add the skill**, then type `/add-to-tollgate` in Claude Code where your projects are. It reads them, finds the branch, the checks and what they need, and says which to start with. Tollgate builds the image and tries the checks in the sandbox, also on broken code to see that they notice. You follow it step by step on the Projects page, play what would happen with a good, a broken or a forbidden change, have Claude Code fix or explain what you don't like, and add it with one click, with pull requests on your code host if it is connected. For now this is for someone who works alone, on the computer Tollgate runs on.
+- **Your own Claude Code prepares your projects.** On the Projects page, press **Add the skills**, then type `/add-to-tollgate` in Claude Code where your projects are. It reads them, finds the branch, the checks and what they need, and says which to start with. Tollgate builds the image and tries the checks in the sandbox, also on broken code to see that they notice. You follow it step by step on the Projects page, play what would happen with a good, a broken or a forbidden change, have Claude Code fix or explain what you don't like, and add it with one click, with pull requests on your code host if it is connected. For now this is for someone who works alone, on the computer Tollgate runs on.
 - **Change a project** on the Projects page: its name, branch and image. Runs already started keep the image they started with. In a team, use `tollgate:change-project`, which also sets how sensitive its code is.
 - **Remove a project, and bring it back.** Its history stays.
 

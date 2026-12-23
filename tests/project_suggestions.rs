@@ -540,16 +540,15 @@ fn with_a_claude_folder() -> Application {
 }
 
 #[laravel::test(app = with_a_claude_folder)]
-async fn one_click_gives_claude_code_the_skill(app: Application) -> laravel::Result<()> {
+async fn one_click_gives_claude_code_both_skills(app: Application) -> laravel::Result<()> {
     let mut scratch = Scratch::new();
     let folder = laravel::config()
         .section::<app::config::tollgate::Tollgate>()
         .claude_config_dir
         .clone()
         .unwrap();
-    let file = scratch
-        .keep(PathBuf::from(folder))
-        .join("skills/add-to-tollgate/SKILL.md");
+    let skills = scratch.keep(PathBuf::from(folder)).join("skills");
+    let file = skills.join("add-to-tollgate/SKILL.md");
     let (_, person) = alone().await?;
     let standing = async |skill: &str| {
         app.get("/projects")
@@ -561,6 +560,7 @@ async fn one_click_gives_claude_code_the_skill(app: Application) -> laravel::Res
     standing("missing").await;
     let give = async || {
         app.post("/claude-skill")
+            .from("/projects")
             .acting_as(&person)
             .await
             .assert_redirect_to("/projects");
@@ -575,7 +575,18 @@ async fn one_click_gives_claude_code_the_skill(app: Application) -> laravel::Res
     assert!(!skill.contains("{{"), "this Tollgate's own command is in it");
     assert!(skill.contains("tollgate:suggest-projects"));
 
+    // The one that helps on every page came with it.
+    let help = fs::read_to_string(skills.join("tollgate/SKILL.md"))?;
+    assert!(help.starts_with("---\nname: tollgate\n"));
+    assert!(help.contains("\ndisable-model-invocation: true\n"));
+    assert!(!help.contains("{{"));
+
     fs::write(&file, "from an older version").unwrap();
+    standing("different").await;
+    give().await;
+    standing("ready").await;
+    // Whoever had only the first gets the second the same way.
+    fs::remove_file(skills.join("tollgate/SKILL.md"))?;
     standing("different").await;
     give().await;
     standing("ready").await;

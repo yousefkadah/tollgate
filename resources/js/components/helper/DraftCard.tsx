@@ -11,6 +11,7 @@ const forms: Record<DraftForm, { title: string; icon: IconName }> = {
     rules: { title: 'Stricter rules', icon: 'rules' },
     channel: { title: 'Add a shared channel', icon: 'notifications' },
     run: { title: 'Start a run', icon: 'runs' },
+    send_back: { title: 'Send it back with notes', icon: 'reverted' },
     page: { title: 'Open the page', icon: 'arrow' },
 };
 
@@ -82,6 +83,8 @@ function values(draft: Draft): [string, string | undefined][] {
                 ['Task', draft.fields.task],
                 ['Mode', draft.fields.mode],
             ];
+        case 'send_back':
+            return [['Notes for the agent', draft.fields.notes]];
         default:
             return [];
     }
@@ -99,12 +102,14 @@ function title(draft: Draft): { text: string; logo?: string } {
             return { text: `Add a model from ${services[draft.fields.provider]}`, logo: draft.fields.provider };
         case 'rules':
             return { text: draft.fields.name };
+        case 'send_back':
+            return { text: `Send run #${draft.fields.run} back` };
         default:
             return { text: forms[draft.form].title };
     }
 }
 
-/** A form the helper filled in: its values, and the button that opens it. Nothing is sent from here. */
+/** A form an AI filled in: its values, and the button that opens it. Nothing is sent from here. */
 export default function DraftCard({ draft }: { draft: Draft }) {
     if (draft.form === 'page') {
         return (

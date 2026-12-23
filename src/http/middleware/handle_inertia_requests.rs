@@ -1,7 +1,8 @@
 use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
-use serde_json::json;
+use serde_json::{Value, json};
 
+use crate::actions::claude_code;
 use crate::actions::guide::{self, Guide};
 use crate::models::User;
 
@@ -35,13 +36,18 @@ impl inertia::Middleware for HandleInertiaRequests {
     }
 }
 
-/// The guide for `user` while it is of use, and whether they may ask the setup helper.
-async fn help_for(user: Option<&User>) -> laravel::Result<(Option<Guide>, bool)> {
+/// The guide for `user` while it is of use, and whom they may ask for help: the setup
+/// helper, and their own Claude Code where `claude` says so.
+async fn help_for(user: Option<&User>) -> laravel::Result<(Option<Guide>, Option<Value>)> {
     let Some(user) = user else {
-        return Ok((None, false));
+        return Ok((None, None));
     };
-    match guide::set_up_by(user).await? {
-        Some(organization) => Ok((guide::left(&organization, user).await?, true)),
-        None => Ok((None, false)),
-    }
+    let Some(organization) = guide::set_up_by(user).await? else {
+        return Ok((None, None));
+    };
+    let claude = claude_code::helps(&organization).await?;
+    Ok((
+        guide::left(&organization, user).await?,
+        Some(json!({ "claude": claude })),
+    ))
 }

@@ -5,8 +5,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tollgate_core::solo::Source;
 
-use crate::actions::project_suggestions;
 use crate::actions::projects::{self, Found, NewProject, Refused, Settings};
+use crate::actions::{claude_code, project_suggestions};
 use crate::integrations::Connection;
 use crate::integrations::code_host::browse::{self, Repository};
 use crate::models::{
@@ -91,11 +91,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         }));
     }
     // Whether their Claude Code has the skill that prepares projects, for whoever may add them.
-    let skill = if prepares {
-        Some(project_suggestions::skill_standing()?)
-    } else {
-        None
-    };
+    let skill = if prepares { Some(claude_code::skills()?) } else { None };
     Ok(inertia::render("Projects/Index", props! { organizations, skill }))
 }
 

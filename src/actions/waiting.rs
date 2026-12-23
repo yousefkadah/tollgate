@@ -33,6 +33,8 @@ pub struct Item {
     pub title: String,
     /// The project it is about, or the rules' organization.
     pub place: String,
+    /// The project whose work it names, if it names any.
+    pub project: Option<u64>,
     /// How risky the change is, once that was scored.
     pub tier: Option<String>,
     pub since: Timestamp,
@@ -68,6 +70,7 @@ pub async fn of(user: &User, projects: &[Project], organizations: &BTreeMap<u64,
         id: run.id,
         title: title(&run),
         place: place(run.project_id),
+        project: Some(run.project_id),
         tier: run
             .review
             .as_ref()
@@ -127,6 +130,7 @@ pub async fn of(user: &User, projects: &[Project], organizations: &BTreeMap<u64,
                 (RuleLevel::Repo, Some(project)) => place(project),
                 _ => organizations.get(&set.organization_id).cloned().unwrap_or_default(),
             },
+            project: None,
             tier: None,
             since: version.created_at,
         });
@@ -144,6 +148,7 @@ pub async fn of(user: &User, projects: &[Project], organizations: &BTreeMap<u64,
                 kind: Kind::Proposal,
                 id: improvement.id,
                 place: place(improvement.project_id),
+                project: Some(improvement.project_id),
                 title: improvement.title,
                 tier: None,
                 since: improvement.created_at,
@@ -165,6 +170,7 @@ pub async fn of(user: &User, projects: &[Project], organizations: &BTreeMap<u64,
                 kind: Kind::Ticket,
                 id: ticket.id,
                 place: project.name.clone(),
+                project: Some(project.id),
                 title: ticket.title,
                 tier: None,
                 since: ticket.updated_at,

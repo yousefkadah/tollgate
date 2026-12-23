@@ -4,18 +4,35 @@ import { type KeyboardEvent, useEffect, useRef } from 'react';
 import type { Guide, SharedProps } from '../../types';
 import { GuideBar, GuideSteps, NextStep } from '../guide';
 import { Icon } from '../icons';
+import { Logo } from '../logos';
+import AskClaude from './AskClaude';
 import DraftCard from './DraftCard';
-import { type HelperMessage, ask, beginAs, leaveDraft, load, setOpen, setText, startOver, useHelper } from './store';
+import { type Ask, asksOn } from './asks';
+import {
+    type HelperMessage,
+    ask,
+    askThis,
+    beginAs,
+    leaveDraft,
+    load,
+    pick,
+    setOpen,
+    setText,
+    startOver,
+    useHelper,
+} from './store';
 
-/** What to ask first, by the step that comes next. */
-const starters: Record<string, string[]> = {
-    ai: ['Which AI should I connect?', 'What does Tollgate do?'],
-    project: ['Add a project from my computer', 'Connect my GitHub'],
-    run: ['Help me write a first task', 'What may agents not touch?'],
-    approval: ['What do I check before I approve?', 'What happens when I approve?'],
+/** What to ask while Tollgate is being set up, by the step that comes next. */
+const starters: Record<string, Ask[]> = {
+    ai: [{ says: 'Which AI should I connect?' }, { says: 'What does Tollgate do?' }],
+    project: [{ says: 'Add a project from my computer' }, { says: 'Connect my GitHub' }],
+    run: [{ says: 'Help me write a first task' }, { says: 'What may agents not touch?' }],
+    approval: [{ says: 'What should I check before I approve?' }, { says: 'What happens when I approve?' }],
 };
 
-const always = ['Always run my tests', 'Agents must never touch some files', 'Tell me when a change waits'];
+/** How often to look for what Claude Code handed in: while it reads, and otherwise. */
+const SOON_MS = 2000;
+const LATER_MS = 6000;
 
 /** What the model wrote, as plain words: paragraphs, lists, `code` and **bold**, and nothing it can click. */
 function Words({ text }: { text: string }) {
@@ -53,7 +70,14 @@ function Message({ message }: { message: HelperMessage }) {
     }
     return (
         <li className="mr-6 text-sm">
-            <span className="sr-only">Helper: </span>
+            {message.by_claude_code ? (
+                <p className="mb-1.5 flex items-center gap-1.5 px-1 text-xs text-muted">
+                    <Logo service="claude" name="" bare size="size-3.5" />
+                    Your Claude Code
+                </p>
+            ) : (
+                <span className="sr-only">Helper: </span>
+            )}
             <div className="rounded-2xl rounded-bl-md bg-white px-3.5 py-2.5 shadow-sm ring-1 ring-rule">
                 <Words text={message.text} />
             </div>
@@ -63,7 +87,7 @@ function Message({ message }: { message: HelperMessage }) {
                     <p className="font-medium">Tollgate held that form back</p>
                     <p className="mt-0.5 text-muted">Nothing changed. Say it again with the details it needs.</p>
                     <details className="mt-2">
-                        <summary className="cursor-pointer text-sign">What Tollgate told the helper</summary>
+                        <summary className="cursor-pointer text-sign">What Tollgate told the AI</summary>
                         <p className="mt-1.5 text-muted">{message.refused}</p>
                     </details>
                 </div>
@@ -72,10 +96,10 @@ function Message({ message }: { message: HelperMessage }) {
     );
 }
 
-function Thinking() {
+function Thinking({ says }: { says?: string }) {
     return (
         <li className="mr-6 flex w-fit items-center gap-1.5 rounded-2xl rounded-bl-md bg-white px-4 py-3.5 shadow-sm ring-1 ring-rule">
-            <span className="sr-only">The helper is answering</span>
+            {says ? <span className="mr-1 text-sm">{says}</span> : <span className="sr-only">The AI is answering</span>}
             {[0, 150, 300].map((delay) => (
                 <span
                     key={delay}
@@ -115,11 +139,12 @@ function Progress({ guide, small }: { guide: Guide; small: boolean }) {
     );
 }
 
-/** The setup helper: a button in the corner of every page, and the conversation it opens. */
+/** The AI that helps on every page: a button in the corner, and the conversation it opens. */
 export default function HelperPanel() {
     const page = usePage<SharedProps & { errors?: Record<string, string> }>();
     const { auth, guide, errors } = page.props;
-    const { user, open, loaded, messages, problem, asking, error, text } = useHelper();
+    const { user, open, loaded, messages, problem, claude, question, copied, unread, asking, error, text } =
+        useHelper();
     const end = useRef<HTMLDivElement>(null);
     const input = useRef<HTMLTextAreaElement>(null);
     const me = auth.user?.id;
@@ -132,9 +157,22 @@ export default function HelperPanel() {
         if (open && user === me) void load();
     }, [open, user, me, page.url]);
     useEffect(() => leaveDraft(page.url), [page.url]);
+    // The address Claude Code gives leads to the answer, not only to its page.
     useEffect(() => {
-        if (open && (messages.length > 0 || asking)) end.current?.scrollIntoView({ block: 'end' });
-    }, [open, messages.length, asking, error]);
+        if (new URLSearchParams(window.location.search).get('ask') === 'open') setOpen(true);
+    }, []);
+    // Claude Code hands its answer in from a terminal, so nothing here is told.
+    const reading = claude?.reading ?? null;
+    const looks = claude?.skill === 'ready' && (open || copied);
+    useEffect(() => {
+        if (!looks) return;
+        const again = () => document.visibilityState === 'visible' && void load(true);
+        const timer = setInterval(again, reading || copied ? SOON_MS : LATER_MS);
+        return () => clearInterval(timer);
+    }, [looks, reading, copied]);
+    useEffect(() => {
+        if (open && (messages.length > 0 || asking || reading)) end.current?.scrollIntoView({ block: 'end' });
+    }, [open, messages.length, asking, reading, error]);
     useEffect(() => {
         if (open) input.current?.focus({ preventScroll: true });
     }, [open]);
@@ -147,15 +185,24 @@ export default function HelperPanel() {
                 className="fixed right-4 bottom-4 z-30 flex items-center gap-2 rounded-full bg-sign p-3.5 text-sm font-medium text-white shadow-lg hover:bg-sign-deep sm:right-5 sm:bottom-5 sm:py-3 sm:pr-5 sm:pl-4"
             >
                 <Icon name="helper" className="size-5" />
-                <span className="sr-only sm:not-sr-only">Setup help</span>
+                <span className="sr-only sm:not-sr-only">{unread > 0 ? 'Claude answered' : 'Ask AI'}</span>
+                {unread > 0 && (
+                    <span className="absolute -top-1 -right-1 flex size-5 items-center justify-center rounded-full bg-amber text-xs font-semibold text-ink">
+                        {unread}
+                    </span>
+                )}
             </button>
         );
     }
 
     const refused = Object.keys(errors ?? {}).length > 0;
     const next = guide?.steps.find((step) => step.state === 'current')?.key ?? '';
-    const suggestions = refused ? ['Why was that refused?'] : [...(starters[next] ?? []), ...always].slice(0, 4);
-    const quiet = messages.length === 0 && !asking;
+    const own = asksOn(page.component, page.props, claude !== null);
+    const more = (starters[next] ?? []).filter((one) => own.every((ask) => ask.says !== one.says));
+    const asks: Ask[] = refused ? [{ says: 'Why was that refused?' }] : [...own, ...more].slice(0, 4);
+    const quiet = messages.length === 0 && !asking && !reading;
+    // Without a chat, their own Claude Code is the one to ask.
+    const toClaude = claude !== null && (problem !== null || question !== null);
     // The home page shows the whole guide itself.
     const small = !quiet || page.component === 'Dashboard';
     const send = (question: string) => void ask(question, page.url, errors ?? {});
@@ -168,7 +215,7 @@ export default function HelperPanel() {
 
     return (
         <aside
-            aria-label="Setup helper"
+            aria-label="Ask AI"
             onKeyDown={(event) => event.key === 'Escape' && setOpen(false)}
             className="fixed inset-0 z-40 flex flex-col bg-paper lg:left-auto lg:w-96 lg:border-l lg:border-rule lg:shadow-xl"
         >
@@ -176,7 +223,7 @@ export default function HelperPanel() {
                 <span className="flex size-8 items-center justify-center rounded-full bg-sign text-white">
                     <Icon name="helper" />
                 </span>
-                <h2 className="font-semibold">Setup helper</h2>
+                <h2 className="font-semibold">Ask AI</h2>
                 {messages.length > 0 && !asking && (
                     <button
                         type="button"
@@ -193,7 +240,7 @@ export default function HelperPanel() {
                     className={`rounded-md p-1.5 text-muted hover:bg-paper hover:text-ink ${messages.length > 0 && !asking ? '' : 'ml-auto'}`}
                 >
                     <Icon name="close" className="size-5" />
-                    <span className="sr-only">Close the helper</span>
+                    <span className="sr-only">Close</span>
                 </button>
             </header>
 
@@ -201,7 +248,8 @@ export default function HelperPanel() {
                 {guide && <Progress guide={guide} small={small} />}
                 {quiet && (small || !guide) && (
                     <p className="mt-4 px-1 text-sm text-muted">
-                        Ask how something works, or say what you want. The helper fills in the form, and you send it.
+                        Ask about this page, or say what you want. The AI answers here and fills in forms. You read them
+                        and send them.
                     </p>
                 )}
                 <ul className="mt-4 flex flex-col gap-3" aria-live="polite">
@@ -210,16 +258,35 @@ export default function HelperPanel() {
                     ))}
                     {asking && (
                         <>
-                            <Message message={{ id: 0, from_person: true, text: asking, draft: null, refused: null }} />
+                            <Message
+                                message={{
+                                    id: 0,
+                                    from_person: true,
+                                    by_claude_code: false,
+                                    text: asking,
+                                    draft: null,
+                                    refused: null,
+                                }}
+                            />
                             <Thinking />
                         </>
                     )}
+                    {reading && <Thinking says={`Claude Code is reading ${reading}`} />}
                 </ul>
                 <div ref={end} />
             </div>
 
             <footer className="border-t border-rule bg-white p-4">
-                {problem ? (
+                {toClaude ? (
+                    <AskClaude
+                        claude={claude}
+                        question={question}
+                        copied={copied}
+                        asks={asks}
+                        short={messages.length > 0}
+                        close={problem === null ? () => pick(null) : undefined}
+                    />
+                ) : problem ? (
                     <div className="rounded-xl bg-amber/10 p-3.5 text-sm ring-1 ring-amber/50">
                         <p className="font-medium">The chat needs an AI</p>
                         <p className="mt-0.5 text-muted">{problem}</p>
@@ -240,15 +307,15 @@ export default function HelperPanel() {
                         )}
                         {(quiet || refused) && !asking && (
                             <div className="mb-3 flex flex-wrap gap-2">
-                                {suggestions.map((suggestion) => (
+                                {asks.map((one) => (
                                     <button
-                                        key={suggestion}
+                                        key={one.says}
                                         type="button"
                                         disabled={!loaded}
-                                        onClick={() => send(suggestion)}
+                                        onClick={() => void askThis(one, page.url, errors ?? {})}
                                         className="rounded-full border border-rule px-3 py-1.5 text-left text-xs hover:border-sign hover:text-sign disabled:opacity-60"
                                     >
-                                        {suggestion}
+                                        {one.says}
                                     </button>
                                 ))}
                             </div>
@@ -261,7 +328,7 @@ export default function HelperPanel() {
                             className="flex items-end gap-2 rounded-xl border border-rule bg-white p-2 focus-within:border-sign"
                         >
                             <label htmlFor="helper-text" className="sr-only">
-                                What do you want to set up?
+                                What do you want to know or do?
                             </label>
                             <textarea
                                 id="helper-text"
@@ -271,7 +338,7 @@ export default function HelperPanel() {
                                 maxLength={4000}
                                 onChange={(event) => setText(event.target.value)}
                                 onKeyDown={typed}
-                                placeholder="Say what you want to set up"
+                                placeholder="Ask, or say what you want"
                                 className="max-h-40 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1 text-base outline-none sm:text-sm"
                             />
                             <button
@@ -286,7 +353,23 @@ export default function HelperPanel() {
                     </>
                 )}
                 <p className="mt-2.5 text-xs text-muted">
-                    It sees how Tollgate is set up, never your code or tokens. Paste tokens only into their form.
+                    {toClaude ? (
+                        'It reads what your rules allow and never sees a token. It can’t approve, save or start anything.'
+                    ) : (
+                        <>
+                            It sees how Tollgate is set up, never your code or tokens. Paste tokens only into their
+                            form.
+                            {claude && !problem && (
+                                <button
+                                    type="button"
+                                    onClick={() => pick('')}
+                                    className="ml-1 text-sign hover:underline"
+                                >
+                                    Ask your Claude Code instead
+                                </button>
+                            )}
+                        </>
+                    )}
                 </p>
             </footer>
         </aside>

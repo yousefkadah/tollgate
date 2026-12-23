@@ -27,7 +27,6 @@ use tollgate_core::ticket;
 use tollgate_core::verify::{self, RequiredCheck};
 use tollgate_core::{patch::Patch, solo::Source};
 
-use crate::actions::own_computer::{program_line, word};
 use crate::actions::projects::{self, NewProject};
 use crate::actions::{rules, runs};
 use crate::integrations::Connection;
@@ -668,54 +667,4 @@ async fn link(organization: &Organization, project: &Project) -> laravel::Result
         }
     }
     Ok(())
-}
-
-/// The skill's name, which is also what a person types in Claude Code after a slash.
-pub const SKILL: &str = "add-to-tollgate";
-
-/// The skill as Claude Code reads it, with this Tollgate's own command in it.
-fn skill() -> laravel::Result<String> {
-    const TEXT: &str = include_str!("../../skills/add-to-tollgate/SKILL.md");
-    Ok(TEXT.replace("{{tollgate}}", &program_line()?))
-}
-
-/// Where Claude Code keeps the person's own skills on this computer.
-fn skill_file() -> laravel::Result<PathBuf> {
-    let own = runs::settings().claude_config_dir.filter(|dir| !dir.trim().is_empty());
-    let dir = match own {
-        Some(dir) => PathBuf::from(dir),
-        None => std::env::home_dir()
-            .ok_or_else(|| laravel::Error::msg("this computer has no home directory: set CLAUDE_CONFIG_DIR"))?
-            .join(".claude"),
-    };
-    Ok(dir.join("skills").join(SKILL).join("SKILL.md"))
-}
-
-/// Whether the person's Claude Code has the skill.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Skill {
-    Missing,
-    /// It is there, from another version of Tollgate or another folder, or changed by hand.
-    Different,
-    Ready,
-}
-
-pub fn skill_standing() -> laravel::Result<Skill> {
-    match std::fs::read_to_string(skill_file()?) {
-        Ok(there) if there == skill()? => Ok(Skill::Ready),
-        Ok(_) => Ok(Skill::Different),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Skill::Missing),
-        Err(error) => Err(error.into()),
-    }
-}
-
-/// Gives the person's Claude Code the skill, or this version of it. Returns where it is.
-pub fn give_skill() -> laravel::Result<String> {
-    let file = skill_file()?;
-    if let Some(folder) = file.parent() {
-        std::fs::create_dir_all(folder)?;
-    }
-    std::fs::write(&file, skill()?)?;
-    Ok(word(&file))
 }

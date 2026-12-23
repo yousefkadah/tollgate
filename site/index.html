@@ -1174,35 +1174,38 @@
                 </ol>
                 <div class="helper">
                     <div>
-                        <h3>Say what you want. The helper fills in the form.</h3>
+                        <h3>Ask an AI on every page. It answers and fills in the form.</h3>
                         <p>
-                            A guide shows how far you are and what comes next. Once an AI is connected, such as your
-                            ChatGPT plan, a helper on every page answers your questions and opens the right form, ready
-                            to check.
+                            Each page has the questions that fit it: what needs you now, what a change does, what to
+                            check before you approve, which rules you are missing. Your own Claude Code answers on the
+                            plan you have, beside the page, with the right form ready to check. Or connect a ChatGPT
+                            plan or an API key for a chat that helps you set up.
                         </p>
                         <ul>
-                            <li>You read every form and send it yourself. The helper saves and approves nothing.</li>
+                            <li>
+                                You read every form and send it yourself. The AI saves, starts and approves nothing.
+                            </li>
                             <li>It can make rules stricter, never looser.</li>
-                            <li>It never sees your tokens or your code.</li>
+                            <li>It never sees a token, and reads a change only where your rules allow it.</li>
                         </ul>
                     </div>
                     <div
                         class="chat"
                         role="img"
-                        aria-label="Someone asks the helper to always run the tests and keep agents out of billing. It answers with a rule change that adds both, ready to open and check."
+                        aria-label="Someone asks what to send a change back with. Claude Code answers that one part of the task is missing, and has the notes ready in the form to read and send."
                     >
                         <div class="progress">
                             <i class="on"></i><i class="on"></i><i class="on"></i><i class="now"></i><i></i>
                         </div>
-                        <p class="asked">Always run my tests, and agents must never touch billing</p>
-                        <p class="answer">I added both to your rules. Read what changes, then propose it.</p>
+                        <p class="asked">Write what to send run 6 back with</p>
+                        <p class="answer">
+                            The total is right now, but the test the task asked for is missing. These notes ask for it.
+                        </p>
                         <div class="form">
-                            <b>Rules for every project</b>
+                            <b>Send it back with notes</b>
                             <dl>
-                                <dt>Never changed</dt>
-                                <dd><code>+ billing/**</code></dd>
-                                <dt>Checks that must pass</dt>
-                                <dd><code>+ tests: npm test</code></dd>
+                                <dt>Notes for the agent</dt>
+                                <dd>Keep the fix. Add a test with three lines and a 10% discount.</dd>
                             </dl>
                             <span>Open the form, filled in</span>
                         </div>
@@ -1581,10 +1584,10 @@
                     <li>
                         <span class="state done">Done</span
                         ><span
-                            ><span class="name">Setup helper</span
+                            ><span class="name">AI help on every page</span
                             ><span class="desc"
-                                >A guide to your first approved change, and an AI on every page that fills in the forms
-                                for you to check and send</span
+                                >A guide to your first approved change, and your own Claude Code or a chat to answer
+                                questions and fill in the forms for you to check and send</span
                             ></span
                         >
                     </li>

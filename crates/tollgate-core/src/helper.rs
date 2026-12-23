@@ -12,9 +12,15 @@
 //! - An address, a folder or an image comes from the person ([`check`]). A token is sent to
 //!   the address beside it, so an address the model made up could collect it.
 //! - It only makes rules stricter ([`tighten`]). Loosening one is done by hand.
+//!
+//! A person's own Claude Code can help the same way and through the same checks. It may also
+//! read what a run changed, which a ticket or an agent wrote, so that stays apart from what
+//! Tollgate says ([`quoted`]).
 
 use std::fmt;
 use std::ops::Range;
+
+use crate::ticket::is_invisible;
 
 /// The most tokens one conversation may use before the person starts a new one.
 pub const TALK_TOKENS: u64 = 200_000;
@@ -48,17 +54,20 @@ pub enum Form {
     Channel,
     /// Starts a run.
     Run,
+    /// Sends a change that waits for approval back to its agent, with notes.
+    SendBack,
 }
 
 impl Form {
     /// Every form.
-    pub const ALL: [Form; 6] = [
+    pub const ALL: [Form; 7] = [
         Form::Integration,
         Form::Project,
         Form::Route,
         Form::Rules,
         Form::Channel,
         Form::Run,
+        Form::SendBack,
     ];
 
     /// The form called `name`, as [`Form::as_str`] writes it.
@@ -75,6 +84,7 @@ impl Form {
             Form::Rules => "rules",
             Form::Channel => "channel",
             Form::Run => "run",
+            Form::SendBack => "send_back",
         }
     }
 
@@ -104,6 +114,7 @@ impl Form {
             ],
             Form::Channel => &["kind", "name", "team", "events"],
             Form::Run => &["project", "task", "mode"],
+            Form::SendBack => &["run", "notes"],
         }
     }
 }
@@ -150,7 +161,7 @@ impl fmt::Display for Refusal {
             Refusal::Secret { field } => write!(f, "{field} holds a secret. The person types those in the form."),
             Refusal::NotFromThePerson { field } => write!(
                 f,
-                "The person never wrote that {field}. Ask them for it, and use it exactly as they write it."
+                "The person never wrote that {field} here. Leave it out for them to type, or ask for it and use it exactly as they write it."
             ),
             Refusal::Loosens { rule } => write!(
                 f,
@@ -325,6 +336,36 @@ pub fn without_secrets(text: &str) -> String {
         at = range.end;
     }
     out.push_str(&text[at..]);
+    out
+}
+
+/// `text`, which someone else wrote, to stand beside what Tollgate says: each line behind a
+/// bar, so none can pass for the end of it, what it hides shown by its code point, and
+/// anything like a secret taken out. At most `most` characters of it, with a last line that
+/// says how many are left out.
+pub fn quoted(text: &str, most: usize) -> String {
+    let text = without_secrets(text);
+    let mut out = String::from("| ");
+    let mut chars = text.trim_end_matches('\n').chars().peekable();
+    let mut left = most;
+    while left > 0
+        && let Some(c) = chars.next()
+    {
+        left -= 1;
+        match c {
+            '\r' if chars.peek() == Some(&'\n') => {}
+            '\n' => out.push_str("\n| "),
+            '\t' => out.push(c),
+            _ if c.is_control() || is_invisible(c) || matches!(c as u32, 0x2028 | 0x2029 | 0xE0000..=0xE007F) => {
+                out.push_str(&format!("<U+{:04X}>", c as u32));
+            }
+            _ => out.push(c),
+        }
+    }
+    let more = chars.count();
+    if more > 0 {
+        out.push_str(&format!("\n({more} more characters aren't shown)"));
+    }
     out
 }
 

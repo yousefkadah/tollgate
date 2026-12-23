@@ -11,8 +11,8 @@ use tollgate_core::solo::Source;
 
 use crate::actions::{projects, rules};
 use crate::models::{
-    ChannelKind, CheckSpec, CodeHost, Integration, Membership, ModelProvider, ModelRoute, NotificationEvent,
-    Organization, Project, Provider, ReviewDocument, RuleDocument, RuleSet, RunMode,
+    AgentRun, ChannelKind, CheckSpec, CodeHost, Integration, Membership, ModelProvider, ModelRoute, NotificationEvent,
+    Organization, Project, Provider, ReviewDocument, RuleDocument, RuleSet, RunMode, RunStatus,
 };
 
 /// How the block that holds a form starts.
@@ -118,6 +118,7 @@ pub async fn draft(
         }
         Form::Channel => Ok(fields(suggestion).map(|fields| channel(organization, fields))),
         Form::Run => and_then(fields(suggestion), async |fields| run(organization, fields).await).await,
+        Form::SendBack => and_then(fields(suggestion), async |fields| send_back(organization, fields).await).await,
     }
 }
 
@@ -502,6 +503,51 @@ async fn run(organization: &Organization, fields: RunFields) -> laravel::Result<
             ("task", Some(json!(task))),
             ("mode", Some(json!(fields.mode.unwrap_or(RunMode::Build)))),
         ],
+    )))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SendBackFields {
+    run: u64,
+    notes: String,
+}
+
+/// The notes a change would be sent back with, while it waits for that decision.
+async fn send_back(organization: &Organization, fields: SendBackFields) -> laravel::Result<Result<Draft, String>> {
+    let id = fields.run;
+    let run = match AgentRun::find(id).await? {
+        Some(run) => Project::find(run.project_id)
+            .await?
+            .filter(|project| project.organization_id == organization.id)
+            .map(|_| run),
+        None => None,
+    };
+    let Some(run) = run else {
+        return Ok(Err(format!("There is no run {id}.")));
+    };
+    if run.status != RunStatus::AwaitingApproval {
+        return Ok(Err(format!(
+            "Run {id}'s change isn't waiting for approval, so it can't be sent back."
+        )));
+    }
+    let review = rules::for_run(&run).await?.review;
+    if !review.may_send_back(u32::try_from(run.attempt).unwrap_or(u32::MAX)) {
+        return Ok(Err(format!(
+            "Run {id} is attempt {} of the {} the rules allow, so it can't be sent back again.",
+            run.attempt,
+            review.attempts()
+        )));
+    }
+    let notes = fields.notes.trim();
+    if notes.is_empty() || notes.chars().count() > 4000 {
+        return Ok(Err("Say what to change in at most 4000 characters.".into()));
+    }
+    Ok(Ok(Draft::new(
+        Form::SendBack,
+        organization,
+        format!("/runs/{id}"),
+        vec![("run", Some(json!(id))), ("notes", Some(json!(notes)))],
     )))
 }
 
