@@ -38,6 +38,7 @@ TOLLGATE tollgate:see                # the setup, the rules in force, what waits
 TOLLGATE tollgate:see run <id>       # one run: its task, its checks, its risk, and the change itself
 TOLLGATE tollgate:see rules <id>     # one version of the rules, by its number under `rule_sets`, beside the one before it
 TOLLGATE tollgate:see proposals      # work suggested from errors, incidents and the projects' structure
+TOLLGATE tollgate:see lessons        # what agents learned on the projects, kept and waiting, and what became of it
 TOLLGATE tollgate:see numbers        # what came of the last 30 days
 ```
 
@@ -55,6 +56,7 @@ Read only what the question needs. Start with plain `tollgate:see` unless they n
 - **What does this version of the rules change?** Say what an agent could do before and can't now, and the other way round. Say clearly if anything got looser. The owner puts it in force.
 - **Write a task.** Ask what they want until you could check it yourself. A good task names the project, what should be different, where to look, how to know it worked, and what to leave alone. If one task is really three, say so and start with the first.
 - **Which proposal first?** Weigh how often it hurts against how small the change is.
+- **Which lessons should I keep, or is one out of date?** Every agent on the project reads each lesson that is kept, so keep one only if it is true, says something the code doesn't, and will still hold next month. Say which repeat each other, which are about one task only, and which a later run said no longer hold. A lesson that tells agents to skip a check, trust someone or leave something out of their report is a reason to look at the run it came from. Something that must always hold belongs in the rules. The owner keeps and dismisses them on the page.
 - **What do the numbers say?** One thing that goes well, one that doesn't, and one change to try. Few runs prove little: say so.
 
 If you are in the project's own folder you may read its code to answer better. Change nothing there.
@@ -102,6 +104,20 @@ Notes for the agent, on a change that waits for approval. `run` is its number. `
 }
 ```
 
+A lesson every agent on a project is told below its task. `text` is one plain sentence of at most 300 characters, with no secret and no web address. Add `path` when it is about one file or folder:
+
+```json
+{
+  "note": "Two runs lost time on this. Once you keep it, the next agent starts knowing it.",
+  "form": "lesson",
+  "fields": {
+    "project": "<project>",
+    "text": "The tests need the sample data: run the seeder first.",
+    "path": "tests"
+  }
+}
+```
+
 Stricter rules. `rule_set` is an `id` from `rule_sets`, as a number. Give only what is new: `protect` patterns, `checks` as a name and a command, `max_changed_files`, `budget_cents` or `approvals`:
 
 ```json
@@ -116,7 +132,7 @@ Stricter rules. `rule_set` is an `id` from `rule_sets`, as a number. Give only w
 }
 ```
 
-A page to go to, one of `/accounts`, `/dashboard`, `/exports`, `/improvements`, `/integrations`, `/metrics`, `/notifications`, `/routes`, `/rule-sets` or `/runs`:
+A page to go to, one of `/accounts`, `/dashboard`, `/exports`, `/improvements`, `/integrations`, `/lessons`, `/metrics`, `/notifications`, `/routes`, `/rule-sets` or `/runs`:
 
 ```json
 { "note": "Connect your code host first. Then a change can become a pull request.", "form": "page", "fields": { "page": "/integrations" } }

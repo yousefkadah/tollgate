@@ -18,7 +18,7 @@ import { UsageBar, tokens } from '../components/tokens';
 import type { Provider, Risk, RunStatus, RunStep, SharedProps } from '../types';
 
 interface Waiting {
-    kind: 'change' | 'plan' | 'own_computer' | 'rules' | 'proposal' | 'ticket';
+    kind: 'change' | 'plan' | 'own_computer' | 'rules' | 'proposal' | 'ticket' | 'lessons';
     id: number;
     title: string;
     /** The project it is about, or the organization whose rules they are. */
@@ -265,6 +265,7 @@ const kinds: Record<Waiting['kind'], { icon: IconName; says: string; action: str
     rules: { icon: 'rules', says: 'Rules to approve', action: 'Read', href: (id) => `/rule-versions/${id}` },
     proposal: { icon: 'proposals', says: 'Proposal', action: 'Decide', href: (id) => `/improvements/${id}` },
     ticket: { icon: 'ticket', says: 'Marked ticket', action: 'Read it', href: () => '/autopilot' },
+    lessons: { icon: 'lessons', says: 'Learned on a run', action: 'Decide', href: () => '/lessons' },
 };
 
 const tierStyles: Record<Risk['tier'], string> = {

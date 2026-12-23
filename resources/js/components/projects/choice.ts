@@ -5,7 +5,16 @@ import type { ListedProject, ProjectChoice, SharedProps } from '../../types';
 import { type Mark, marksOf } from './marks';
 
 /** The pages that show one project's things when one is chosen. */
-const FOLLOWING = ['/dashboard', '/runs', '/improvements', '/structure', '/autopilot', '/rule-sets', '/metrics'];
+const FOLLOWING = [
+    '/dashboard',
+    '/runs',
+    '/improvements',
+    '/lessons',
+    '/structure',
+    '/autopilot',
+    '/rule-sets',
+    '/metrics',
+];
 
 /** The pages that are the same whichever project is chosen. */
 const SHARED = ['/projects', '/routes', '/integrations', '/notifications', '/exports', '/accounts'];

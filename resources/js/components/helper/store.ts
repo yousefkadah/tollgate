@@ -32,6 +32,7 @@ export interface DraftFields {
     channel: { kind: string; name?: string; team?: string; events?: EventKey[] };
     run: { project_id: number; task: string; mode: string; team?: boolean; tests_first?: boolean };
     send_back: { run: number; notes: string };
+    lesson: { project_id: number; text: string; path?: string };
     page: Record<string, never>;
 }
 

@@ -660,6 +660,8 @@ export interface RuleDocument {
     agent_services?: boolean | null;
     /** Whether people may run Claude Code on their own computer, outside the sandbox. Any level saying no wins. */
     own_computer?: boolean | null;
+    /** Whether agents leave lessons for the runs after them and are told those kept. Any level saying no wins. */
+    lessons?: boolean | null;
     /** How many agents may share one task. One means there are no teams. The lowest level wins. */
     team_size?: number | null;
     /** Where tests are, which only a test writer may change, and whether every run gets one. */

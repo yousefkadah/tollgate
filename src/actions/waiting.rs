@@ -8,10 +8,11 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use crate::actions::{own_computer, runs};
+use crate::actions::{lessons, own_computer, runs};
 use crate::models::{
-    AgentRun, AgentRunPolicy, Improvement, ImprovementPolicy, ImprovementState, MarkedTicket, MarkedTicketState,
-    Project, ProjectPolicy, RuleLevel, RuleSet, RuleStatus, RuleVersion, RuleVersionPolicy, RunStatus, User,
+    AgentRun, AgentRunPolicy, Improvement, ImprovementPolicy, ImprovementState, Lesson, LessonPolicy, MarkedTicket,
+    MarkedTicketState, Project, ProjectPolicy, RuleLevel, RuleSet, RuleStatus, RuleVersion, RuleVersionPolicy,
+    RunStatus, User,
 };
 
 /// About how many entries of each kind are looked at. What a person has to do is a short
@@ -58,6 +59,8 @@ pub enum Kind {
     Proposal,
     /// A marked ticket that waits for a person to read it before it starts.
     Ticket,
+    /// What a run whose change was delivered left for the next ones, to keep or dismiss.
+    Lessons,
 }
 
 /// What waits for `user` in `projects`, and in the organizations named in `organizations`.
@@ -200,6 +203,31 @@ pub async fn of(user: &User, projects: &[Project], organizations: &BTreeMap<u64,
                 title: ticket.title,
                 tier: None,
                 since: ticket.updated_at,
+            });
+        }
+    }
+    // One entry for each run, however many lessons it left.
+    let places = lessons::open(ids.clone()).pluck(Lesson::project_id).await?;
+    let open = lessons::countable(newest(places, lessons::open, |lesson| lesson.id, &mut more).await?).await?;
+    let sources = lessons::sources(&open).await?;
+    for run in sources.values().rev() {
+        let left: Vec<&Lesson> = open
+            .iter()
+            .filter(|lesson| lesson.agent_run_id == Some(run.id))
+            .collect();
+        let Some(first) = left.first() else { continue };
+        if user.can(LessonPolicy::decide, *first).await? {
+            for_you.push(Item {
+                kind: Kind::Lessons,
+                id: run.id,
+                title: match left.len() {
+                    1 => first.text.clone(),
+                    several => format!("{several} lessons from \u{201c}{}\u{201d}", title(run)),
+                },
+                place: place(run.project_id),
+                project: Some(run.project_id),
+                tier: None,
+                since: run.updated_at,
             });
         }
     }

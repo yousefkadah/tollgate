@@ -10,7 +10,7 @@ use crate::models::{Organization, User};
 /// changes nothing, and never code your rules keep from it.
 #[command("tollgate:see")]
 pub async fn see(
-    /// Nothing for how everything stands, or `run`, `rules`, `proposals` or `numbers`.
+    /// Nothing for how everything stands, or `run`, `rules`, `proposals`, `lessons` or `numbers`.
     what: Option<String>,
     /// The ID of the run, or of the version of the rules.
     id: Option<u64>,
@@ -20,8 +20,9 @@ pub async fn see(
         return Ok(1);
     };
     let Some(what) = Look::parse(what.as_deref(), id) else {
-        console
-            .error("Look at nothing in particular, or at `run <id>`, `rules <version id>`, `proposals` or `numbers`.");
+        console.error(
+            "Look at nothing in particular, or at `run <id>`, `rules <version id>`, `proposals`, `lessons` or `numbers`.",
+        );
         return Ok(2);
     };
     claude_code::starts_reading(&user, &what.says()).await?;

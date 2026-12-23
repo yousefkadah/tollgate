@@ -151,6 +151,12 @@ export function settings(document: Partial<RuleDocument>): Setting[] {
             unset: document.own_computer == null,
         },
         {
+            key: 'lessons',
+            label: 'Lessons from earlier runs',
+            value: document.lessons == null ? 'Left to other levels' : document.lessons ? 'Passed on' : 'Off',
+            unset: document.lessons == null,
+        },
+        {
             key: 'team_size',
             label: 'Agents on one task',
             value:

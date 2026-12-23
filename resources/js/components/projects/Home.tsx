@@ -27,6 +27,8 @@ export interface HomeData {
     uses: Related[];
     used_by: Related[];
     rules: { id: number; name: string; level: RuleLevel; version: number }[];
+    /** How many lessons its agents are told, unless the rules turn them off. */
+    lessons: number | null;
     may_change: boolean;
 }
 
@@ -82,6 +84,17 @@ export function ProjectHome({ home }: { home: HomeData }) {
                     </ul>
                 ) : (
                     <p className="text-sm text-muted">None are in force, so nothing can start here.</p>
+                )}
+                {home.lessons !== null && (
+                    <Link
+                        href={about('/lessons', home.id)}
+                        className="mt-3 flex items-center gap-1.5 text-sm text-muted hover:text-sign"
+                    >
+                        <Icon name="lessons" className="size-4 shrink-0" />
+                        {home.lessons === 0
+                            ? 'No lessons from earlier runs yet'
+                            : `Agents start with ${home.lessons === 1 ? '1 lesson' : `${home.lessons} lessons`}`}
+                    </Link>
                 )}
             </div>
         </section>

@@ -7,15 +7,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use tollgate_core::helper::{quoted, without_secrets};
+use tollgate_core::lesson::MOST_KEPT;
 use tollgate_core::ticket;
 
 use super::instructions;
 use crate::actions::notifications::app_url;
 use crate::actions::runs::run_url;
 use crate::actions::waiting::{self, Kind};
-use crate::actions::{metrics, own_computer, progress, rules, studies, teams};
+use crate::actions::{lessons, metrics, own_computer, progress, rules, studies, teams};
 use crate::models::{
-    AgentRun, Improvement, ImprovementState, Organization, Project, RuleSet, RuleVersion, RunEvent, RunStatus, User,
+    AgentRun, Improvement, ImprovementState, LessonState, Organization, Project, RuleSet, RuleVersion, RunEvent,
+    RunStatus, User,
 };
 use crate::support::artifacts::StoredChangeKind;
 
@@ -42,6 +44,8 @@ pub enum Look {
     Proposals,
     /// The numbers of the last thirty days.
     Numbers,
+    /// What agents learned on the projects, and what became of it.
+    Lessons,
 }
 
 impl Look {
@@ -52,6 +56,7 @@ impl Look {
             (Some("rules"), Some(id)) => Some(Look::Rules(id)),
             (Some("proposals"), None) => Some(Look::Proposals),
             (Some("numbers"), None) => Some(Look::Numbers),
+            (Some("lessons"), None) => Some(Look::Lessons),
             _ => None,
         }
     }
@@ -64,6 +69,7 @@ impl Look {
             Look::Rules(_) => "your rules".into(),
             Look::Proposals => "what was proposed".into(),
             Look::Numbers => "the numbers".into(),
+            Look::Lessons => "what agents learned".into(),
         }
     }
 }
@@ -76,6 +82,7 @@ pub async fn at(what: Look, organization: &Organization, user: &User) -> laravel
         Look::Rules(id) => rule_version(organization, id).await,
         Look::Proposals => proposals(organization).await.map(Ok),
         Look::Numbers => numbers(organization).await.map(Ok),
+        Look::Lessons => learned(organization, user).await.map(Ok),
     }
 }
 
@@ -118,6 +125,7 @@ async fn everything(organization: &Organization, user: &User) -> laravel::Result
                 Kind::Rules => format!("{}/rule-versions/{}", app_url(), item.id),
                 Kind::Proposal => format!("{}/improvements/{}", app_url(), item.id),
                 Kind::Ticket => format!("{}/autopilot", app_url()),
+                Kind::Lessons => format!("{}/lessons", app_url()),
             };
             json!({
                 "what": item.kind,
@@ -431,6 +439,50 @@ async fn proposals(organization: &Organization) -> laravel::Result<String> {
         Part::of(format!("Suggestion {}", suggestion["id"]), Some(&text), PRINTED)
     }));
     laid_out(&facts, parts.into_iter().flatten().collect())
+}
+
+async fn learned(organization: &Organization, user: &User) -> laravel::Result<String> {
+    let (mut projects, readable) = projects_of(organization).await?;
+    projects.retain(|project| project.removed_at.is_none() && readable.contains(&project.id));
+    let mut shown = lessons::shown(user, &projects).await?;
+    shown.retain(|lesson| matches!(lesson.state, LessonState::Proposed | LessonState::Kept));
+    let facts = json!({
+        "page": format!("{}/lessons", app_url()),
+        "most_kept_in_a_project": MOST_KEPT,
+        "projects": lessons::standings(user, &projects).await?.iter().map(|standing| json!({
+            "project": standing.name,
+            "the_rules_let_agents_leave_lessons": standing.on,
+            // Counted, which proves nothing: other things changed between those runs too.
+            "first_attempts_told_lessons": standing.with,
+            "first_attempts_told_none": standing.without,
+        })).collect::<Vec<_>>(),
+        "lessons": shown.iter().map(|lesson| json!({
+            "lesson": lesson.id,
+            "project": lesson.project,
+            "state": match lesson.state {
+                LessonState::Kept => "every agent on the project is told it",
+                _ => "waits for a person to keep or dismiss it",
+            },
+            "from_run": lesson.from.as_ref().map(|from| from.run),
+            "its_change_was_undone_later": lesson.undone,
+            "runs_that_said_it_no_longer_holds": lesson.doubts.iter().map(|doubt| doubt.run).collect::<Vec<_>>(),
+            "latest_runs_told_it": lesson.told.iter().map(|told| told.run).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+    });
+    let parts = shown
+        .iter()
+        .filter_map(|lesson| {
+            let mut text = lesson.text.clone();
+            if let Some(path) = &lesson.path {
+                text.push_str(&format!("\nAbout {path}"));
+            }
+            for doubt in &lesson.doubts {
+                text.push_str(&format!("\nRun {} said it no longer holds: {}", doubt.run, doubt.why));
+            }
+            Part::of(format!("Lesson {}", lesson.id), Some(&text), PRINTED)
+        })
+        .collect();
+    laid_out(&facts, parts)
 }
 
 async fn numbers(organization: &Organization) -> laravel::Result<String> {

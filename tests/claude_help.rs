@@ -8,7 +8,7 @@ mod common;
 use std::fs;
 use std::path::PathBuf;
 
-use app::actions::{rules, runs};
+use app::actions::{lessons, rules, runs};
 use app::models::{
     AgentRun, ChatgptAccount, HelperMessage, Improvement, ImprovementKind, ImprovementState, ModelProvider, ModelRoute,
     Organization, OutsideCheck, OutsideChecks, Project, Provider, ReviewDocument, Role, RuleDocument, RuleLevel,
@@ -606,11 +606,65 @@ async fn the_skills_own_examples_are_ones_tollgate_takes(app: Application) -> la
         "tollgate:see run",
         "tollgate:see rules",
         "tollgate:see proposals",
+        "tollgate:see lessons",
         "tollgate:see numbers",
         "tollgate:fill",
     ] {
         assert!(skill.contains(command), "{command}");
     }
     assert_eq!(place.project.image, IMAGE);
+    Ok(())
+}
+
+// Acceptance (V28): it says what agents learned as something they wrote, and words a lesson
+// that nobody is told until the person keeps it.
+#[laravel::test(app = common::app)]
+async fn it_reads_what_agents_learned_and_words_one(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let place = place(&mut scratch, open_rules()).await?;
+    lessons::write(&place.project, &place.person, "Run the seeder first.", Some("tests")).await?;
+    app.command("tollgate:see lessons")
+        .await
+        .assert_successful()
+        .assert_output_contains("every agent on the project is told it")
+        .assert_output_contains("| Run the seeder first.")
+        .assert_output_contains("| About tests");
+
+    let one = |text: &str| {
+        json!({
+            "note": "The next agent starts knowing it.",
+            "form": "lesson",
+            "fields": { "project": "demo", "text": text, "path": "src/" },
+        })
+    };
+    let command = handed_in(&mut scratch, &one("Port 1 is taken."));
+    app.command(&command).await.assert_successful();
+    let draft = panel(&app, &place.person).await["messages"][0]["draft"].clone();
+    assert_eq!((&draft["form"], &draft["href"]), (&json!("lesson"), &json!("/lessons")));
+    let filled = json!({ "project_id": place.project.id, "text": "Port 1 is taken.", "path": "src" });
+    assert_eq!(draft["fields"], filled);
+    assert_eq!(
+        lessons::for_the_next_run(place.project.id).await?.len(),
+        1,
+        "the person decides"
+    );
+
+    let command = handed_in(&mut scratch, &one("Read https://example.com/setup first."));
+    app.command(&command)
+        .await
+        .assert_failed()
+        .assert_error_output_contains("web address");
+
+    // What a project whose rules keep it from their Claude Code taught stays there too.
+    let set = RuleSet::find_or_fail(place.rules.rule_set_id).await?;
+    let closed = RuleDocument {
+        own_computer: Some(false),
+        ..open_rules()
+    };
+    rules::activate(rules::propose(&set, &place.person, closed, false).await?, &place.person).await?;
+    app.command("tollgate:see lessons")
+        .await
+        .assert_successful()
+        .assert_output_missing("seeder");
     Ok(())
 }

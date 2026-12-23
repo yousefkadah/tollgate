@@ -12,6 +12,7 @@ const forms: Record<DraftForm, { title: string; icon: IconName }> = {
     channel: { title: 'Add a shared channel', icon: 'notifications' },
     run: { title: 'Start a run', icon: 'runs' },
     send_back: { title: 'Send it back with notes', icon: 'reverted' },
+    lesson: { title: 'Tell every agent', icon: 'lessons' },
     page: { title: 'Open the page', icon: 'arrow' },
 };
 
@@ -39,6 +40,7 @@ const pages: Record<string, string> = {
     '/exports': 'Exports',
     '/improvements': 'Proposals',
     '/integrations': 'Integrations',
+    '/lessons': 'Lessons',
     '/metrics': 'Metrics',
     '/notifications': 'Notifications',
     '/routes': 'Models',
@@ -87,6 +89,11 @@ function values(draft: Draft): [string, string | undefined][] {
             ];
         case 'send_back':
             return [['Notes for the agent', draft.fields.notes]];
+        case 'lesson':
+            return [
+                ['What they are told', draft.fields.text],
+                ['About', draft.fields.path],
+            ];
         default:
             return [];
     }

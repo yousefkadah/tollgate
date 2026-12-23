@@ -914,15 +914,7 @@ pub(crate) fn last_object(answer: &str, member: &str) -> std::result::Result<Val
     if answer.len() > MAX_ANSWER {
         return Err(format!("its answer is longer than {} KiB", MAX_ANSWER / 1024));
     }
-    let quoted = format!("\"{member}\"");
-    let bytes = answer.as_bytes();
-    let start = (0..bytes.len()).rev().find(|&i| {
-        bytes[i] == b'{'
-            && answer[i + 1..]
-                .trim_start_matches([' ', '\t', '\n', '\r'])
-                .starts_with(&quoted)
-    });
-    let Some(start) = start else {
+    let Some(start) = object_start(answer, member) else {
         return Err(format!("its answer has no {member} object"));
     };
     let mut text = answer[start..].trim_end();
@@ -933,6 +925,18 @@ pub(crate) fn last_object(answer: &str, member: &str) -> std::result::Result<Val
         json::parse(text).map_err(|error| format!("its {member} object doesn't read as JSON: {}", error.reason))?;
     only(&value, &[member]).map_err(|key| format!("its {member} object has a member {key:?} the format doesn't"))?;
     Ok(value)
+}
+
+/// Where the last object in `answer` whose first member is `member` starts.
+pub(crate) fn object_start(answer: &str, member: &str) -> Option<usize> {
+    let quoted = format!("\"{member}\"");
+    let bytes = answer.as_bytes();
+    (0..bytes.len()).rev().find(|&i| {
+        bytes[i] == b'{'
+            && answer[i + 1..]
+                .trim_start_matches([' ', '\t', '\n', '\r'])
+                .starts_with(&quoted)
+    })
 }
 
 /// Refuses an object with a member that isn't one of `members`, naming it.

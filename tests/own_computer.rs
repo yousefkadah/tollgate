@@ -11,12 +11,13 @@ use std::path::{Path, PathBuf};
 
 use app::actions::own_computer::Next;
 use app::actions::runs::{self, NewRun};
-use app::actions::{own_computer, scorecards};
+use app::actions::{lessons, own_computer, scorecards};
 use app::config::tollgate::Tollgate;
 use app::models::{
-    AgentRun, AutomaticDocument, ByItself, ChannelKind, ClaudeAccount, Integration, JobKind, JobStatus, ModelProvider,
-    ModelRoute, NotificationChannel, NotificationEvent, Organization, Project, Provider, Role, RuleDocument, RuleLevel,
-    RuleSet, RuleStatus, RuleVersion, RunEvent, RunMode, RunStatus, User, Worker, WorkerJob, WorkerLocation,
+    AgentRun, AutomaticDocument, ByItself, ChannelKind, ClaudeAccount, Integration, JobKind, JobStatus, Lesson,
+    ModelProvider, ModelRoute, NotificationChannel, NotificationEvent, Organization, Project, Provider, Role,
+    RuleDocument, RuleLevel, RuleSet, RuleStatus, RuleVersion, RunEvent, RunMode, RunStatus, User, Worker, WorkerJob,
+    WorkerLocation,
 };
 use app::notifications::{Notice, Person, PlanNotice};
 use app::workers::coordinator;
@@ -1322,5 +1323,46 @@ async fn the_persons_claude_code_explains_the_change_and_changes_nothing(app: Ap
         .await
         .assert_failed()
         .assert_error_output_contains("isn't waiting for approval");
+    Ok(())
+}
+
+// Acceptance (V28): nobody records what is said to a person, so Claude Code leaves what it
+// learned in a file, which Tollgate reads and keeps out of the change. A project that has a
+// file by that name keeps it like any other.
+#[laravel::test(app = local_app)]
+async fn what_claude_code_learned_comes_back_beside_the_change(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let place = place(&mut scratch, rules()).await?;
+    let learned = json!({ "lessons": { "new": [{ "text": "Run the seeder first.", "path": "src" }] } });
+    let work = format!("{FIX}\nprintf '%s' '{learned}' > {}", tollgate_core::lesson::FILE);
+    let seen = claude(&mut scratch, None, &work);
+    lessons::write(&place.project, &place.person, "Port 1 is taken.", None).await?;
+
+    let run = start(&place).await?;
+    app.command(&format!("tollgate:claude {}", run.id))
+        .await
+        .assert_successful();
+    let arguments = read(seen.join("arguments"));
+    assert!(arguments.contains("1. Port 1 is taken."), "{arguments}");
+    assert!(arguments.contains(tollgate_core::lesson::FILE), "{arguments}");
+    let run = reloaded(&run).await?;
+    assert_eq!(changed(&run), ["src/lib.rs"]);
+    let left = Lesson::first_where(Lesson::agent_run_id.eq(run.id)).await?.unwrap();
+    assert_eq!(
+        (left.text.as_str(), left.path.as_deref()),
+        ("Run the seeder first.", Some("src"))
+    );
+
+    let repo = PathBuf::from(&place.project.repo);
+    fs::write(repo.join(tollgate_core::lesson::FILE), "theirs\n").unwrap();
+    common::git(&repo, &["add", "--all"]);
+    common::git(&repo, &["commit", "--quiet", "-m", "theirs"]);
+    let run = start(&place).await?;
+    app.command(&format!("tollgate:claude {}", run.id))
+        .await
+        .assert_successful();
+    let run = reloaded(&run).await?;
+    assert_eq!(changed(&run), [tollgate_core::lesson::FILE, "src/lib.rs"]);
+    assert!(Lesson::first_where(Lesson::agent_run_id.eq(run.id)).await?.is_none());
     Ok(())
 }

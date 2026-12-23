@@ -5,6 +5,8 @@ import Layout, { Section } from '../../components/Layout';
 import DraftNote from '../../components/helper/DraftNote';
 import { useDraft } from '../../components/helper/store';
 import { Icon, type IconName } from '../../components/icons';
+import { ToldList, lessonsOf } from '../../components/lessons/OnRun';
+import type { ToldLesson } from '../../components/lessons/types';
 import { Logo } from '../../components/logos';
 import { OWN_COMPUTER } from '../../components/rules/summary';
 import { Pair } from '../../components/teams/Pair';
@@ -33,6 +35,8 @@ interface Props {
     teamSizes: Record<number, number>;
     /** What the rules say about a test writer in each project. */
     testWriters: Record<number, TestWriter>;
+    /** What an agent on each project is told by earlier runs, where the rules pass that on. */
+    lessons: Record<number, ToldLesson[]>;
     /** The organization this person may add a project to here, if there is one. */
     addProject: number | null;
 }
@@ -392,6 +396,7 @@ export default function Create({
     ownComputer,
     teamSizes,
     testWriters,
+    lessons,
     addProject,
 }: Props) {
     const { id: chosen } = useChoice();
@@ -411,6 +416,7 @@ export default function Create({
     const [mode, setMode] = useState<string>(draft?.mode ?? 'build');
     const most = projectId === undefined ? 1 : (teamSizes[projectId] ?? 1);
     const writer = projectId === undefined ? undefined : testWriters[projectId];
+    const told = projectId === undefined ? [] : (lessons[projectId] ?? []);
 
     const loadTicket = () =>
         router.get(
@@ -679,6 +685,15 @@ export default function Create({
                         </label>
                         {errors.acknowledge_hidden && (
                             <p className="mt-1 text-sm text-stop">{errors.acknowledge_hidden}</p>
+                        )}
+
+                        {told.length > 0 && (
+                            <div className="mt-5">
+                                <ToldList
+                                    told={told}
+                                    says={`The agent starts with ${lessonsOf(told.length)} from earlier runs`}
+                                />
+                            </div>
                         )}
 
                         <button

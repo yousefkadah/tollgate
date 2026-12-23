@@ -32,6 +32,8 @@
 //!   made into one change.
 //! - [`test_writer`]: an agent that writes the tests and one that writes the code, held apart
 //!   by where each may write.
+//! - [`lesson`]: what one run learned about a project, when that counts, and how the runs
+//!   after it are told.
 //! - [`solo`]: when one person alone may approve their own rule change, and add projects
 //!   from the console.
 //! - [`plan`]: a person's own ChatGPT plan: what a sign-in must prove, and the token
@@ -73,6 +75,7 @@ pub mod helper;
 pub mod improvement;
 pub mod journal;
 mod json;
+pub mod lesson;
 pub mod model_key;
 pub mod own_computer;
 pub mod patch;

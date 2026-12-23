@@ -48,6 +48,9 @@ pub struct Rules {
     /// How many agents may share one task. One means there are no teams. Not in the
     /// fingerprint: a team's change is checked and approved like any other.
     pub team_size: usize,
+    /// Whether agents leave lessons and are told the kept ones. Not in the fingerprint: they
+    /// change nothing about how a change is checked or approved.
+    pub lessons: bool,
     /// The part of its team's task the run does, which `scope` is narrowed to.
     pub part: Option<Part>,
     /// Agents every level allows. `None` when no level restricts agents.
@@ -217,6 +220,7 @@ fn combine_documents(
     let mut team_levels = Vec::new();
     let mut test_levels: Vec<(&str, Vec<&str>)> = Vec::new();
     let mut tests_always = Vec::new();
+    let mut lessons = true;
     let mut automatic_levels = Vec::new();
     let mut request_levels = Vec::new();
     let mut reviews = Vec::new();
@@ -253,6 +257,7 @@ fn combine_documents(
             restricts: !document.sandboxes.is_empty() || !document.models.is_empty(),
         });
         team_levels.push(document.team_size);
+        lessons &= document.lessons.unwrap_or(true);
         if let Some(tests) = &document.tests {
             tests_always.push(tests.always);
             if !tests.paths.is_empty() {
@@ -352,6 +357,7 @@ fn combine_documents(
         services,
         own_computer: own_computer::allowed(&own_levels),
         team_size: team::most(&team_levels).map_err(invalid_rules)?,
+        lessons,
         part: None,
         agents,
         models,

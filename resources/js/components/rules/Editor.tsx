@@ -266,6 +266,9 @@ export function readDocument(value: unknown): RuleDocument | string {
     if (document.own_computer != null && typeof document.own_computer !== 'boolean') {
         return '“own_computer” must be null, true or false.';
     }
+    if (document.lessons != null && typeof document.lessons !== 'boolean') {
+        return '“lessons” must be null, true or false.';
+    }
     if (document.team_size != null && !isWhole(document.team_size)) {
         return '“team_size” must be null or a whole number.';
     }
@@ -1310,6 +1313,26 @@ export default function RulesEditor({ document, onChange, options, closedTests =
                             const next = { ...document };
                             if (choice === 'unset') delete next.own_computer;
                             else next.own_computer = choice === 'yes';
+                            onChange(next);
+                        }}
+                    />
+                </Field>
+                <Field
+                    label="Lessons from earlier runs"
+                    hint="Agents say what they learned, and later agents on the project are told what a person kept. On unless a level turns it off. Lessons are advice: they change no rule and no check."
+                >
+                    <Segmented
+                        label="Lessons from earlier runs"
+                        value={document.lessons == null ? 'unset' : document.lessons ? 'yes' : 'no'}
+                        options={[
+                            { value: 'unset', label: 'Leave to other levels' },
+                            { value: 'yes', label: 'Pass on' },
+                            { value: 'no', label: 'Off' },
+                        ]}
+                        onChange={(choice) => {
+                            const next = { ...document };
+                            if (choice === 'unset') delete next.lessons;
+                            else next.lessons = choice === 'yes';
                             onChange(next);
                         }}
                     />
