@@ -106,7 +106,8 @@ async fn a_prepared_project_is_tried_and_added_only_by_its_owner(app: Applicatio
         .assert_output_contains("tests passed")
         .assert_output_contains("Nothing is added until its owner adds it there.");
     assert_eq!(Project::query().count().await?, 0, "a suggestion is no project");
-    assert!(!common::work_dir().join("trials").join("1").exists());
+    let left = fs::read_dir(common::work_dir().join("trials")).map_or(0, Iterator::count);
+    assert_eq!(left, 0, "a trial leaves nothing behind");
 
     let suggestion = the_only().await?;
     app.get("/projects")
@@ -315,7 +316,7 @@ async fn turned_down_while_it_is_tried_it_stays_away(app: Application) -> larave
         .await
         .assert_redirect_to("/projects");
     let trial = project_suggestions::try_out(&mut tried, &Stop::new(), |_| {}).await?;
-    assert!(trial.is_some_and(|trial| trial.passed()));
+    assert!(trial.as_ref().is_some_and(|trial| trial.passed()), "{trial:?}");
     assert_eq!(ProjectSuggestion::query().count().await?, 0);
     Ok(())
 }

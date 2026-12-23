@@ -10,6 +10,7 @@
 //! under the same rule as any project they add there, exactly as it was when they read it.
 
 use std::collections::BTreeSet;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -348,10 +349,11 @@ pub async fn try_out(
     stop: &Stop,
     mut begun: impl FnMut(TrialStep),
 ) -> laravel::Result<Option<Trial>> {
-    let dir = runs::settings()
-        .work_dir()
-        .join("trials")
-        .join(suggestion.id.to_string());
+    let (trials, id) = (runs::settings().work_dir().join("trials"), suggestion.id);
+    // A new name each time: Docker Desktop can still take a folder for gone that was removed
+    // a moment ago and made again.
+    let dir = trials.join(format!("{id}-{}", laravel::str::uuid()));
+    task::spawn_blocking(move || clear_trials(&trials, id)).await??;
     let tried = try_in(&dir, suggestion, stop, &mut begun).await;
     let removed = task::spawn_blocking(move || runs::remove(&dir)).await;
     let trial = tried.as_ref().ok().filter(|_| !stop.asked()).cloned();
@@ -363,6 +365,21 @@ pub async fn try_out(
     removed??;
     tried?;
     Ok(trial)
+}
+
+/// Removes what a trial of suggestion `id` left behind if it was cut off.
+fn clear_trials(trials: &Path, id: u64) -> laravel::Result<()> {
+    let Ok(left) = fs::read_dir(trials) else {
+        return Ok(());
+    };
+    for entry in left {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name.to_string_lossy().split('-').next() == Some(id.to_string().as_str()) {
+            runs::remove(&entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 async fn try_in(
