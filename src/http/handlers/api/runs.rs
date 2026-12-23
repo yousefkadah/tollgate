@@ -33,6 +33,10 @@ pub struct SubmitRun {
     /// started on the run's page.
     #[serde(default)]
     start_at_once: bool,
+    /// Whether another agent writes the tests first, and whoever writes the code can't touch
+    /// them.
+    #[serde(default)]
+    tests_first: bool,
 }
 
 /// What an API client may read about a run: its progress and hashes, never the patch,
@@ -119,6 +123,7 @@ pub async fn store(input: ValidRequest<SubmitRun>) -> laravel::Result<(StatusCod
             team: form.team.then_some(Wanted {
                 see_first: !form.start_at_once,
             }),
+            tests_first: form.tests_first,
         },
     )
     .await?;

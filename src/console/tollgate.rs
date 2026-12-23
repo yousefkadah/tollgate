@@ -45,6 +45,9 @@ pub async fn run(
     /// Let the team start without anyone having read its plan.
     #[arg(long, requires = "team")]
     start_at_once: bool,
+    /// Have another agent write the tests first. Whoever writes the code can't touch them.
+    #[arg(long)]
+    tests_first: bool,
     console: &mut Console,
 ) -> laravel::Result<u8> {
     let Some(mode) = parse_mode(&mode) else {
@@ -75,6 +78,7 @@ pub async fn run(
             team: team.then_some(Wanted {
                 see_first: !start_at_once,
             }),
+            tests_first,
         },
     )
     .await?;

@@ -30,6 +30,8 @@
 //!   tickets someone marked.
 //! - [`team`]: several agents that share one task: who may write what, and joining what they
 //!   made into one change.
+//! - [`test_writer`]: an agent that writes the tests and one that writes the code, held apart
+//!   by where each may write.
 //! - [`solo`]: when one person alone may approve their own rule change, and add projects
 //!   from the console.
 //! - [`plan`]: a person's own ChatGPT plan: what a sign-in must prove, and the token
@@ -86,6 +88,7 @@ pub mod seal;
 pub mod solo;
 pub mod structure;
 pub mod team;
+pub mod test_writer;
 pub mod ticket;
 pub mod tree;
 pub mod verify;

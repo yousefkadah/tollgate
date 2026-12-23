@@ -106,6 +106,7 @@ fn new_run(see_first: bool) -> NewRun {
         improvement: None,
         by_itself: None,
         team: Some(Wanted { see_first }),
+        tests_first: false,
     }
 }
 
@@ -1176,6 +1177,8 @@ async fn every_step_gets_a_queue_job_of_its_own(app: Application) -> laravel::Re
         on_workers: false,
         on_own_computer: false,
         rests: true,
+        without_lead: false,
+        tests_first: false,
     };
     let run = app
         .workflow(workflow)

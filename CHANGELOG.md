@@ -13,6 +13,13 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - **Your rules set how many may share a task,** under **Agents and models**: up to 8, 4 when no rule says, or 1 for no teams.
 - A team uses more of your plan or budget than one agent. It suits a big task that splits well, such as an API, its page and its docs.
 
+**Tests by another agent**
+
+- **No agent grades its own work.** Turn on **Another agent writes the tests first** when you start a run. One agent writes the tests from your task and can change nothing else. Another writes the code and can't change, add or delete a test. You approve one change with both in it. It works for one agent and for a team, in the sandbox and on your own Claude plan, and it costs a second agent.
+- **See what the tests prove.** Tollgate runs your checks on the new tests before there is any code. The run's page and the approval show which checks failed without the code and pass with it, and say so when the tests prove nothing.
+- **When the checks fail,** the tests stay as they are and only the code is worked on again. When you send a change back, the test writer reads your notes first.
+- **Your rules have a Tests section.** It says where tests are, and keeps every agent that writes code off them in every run. It can ask for a test writer every time. If your rules protect your tests today, the start form offers to let only a test writer in, as a rule change for you to approve.
+
 **Help on every page**
 
 - **Ask your own Claude Code about the page you are on.** Every page starts with questions that fit it, such as **Explain this change**, **What should I check before I approve?**, **Which rules am I missing?** or **What needs me now?** Press one, paste the line in Claude Code, and the answer appears beside the page, on the Claude plan you already have. It can fill in a form for you to read and send: a task, stricter rules, or the notes to send a change back with. It can't approve, save or start anything. For now this is for someone who works alone, on the computer Tollgate runs on.

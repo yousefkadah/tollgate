@@ -155,12 +155,22 @@ async fn waiting_in(runs: Builder<AgentRun>) -> laravel::Result<Vec<AgentRun>> {
         .await
 }
 
-/// Has this terminal alone work on the team of `run`, until the file is dropped. `None` if
-/// another one does.
-pub fn hold(run: &AgentRun) -> laravel::Result<Option<fs::File>> {
+/// A team that this terminal alone works on, until this is dropped.
+pub struct Held(fs::File);
+
+impl Drop for Held {
+    /// Closing the file isn't enough: a program that is just being started has a copy of it for a
+    /// moment, and the lock would last as long.
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+/// Has this terminal alone work on the team of `run`. `None` if another one does.
+pub fn hold(run: &AgentRun) -> laravel::Result<Option<Held>> {
     let held = fs::File::open(RunDirs::of(run.id).root)?;
     match held.try_lock() {
-        Ok(()) => Ok(Some(held)),
+        Ok(()) => Ok(Some(Held(held))),
         Err(fs::TryLockError::WouldBlock) => Ok(None),
         Err(fs::TryLockError::Error(error)) => Err(error.into()),
     }
@@ -206,9 +216,24 @@ pub async fn next_attempt(id: u64) -> laravel::Result<Option<AgentRun>> {
     let next = AgentRun::first_where(AgentRun::previous_run_id.eq(id) & AgentRun::by_itself.eq(ByItself::FailedChecks))
         .await?;
     Ok(match next {
-        Some(next) if coordinator::persons_job(&next).await?.is_some() => Some(next),
+        Some(next) if open_job(&next).await?.is_some() => Some(next),
         _ => None,
     })
+}
+
+/// The job of `run` that waits for its person, or the first one among its parts.
+async fn open_job(run: &AgentRun) -> laravel::Result<Option<WorkerJob>> {
+    if let Some(job) = coordinator::persons_job(run).await? {
+        return Ok(Some(job));
+    }
+    if run.has_parts() {
+        for part in teams::parts(run.id).await? {
+            if let Some(job) = coordinator::persons_job(&part).await? {
+                return Ok(Some(job));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// The version of the person's Claude Code, or `None` if this computer has none.
@@ -394,7 +419,7 @@ impl Session {
     /// Returns its answer, or why there is none.
     pub async fn plan(&self) -> laravel::Result<Result<String, String>> {
         let rules = rules::for_run(&self.run).await?;
-        let task = teams::lead_task(&runs::agent_task(&self.run).await?, &rules);
+        let task = teams::lead_task(&self.run, &runs::agent_task(&self.run).await?, &rules);
         fs::write(self.root.join("task"), task)?;
         guides::ask(&self.root, &self.folder, self.patience()).await
     }
@@ -574,16 +599,9 @@ pub async fn tidy() -> laravel::Result<()> {
 /// Where the person stands with a run that waits for them, for its page. One command is for
 /// a whole team.
 pub async fn standing(run: &AgentRun) -> laravel::Result<Option<Value>> {
-    let mut job = coordinator::persons_job(run).await?;
-    if job.is_none() && run.team {
-        for part in teams::parts(run.id).await? {
-            job = coordinator::persons_job(&part).await?;
-            if job.is_some() {
-                break;
-            }
-        }
-    }
-    let Some(job) = job else { return Ok(None) };
+    let Some(job) = open_job(run).await? else {
+        return Ok(None);
+    };
     Ok(Some(json!({
         "command": typed_for("tollgate:claude", run.team_run_id.unwrap_or(run.id))?,
         "opened_at": job.claimed_at,
@@ -824,8 +842,13 @@ fn prompt(run: &AgentRun, project: &Project, read_only: &[String], task: &str, u
     );
     if !read_only.is_empty() {
         let shown: Vec<&str> = read_only.iter().take(40).map(String::as_str).collect();
+        // What is closed to one agent of several may be another's to change.
+        let closed = match run.is_part() {
+            true => "Your part of the work may not touch these paths, though another agent's may",
+            false => "The rules protect these paths",
+        };
         text.push_str(&format!(
-            "The rules protect these paths, and a change that touches one is refused: {}{}\n",
+            "{closed}. A change that touches one is refused: {}{}\n",
             shown.join(", "),
             if read_only.len() > shown.len() {
                 " and more."

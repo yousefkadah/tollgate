@@ -1,4 +1,4 @@
-import type { AgentRun, PartState, PlannedPart, RunStep, Team } from '../../types';
+import type { AgentRun, PartState, PlannedPart, RunStep, Team, TestsAlone } from '../../types';
 
 /** How one place in a team's picture stands. `you` waits for a person. */
 export type Mark = 'idle' | 'now' | 'you' | 'done' | 'bad';
@@ -30,11 +30,16 @@ export function stepsOf(parts: PlannedPart[]): number[][] {
     return numbers.map((step) => parts.flatMap((part, index) => (part.step === step ? [index] : [])));
 }
 
-/** What happens, in order, to a task that a team shares. */
-export function scenesOf(parts: PlannedPart[]): Scene[] {
+/** The parts that write code. A test writer isn't one of them. */
+export const coders = <P extends PlannedPart>(parts: P[]): P[] => parts.filter((part) => !part.tests);
+
+/** Whether an agent's part is done, now or in an earlier attempt. */
+export const isDone = (state: PartState) => state === 'done' || state === 'kept';
+
+/** What happens, in order, to a task that several agents share. Only a lead plans first. */
+export function scenesOf(parts: PlannedPart[], led = true): Scene[] {
     return [
-        { at: 'lead' },
-        { at: 'plan' },
+        ...(led ? [{ at: 'lead' } as const, { at: 'plan' } as const] : []),
         ...stepsOf(parts).map((_, index): Scene => ({ at: 'step', step: index })),
         { at: 'join' },
         { at: 'checks' },
@@ -43,9 +48,9 @@ export function scenesOf(parts: PlannedPart[]): Scene[] {
 }
 
 /** The picture while `scene` happens and everything before it went well. */
-export function during(scene: Scene, parts: PlannedPart[]): Drawn {
+export function during(scene: Scene, parts: PlannedPart[], led = true): Drawn {
     const steps = stepsOf(parts);
-    const order = scenesOf(parts);
+    const order = scenesOf(parts, led);
     const now = order.findIndex((one) => one.at === scene.at && ('step' in one ? one.step : 0) === stepIn(scene));
     const mark = (at: Scene['at'], here: Mark = 'now'): Mark => {
         const place = order.findIndex((one) => one.at === at);
@@ -74,12 +79,12 @@ export function standing(run: Pick<AgentRun, 'status'>, team: Team, steps: RunSt
     const at = (key: string) => steps.find((step) => step.key === key)?.state ?? 'waiting';
     const mark = (key: string, here: Mark = 'now'): Mark =>
         ({ done: 'done', current: here, failed: 'bad', waiting: 'idle' })[at(key)] as Mark;
-    const planned = team.plan !== null || team.failure !== null;
+    const planned = !team.led || team.plan !== null || team.failure !== null;
     const stopped = at('sealed') === 'failed' || at('plan') === 'failed';
     const joined = (step: number): Mark => (step < team.joined_steps ? 'done' : 'idle');
     return {
         lead: planned ? 'done' : stopped ? 'bad' : 'now',
-        plan: at('plan') === 'done' ? 'done' : planned ? (stopped ? 'bad' : 'you') : 'idle',
+        plan: !team.led || at('plan') === 'done' ? 'done' : planned ? (stopped ? 'bad' : 'you') : 'idle',
         parts: parts.map((part) => part.state),
         joins: stepsOf(parts).map((_, step, all) => {
             if (step < all.length - 1 || joined(step) === 'idle') return joined(step);
@@ -95,8 +100,8 @@ export function standing(run: Pick<AgentRun, 'status'>, team: Team, steps: RunSt
 }
 
 /** The scene the picture has got to, for playing up to it. */
-export function reached(drawn: Drawn, parts: PlannedPart[]): number {
-    const scenes = scenesOf(parts);
+export function reached(drawn: Drawn, parts: PlannedPart[], led = true): number {
+    const scenes = scenesOf(parts, led);
     const steps = stepsOf(parts);
     const begun = (scene: Scene) =>
         scene.at === 'step'
@@ -120,14 +125,23 @@ export function says(scene: Scene, parts: PlannedPart[], asked: { see_first: boo
                 ? 'A person reads the plan, changes what they like, and starts it. That approves no code.'
                 : 'The agents start by themselves, as whoever started the run asked.';
         case 'step': {
-            const count = stepsOf(parts)[scene.step].length;
-            const own = count === 1 ? 'in its own sealed copy' : 'each in its own sealed copy';
+            const places = stepsOf(parts)[scene.step];
+            if (parts[places[0]].tests) {
+                return 'One agent writes the tests, and can write nothing else. There is no code for them yet.';
+            }
+            const tested = parts.some((part) => part.tests);
+            const own = places.length === 1 ? 'in its own sealed copy' : 'each in its own sealed copy';
+            if (tested && scene.step === 1) {
+                return `${places.length === 1 ? 'Another agent writes the code' : agents(places.length)}, ${own} with the tests in it. The tests are locked. Meanwhile your checks run on them without the code.`;
+            }
             return scene.step === 0
-                ? `${agents(count)}, ${own}. Every file outside its part is locked.`
-                : `${agents(count)}, ${own} that holds what the agents before made.`;
+                ? `${agents(places.length)}, ${own}. Every file outside its part is locked.`
+                : `${agents(places.length)}, ${own} that holds what the agents before made.`;
         }
         case 'join':
-            return 'Tollgate puts the parts together into one change, and holds all of it to your rules.';
+            return coders(parts).length < parts.length && parts.length === 2
+                ? 'Tollgate puts the tests and the code together into one change, and holds all of it to your rules.'
+                : 'Tollgate puts the parts together into one change, and holds all of it to your rules.';
         case 'checks':
             return 'A clean sandbox no agent touched runs your checks on the whole change.';
         case 'person':
@@ -137,24 +151,28 @@ export function says(scene: Scene, parts: PlannedPart[], asked: { see_first: boo
     }
 }
 
-/** How a team's run ended, in plain words, or null while it goes on. */
+/** How the run of several agents ended, in plain words, or null while it goes on. */
 export function ending(run: Pick<AgentRun, 'status'>, team: Team): string | null {
     const broken = team.plan?.parts.find((part) => part.state === 'failed');
+    const who = team.led ? 'the team' : 'the run';
+    const parts = team.led ? 'The parts' : 'The tests and the code';
     switch (run.status) {
         case 'failed':
             if (!team.plan) return 'It stopped before there was a plan.';
-            if (broken) return `“${broken.title}” didn’t work out, so the team stopped and made no change.`;
+            if (broken) return `“${broken.title}” didn’t work out, so ${who} stopped and made no change.`;
             return team.joined_steps === stepsOf(team.plan.parts).length
-                ? 'The parts became one change, and that change didn’t pass.'
-                : 'The team stopped before its parts were one change.';
+                ? `${parts} became one change, and that change didn’t pass.`
+                : `${team.led ? 'The team' : 'The run'} stopped before its parts were one change.`;
         case 'rejected':
-            return 'The parts became one change, and your rules refused it.';
+            return `${parts} became one change, and your rules refused it.`;
         case 'stopped':
-            return 'A person stopped the team, and every agent with it.';
+            return `A person stopped ${who}, and every agent with it.`;
         case 'declined':
-            return 'The team made one change, and a person declined it.';
+            return `${team.led ? 'The team' : 'The two agents'} made one change, and a person declined it.`;
         case 'sent_back':
-            return 'A person sent the change back. One agent goes on from what the team made.';
+            return team.plan?.parts.some((part) => part.tests)
+                ? 'A person sent the change back. The test writer reads their notes first, and then one agent goes on with the code.'
+                : 'A person sent the change back. One agent goes on from what the team made.';
         case 'delivered':
             return 'One change, approved and delivered.';
         case 'completed':
@@ -163,6 +181,82 @@ export function ending(run: Pick<AgentRun, 'status'>, team: Team): string | null
             return 'The change wasn’t delivered.';
         default:
             return null;
+    }
+}
+
+/** How a check stands on the tests alone and on the whole change. */
+export interface Proof {
+    name: string;
+    /** Whether it passes with the code, once it ran on both together. */
+    with: boolean | null;
+}
+
+/** The checks that failed on the tests alone, each with what it says of the whole change. */
+export function proofs(tests: TestsAlone, report: { checks: { name: string; passed: boolean }[] } | null): Proof[] {
+    return tests.checks.map((name) => ({
+        name,
+        with: report?.checks.find((check) => check.name === name)?.passed ?? null,
+    }));
+}
+
+/** How good a sign what the tests did is, and what it means in plain words. */
+export function verdict(
+    tests: TestsAlone,
+    found: Proof[],
+): { tone: 'now' | 'good' | 'warn'; title: string; text: string } {
+    switch (tests.state) {
+        case 'trying':
+            return {
+                tone: 'now',
+                title: 'Trying the tests without the code',
+                text: 'They should fail now. If they pass already, they prove nothing about this change.',
+            };
+        case 'asks':
+            if (found.some((proof) => proof.with === false)) {
+                return {
+                    tone: 'warn',
+                    title: 'The code doesn’t do what the tests ask for yet',
+                    text: 'What failed without the code still fails with it.',
+                };
+            }
+            return found.every((proof) => proof.with)
+                ? {
+                      tone: 'good',
+                      title: 'The tests prove something',
+                      text:
+                          found.length === 1
+                              ? `The check “${found[0].name}” fails without the code and passes with it.`
+                              : `${found.length} checks fail without the code and pass with it.`,
+                  }
+                : {
+                      tone: 'now',
+                      title: 'The tests fail without the code, as they should',
+                      text: 'They ask for something the project doesn’t do yet. Now the code has to do it.',
+                  };
+        case 'nothing':
+            return {
+                tone: 'warn',
+                title: 'The tests prove nothing about this change',
+                text: 'Your checks passed on them before there was any code. That is fine for a tidy-up. For anything new, read the tests closely.',
+            };
+        case 'none':
+            return {
+                tone: 'warn',
+                title: 'There are no new tests',
+                text: 'The test writer wrote none. Read why in what it said.',
+            };
+        case 'unclear':
+            return {
+                tone: 'warn',
+                title: 'Nobody knows what the tests prove',
+                text: 'Your checks didn’t finish on the tests alone.',
+            };
+        case 'untried':
+            return {
+                tone: 'warn',
+                title: 'The tests weren’t tried without the code',
+                text: tests.reason ?? 'So nobody knows whether they ask for anything new.',
+            };
     }
 }
 

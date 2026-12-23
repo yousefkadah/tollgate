@@ -83,6 +83,7 @@ function values(draft: Draft): [string, string | undefined][] {
                 ['Task', draft.fields.task],
                 ['Mode', draft.fields.mode],
                 ['Who works on it', draft.fields.team ? 'A team of agents' : undefined],
+                ['Tests', draft.fields.tests_first ? 'Written first, by another agent' : undefined],
             ];
         case 'send_back':
             return [['Notes for the agent', draft.fields.notes]];

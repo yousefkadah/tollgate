@@ -30,7 +30,7 @@ export interface DraftFields {
     };
     rules: { rule_set: number; name: string; based_on?: number; document: RuleDocument };
     channel: { kind: string; name?: string; team?: string; events?: EventKey[] };
-    run: { project_id: number; task: string; mode: string; team?: boolean };
+    run: { project_id: number; task: string; mode: string; team?: boolean; tests_first?: boolean };
     send_back: { run: number; notes: string };
     page: Record<string, never>;
 }

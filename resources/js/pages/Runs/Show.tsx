@@ -18,6 +18,8 @@ import { RunMap } from '../../components/map/RunMap';
 import { Stepper, type StepperItem, groupOf, stepDetail, whereItIs } from '../../components/progress';
 import { kindPaths } from '../../components/proposals';
 import { PartNote, TeamCard } from '../../components/teams/TeamCard';
+import { TestsProof } from '../../components/teams/TestsProof';
+import { coders, isDone } from '../../components/teams/scenes';
 import type {
     AgentRun,
     AttemptBefore,
@@ -250,15 +252,17 @@ export default function Show({
 
             {canStop && !ownComputer && stopping && (
                 <div className="mb-6 rounded-xl border border-stop/40 bg-white p-4 text-sm shadow-sm">
-                    <p className="font-medium">{part ? 'Stop the whole team?' : 'Stop this run?'}</p>
+                    <p className="font-medium">
+                        {part ? (part.tested ? 'Stop the whole run?' : 'Stop the whole team?') : 'Stop this run?'}
+                    </p>
                     <StopForm
                         runId={run.id}
                         says={
                             team || part
-                                ? 'Every agent of the team ends now, and what they have done is thrown away. Nothing is delivered.'
+                                ? 'Every agent on it ends now, and what they have done is thrown away. Nothing is delivered.'
                                 : 'Its agent ends now, and what it has done is thrown away. Nothing is delivered.'
                         }
-                        stop={part ? 'Stop the team' : 'Stop the run'}
+                        stop={part && !part.tested ? 'Stop the team' : 'Stop the run'}
                         keep="Let it go on"
                         onKeep={() => setStopping(false)}
                     />
@@ -366,9 +370,11 @@ export default function Show({
                         </p>
                         {next.by_itself === 'failed_checks' ? (
                             <p className="mt-0.5">
-                                {team
-                                    ? 'One agent goes on from what the team made. It was told what failed.'
-                                    : 'The next attempt was told what failed, and starts from the same source.'}
+                                {run.tests_first
+                                    ? 'The tests stay as they are. An agent works on the code again, and was told what failed.'
+                                    : team
+                                      ? 'One agent goes on from what the team made. It was told what failed.'
+                                      : 'The next attempt was told what failed, and starts from the same source.'}
                                 {run.agent === OWN_COMPUTER && ' It waits for whoever started this one to open it.'}
                             </p>
                         ) : next.by_itself === 'answered_request' ? (
@@ -541,6 +547,8 @@ export default function Show({
                     attemptsLeft={attempts.max - run.attempt}
                     approvedByYou={approvedByYou}
                     team={run.team || run.carries_on}
+                    tested={run.tests_first}
+                    proof={team?.tests && <TestsProof tests={team.tests} report={run.report} />}
                     stillNeeded={stillNeeded}
                     challenger={run.challenger && challengerRan(run.challenger) ? run.challenger : null}
                 />
@@ -612,7 +620,7 @@ export default function Show({
 
             {run.report && (
                 <Section
-                    title="Independent verification"
+                    title={part?.tests ? 'The tests alone, without the code' : 'Independent verification'}
                     aside={
                         <span className="text-xs text-muted">
                             {run.report.isolated ? 'isolated' : 'NOT isolated'} {run.report.sandbox} ·{' '}
@@ -620,6 +628,12 @@ export default function Show({
                         </span>
                     }
                 >
+                    {part?.tests && (
+                        <p className="mb-3 text-sm text-muted">
+                            Your checks ran on these tests before there was any code for them. One that fails here and
+                            passes on the whole change shows that the tests ask for something new.
+                        </p>
+                    )}
                     {(run.report.services ?? []).length > 0 && (
                         <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-rule bg-white px-4 py-3 text-sm">
                             <span className="text-xs text-muted">Ran beside</span>
@@ -859,6 +873,8 @@ function ApprovalPanel({
     attemptsLeft,
     approvedByYou,
     team,
+    tested,
+    proof,
     stillNeeded,
     challenger,
 }: {
@@ -871,6 +887,10 @@ function ApprovalPanel({
     approvedByYou: boolean;
     /** Whether a team made the change, so the next attempt goes on from it. */
     team: boolean;
+    /** Whether another agent wrote the tests. */
+    tested: boolean;
+    /** What those tests prove. */
+    proof: ReactNode;
     stillNeeded: Requirement[];
     challenger: ChallengerDraw | null;
 }) {
@@ -894,6 +914,7 @@ function ApprovalPanel({
                     </span>
                 </p>
             )}
+            {proof && <div className="mt-3">{proof}</div>}
             {stillNeeded.length > 0 && (
                 <div className="mt-3 text-sm">
                     <p className="font-medium">Still needed before delivery:</p>
@@ -944,7 +965,15 @@ function ApprovalPanel({
                         : 'You cannot approve this change.'}
                 </p>
             )}
-            {canDecline && <NotReady runId={runId} canSendBack={canSendBack} attemptsLeft={attemptsLeft} team={team} />}
+            {canDecline && (
+                <NotReady
+                    runId={runId}
+                    canSendBack={canSendBack}
+                    attemptsLeft={attemptsLeft}
+                    team={team}
+                    tested={tested}
+                />
+            )}
         </section>
     );
 }
@@ -958,11 +987,13 @@ function NotReady({
     canSendBack,
     attemptsLeft,
     team,
+    tested,
 }: {
     runId: number;
     canSendBack: boolean;
     attemptsLeft: number;
     team: boolean;
+    tested: boolean;
 }) {
     const drafted = useDraft('send_back');
     const draft = canSendBack && drafted?.fields.run === runId ? drafted.fields : null;
@@ -1014,12 +1045,16 @@ function NotReady({
                     {({ errors, processing }) => (
                         <>
                             <label htmlFor="notes" className="mb-1 block text-sm font-medium">
-                                What should the agent change?
+                                {tested
+                                    ? 'What should change, in the tests or the code?'
+                                    : 'What should the agent change?'}
                             </label>
                             <p className="mb-2 text-xs text-muted">
-                                {team
-                                    ? 'One agent goes on from the change as it is, with your notes.'
-                                    : 'The agent tries again from the same source with your notes and its last change.'}{' '}
+                                {tested
+                                    ? 'The test writer reads your notes first and changes the tests if they call for it. Then an agent goes on with the code.'
+                                    : team
+                                      ? 'One agent goes on from the change as it is, with your notes.'
+                                      : 'The agent tries again from the same source with your notes and its last change.'}{' '}
                                 The new attempt is checked and verified again and needs its own approvals.{' '}
                                 {attemptsLeft === 1
                                     ? 'This is the last attempt the rules allow.'
@@ -1152,7 +1187,7 @@ function StopForm({
 /** The steps of a team on a person's own computer, as their terminal goes through them. */
 function teamSteps(team: Team): StepperItem[] {
     const parts = team.plan?.parts ?? [];
-    const done = parts.filter((part) => part.state === 'done').length;
+    const done = parts.filter((part) => isDone(part.state)).length;
     const planned = team.plan !== null || team.failure !== null;
     const started = team.started_at !== null;
     return [
@@ -1170,6 +1205,33 @@ function teamSteps(team: Team): StepperItem[] {
             label: 'The agents work',
             detail: started ? `${done} of ${parts.length} done` : 'At the same time where they can',
             state: started ? 'current' : 'waiting',
+        },
+        { label: 'One change', detail: 'Tollgate joins and checks it', state: 'waiting' },
+    ];
+}
+
+/** The same for a test writer and whoever writes the code. */
+function pairSteps(team: Team, opened: boolean): StepperItem[] {
+    const parts = team.plan?.parts ?? [];
+    const tests = parts.find((part) => part.tests);
+    const written = tests !== undefined && isDone(tests.state);
+    const coding = coders(parts)[0]?.state === 'working' && opened;
+    return [
+        {
+            label: 'The tests get written',
+            detail: written
+                ? tests.state === 'kept'
+                    ? 'Kept from last time'
+                    : 'Written, and locked'
+                : opened
+                  ? 'Claude Code works by itself'
+                  : 'Start it in a terminal on this computer',
+            state: written ? 'done' : 'current',
+        },
+        {
+            label: 'Work in Claude Code',
+            detail: coding ? 'Leave with /exit when it is done' : 'It opens for the code',
+            state: written ? 'current' : 'waiting',
         },
         { label: 'One change', detail: 'Tollgate joins and checks it', state: 'waiting' },
     ];
@@ -1207,7 +1269,7 @@ function OnTheirComputer({
                 <div className="min-w-44 flex-1">
                     <h2 id="own-computer" className="text-lg font-semibold">
                         {yours
-                            ? team
+                            ? team?.led
                                 ? 'Your turn: run your team'
                                 : opened
                                   ? 'Claude Code is open on your computer'
@@ -1229,7 +1291,9 @@ function OnTheirComputer({
                 <Stepper
                     items={
                         team
-                            ? teamSteps(team)
+                            ? team.led
+                                ? teamSteps(team)
+                                : pairSteps(team, opened)
                             : [
                                   {
                                       label: 'Open it',
@@ -1274,11 +1338,13 @@ function OnTheirComputer({
                     <div className="mt-5">
                         <CommandBox command={standing.command ?? ''} />
                         <p className="mt-2 text-xs text-muted">
-                            {team
-                                ? 'One command does it all: it plans, shows you the plan, and runs the agents at the same time. The agents can read and edit files in their own copy, and can run nothing. Stopped halfway? The same command goes on where it was.'
-                                : opened
-                                  ? 'Closed the terminal? Your work is kept. The same command hands it over, or goes on where you were.'
-                                  : 'Claude Code first asks whether you trust the folder, which is a copy of your project. It runs outside Tollgate’s sandbox, so read what it asks to do before you allow it.'}
+                            {team && !team.led
+                                ? 'First Claude Code writes the tests by itself, where it can read and edit files in its own copy and can run nothing. Then it opens for you, and you write the code with it. It asks whether you trust the folder, which is a copy of your project outside Tollgate’s sandbox, so read what it asks to do before you allow it.'
+                                : team
+                                  ? 'One command does it all: it plans, shows you the plan, and runs the agents at the same time. The agents can read and edit files in their own copy, and can run nothing. Stopped halfway? The same command goes on where it was.'
+                                  : opened
+                                    ? 'Closed the terminal? Your work is kept. The same command hands it over, or goes on where you were.'
+                                    : 'Claude Code first asks whether you trust the folder, which is a copy of your project. It runs outside Tollgate’s sandbox, so read what it asks to do before you allow it.'}
                         </p>
                     </div>
                 )}

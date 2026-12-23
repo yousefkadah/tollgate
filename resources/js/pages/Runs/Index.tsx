@@ -125,6 +125,17 @@ export default function Index({ runs, projects, steps, agents, addProject }: Pro
                                                                     : 'Team'}
                                                             </span>
                                                         )}
+                                                        {run.tests_first && (
+                                                            <span
+                                                                title="One agent writes the tests, another the code"
+                                                                className="flex shrink-0 items-center gap-1 rounded-full bg-tint px-2 py-0.5 text-xs font-medium text-sign"
+                                                            >
+                                                                <Icon name="lock" className="size-3" />
+                                                                <span className="sr-only sm:not-sr-only">
+                                                                    Tests first
+                                                                </span>
+                                                            </span>
+                                                        )}
                                                         {run.attempt > 1 && (
                                                             <span className="flex shrink-0 items-center gap-1 rounded-full bg-amber/25 px-2 py-0.5 text-xs font-medium">
                                                                 <Icon name="reverted" className="size-3" />

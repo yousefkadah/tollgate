@@ -205,7 +205,7 @@ fn a_plan_hashes_to_what_it_says() {
 #[test]
 fn the_lead_is_told_the_task_the_limit_and_what_to_leave_alone() {
     let scope = scope_of(&["src/**"], &["src/auth/**"]);
-    let task = plan_task("Round prices the same way everywhere.", &scope, 3);
+    let task = plan_task("Round prices the same way everywhere.", &scope, 3, None);
     for told in [
         "Round prices the same way everywhere.",
         "src/auth/**",

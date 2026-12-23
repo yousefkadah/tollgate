@@ -1,11 +1,11 @@
 import type { ReactNode } from 'react';
 
-import type { PartState, PlannedPart, TeamPart } from '../../types';
+import type { PartState, PlannedPart, TeamPart, TestsAlone } from '../../types';
 import { Icon, type IconName } from '../icons';
 import { Logo, agentLogos } from '../logos';
 import { lasting } from '../map/LoopScene';
 import { agentName } from '../map/story';
-import { type Drawn, type Mark, stepsOf } from './scenes';
+import { type Drawn, type Mark, isDone, stepsOf } from './scenes';
 
 /** How a way between two places stands. */
 type Way = 'idle' | 'on' | 'passed' | 'bad';
@@ -22,6 +22,7 @@ const wayInto: Record<PartState, Way> = {
     waiting: 'on',
     working: 'on',
     done: 'passed',
+    kept: 'passed',
     failed: 'bad',
     stopped: 'idle',
 };
@@ -126,11 +127,50 @@ function Joint({ mark, icon, says }: { mark: Mark; icon: IconName; says: string 
     );
 }
 
+/**
+ * What stands between whoever writes the tests and whoever writes the code: a wall with a lock
+ * on it, shut once the tests are there, and what the checks say of them without the code.
+ */
+function Wall({ mark, tests }: { mark: Mark; tests: TestsAlone['state'] | null }) {
+    const shut = mark === 'done';
+    const [note, tone] = shut && tests ? tried[tests] : [shut ? 'Nobody changes them now' : 'Keeps them apart', ''];
+    const wall = `h-7 ${shut ? 'w-1 rounded-full bg-sign' : 'w-0 border-l-2 border-dashed border-muted/50'}`;
+    return (
+        <li className="flex shrink-0 items-center gap-3 @3xl:grid @3xl:w-20 @3xl:grid-rows-[1fr_auto_1fr] @3xl:justify-items-center @3xl:gap-0 @3xl:text-center">
+            <span className={`hidden self-end @3xl:block ${wall}`} />
+            <span
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors duration-500 ${
+                    shut ? 'bg-sign text-white' : 'border-2 border-dashed border-rule bg-white text-muted'
+                }`}
+            >
+                <Icon name="lock" className="size-5" />
+            </span>
+            <span className="min-w-0 self-start">
+                <span className={`mx-auto mb-1 hidden @3xl:block ${wall}`} />
+                <span className="block text-sm font-medium">
+                    {shut ? (tests === 'none' ? 'No new tests' : 'Tests locked') : 'The wall'}
+                </span>
+                <span className={`block text-xs ${tone || 'text-muted'}`}>{note}</span>
+            </span>
+        </li>
+    );
+}
+
+const tried: Record<TestsAlone['state'], [string, string]> = {
+    none: ['The old ones stay locked', 'text-muted'],
+    trying: ['Being tried', 'font-medium text-live-deep'],
+    asks: ['Fail without the code', 'font-medium text-sign'],
+    nothing: ['Pass without the code', 'font-medium text-ink'],
+    unclear: ['Didn’t finish', 'text-muted'],
+    untried: ['Not tried', 'text-muted'],
+};
+
 const lanes: Record<PartState, string> = {
     later: 'border-dashed border-rule bg-white',
     waiting: 'border-live/60 bg-white',
     working: 'border-live bg-live/10',
     done: 'border-sign/40 bg-tint/60',
+    kept: 'border-sign/40 bg-tint/60',
     failed: 'border-stop bg-stop/5',
     stopped: 'border-rule bg-paper/60',
 };
@@ -140,15 +180,28 @@ const faces: Record<PartState, string> = {
     waiting: '',
     working: 'map-bob',
     done: '',
+    kept: '',
     failed: '',
     stopped: 'opacity-50 grayscale',
 };
 
 /** Where one agent is, in a few words. */
-export function partSays(part: PlannedPart & Partial<TeamPart>, state: PartState, own: boolean): string {
+export function partSays(
+    part: PlannedPart & Partial<TeamPart>,
+    state: PartState,
+    own: boolean,
+    /** Whether it is the first after a test writer. */
+    after = false,
+): string {
     switch (state) {
         case 'later':
-            return part.step === 1 ? 'Starts with the plan' : `Waits for step ${part.step - 1}`;
+            return part.tests
+                ? 'Goes first'
+                : after
+                  ? 'Waits for the tests'
+                  : part.step === 1
+                    ? 'Starts with the plan'
+                    : `Waits for step ${part.step - 1}`;
         case 'waiting':
             return own ? 'Not open yet' : 'Waits for a worker';
         case 'working':
@@ -159,6 +212,8 @@ export function partSays(part: PlannedPart & Partial<TeamPart>, state: PartState
                 : part.files === 0
                   ? 'Done, changed nothing'
                   : `Done, ${part.files} ${part.files === 1 ? 'file' : 'files'}`;
+        case 'kept':
+            return 'As they were last time';
         case 'failed':
             return 'Didn’t work out';
         case 'stopped':
@@ -168,6 +223,7 @@ export function partSays(part: PlannedPart & Partial<TeamPart>, state: PartState
 
 const stateIcons: Partial<Record<PartState, [IconName, string]>> = {
     done: ['check', 'text-sign'],
+    kept: ['lock', 'text-sign'],
     failed: ['stop', 'text-stop'],
     stopped: ['blocked', 'text-muted'],
 };
@@ -189,6 +245,8 @@ export function Picture({
     own,
     person,
     checked = true,
+    led = true,
+    tests = null,
     selected,
     onSelect,
 }: {
@@ -199,28 +257,37 @@ export function Picture({
     own: boolean;
     person: { name: string; note: string };
     checked?: boolean;
+    /** Whether an agent plans first. */
+    led?: boolean;
+    /** What the checks said of the tests alone, once somebody tried them. */
+    tests?: TestsAlone['state'] | null;
     selected: number | null;
     onSelect: (part: number) => void;
 }) {
     const steps = stepsOf(parts);
+    const walled = parts.some((part) => part.tests);
     const planWay = drawn.plan === 'done' ? 'passed' : 'idle';
     return (
         <div className="relative overflow-x-auto px-4 pt-3 pb-5 sm:px-5 @3xl:pt-9">
-            <ol className="flex min-w-0 flex-col @3xl:flex-row">
-                <Station
-                    mark={drawn.lead}
-                    icon={<Face agent={agent} />}
-                    name="Lead"
-                    note={
-                        drawn.lead === 'now'
-                            ? 'Planning'
-                            : drawn.plan === 'idle'
-                              ? 'Plans the parts'
-                              : 'Planned the parts'
-                    }
-                />
-                <Ways ways={[into(drawn.plan)]} />
-                <Joint mark={drawn.plan} icon="rules" says="The plan" />
+            <ol className={`flex min-w-0 flex-col @3xl:flex-row ${led ? '' : '@3xl:-mt-14'}`}>
+                {led && (
+                    <>
+                        <Station
+                            mark={drawn.lead}
+                            icon={<Face agent={agent} />}
+                            name="Lead"
+                            note={
+                                drawn.lead === 'now'
+                                    ? 'Planning'
+                                    : drawn.plan === 'idle'
+                                      ? 'Plans the parts'
+                                      : 'Planned the parts'
+                            }
+                        />
+                        <Ways ways={[into(drawn.plan)]} />
+                        <Joint mark={drawn.plan} icon="rules" says="The plan" />
+                    </>
+                )}
                 {steps.length === 0 && (
                     <>
                         <Ways ways={['idle']} />
@@ -233,29 +300,34 @@ export function Picture({
                 {steps.map((places, step) => (
                     <StepOf
                         key={step}
-                        number={steps.length > 1 ? step + 1 : null}
+                        number={steps.length > 1 && led ? step + 1 : null}
                         together={places.length > 1}
                         before={
-                            <Ways
-                                ways={places.map((place) => {
-                                    const way = wayInto[drawn.parts[place]];
-                                    return way === 'idle' && step === 0 ? planWay : way;
-                                })}
-                            />
+                            (led || step > 0) && (
+                                <Ways
+                                    ways={places.map((place) => {
+                                        const way = wayInto[drawn.parts[place]];
+                                        return way === 'idle' && step === 0 ? planWay : way;
+                                    })}
+                                />
+                            )
                         }
                         after={
                             <>
                                 <Ways
                                     joining
-                                    ways={places.map((place) => (drawn.parts[place] === 'done' ? 'passed' : 'idle'))}
+                                    ways={places.map((place) => (isDone(drawn.parts[place]) ? 'passed' : 'idle'))}
                                 />
-                                {step < steps.length - 1 && (
-                                    <Joint
-                                        mark={drawn.joins[step]}
-                                        icon="merged"
-                                        says={`What step ${step + 1} made, put together`}
-                                    />
-                                )}
+                                {step < steps.length - 1 &&
+                                    (walled && step === 0 ? (
+                                        <Wall mark={drawn.joins[step]} tests={tests} />
+                                    ) : (
+                                        <Joint
+                                            mark={drawn.joins[step]}
+                                            icon="merged"
+                                            says={`What step ${step + 1} made, put together`}
+                                        />
+                                    ))}
                             </>
                         }
                     >
@@ -266,6 +338,7 @@ export function Picture({
                                 state={drawn.parts[place]}
                                 agent={agent}
                                 own={own}
+                                afterTests={walled && step === 1}
                                 selected={selected === place}
                                 onSelect={() => onSelect(place)}
                             />
@@ -337,6 +410,7 @@ function Lane({
     state,
     agent,
     own,
+    afterTests,
     selected,
     onSelect,
 }: {
@@ -344,6 +418,7 @@ function Lane({
     state: PartState;
     agent: string;
     own: boolean;
+    afterTests: boolean;
     selected: boolean;
     onSelect: () => void;
 }) {
@@ -367,10 +442,21 @@ function Lane({
                     <span className="line-clamp-3 text-sm leading-snug font-medium break-words">
                         {part.title || 'A new part'}
                     </span>
-                    <span className="mt-0.5 block truncate font-mono text-xs text-muted" title={part.paths.join('\n')}>
-                        {part.paths[0] ?? 'no files yet'}
-                        {rest > 0 && ` +${rest}`}
-                    </span>
+                    {part.tests ? (
+                        <span className="mt-0.5 block truncate text-xs text-muted" title={part.paths.join('\n')}>
+                            Writes only tests
+                        </span>
+                    ) : (
+                        <span
+                            className="mt-0.5 block truncate font-mono text-xs text-muted"
+                            title={part.paths.join('\n')}
+                        >
+                            {part.paths[0] === '**' && afterTests
+                                ? 'all but the tests'
+                                : (part.paths[0] ?? 'no files yet')}
+                            {rest > 0 && ` +${rest}`}
+                        </span>
+                    )}
                     <span
                         className={`mt-1 flex items-center gap-1 text-xs ${state === 'failed' ? 'font-medium text-stop' : state === 'working' ? 'font-medium text-live-deep' : 'text-muted'}`}
                     >
@@ -378,7 +464,7 @@ function Lane({
                         {state === 'working' && (
                             <span className="size-2 shrink-0 rounded-full bg-live motion-safe:animate-pulse" />
                         )}
-                        {partSays(part, state, own)}
+                        {partSays(part, state, own, afterTests)}
                     </span>
                 </span>
             </button>

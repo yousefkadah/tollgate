@@ -107,9 +107,14 @@ pub struct AgentRun {
     pub team_run_id: Option<u64>,
     /// Which part of that run's plan it does, from 0.
     pub team_part: Option<i32>,
-    /// Whether the agent finds the change of the attempt before this one in its copy.
+    /// Whether the agent finds the change of the attempt before this one in its copy. For a
+    /// part, only its own side of that change.
     #[default]
     pub carries_on: bool,
+    /// Whether another agent writes the tests before anyone writes the code. Also set on the
+    /// parts of such a run.
+    #[default]
+    pub tests_first: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -128,6 +133,12 @@ impl AgentRun {
     /// Whether it does one part of a team's task.
     pub fn is_part(&self) -> bool {
         self.team_run_id.is_some()
+    }
+
+    /// Whether its task is split into parts, by a lead or between a test writer and whoever
+    /// writes the code.
+    pub fn has_parts(&self) -> bool {
+        !self.is_part() && (self.team || self.tests_first)
     }
 
     /// The pinned image the run's agent and checks run in. `project` is the run's, and may

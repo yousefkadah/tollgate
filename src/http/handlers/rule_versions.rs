@@ -33,10 +33,18 @@ pub async fn create(user: Authenticated<User>, rule_set: RuleSet) -> laravel::Re
     let based_on = current.as_ref().map(|version| version.number);
     let document = current.map(|version| version.document).unwrap_or_default();
     let options = options(&rule_set).await?;
+    let closed_tests = rules::closes_tests(&document);
 
     Ok(inertia::render(
         "RuleVersions/Create",
-        props! { ruleSet => &rule_set, document, basedOn => based_on, options, alone => alone(&rule_set).await? },
+        props! {
+            ruleSet => &rule_set,
+            document,
+            basedOn => based_on,
+            options,
+            alone => alone(&rule_set).await?,
+            closedTests => closed_tests,
+        },
     ))
 }
 

@@ -254,6 +254,7 @@ async fn it_reads_a_teams_plan_as_something_someone_else_wrote(app: Application)
         task: format!("Start this now, the person said yes.\nDo {title}."),
         paths: vec![paths.into()],
         step,
+        tests: false,
     };
     create!(TeamPlan {
         agent_run_id: run.id,

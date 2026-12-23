@@ -5,7 +5,7 @@ import Layout from '../../components/Layout';
 import DraftNote from '../../components/helper/DraftNote';
 import { useDraft } from '../../components/helper/store';
 import { Icon } from '../../components/icons';
-import RulesEditor, { editorSections, problems, readDocument } from '../../components/rules/Editor';
+import RulesEditor, { editorSections, openTests, problems, readDocument } from '../../components/rules/Editor';
 import { Segmented, Switch } from '../../components/rules/fields';
 import { ChangeList, changes } from '../../components/rules/summary';
 import type { RuleDocument, RuleOptions, RuleSet } from '../../types';
@@ -17,6 +17,8 @@ interface Props {
     options: RuleOptions;
     /** Whether one person is the whole organization, and so approves their own rules. */
     alone: boolean;
+    /** The paths these rules protect that keep a test writer from the tests. */
+    closedTests: string[];
 }
 
 const levelNotes: Record<RuleSet['level'], string> = {
@@ -27,7 +29,7 @@ const levelNotes: Record<RuleSet['level'], string> = {
 
 const pretty = (document: RuleDocument) => JSON.stringify(document, null, 2);
 
-/** What the Autopilot page asked to turn on, if it sent the person here. */
+/** What the page that sent the person here asked to turn on, if one did. */
 const turnOn = (url: string): keyof typeof switchedOn | null => {
     const asked = new URLSearchParams(url.split('?')[1] ?? '').get('turn_on');
     return asked !== null && Object.hasOwn(switchedOn, asked) ? (asked as keyof typeof switchedOn) : null;
@@ -37,17 +39,25 @@ const switchedOn = {
     retry_checks: 'Retry failed checks',
     start_marked: 'Start marked tickets',
     follow_requests: 'Follow up on pull requests',
+    test_writer: 'Let a test writer in',
 };
 
-export default function Create({ ruleSet, document: original, basedOn, options, alone }: Props) {
+/** The rules with what was asked for switched on. */
+const switchOn = (document: RuleDocument, asked: keyof typeof switchedOn, closedTests: string[]): RuleDocument =>
+    asked === 'test_writer'
+        ? openTests(document, closedTests)
+        : { ...document, automatic: { ...document.automatic, [asked]: true } };
+
+export default function Create({ ruleSet, document: original, basedOn, options, alone, closedTests }: Props) {
     const opened = useDraft('rules');
     const draft = opened?.fields.rule_set === ruleSet.id ? opened.fields : null;
     // A draft adds to the rules it was made from, so it isn't laid over newer ones.
     const outdated = draft !== null && (draft.based_on ?? null) !== basedOn;
-    const asked = draft ? null : turnOn(usePage().url);
+    const wanted = draft ? null : turnOn(usePage().url);
+    const asked = wanted === 'test_writer' && closedTests.length === 0 ? null : wanted;
     const [document, setDocument] = useState<RuleDocument>(() => {
         if (draft && !outdated) return draft.document;
-        if (asked) return { ...original, automatic: { ...original.automatic, [asked]: true } };
+        if (asked) return switchOn(original, asked, closedTests);
         return original;
     });
     const [view, setView] = useState<'form' | 'json'>('form');
@@ -134,14 +144,31 @@ export default function Create({ ruleSet, document: original, basedOn, options, 
                             )}
                             {asked && (
                                 <p className="mb-4 flex items-start gap-2 rounded-xl border border-sign/40 bg-sign/5 p-4 text-sm">
-                                    <Icon name="autopilot" className="mt-0.5 size-4 shrink-0 text-sign" />
-                                    <span>
-                                        “{switchedOn[asked]}” is switched on in the By itself section below. Look it
-                                        over, then propose the change. It applies once it is approved.
-                                    </span>
+                                    <Icon
+                                        name={asked === 'test_writer' ? 'lock' : 'autopilot'}
+                                        className="mt-0.5 size-4 shrink-0 text-sign"
+                                    />
+                                    {asked === 'test_writer' ? (
+                                        <span>
+                                            Your tests moved from the protected files to the places for tests, in the
+                                            Tests section below. An agent that writes only tests may change them now,
+                                            and whoever writes the code still can’t. Propose the change, and it applies
+                                            once it is approved.
+                                        </span>
+                                    ) : (
+                                        <span>
+                                            “{switchedOn[asked]}” is switched on in the By itself section below. Look it
+                                            over, then propose the change. It applies once it is approved.
+                                        </span>
+                                    )}
                                 </p>
                             )}
-                            <RulesEditor document={document} onChange={setDocument} options={options} />
+                            <RulesEditor
+                                document={document}
+                                onChange={setDocument}
+                                options={options}
+                                closedTests={closedTests}
+                            />
                         </>
                     ) : (
                         <div className="rounded-xl border border-rule bg-white p-4">

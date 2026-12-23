@@ -12,8 +12,8 @@ use crate::actions::{change_sets, guides, own_computer, plans, progress, project
 use crate::integrations::{Connection, TicketSource, tickets};
 use crate::models::{
     AgentRun, AgentRunPolicy, Approval, CodeHost, GatewayRequest, Membership, Organization, OrganizationPolicy,
-    Project, ProjectPolicy, Provider, RuleSet, RuleVersion, RunEvent, RunMode, RunStatus, Suggestion, SuggestionPolicy,
-    User,
+    Project, ProjectPolicy, Provider, RuleSet, RuleSetPolicy, RuleVersion, RunEvent, RunMode, RunStatus, Suggestion,
+    SuggestionPolicy, User,
 };
 use crate::support::artifacts::StoredRequirement;
 use tollgate_core::own_computer::Window;
@@ -63,6 +63,9 @@ pub struct StartRun {
     /// Whether the team starts without a person having read its plan.
     #[serde(default)]
     start_at_once: bool,
+    /// Whether another agent writes the tests first.
+    #[serde(default)]
+    tests_first: bool,
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
@@ -240,6 +243,8 @@ pub async fn create(
     let mut own_computer = Vec::new();
     // How many agents may share a task in each project.
     let mut team_sizes = BTreeMap::new();
+    // Where a test writer may write in each, or why there can't be one.
+    let mut test_writers = BTreeMap::new();
     for project in &projects {
         let levels = rules::in_force(project).await?;
         let Ok(rules) = rules::combine(&levels) else { continue };
@@ -247,6 +252,29 @@ pub async fn create(
             own_computer.push(project.id);
         }
         team_sizes.insert(project.id, rules.team_size);
+        // The levels that close them to a test writer, for whoever may propose other rules.
+        let closed = rules.closed_tests();
+        let mut closed_by = Vec::new();
+        for (set, version) in &levels {
+            let closes = version
+                .document
+                .protected
+                .iter()
+                .any(|path| closed.contains(&path.as_str()));
+            if closes && user.can(RuleSetPolicy::propose, set).await? {
+                closed_by.push(json!({ "id": set.id, "name": set.name }));
+            }
+        }
+        test_writers.insert(
+            project.id,
+            json!({
+                "places": rules.tests.open(),
+                "always": rules.tests_always,
+                "refusal": rules.test_writer_refusal(),
+                "closed": closed,
+                "closed_by": closed_by,
+            }),
+        );
     }
 
     Ok(inertia::render(
@@ -261,6 +289,7 @@ pub async fn create(
             previewError => preview_error,
             ownComputer => own_computer,
             teamSizes => team_sizes,
+            testWriters => test_writers,
             addProject => where_to_add(&user).await?,
         },
     ))
@@ -348,6 +377,7 @@ pub async fn store(
             team: form.team.then_some(teams::Wanted {
                 see_first: !form.start_at_once,
             }),
+            tests_first: form.tests_first,
         },
         follows,
     )

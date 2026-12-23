@@ -149,7 +149,13 @@ async fn decide(console: &mut Console, run: &AgentRun, team: TeamPlan) -> larave
             team.failure.as_deref().unwrap_or("Claude Code gave none")
         )),
     }
-    choices.push(Choice::new(Decided::Alone, "One agent does it all"));
+    choices.push(Choice::new(
+        Decided::Alone,
+        match run.tests_first {
+            true => "One agent writes all the code",
+            false => "One agent does it all",
+        },
+    ));
     choices.push(Choice::new(Decided::Later, "Read or change it in the browser").hint("Nothing starts yet"));
     // With nobody there to ask, the plan goes on waiting: only a person starts it.
     let decided = match console.choice("Start?", choices).await {
@@ -186,6 +192,9 @@ async fn work(
         && !teams::unattended(only).await?
     {
         // The person sits beside it, as with any run of one agent.
+        if run.tests_first {
+            console.info("The tests are there. Claude Code writes the code for them now, and can’t change them.");
+        }
         return take_on_one(console, only.id, version).await.map(Some);
     }
 

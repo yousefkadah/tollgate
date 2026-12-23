@@ -97,6 +97,7 @@ async fn start(fleet: &Fleet) -> laravel::Result<AgentRun> {
             improvement: None,
             by_itself: None,
             team: None,
+            tests_first: false,
         },
     )
     .await

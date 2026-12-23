@@ -574,6 +574,28 @@ Acceptance tests:
 - [x] On workers, no machine that ran one of the agents runs the checks (`tests/teams.rs`)
 - [x] On a person's own computer, the parts can edit their folder and run nothing (`tests/teams.rs`)
 
+### V26 A separate test writer
+
+- [x] One agent writes the tests from the task, before another writes the code, and one change waits for one approval (0089)
+- [x] The rules say where tests are, keep every coder off them, and can ask for a test writer in every run
+- [x] The tests are tried without the code, and the page shows which checks failed before it and pass with it
+- [x] The run's page draws both agents and the wall between them, also in a team
+- [x] It works on a person's own Claude plan with one command, in the sandbox and on workers
+
+Acceptance tests:
+
+- [x] A test writer can change only places for tests, and nobody who writes code can change, add or delete one, whatever its letter case (`crates/tollgate-core/tests/test_writer.rs`, `crates/tollgate-core/tests/random_inputs.rs`)
+- [x] A protected path is kept from the test writer too, and a run that could write no tests doesn't start (`crates/tollgate-core/tests/test_writer.rs`, `tests/test_writer.rs`)
+- [x] The coder finds the tests in its copy, and the change that waits for approval holds both sides (`tests/test_writer.rs`)
+- [x] A coder that touches a test ends the run (`tests/test_writer.rs`)
+- [x] The checks run on the tests alone, and that result never stops or passes a run (`tests/test_writer.rs`)
+- [x] After failed checks the tests stay as they are, and after a person's notes the test writer goes first (`tests/test_writer.rs`)
+- [x] The test writer is never told what the failed checks printed (`tests/test_writer.rs`)
+- [x] A level can ask for a test writer in every run, and a rule that isn't there changes no fingerprint (`tests/test_writer.rs`)
+- [x] In a team, the test writer goes first and no part gets a place for tests (`tests/test_writer.rs`)
+- [x] On workers, no machine that ran one of the agents tries the tests (`tests/test_writer.rs`)
+- [x] On a person's own computer, one command has the tests written and then opens the coder (`tests/test_writer.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

@@ -479,6 +479,8 @@ struct RunFields {
     mode: Option<RunMode>,
     /// Whether the task is big enough for several agents to share. The person still picks.
     team: Option<bool>,
+    /// Whether another agent should write the tests first. The person still picks.
+    tests_first: Option<bool>,
 }
 
 async fn run(organization: &Organization, fields: RunFields) -> laravel::Result<Result<Draft, String>> {
@@ -505,6 +507,7 @@ async fn run(organization: &Organization, fields: RunFields) -> laravel::Result<
             ("task", Some(json!(task))),
             ("mode", Some(json!(fields.mode.unwrap_or(RunMode::Build)))),
             ("team", fields.team.map(|team| json!(team))),
+            ("tests_first", fields.tests_first.map(|first| json!(first))),
         ],
     )))
 }

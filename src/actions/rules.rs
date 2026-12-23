@@ -12,6 +12,7 @@ use tollgate_core::sandbox::{Image, Service, Services};
 use tollgate_core::scope;
 use tollgate_core::solo::ApprovedBy;
 use tollgate_core::team::{self, Part};
+use tollgate_core::test_writer::{self, TestPlaces};
 use tollgate_core::tree::Change;
 use tollgate_core::verify::{self, Checks, RequiredCheck};
 
@@ -27,7 +28,16 @@ pub type ProposalPaths = Vec<(String, Vec<String>)>;
 
 /// The rules in force for one run, combined across every level by the trust core.
 pub struct Rules {
+    /// What the run is held to. In one with a test writer that is the whole change, with both
+    /// sides in it, until it is narrowed to a part.
     pub scope: EffectiveScope,
+    /// Where tests are.
+    pub tests: TestPlaces,
+    /// Whether every run that makes a change gets a test writer.
+    pub tests_always: bool,
+    /// What the rules allow a change that a test writer has a hand in: `scope` before anyone is
+    /// kept off the tests.
+    open: EffectiveScope,
     pub checks: Checks,
     /// The services the checks run beside, from every level.
     pub services: Services,
@@ -87,6 +97,34 @@ pub struct NamedChallenger {
 }
 
 impl Rules {
+    /// These rules for a run with a test writer, whose change holds both sides. Each of its
+    /// agents is held to its own.
+    pub fn with_test_writer(mut self) -> Rules {
+        self.scope = self.open.clone();
+        self.fingerprint = verify::rules_fingerprint(&self.scope, &self.checks, &self.services);
+        self
+    }
+
+    /// What whoever writes the code beside a test writer may change.
+    pub fn coder(&self) -> EffectiveScope {
+        self.tests.coder(&self.open)
+    }
+
+    /// What a test writer may change.
+    pub fn writer(&self) -> EffectiveScope {
+        self.tests.writer(&self.open)
+    }
+
+    /// Why the run can't have a test writer, if the rules leave it nowhere to write.
+    pub fn test_writer_refusal(&self) -> Option<String> {
+        self.tests.refusal(&self.open)
+    }
+
+    /// The protected paths that keep a test writer from the project's tests.
+    pub fn closed_tests(&self) -> Vec<&str> {
+        self.tests.closed(&self.open)
+    }
+
     /// Each level that gives proposals of `kind` paths, with its paths. Empty when the
     /// rules propose nothing of that kind.
     pub fn improvement_paths(&self, kind: ImprovementKind) -> &[(String, Vec<String>)] {
@@ -137,6 +175,14 @@ pub fn combine_for(levels: &[(RuleSet, RuleVersion)], improvement: Option<Improv
     combine_documents(&documents_of(levels)?, improvement)
 }
 
+/// The patterns `document` protects that keep a test writer from the usual tests, going by
+/// this level alone. A chief engineer could make them places for tests.
+pub fn closes_tests(document: &RuleDocument) -> Vec<String> {
+    combine_documents(&[("these rules".to_string(), document)], None)
+        .map(|rules| rules.closed_tests().into_iter().map(String::from).collect())
+        .unwrap_or_default()
+}
+
 /// What a project of the organization would be held to if `document` were its own rules.
 pub async fn with(organization_id: u64, name: &str, document: &RuleDocument) -> laravel::Result<Rules> {
     let levels = organization_levels(organization_id).await?;
@@ -169,6 +215,8 @@ fn combine_documents(
     let mut agent_services = None;
     let mut own_levels = Vec::new();
     let mut team_levels = Vec::new();
+    let mut test_levels: Vec<(&str, Vec<&str>)> = Vec::new();
+    let mut tests_always = Vec::new();
     let mut automatic_levels = Vec::new();
     let mut request_levels = Vec::new();
     let mut reviews = Vec::new();
@@ -205,6 +253,12 @@ fn combine_documents(
             restricts: !document.sandboxes.is_empty() || !document.models.is_empty(),
         });
         team_levels.push(document.team_size);
+        if let Some(tests) = &document.tests {
+            tests_always.push(tests.always);
+            if !tests.paths.is_empty() {
+                test_levels.push((label, tests.paths.iter().map(String::as_str).collect()));
+            }
+        }
         automatic_levels.push(automatic_level(document)?);
         request_levels.push(request_level(document)?);
         let (review, specs) = review_rules(label, document)?;
@@ -272,7 +326,15 @@ fn combine_documents(
         })?;
         scopes.extend(narrowed);
     }
-    let scope = EffectiveScope::resolve(&scopes).map_err(invalid_rules)?;
+    let open = EffectiveScope::resolve(&scopes).map_err(invalid_rules)?;
+    let test_levels: Vec<(&str, &[&str])> = test_levels.iter().map(|(l, paths)| (*l, &paths[..])).collect();
+    let tests = TestPlaces::resolve(&test_levels).map_err(invalid_rules)?;
+    // The usual places count only in a run with a test writer.
+    let scope = match improvement {
+        _ if !tests.named() => open.clone(),
+        Some(ImprovementKind::Test) => tests.writer(&open),
+        _ => tests.coder(&open),
+    };
     let labelled: Vec<(&str, Vec<RequiredCheck>)> = checks.iter().map(|(l, c)| (l.as_str(), c.clone())).collect();
     let checks = Checks::resolve(&labelled).map_err(invalid_rules)?;
     let labelled: Vec<(&str, Vec<Service>)> = services.iter().map(|(l, s)| (l.as_str(), s.clone())).collect();
@@ -282,6 +344,9 @@ fn combine_documents(
 
     let rules = Rules {
         scope,
+        tests,
+        tests_always: test_writer::always(&tests_always),
+        open,
         checks,
         agent_services: agent_services.unwrap_or(false) && !services.is_empty(),
         services,
@@ -384,13 +449,22 @@ pub async fn in_shadow(project: &Project) -> laravel::Result<Vec<(RuleSet, RuleV
     versions_for(project, RuleStatus::Shadow).await
 }
 
+/// [`combine_for`] for another attempt at `run`'s change, or for that change under other rules.
+pub fn combine_like(levels: &[(RuleSet, RuleVersion)], run: &AgentRun) -> laravel::Result<Rules> {
+    let rules = combine_for(levels, run.improvement)?;
+    Ok(match run.tests_first {
+        true => rules.with_test_writer(),
+        false => rules,
+    })
+}
+
 /// The rules a run started with, rebuilt from the versions it recorded.
 pub async fn for_run(run: &AgentRun) -> laravel::Result<Rules> {
-    let mut rules = combine_for(&pinned(&run.rule_version_ids).await?, run.improvement)?;
+    let mut rules = combine_like(&pinned(&run.rule_version_ids).await?, run)?;
     if let Some(study) = studies::done_by(run).await? {
         narrow_to(&mut rules, &study.projects).await?;
     }
-    if let Some(part) = teams::part_of(run, &rules.scope).await? {
+    if let Some(part) = teams::part_of(run, &rules).await? {
         rules.scope = part.narrow(&rules.scope)?;
         rules.part = Some(part);
     }
@@ -688,10 +762,12 @@ fn scope_rules(label: &str, document: &RuleDocument) -> laravel::Result<ScopeRul
             format!("{sandbox:?} is not a sandbox. Use docker, gvisor, kata or e2b."),
         ));
     }
+    // A place for tests is one a test writer may write. Everyone else is kept off it anyway.
+    let tests = document.tests.iter().flat_map(|tests| &tests.paths);
     let writable: Option<Vec<&str>> = document
         .writable
         .as_ref()
-        .map(|w| w.iter().map(String::as_str).collect());
+        .map(|w| w.iter().chain(tests).map(String::as_str).collect());
     let protected: Vec<&str> = document.protected.iter().map(String::as_str).collect();
     ScopeRules::new(label, writable.as_deref(), &protected, document.max_changed_files).map_err(invalid_rules)
 }

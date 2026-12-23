@@ -1247,3 +1247,27 @@ One agent works through a big task alone and in order. The change it makes is as
 **Trade-off:** a team costs more than one agent, up to a run's budget for each part and one for the lead. A part can't fix a file it doesn't own: it says what is missing, and a later part or the next attempt does it.
 
 See THREAT-MODEL.md, T50.
+
+## 0089 One agent writes the tests, another writes the code
+
+**Decided:** December 2026.
+
+An agent that writes both the code and its tests grades its own work. Protected test paths (T5) stop it from changing the tests there are, but then nobody writes new ones. Microsoft's agensh keeps the two apart with a role for each, by instruction. Tollgate can hold them apart by rule.
+
+- **A run may have a test writer.** It is a second agent that works before the code does. It reads the task and the source, and writes only tests. Whoever writes the code then finds the tests in their copy, read-only, and has to make them pass. A person approves one change with both in it.
+- **The trust core keeps them apart** (`test_writer::TestPlaces`). The test writer may change only the places for tests. Everyone who writes code may change none of them, not even to add a file, in any letter case. Both sides are narrower than the run's rules. The join takes from each side only what is its own (`team::join`).
+- **The rules say where tests are** (`tests.paths`). Those places are then kept from every agent in every run, with or without a test writer, just as if they were protected. Every level's list holds: a coder is kept off all of them, and a test writer needs a place on every list. When no level says, the usual places count (`tests/**`, `*.test.*` and so on), and only in a run with a test writer.
+- **A protected path stays protected, from the test writer too.** Tollgate suggests protecting the tests of every project it adds, so there a test writer has nowhere to write until a chief engineer moves the pattern from the protected paths to the places for tests. That is a new rule version, approved like any other. Until then the run doesn't start and says so.
+- **The rules can ask for a test writer in every run** (`tests.always`), also in the ones Tollgate starts by itself. Any level asking wins.
+- **The tests are tried before the code is there.** While the coder works, the required checks run once on the source with only the new tests, in a sandbox of their own. A check that fails there and passes on the whole change shows that the tests ask for something the code didn't do. When all of them pass already, the page says that the tests prove nothing about this change. Neither stops the run: tests for a refactoring should pass before it, too.
+- **The test writer never sees the code it tests.** It works on the source as it was, and is never told what a failed check printed, since the code has a hand in that. It is told the task, a person's notes, and which commands will run its tests.
+- **When the checks fail,** the next attempt keeps the tests as they are, and only the code is worked on again. **When a person sends the change back,** the test writer reads the notes first, and then the coder. A coder who thinks a test is wrong can only say so. What it says is shown to the person who decides.
+- **It is built on the team** (0088). A test writer and one coder are a team of two with a plan nobody has to write, so there is no lead and no waiting. In a bigger team the test writer goes before the lead's parts, and the lead can't give a part any tests.
+- **It doesn't count in `team_size`.** That rule is about sharing the work, and this is a check on it.
+- **On a person's own Claude plan** the test writer works by itself in its folder, where it can run nothing, and the person then sits beside the coder as in any run. **On workers** the try without the code is a job like the checks, for a machine that ran none of the agents. If nobody takes it in time, the run goes on without it.
+- **A regression test proposed from an error** (0041) is written by an agent that writes only tests, so its paths may be places for tests.
+- No dependency was added. A rule that isn't there changes no fingerprint.
+
+**Trade-off:** it costs a second agent and one more run of the checks. Tests that live inside a source file, such as a Rust module's own, are the coder's. A challenger (0057) is not drawn for these runs, since two agents made the change. The same agent and model write both sides for now, so they may share a blind spot, but not a file.
+
+See THREAT-MODEL.md, T51.

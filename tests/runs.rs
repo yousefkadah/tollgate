@@ -138,6 +138,7 @@ fn build(ticket: &str) -> NewRun {
         improvement: None,
         by_itself: None,
         team: None,
+        tests_first: false,
     }
 }
 
