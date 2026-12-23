@@ -2,20 +2,9 @@
 
 What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](docs/DECISIONS.md) says why.
 
-## Not released yet
+## 1.0.0-beta.3 (December 2026)
 
-**Several projects**
-
-- **One switcher for every page.** Pick a project at the top of the menu, and the dashboard, Runs, Proposals, Lessons, Structure, Autopilot, Rules and Metrics show only that one, until you pick another or **All projects**. The page's link keeps it, so you can bookmark a project or open two side by side. With many projects you can search the list and pin those you use most.
-- **See at once which project needs you.** The switcher shows what waits for you and what runs in each project. The dashboard of all projects has a card for each, with those that need you first.
-- **Each project has a page of its own:** its dashboard, with what waits for you, what runs, the projects it works with and the rules that hold there. A line says when more waits for you in another project.
-- **Two letters and a color mark each project** on every run, proposal, ticket and rule set, the same for everyone in your organization.
-- **The project filter on Metrics is gone,** since the switcher now narrows the whole page.
-
-**Integrations at a glance**
-
-- **What is connected stands first,** apart from what isn't, with its account, the projects that use it and when it was last checked. One that stopped working comes before the rest, in red.
-- **Disconnect is a button of its own.** Before anything happens, it names what stops and in which projects, and what stays.
+The third beta. Several agents can share one task, another can write the tests first, and each run starts with what earlier ones learned. Your own Claude Code prepares your projects and answers on every page, and one switcher keeps many projects apart. A person still approves every change.
 
 **A team on one task**
 
@@ -26,15 +15,6 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - **Your rules set how many may share a task,** under **Agents and models**: up to 8, 4 when no rule says, or 1 for no teams.
 - A team uses more of your plan or budget than one agent. It suits a big task that splits well, such as an API, its page and its docs.
 
-**Lessons for the next run**
-
-- **Agents start with what earlier ones learned.** An agent can leave a lesson beside its change, such as "the tests need the sample data: run the seeder first". Once you approved the change, keep the lesson, reword it or dismiss it. Every later agent on that project is told the ones you kept.
-- **A new page, Lessons,** draws how one reaches the next agent, plays what happens when something goes wrong, and shows the exact words the next agent will read. Each run's page shows what its agents were told and what they left.
-- **You stay in charge.** Nothing is passed on until you keep it. Lessons are advice below the task: they change no rule, no check and no approval, and agents that review a change aren't told them. A lesson with a secret, a web address or hidden characters is refused.
-- **Old ones don't linger.** A later run can say that a lesson no longer holds, and you decide. A project keeps at most 20.
-- **Write your own,** or have Ask AI word it. Press **Update the skills** once, so your Claude Code can read them.
-- Your rules can turn lessons off, under **Agents and models**.
-
 **Tests by another agent**
 
 - **No agent grades its own work.** Turn on **Another agent writes the tests first** when you start a run. One agent writes the tests from your task and can change nothing else. Another writes the code and can't change, add or delete a test. You approve one change with both in it. It works for one agent and for a team, in the sandbox and on your own Claude plan, and it costs a second agent.
@@ -42,16 +22,49 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - **When the checks fail,** the tests stay as they are and only the code is worked on again. When you send a change back, the test writer reads your notes first.
 - **Your rules have a Tests section.** It says where tests are, and keeps every agent that writes code off them in every run. It can ask for a test writer every time. If your rules protect your tests today, the start form offers to let only a test writer in, as a rule change for you to approve.
 
+**Lessons for the next run**
+
+- **Agents start with what earlier ones learned.** An agent can leave a lesson beside its change, such as "the tests need the sample data: run the seeder first". Once you approved the change, keep the lesson, reword it or dismiss it. Every later agent on that project is told the ones you kept.
+- **A new page, Lessons,** draws how one reaches the next agent, plays what happens when something goes wrong, and shows the exact words the next agent will read. Each run's page shows what its agents were told and what they left.
+- **You stay in charge.** Nothing is passed on until you keep it. Lessons are advice below the task: they change no rule, no check and no approval, and agents that review a change aren't told them. A lesson with a secret, a web address or hidden characters is refused.
+- **Old ones don't linger.** A later run can say that a lesson no longer holds, and you decide. A project keeps at most 20.
+- **Write your own,** or have Ask AI word it.
+- Your rules can turn lessons off, under **Agents and models**.
+
+**Several projects**
+
+- **One switcher for every page.** Pick a project at the top of the menu, and the dashboard, Runs, Proposals, Lessons, Structure, Autopilot, Rules and Metrics show only that one, until you pick another or **All projects**. The page's link keeps it, so you can bookmark a project or open two side by side. With many projects you can search the list and pin those you use most.
+- **See at once which project needs you.** The switcher shows what waits for you and what runs in each project. The dashboard of all projects has a card for each, with those that need you first.
+- **Each project has a page of its own:** its dashboard, with what waits for you, what runs, the projects it works with and the rules that hold there. A line says when more waits for you in another project.
+- **Two letters and a color mark each project** on every run, proposal, ticket and rule set, the same for everyone in your organization.
+- **The project filter on Metrics is gone,** since the switcher now narrows the whole page.
+
 **Help on every page**
 
 - **Ask your own Claude Code about the page you are on.** Every page starts with questions that fit it, such as **Explain this change**, **What should I check before I approve?**, **Which rules am I missing?** or **What needs me now?** Press one, paste the line in Claude Code, and the answer appears beside the page, on the Claude plan you already have. It can fill in a form for you to read and send: a task, stricter rules, or the notes to send a change back with. It can't approve, save or start anything. For now this is for someone who works alone, on the computer Tollgate runs on.
-- **After updating,** press **Update the skills** on the Projects page or under **Ask AI**, since there are two now: `/tollgate` and `/add-to-tollgate`.
 - **Copy buttons work in every browser,** also in one that keeps pages from the clipboard.
+
+**Adding and changing projects**
+
+- **Your own Claude Code prepares your projects.** On the Projects page, press **Add the skills**, then type `/add-to-tollgate` in Claude Code where your projects are. It reads them, finds the branch, the checks and what they need, and says which to start with. Tollgate builds the image and tries the checks in the sandbox, also on broken code to see that they notice. You follow it step by step on the Projects page, play what would happen with a good, a broken or a forbidden change, have Claude Code fix or explain what you don't like, and add it with one click, with pull requests on your code host if it is connected. For now this is for someone who works alone, on the computer Tollgate runs on.
+- **Repositories that link to others can be projects now.** That means submodules, and work trees or clones that were committed by accident, which used to stop Tollgate with an error. The links stay out of the agent's copy and stay as they are in every change, and a change that touches one is stopped. The Projects page shows them before you add the project, says when they look like an accident, and has the command that takes them off the branch. Checks that need a submodule's files can't pass yet.
+- **Change a project** on the Projects page: its name, branch and image. Runs already started keep the image they started with. In a team, use `tollgate:change-project`, which also sets how sensitive its code is.
+- **Remove a project, and bring it back.** Its history stays.
+
+**Integrations at a glance**
+
+- **What is connected stands first,** apart from what isn't, with its account, the projects that use it and when it was last checked. One that stopped working comes before the rest, in red.
+- **Disconnect is a button of its own.** Before anything happens, it names what stops and in which projects, and what stays.
+
+**Reading a change**
+
+- **What is new since the last attempt** is marked, file by file and line by line, and one click shows only that. Files that didn't change keep your tick.
+- **AI reviewers' findings stand at the line they are about,** as well as in the list.
 
 **Running agents**
 
 - **Stop a run at any time.** Press **Stop** on its page while it is queued or at work, here or on a worker. It ends at once and can't spend any more.
-- **Close the page and the run goes on.** With the default setup, a page that started a run used to load until the run was done, and closing it left the run stuck at work. Now the page opens the run at once, and you can watch it or leave. The same holds when you send a change back, start a proposal, study your projects or start a run over the API. A change you approved is delivered even if you close the page right away. If a run from before still says it is at work and nothing happens, press **Stop** and start it again.
+- **Close the page and the run goes on.** With the default setup, a page that started a run used to load until the run was done, and closing it left the run stuck at work. Now the page opens the run at once, and you can watch it or leave. The same holds when you send a change back, start a proposal, study your projects or start a run over the API. A change you approved is delivered even if you close the page right away.
 - **Agents in the sandbox reach their model on Linux** with Docker Engine, without opening the server to the network. Before an agent starts, Tollgate tries the way to the model gateway and says so if nothing answers. A firewall that keeps containers from the computer still has to let Docker's bridge in. Its parts are tested, but no agent has gone through it on a Linux computer yet.
 - **A plain message when Docker isn't running,** in the quickstart, on a run and on a worker. When Docker can't start a container, the run says why in Docker's own words.
 - **Claude's 5-hour limit beside the weekly one.** Set how much of each your runs may use. You are told when a limit is reached and when it has reset, with the runs that wait for you, by email, Slack or Teams. Only you see how much of your plan is used.
@@ -59,20 +72,23 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 **Models**
 
 - **Each model key goes only to the servers named for it.** `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `GEMINI_API_KEY` go to their own providers, with nothing to set up. The Models page lists every key, where it goes and whether it is set, and you pick one instead of typing its name.
-- **After updating:** if a route reads its key from a variable with another name, or uses another address such as a proxy or your own models, add a line to `.env` and start Tollgate again. For example, `TOLLGATE_MODEL_KEY_HOSTS=MY_MODELS_KEY=models.example.com`. Until then its runs don't start, and the Models page shows the line to add.
 
-**Projects**
+**Tried for real, and not yet**
 
-- **Your own Claude Code prepares your projects.** On the Projects page, press **Add the skills**, then type `/add-to-tollgate` in Claude Code where your projects are. It reads them, finds the branch, the checks and what they need, and says which to start with. Tollgate builds the image and tries the checks in the sandbox, also on broken code to see that they notice. You follow it step by step on the Projects page, play what would happen with a good, a broken or a forbidden change, have Claude Code fix or explain what you don't like, and add it with one click, with pull requests on your code host if it is connected. For now this is for someone who works alone, on the computer Tollgate runs on.
-- **Repositories that link to others can be projects now.** That means submodules, and work trees or clones that were committed by accident, which used to stop Tollgate with an error. The links stay out of the agent's copy and stay as they are in every change, and a change that touches one is stopped. The Projects page shows them before you add the project, says when they look like an accident, and has the command that takes them off the branch. Checks that need a submodule's files can't pass yet.
-- **Trying a prepared project again** right after a try no longer fails now and then with Docker Desktop, which took the new folder for the one just removed.
-- **Change a project** on the Projects page: its name, branch and image. Runs already started keep the image they started with. In a team, use `tollgate:change-project`, which also sets how sensitive its code is.
-- **Remove a project, and bring it back.** Its history stays.
+- Tried with the real Claude Code on a Claude plan: preparing four real projects of one company, a team of three agents on a small made-up project, and Ask AI on a throwaway copy, where it also reported a ticket that tried to give it orders.
+- An agent that writes the tests first, and lessons for the next run, have only met scripted agents.
+- The way to the model gateway on Linux passes the sandbox's tests there, but no agent has gone through it on a Linux computer yet.
+- Connecting GitLab, Linear, Azure DevOps and Sentry by going there is still tested against stand-ins only, and so are pull requests followed up anywhere but GitHub.
+- What the earlier betas hadn't tried is still so: Codex on a ChatGPT plan, the setup helper's chat, E2B, Kata Containers and the model providers' own APIs.
+- Nobody outside the project has reviewed the threat model yet, so don't rely on it in production.
 
-**Reading a change**
+**Upgrading from 1.0.0-beta.2**
 
-- **What is new since the last attempt** is marked, file by file and line by line, and one click shows only that. Files that didn't change keep your tick.
-- **AI reviewers' findings stand at the line they are about,** as well as in the list.
+Stop Tollgate and back up your database. Unpack the new release beside the old one, copy your `.env` into it, and replace its empty `storage` folder with yours. Then run `./tollgate migrate`, and `./tollgate serve`. A database can't go back to beta.2 afterwards. Then:
+
+- **If a model route reads its key from a variable of your own,** or uses another address such as a proxy or your own models, add a line to `.env` and start Tollgate again. For example, `TOLLGATE_MODEL_KEY_HOSTS=MY_MODELS_KEY=models.example.com`. Until then its runs don't start, and the Models page shows the line to add.
+- **If you work alone with Claude Code,** press **Add the skills** on the Projects page, so it can prepare your projects and answer on every page.
+- **If a run from before still says it is at work** and nothing happens, press **Stop** on its page and start it again.
 
 ## 1.0.0-beta.2 (December 2026)
 

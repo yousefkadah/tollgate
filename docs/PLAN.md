@@ -625,6 +625,8 @@ Acceptance tests:
 - [x] The Lessons page draws the loop, plays what happens when something goes wrong, and shows the exact words the next agent reads
 - [x] Ask AI can word one, and the rules can turn them off
 - [x] It works in the sandbox, on workers, in a team and on a person's own Claude plan
+- [ ] Tried with a real model. So far scripted agents have left them
+- [x] A release with V20 to V28: [v1.0.0-beta.3](https://github.com/yousefkadah/tollgate/releases/tag/v1.0.0-beta.3)
 
 Acceptance tests:
 
