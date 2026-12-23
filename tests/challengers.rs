@@ -37,6 +37,7 @@ fn build() -> NewRun {
         improvement: None,
         by_itself: None,
         team: None,
+        tests_first: false,
     }
 }
 

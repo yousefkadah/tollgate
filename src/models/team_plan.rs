@@ -5,12 +5,14 @@ use laravel::validation::Validate;
 use serde::{Deserialize, Serialize};
 use tollgate_core::rules::EffectiveScope;
 use tollgate_core::team::{Drafted, MAX_PARTS, Plan};
+use tollgate_core::test_writer::TestPlaces;
 
-/// How a team of agents shares a run's task, and how far it is.
+/// How the agents of a run share its task, and how far they are.
 #[model]
 pub struct TeamPlan {
     pub id: u64,
-    /// The run whose task it is. Its own agent is the lead, which wrote the plan.
+    /// The run whose task it is. Its own agent is the lead, which wrote the plan. A test writer
+    /// and one agent for the code need neither.
     pub agent_run_id: u64,
     /// Whether a person wants to read the plan before anyone starts.
     pub see_first: bool,
@@ -32,6 +34,9 @@ pub struct TeamPlan {
     pub joined_steps: i32,
     /// The tree every joined part makes of the source, which the next step starts from.
     pub tree_hash: Option<String>,
+    /// The run whose tests an earlier attempt got and this one keeps, so nobody writes them
+    /// again.
+    pub tests_run_id: Option<u64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -49,6 +54,10 @@ pub struct StoredPart {
     pub task: String,
     pub paths: Vec<String>,
     pub step: u32,
+    /// Whether this part writes the tests. What is stored of it is only to show: whether there
+    /// is one, and where it may write, is worked out from the run and its rules every time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tests: bool,
 }
 
 impl From<&Plan> for StoredPlan {
@@ -61,8 +70,9 @@ impl From<&Plan> for StoredPlan {
                 .map(|part| StoredPart {
                     title: part.title().to_string(),
                     task: part.task().to_string(),
-                    paths: part.paths().iter().map(|reach| reach.as_str().to_string()).collect(),
+                    paths: part.writes().iter().map(ToString::to_string).collect(),
                     step: part.step(),
+                    tests: part.writes_tests(),
                 })
                 .collect(),
         }
@@ -70,11 +80,13 @@ impl From<&Plan> for StoredPlan {
 }
 
 impl StoredPlan {
-    /// The plan, if the trust core still takes it from `most` agents under `scope`.
-    pub fn read(&self, scope: &EffectiveScope, most: usize) -> Result<Plan, String> {
+    /// The plan, if the trust core still takes it from `most` agents that write code under
+    /// `scope`. With `tests`, a test writer goes before them.
+    pub fn read(&self, scope: &EffectiveScope, most: usize, tests: Option<&TestPlaces>) -> Result<Plan, String> {
         let parts = self
             .parts
             .iter()
+            .filter(|part| !part.tests)
             .map(|part| Drafted {
                 title: part.title.clone(),
                 task: part.task.clone(),
@@ -82,12 +94,16 @@ impl StoredPlan {
                 step: part.step,
             })
             .collect();
-        Plan::new(&self.summary, parts, scope, most)
+        let plan = Plan::new(&self.summary, parts, scope, most)?;
+        Ok(match tests {
+            Some(places) => plan.after_tests(places),
+            None => plan,
+        })
     }
 
     /// The plan of a team that has started: its size was checked when it did.
-    pub fn started(&self, scope: &EffectiveScope) -> laravel::Result<Plan> {
-        self.read(scope, MAX_PARTS)
+    pub fn started(&self, scope: &EffectiveScope, tests: Option<&TestPlaces>) -> laravel::Result<Plan> {
+        self.read(scope, MAX_PARTS, tests)
             .map_err(|why| laravel::Error::msg(format!("the team's plan can't be read any more: {why}")))
     }
 }

@@ -16,6 +16,7 @@ import type {
     RuleDocument,
     RuleOptions,
     ServiceSpec,
+    TestsDocument,
 } from '../../types';
 import {
     EditorSection,
@@ -28,6 +29,7 @@ import {
     inputClass,
     selectClass,
 } from './fields';
+import { Pair } from '../teams/Pair';
 import { OWN_COMPUTER, agentLabels, commandText, dataClassLabels, roleLabels, sandboxLabels } from './summary';
 
 /** Each kind of proposal, as the rules name it and the form offers it. */
@@ -70,6 +72,7 @@ const proposalKinds: {
 
 export const editorSections: { id: string; title: string; icon: IconName }[] = [
     { id: 'scope', title: 'Where agents may work', icon: 'guard' },
+    { id: 'tests', title: 'Tests', icon: 'lock' },
     { id: 'checks', title: 'Checks', icon: 'check' },
     { id: 'approvals', title: 'Approvals', icon: 'people' },
     { id: 'agents', title: 'Agents and models', icon: 'models' },
@@ -266,6 +269,12 @@ export function readDocument(value: unknown): RuleDocument | string {
     if (document.team_size != null && !isWhole(document.team_size)) {
         return '“team_size” must be null or a whole number.';
     }
+    if (document.tests != null) {
+        const tests = document.tests;
+        if (!isRecord(tests)) return '“tests” must be null or an object.';
+        if (tests.paths !== undefined && !paths(tests.paths)) return '“tests.paths” must be a list of paths.';
+        if (tests.always != null && typeof tests.always !== 'boolean') return '“tests.always” must be true or false.';
+    }
     if (document.challenger != null) {
         const challenger = document.challenger;
         if (!isRecord(challenger)) return '“challenger” must be null or an object.';
@@ -434,6 +443,20 @@ interface Props {
     document: RuleDocument;
     onChange: (document: RuleDocument) => void;
     options: RuleOptions;
+    /** The protected paths that keep a test writer from the tests there are. */
+    closedTests?: string[];
+}
+
+/** The same rules with the protected paths in `closed` as places for tests instead. */
+export function openTests(document: RuleDocument, closed: string[]): RuleDocument {
+    const moved = document.protected.filter((path) => closed.includes(path));
+    if (moved.length === 0) return document;
+    const paths = document.tests?.paths ?? [];
+    return {
+        ...document,
+        protected: document.protected.filter((path) => !moved.includes(path)),
+        tests: { ...document.tests, paths: [...paths, ...moved.filter((path) => !paths.includes(path))] },
+    };
 }
 
 type ChallengerChoice = 'none' | 'named' | 'off';
@@ -793,6 +816,16 @@ function AgentThatReads({
 /** The most agents any rules may let share a task, as the trust core has it. */
 const MOST_AGENTS = 8;
 
+/** A few path patterns in a sentence. */
+function PathNames({ paths }: { paths: string[] }) {
+    return paths.map((path, index) => (
+        <span key={path}>
+            {index > 0 && (index === paths.length - 1 ? ' and ' : ', ')}
+            <code className="font-mono">{path}</code>
+        </span>
+    ));
+}
+
 /** How many agents may share a task, drawn as that many. */
 function TeamSize({ value, onChange }: { value: number | null; onChange: (value: number | null) => void }) {
     const says =
@@ -838,8 +871,16 @@ function TeamSize({ value, onChange }: { value: number | null; onChange: (value:
     );
 }
 
-export default function RulesEditor({ document, onChange, options }: Props) {
+export default function RulesEditor({ document, onChange, options, closedTests = [] }: Props) {
     const set = (patch: Partial<RuleDocument>) => onChange({ ...document, ...patch });
+    const setTests = (patch: Partial<TestsDocument>) => {
+        const { paths = [], always } = { ...document.tests, ...patch };
+        const next = { ...document };
+        if (paths.length === 0 && !always) delete next.tests;
+        else next.tests = { paths, ...(always && { always }) };
+        onChange(next);
+    };
+    const closed = document.protected.filter((path) => closedTests.includes(path));
     const review = document.review ?? null;
     const setReview = (patch: Partial<ReviewDocument>) => {
         const next = { ...emptyReview, ...review, ...patch };
@@ -923,6 +964,69 @@ export default function RulesEditor({ document, onChange, options }: Props) {
                                 unit="files"
                             />
                         )}
+                    </div>
+                </Field>
+            </EditorSection>
+
+            <EditorSection
+                id="tests"
+                icon="lock"
+                title="Tests"
+                description="An agent that writes both the code and its tests grades its own work. Say where the tests are, and only an agent that writes nothing else may change them."
+            >
+                {closed.length > 0 && (
+                    <div className="py-4">
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl border border-amber/60 bg-amber/10 p-3 text-sm">
+                            <Pair on />
+                            <p className="min-w-0 flex-1 basis-60">
+                                <span className="font-medium">
+                                    These rules keep every agent from <PathNames paths={closed} />, a test writer too.
+                                </span>{' '}
+                                <span className="text-muted">
+                                    Let a test writer in, and whoever writes the code still can’t touch them.
+                                </span>
+                            </p>
+                            <button
+                                type="button"
+                                onClick={() => onChange(openTests(document, closed))}
+                                className="flex min-h-10 items-center gap-1.5 rounded-lg bg-sign px-4 py-2 font-medium text-white shadow-sm hover:bg-sign-deep"
+                            >
+                                <Icon name="lock" className="size-4" />
+                                Let only a test writer in
+                            </button>
+                        </div>
+                    </div>
+                )}
+                <Field
+                    label="Where tests are"
+                    htmlFor="test_places"
+                    hint="No agent that writes code may change, add or delete anything here, in any run. With none, the usual places count, and only in runs with a test writer."
+                >
+                    <PathList
+                        id="test_places"
+                        value={document.tests?.paths ?? []}
+                        onChange={(paths) => setTests({ paths })}
+                        placeholder="tests/**"
+                        suggestions={['tests/**', 'spec/**', '**/*.test.*', '**/*_test.*'].filter(
+                            (path) => !document.protected.includes(path),
+                        )}
+                    />
+                </Field>
+                <Field
+                    label="Another agent writes the tests"
+                    hint="First one agent writes the tests from the task, then another the code. It costs a second agent. Any level that asks for it in every run gets it."
+                >
+                    <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+                        <Segmented
+                            label="Another agent writes the tests"
+                            value={document.tests?.always ? 'always' : 'asked'}
+                            options={[
+                                { value: 'asked', label: 'When someone asks' },
+                                { value: 'always', label: 'In every run' },
+                            ]}
+                            onChange={(choice) => setTests({ always: choice === 'always' })}
+                        />
+                        <Pair on={document.tests?.always === true} />
                     </div>
                 </Field>
             </EditorSection>

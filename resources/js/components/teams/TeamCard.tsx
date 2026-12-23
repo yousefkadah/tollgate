@@ -8,12 +8,14 @@ import { OWN_COMPUTER, dollars } from '../rules/summary';
 import { tokens } from '../tokens';
 import { Picture, partSays } from './Picture';
 import { PlanEditor } from './PlanEditor';
-import { counted, during, ending, reached, says, scenesOf, standing, stepsOf } from './scenes';
+import { TestsProof } from './TestsProof';
+import { coders, counted, during, ending, reached, says, scenesOf, standing, stepsOf } from './scenes';
 
 /** How long each scene shows while the team is played. */
 const PLAY_MS = 2600;
 
-const agents = (count: number) => (count === 1 ? 'the agent' : `the ${count} agents`);
+const agents = (coding: number, tests: boolean) =>
+    tests ? 'with the tests' : coding === 1 ? 'the agent' : `the ${coding} agents`;
 
 /** The team that shares a run's task: its plan, who is at what, and how it becomes one change. */
 export function TeamCard({
@@ -41,9 +43,10 @@ export function TeamCard({
     const waits = run.status === 'awaiting_plan';
     const editing = waits && team.can_start ? draft : null;
     const parts: (PlannedPart & Partial<TeamPart>)[] = editing?.parts ?? team.plan?.parts ?? [];
+    const { led } = team;
     const now = editing ? during({ at: 'plan' }, parts) : standing(run, team, steps);
-    const scenes = scenesOf(parts);
-    const here = reached(now, parts);
+    const scenes = scenesOf(parts, led);
+    const here = reached(now, parts, led);
     // A plan that waits plays to the end, to show what starting it does.
     const last = waits ? scenes.length - 1 : here;
     const played = scene === null ? null : scenes[Math.min(scene, scenes.length - 1)];
@@ -72,9 +75,18 @@ export function TeamCard({
             team.plan
                 ? {
                       summary: team.plan.summary,
-                      parts: team.plan.parts.map(({ title, task, paths, step }) => ({ title, task, paths, step })),
+                      parts: team.plan.parts.map(({ title, task, paths, step, tests }) => ({
+                          title,
+                          task,
+                          paths,
+                          step,
+                          tests,
+                      })),
                   }
-                : { summary: run.ticket.split('\n')[0].slice(0, 200), parts: [emptyPart] },
+                : {
+                      summary: run.ticket.split('\n')[0].slice(0, 200),
+                      parts: run.tests_first ? [testsPart, { ...emptyPart, step: 2 }] : [emptyPart],
+                  },
         );
     };
 
@@ -88,7 +100,7 @@ export function TeamCard({
             <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-4 pt-4 sm:px-5">
                 <div className="min-w-0 flex-1 basis-64">
                     <h2 id="team" className="flex items-center gap-2 text-lg leading-snug font-semibold">
-                        <Icon name="team" className="size-5 shrink-0 text-sign" />
+                        <Icon name={led ? 'team' : 'lock'} className="size-5 shrink-0 text-sign" />
                         {heading(run, team, parts)}
                     </h2>
                     {(editing ?? team.plan)?.summary && (
@@ -114,8 +126,10 @@ export function TeamCard({
             </header>
 
             <Picture
-                drawn={played ? during(played, parts) : now}
+                drawn={played ? during(played, parts, led) : now}
                 parts={parts}
+                led={led}
+                tests={played ? null : (team.tests?.state ?? null)}
                 agent={run.agent}
                 own={own}
                 person={{
@@ -128,6 +142,12 @@ export function TeamCard({
                     setSelected(selected === index && scene === null ? null : index);
                 }}
             />
+
+            {team.tests && !played && !editing && (
+                <div className="px-4 pb-4 sm:px-5">
+                    <TestsProof tests={team.tests} report={run.report} link />
+                </div>
+            )}
 
             <div className="border-t border-rule bg-paper/40 px-4 py-3 sm:px-5" aria-live="polite">
                 {played ? (
@@ -165,8 +185,10 @@ export function TeamCard({
                                 ? 'It waits for your terminal'
                                 : 'It waits for the terminal of whoever started the run'}
                         </span>
-                        One command plans, runs every agent and hands the change over, on{' '}
-                        {terminal === 'yours' ? 'your' : 'their'} own Claude plan.
+                        {led
+                            ? 'One command plans, runs every agent and hands the change over'
+                            : 'One command has the tests written, and then opens Claude Code for the code'}
+                        , on {terminal === 'yours' ? 'your' : 'their'} own Claude plan.
                     </p>
                     {terminal === 'yours' && (
                         <a
@@ -207,7 +229,7 @@ export function TeamCard({
                     ) : editing ? (
                         <>
                             <Primary onClick={() => start({ start: 'changed', plan: editing })}>
-                                Start {agents(editing.parts.length)}
+                                Start {agents(coders(editing.parts).length, run.tests_first)}
                             </Primary>
                             <Secondary
                                 onClick={() => {
@@ -222,13 +244,15 @@ export function TeamCard({
                         <>
                             {team.plan && (
                                 <Primary onClick={() => start({ start: 'as_planned' })}>
-                                    Start {agents(team.plan.parts.length)}
+                                    Start {agents(coders(team.plan.parts).length, run.tests_first)}
                                 </Primary>
                             )}
                             <Secondary onClick={edit}>
                                 {team.plan ? 'Change the plan' : 'Write the plan yourself'}
                             </Secondary>
-                            <Secondary onClick={() => start({ start: 'alone' })}>One agent does it all</Secondary>
+                            <Secondary onClick={() => start({ start: 'alone' })}>
+                                {run.tests_first ? 'One agent writes all the code' : 'One agent does it all'}
+                            </Secondary>
                         </>
                     )}
                 </footer>
@@ -236,10 +260,13 @@ export function TeamCard({
 
             {!waits && team.started_at && (
                 <footer className="flex flex-wrap gap-x-5 gap-y-1 border-t border-rule px-4 py-3 text-xs text-muted sm:px-5">
+                    {!led && <span>Not the same agent, so nobody grades their own work</span>}
                     <span>
-                        {team.started_by
-                            ? `Started by ${team.started_by}${team.changed ? ', who changed the plan' : ''}`
-                            : 'Started by itself, as asked'}{' '}
+                        {!led
+                            ? 'Started'
+                            : team.started_by
+                              ? `Started by ${team.started_by}${team.changed ? ', who changed the plan' : ''}`
+                              : 'Started by itself, as asked'}{' '}
                         {new Date(team.started_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
                     </span>
                     {team.spent_cents > 0 && <span>{dollars(team.spent_cents)} together</span>}
@@ -253,7 +280,18 @@ export function TeamCard({
 
 const emptyPart: PlannedPart = { title: '', task: '', paths: [], step: 1 };
 
+/** Stands for the test writer while a person writes the plan. Tollgate says what it does. */
+const testsPart: PlannedPart = { title: 'The tests', task: '', paths: [], step: 1, tests: true };
+
 function heading(run: AgentRun, team: Team, parts: PlannedPart[]): string {
+    if (!team.led) {
+        if (['failed', 'stopped'].includes(run.status) && run.report === null) return 'It stopped on the way';
+        const states = team.plan?.parts.map((part) => part.state) ?? [];
+        if (states[1] === 'done') return 'One agent wrote the tests, another the code';
+        return states[0] === 'done' || states[0] === 'kept'
+            ? 'The tests are there. Another agent writes the code'
+            : 'One agent writes the tests first';
+    }
     const count = parts.length;
     if (run.status === 'awaiting_plan') {
         return team.plan
@@ -317,7 +355,9 @@ function PartDetails({ part, own, onClose }: { part: TeamPart; own: boolean; onC
                 <div>
                     <p className="text-xs text-muted">What it is asked to do</p>
                     <p className="mt-1 max-h-60 overflow-y-auto break-words whitespace-pre-wrap">{part.task}</p>
-                    <p className="mt-3 text-xs text-muted">The only files it may change</p>
+                    <p className="mt-3 text-xs text-muted">
+                        {part.tests ? 'The only places it may write to' : 'The only files it may change'}
+                    </p>
                     <ul className="mt-1 flex flex-wrap gap-1.5">
                         {part.paths.map((path) => (
                             <li
@@ -359,7 +399,7 @@ export function PartNote({ part }: { part: PartOf }) {
             className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl border border-sign/30 bg-tint/60 p-4 text-sm"
         >
             <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-sign text-white">
-                <Icon name="team" className="size-5" />
+                <Icon name={part.tests ? 'lock' : 'team'} className="size-5" />
             </span>
             <div className="min-w-0 flex-1 basis-56">
                 <p className="font-medium">
@@ -367,17 +407,25 @@ export function PartNote({ part }: { part: PartOf }) {
                     {part.of && ` of ${part.of}`}
                     {part.title && `: ${part.title}`}
                 </p>
-                <p className="mt-0.5 break-words text-muted">
-                    Its part of “{part.task}”. It may change only{' '}
-                    <span className="font-mono text-xs">{(part.paths ?? []).join(', ') || 'its own paths'}</span>. The
-                    checks and the approval are for the whole change.
-                </p>
+                {part.tests ? (
+                    <p className="mt-0.5 break-words text-muted">
+                        It writes the tests for “{part.task}”, before another agent writes the code. It may change only
+                        tests, and whoever writes the code may change none. The approval is for the whole change.
+                    </p>
+                ) : (
+                    <p className="mt-0.5 break-words text-muted">
+                        Its part of “{part.task}”. It may change only{' '}
+                        <span className="font-mono text-xs">{(part.paths ?? []).join(', ') || 'its own paths'}</span>
+                        {part.tested && ', and none of the tests'}. The checks and the approval are for the whole
+                        change.
+                    </p>
+                )}
             </div>
             <Link
                 href={`/runs/${part.run}`}
                 className="flex shrink-0 items-center gap-1.5 rounded-lg bg-sign px-3 py-2 font-medium text-white hover:bg-sign-deep"
             >
-                The whole team
+                The whole {part.tested ? 'change' : 'team'}
                 <Icon name="arrow" className="size-4" />
             </Link>
         </section>

@@ -7,6 +7,7 @@ import { useDraft } from '../../components/helper/store';
 import { Icon, type IconName } from '../../components/icons';
 import { Logo } from '../../components/logos';
 import { OWN_COMPUTER } from '../../components/rules/summary';
+import { Pair } from '../../components/teams/Pair';
 import type { Project, Provider, TicketSource } from '../../types';
 
 interface Props {
@@ -29,8 +30,22 @@ interface Props {
     ownComputer: number[];
     /** How many agents the rules let share a task in each project. */
     teamSizes: Record<number, number>;
+    /** What the rules say about a test writer in each project. */
+    testWriters: Record<number, TestWriter>;
     /** The organization this person may add a project to here, if there is one. */
     addProject: number | null;
+}
+
+interface TestWriter {
+    /** Where it may write. */
+    places: string[];
+    /** Whether every run gets one. */
+    always: boolean;
+    /** Why there can't be one, if there can't. */
+    refusal: string | null;
+    /** The protected paths that keep it from the tests, and the rules that say so, if they are this person's to change. */
+    closed: string[];
+    closed_by: { id: number; name: string }[];
 }
 
 const providers: { value: Provider; label: string; name: string; example: string }[] = [
@@ -226,6 +241,104 @@ function Workers({ most, asked = false }: { most: number; asked?: boolean }) {
     );
 }
 
+/** Whether another agent writes the tests before anyone writes the code. */
+function TestsFirst({ writer, asked = false }: { writer: TestWriter; asked?: boolean }) {
+    const { places, always, refusal, closed, closed_by } = writer;
+    const [chosen, setChosen] = useState(asked);
+    const on = refusal === null && (always || chosen);
+    if (refusal !== null) {
+        return (
+            <fieldset className="mt-5">
+                <legend className="mb-2 text-sm font-medium">Who writes the tests</legend>
+                <div
+                    className={`flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl border border-dashed bg-paper/60 p-3 text-sm ${always || asked ? 'border-amber' : 'border-rule'}`}
+                >
+                    <Pair on={false} />
+                    <div className="min-w-0 flex-1 basis-60">
+                        <p className="font-medium">Another agent could write the tests first</p>
+                        <p className="text-xs break-words text-muted">
+                            {closed.length > 0 ? (
+                                <>
+                                    Your rules keep every agent from{' '}
+                                    <code className="font-mono">{closed.join(', ')}</code>, a test writer too.{' '}
+                                    {closed_by.length > 0
+                                        ? 'You can let only a test writer in. Whoever writes the code still can’t touch them.'
+                                        : 'A chief engineer can let only a test writer in.'}
+                                </>
+                            ) : (
+                                refusal
+                            )}
+                        </p>
+                        {always && (
+                            <p className="mt-1 text-xs font-medium">
+                                They also ask for a test writer in every run, so none can start here until that is
+                                changed.
+                            </p>
+                        )}
+                    </div>
+                    {closed_by.map((rules) => (
+                        <Link
+                            key={rules.id}
+                            href={`/rule-sets/${rules.id}/versions/create?turn_on=test_writer`}
+                            className="flex min-h-10 items-center gap-1.5 rounded-lg border border-rule bg-white px-3 py-2 font-medium text-sign hover:border-sign"
+                        >
+                            <Icon name="lock" className="size-4" />
+                            {closed_by.length > 1 ? `Let it in: ${rules.name}` : 'Let a test writer in'}
+                        </Link>
+                    ))}
+                </div>
+            </fieldset>
+        );
+    }
+    return (
+        <fieldset className="mt-5">
+            <legend className="mb-2 text-sm font-medium">Who writes the tests</legend>
+            {on && <input type="hidden" name="tests_first" value="1" />}
+            <button
+                type="button"
+                role="switch"
+                aria-checked={on}
+                disabled={always}
+                onClick={() => setChosen(!chosen)}
+                className={`flex w-full flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border bg-white p-3 text-left transition ${
+                    on ? 'border-sign ring-2 ring-sign/20' : 'border-rule hover:border-sign/50'
+                }`}
+            >
+                <Pair on={on} />
+                <span className="min-w-0 flex-1 basis-52">
+                    <span className="block text-sm font-medium">Another agent writes the tests first</span>
+                    <span className="block text-xs text-muted">
+                        {always
+                            ? 'Your rules ask for it in every run. Whoever writes the code can’t change the tests.'
+                            : 'Whoever writes the code can’t change them, so no agent grades its own work. It uses a second agent.'}
+                    </span>
+                    {on && (
+                        <span className="mt-1 block truncate font-mono text-xs text-muted" title={places.join('\n')}>
+                            {places.slice(0, 3).join(', ')}
+                            {places.length > 3 && ` +${places.length - 3}`}
+                        </span>
+                    )}
+                </span>
+                {always ? (
+                    <span className="flex items-center gap-1 rounded-full bg-tint px-2.5 py-1 text-xs font-medium text-sign">
+                        <Icon name="lock" className="size-3" />
+                        By your rules
+                    </span>
+                ) : (
+                    <span
+                        aria-hidden="true"
+                        className={`flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${on ? 'bg-sign' : 'bg-rule'}`}
+                    >
+                        <span
+                            className={`size-5 rounded-full bg-white shadow-sm transition-transform ${on ? 'translate-x-5' : ''}`}
+                        />
+                    </span>
+                )}
+            </button>
+        </fieldset>
+    );
+}
+
 /** How a task goes through one agent, or is split and comes together again. */
 function Shape({ agents, on }: { agents: number; on: boolean }) {
     const rows = Array.from({ length: agents }, (_, index) => 24 + (index - (agents - 1) / 2) * 11);
@@ -277,6 +390,7 @@ export default function Create({
     previewError,
     ownComputer,
     teamSizes,
+    testWriters,
     addProject,
 }: Props) {
     const [projectId, setProjectId] = useState<number | undefined>(preview.project_id ?? projects[0]?.id);
@@ -292,6 +406,7 @@ export default function Create({
     const draft = opened && !fromTicket && opened.fields.project_id === projectId ? opened.fields : null;
     const [mode, setMode] = useState<string>(draft?.mode ?? 'build');
     const most = projectId === undefined ? 1 : (teamSizes[projectId] ?? 1);
+    const writer = projectId === undefined ? undefined : testWriters[projectId];
 
     const loadTicket = () =>
         router.get(
@@ -510,6 +625,14 @@ export default function Create({
 
                         {mode !== 'analyze' && (
                             <Workers key={`${most}-${draft?.team}`} most={most} asked={draft?.team} />
+                        )}
+
+                        {mode !== 'analyze' && writer && (
+                            <TestsFirst
+                                key={`tests-${projectId}-${draft?.tests_first}`}
+                                writer={writer}
+                                asked={draft?.tests_first}
+                            />
                         )}
 
                         <fieldset className="mt-5">

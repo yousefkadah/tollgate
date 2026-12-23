@@ -1,8 +1,9 @@
 //! Thousands of generated hostile inputs for the parts that read untrusted input:
 //! path normalization, path patterns, the manifest scanner, the scope check, bundles, tar
-//! archives, reviewers' answers and the plans and changes of a team. Each checks invariants, not examples, and must never
-//! panic. Dependency-free, so it runs on stable in CI; the coverage-guided fuzz targets in
-//! `fuzz/` run nightly in CI.
+//! archives, reviewers' answers, the plans and changes of a team, and the two sides of a
+//! change with a test writer. Each checks invariants, not examples, and must never panic.
+//! Dependency-free, so it runs on stable in CI; the coverage-guided fuzz targets in `fuzz/`
+//! run nightly in CI.
 //!
 //! `TOLLGATE_FUZZ_SEED` and `TOLLGATE_FUZZ_ITERATIONS` replay or widen a run.
 
@@ -20,6 +21,7 @@ use tollgate_core::rules::{ALWAYS_PROTECTED, EffectiveScope, Mode, ScopeRules};
 use tollgate_core::scope::{self, Violation};
 use tollgate_core::seal::Seal;
 use tollgate_core::team::{Done, Drafted, Plan, join};
+use tollgate_core::test_writer::{Side, TestPlaces, carried};
 use tollgate_core::tree::{Change, ChangeKind, Entry, EntryKind, Manifest};
 
 /// xorshift64*: small, fast and reproducible from its seed.
@@ -960,6 +962,156 @@ fn a_joined_tree_is_every_parts_change_and_nothing_else() {
         joined += usize::from(made != seal.manifest);
     }
     assert!(joined > 0, "seed {seed}: no case changed anything");
+}
+
+const PLACES: &[&str] = &[
+    "tests/**",
+    "**/tests/**",
+    "**/*.test.*",
+    "**/*_test.*",
+    "spec",
+    "src/*/checks/**",
+    "src/tests/unit/**",
+    "?.rs",
+    "**",
+];
+
+const TESTISH: &[&str] = &[
+    "src",
+    "tests",
+    "Tests",
+    "spec",
+    "checks",
+    "unit",
+    "a.test.ts",
+    "b_TEST.go",
+    "c.rs",
+    "d.",
+    "e",
+];
+
+// Whatever the rules name as places for tests, no file is one that both the test writer and
+// whoever writes the code may change, not even by another spelling of its name. And neither
+// may change anything the run's own rules don't allow.
+#[test]
+fn no_file_belongs_to_a_test_writer_and_a_coder() {
+    let (mut rng, seed) = Rng::from_env();
+    let (mut tests, mut code) = (0, 0);
+    for round in 0..iterations() / 4 {
+        let mut some = |list: &[&'static str], most: usize| -> Vec<&'static str> {
+            (0..1 + rng.below(most)).map(|_| *rng.pick(list)).collect()
+        };
+        let (first, second) = (some(PLACES, 3), some(PLACES, 3));
+        let (writable, protected) = (
+            some(&["**", "src/**", "tests/**"], 2),
+            some(&["src/tests/**", "docs/**"], 1),
+        );
+        let levels: Vec<(&str, &[&str])> = match rng.below(3) {
+            0 => Vec::new(),
+            1 => vec![("org", &first)],
+            _ => vec![("org", &first), ("repo", &second)],
+        };
+        let places = TestPlaces::resolve(&levels).unwrap();
+        let rules = ScopeRules::new("org", Some(&writable), &protected, None).unwrap();
+        let scope = EffectiveScope::resolve(&[rules]).unwrap();
+        let (writer, coder) = (places.writer(&scope), places.coder(&scope));
+        places.refusal(&scope);
+        for _ in 0..20 {
+            let path = (0..1 + rng.below(4))
+                .map(|_| *rng.pick(TESTISH))
+                .collect::<Vec<_>>()
+                .join("/");
+            let twin = match rng.below(3) {
+                0 => path.to_uppercase(),
+                1 => path.to_lowercase(),
+                _ => path.clone(),
+            };
+            let context = format!("seed {seed}, round {round}: {path} and {twin} under {levels:?}");
+            assert!(
+                writer.denial(&path).is_some() || coder.denial(&twin).is_some(),
+                "{context}"
+            );
+            for one in [&writer, &coder] {
+                assert!(
+                    one.denial(&path).is_some() || scope.denial(&path).is_none(),
+                    "{context}"
+                );
+            }
+            tests += usize::from(writer.denial(&path).is_none());
+            code += usize::from(coder.denial(&path).is_none());
+        }
+    }
+    assert!(tests > 0 && code > 0, "seed {seed}: {tests} tests, {code} code");
+}
+
+// An earlier change, carried on one side after the other, is that change again.
+#[test]
+fn the_two_sides_of_a_change_add_up_to_it() {
+    let (mut rng, seed) = Rng::from_env();
+    let base = std::env::temp_dir().join(format!("tollgate-random-sides-{}", std::process::id()));
+    let _cleanup = Trees(base.clone());
+    let anywhere = EffectiveScope::resolve(&[ScopeRules::new("org", Some(&["**"]), &[], None).unwrap()]).unwrap();
+    let places = TestPlaces::resolve(&[("org", &["tests/**", "**/*.test.*"])]).unwrap();
+    let paths: Vec<String> = ["tests", "src", "web"]
+        .iter()
+        .flat_map(|folder| (0..4).flat_map(move |i| [format!("{folder}/{i}/file"), format!("{folder}/{i}.test.ts")]))
+        .collect();
+    let mut both = 0;
+
+    for case in 0..(iterations() / 1000).clamp(20, 200) {
+        let dir = base.join(case.to_string());
+        let context = format!("seed {seed}, case {case}");
+        let mut some = |of: &mut BTreeMap<String, Vec<u8>>| {
+            for path in &paths {
+                match rng.below(4) {
+                    0 => drop(of.remove(path)),
+                    1 => drop(of.insert(path.clone(), random_bytes(&mut rng))),
+                    _ => {}
+                }
+            }
+        };
+        let mut files = BTreeMap::from([("README.md".to_string(), b"start\n".to_vec())]);
+        some(&mut files);
+        write_all(&dir.join("sealed"), &files);
+        some(&mut files);
+        write_all(&dir.join("whole"), &files);
+        let seal = |dir: PathBuf| Seal {
+            base_commit: "0".repeat(40),
+            included: Vec::new(),
+            manifest: Manifest::scan(&dir).unwrap(),
+            submodules: Vec::new(),
+            dir,
+        };
+        let source = seal(dir.join("sealed"));
+        let scratch = dir.join("scratch");
+        let inspection = scope::inspect(Mode::Build, &anywhere, &source, &dir.join("whole")).unwrap();
+        let whole = Patch::build(&source, &dir.join("whole"), &inspection, &scratch).unwrap();
+
+        let tests = carried(&source, &whole, &source, &places, Side::Tests, &scratch).unwrap();
+        let made = tests.apply(&source, &dir.join("tests")).unwrap();
+        assert!(
+            source
+                .manifest
+                .diff(&made)
+                .iter()
+                .all(|change| places.holds(&change.path)),
+            "{context}"
+        );
+        let after = seal(dir.join("tests"));
+        let code = carried(&source, &whole, &after, &places, Side::Code, &scratch).unwrap();
+        let made = code.apply(&after, &dir.join("code")).unwrap();
+        assert!(
+            after
+                .manifest
+                .diff(&made)
+                .iter()
+                .all(|change| !places.holds(&change.path)),
+            "{context}"
+        );
+        assert_eq!(made, Manifest::scan(&dir.join("whole")).unwrap(), "{context}");
+        both += usize::from(!tests.is_empty() && !code.is_empty());
+    }
+    assert!(both > 0, "seed {seed}: no case changed both sides");
 }
 
 fn random_bytes(rng: &mut Rng) -> Vec<u8> {

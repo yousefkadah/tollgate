@@ -140,6 +140,9 @@ export function StepStrip({ steps }: { steps: (RunStep & { warn?: boolean })[] }
 /** Whether several agents share the run's task: a team plans before they start. */
 const isTeam = (steps: RunStep[]) => steps.some((step) => step.key === 'plan');
 
+/** Whether another agent writes the tests before the code. */
+const isTested = (steps: RunStep[]) => steps.some((step) => step.key === 'tests');
+
 const doing: Record<string, string> = {
     sealed: 'Sealing a copy',
     scope: 'Checking the scope',
@@ -158,7 +161,9 @@ export function whereItIs(run: Pick<AgentRun, 'status' | 'agent'>, steps: RunSte
         if (run.status === 'sent_back') return 'Sent back for another attempt';
         if (failed.key === 'merged') return 'Closed without merging';
         if (failed.key === 'plan') return 'Stopped before a plan started';
+        if (failed.key === 'tests') return 'The test writer stopped';
         if (failed.key === 'agent' && isTeam(steps)) return 'An agent’s part failed';
+        if (failed.key === 'agent' && isTested(steps)) return 'Whoever wrote the code stopped';
         if (failed.key === 'delivered') return 'Delivery refused';
         if (failed.key === 'scope') return 'Stopped by the scope rules';
         if (failed.key === 'verified') return 'Checks failed';
@@ -172,8 +177,10 @@ export function whereItIs(run: Pick<AgentRun, 'status' | 'agent'>, steps: RunSte
             if (run.status === 'awaiting_plan') return 'The plan waits for a person';
             return run.agent === OWN_COMPUTER ? 'Waiting for Claude Code on a person’s computer' : 'The lead plans';
         }
-        if (current.key === 'agent') {
+        if (current.key === 'tests' && run.agent !== OWN_COMPUTER) return 'One agent writes the tests';
+        if (current.key === 'agent' || current.key === 'tests') {
             if (isTeam(steps) && run.agent !== OWN_COMPUTER) return 'Agents at work';
+            if (isTested(steps) && run.agent !== OWN_COMPUTER) return 'Another agent writes the code';
             return run.agent === OWN_COMPUTER ? 'Waiting for Claude Code on a person’s computer' : 'Agent at work';
         }
         return doing[current.key] ?? `${current.label}…`;
@@ -198,7 +205,7 @@ export function stepDetail(run: Pick<AgentRun, 'status' | 'agent'>, step: RunSte
         if (step.key === 'approved') return run.status === 'running' ? 'Reviewers at work' : 'Waiting for approval';
         if (step.key === 'merged') return 'Open for review';
         if (run.status === 'awaiting_plan') return 'Waits for a person';
-        if (['plan', 'agent'].includes(step.key) && run.agent === OWN_COMPUTER) return 'On their computer';
+        if (['plan', 'tests', 'agent'].includes(step.key) && run.agent === OWN_COMPUTER) return 'On their computer';
         return 'In progress';
     }
     return '';

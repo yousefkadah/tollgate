@@ -59,6 +59,8 @@ export interface PlannedPart {
     paths: string[];
     /** Its place in the order. Parts with the same number work at the same time. */
     step: number;
+    /** Whether it writes the tests. It goes first, and no other part may write any. */
+    tests?: boolean;
 }
 
 export interface TeamPlan<P extends PlannedPart = PlannedPart> {
@@ -66,7 +68,8 @@ export interface TeamPlan<P extends PlannedPart = PlannedPart> {
     parts: P[];
 }
 
-export type PartState = 'later' | 'waiting' | 'working' | 'done' | 'failed' | 'stopped';
+/** `kept` stands for an earlier attempt's tests, as they were. */
+export type PartState = 'later' | 'waiting' | 'working' | 'done' | 'kept' | 'failed' | 'stopped';
 
 /** A part with how its agent is getting on, once it has one. */
 export interface TeamPart extends PlannedPart {
@@ -80,8 +83,23 @@ export interface TeamPart extends PlannedPart {
     spent_cents: number | null;
 }
 
+/** What became of the tests on their own, before there was any code for them. */
+export interface TestsAlone {
+    state: 'none' | 'trying' | 'asks' | 'nothing' | 'unclear' | 'untried';
+    /** The checks that failed on them. */
+    checks: string[];
+    /** Why nobody tried them. */
+    reason: string | null;
+    /** The test writer's run. */
+    run: number;
+}
+
 /** The agents that share a run's task. */
 export interface Team {
+    /** Whether an agent planned who does what. Without one, a test writer and a coder are two. */
+    led: boolean;
+    /** What the checks said of the tests alone, once their writer is done. */
+    tests: TestsAlone | null;
     /** Whether whoever started the run asked to read the plan before the agents start. */
     see_first: boolean;
     plan: TeamPlan<TeamPart> | null;
@@ -106,6 +124,10 @@ export interface PartOf {
     task: string;
     title: string | null;
     paths: string[] | null;
+    /** Whether it writes the tests. */
+    tests: boolean;
+    /** Whether the task has a test writer, so that no other part may touch a test. */
+    tested: boolean;
     number: number;
     of: number | null;
 }
@@ -344,6 +366,8 @@ export interface AgentRun {
     team_run_id: number | null;
     /** Whether it goes on from the change of the team before it. */
     carries_on: boolean;
+    /** Whether another agent writes the tests before anyone writes the code. */
+    tests_first: boolean;
     review: Review | null;
     delivery: Delivery | null;
     outcome: Outcome | null;
@@ -610,6 +634,8 @@ export interface RuleDocument {
     own_computer?: boolean | null;
     /** How many agents may share one task. One means there are no teams. The lowest level wins. */
     team_size?: number | null;
+    /** Where tests are, which only a test writer may change, and whether every run gets one. */
+    tests?: TestsDocument | null;
     challenger?: ChallengerDocument | null;
     automatic?: AutomaticDocument | null;
     request?: RequestDocument | null;
@@ -686,6 +712,12 @@ export interface Organization {
     name: string;
     slug: string;
     monthly_budget_cents: number | null;
+}
+
+export interface TestsDocument {
+    paths?: string[];
+    /** Whether every run that makes a change gets a test writer. Any level asking wins. */
+    always?: boolean | null;
 }
 
 export type ImprovementKind = 'test' | 'alert' | 'doc';

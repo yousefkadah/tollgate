@@ -9,6 +9,7 @@ use laravel::time::{Timestamp, ToSpan};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::actions::teams;
 use crate::integrations::OutcomeState;
 use crate::models::{AgentRun, CodeHost, RunEvent, RunMode, RunStatus};
 
@@ -47,7 +48,7 @@ pub enum StepState {
 
 /// A run's steps for its mode. Analyze runs end after the scope check, assist runs after
 /// verification, and build runs go on to approval, delivery and, on a code host, the merge.
-/// A team plans before its agents start.
+/// A team plans before its agents start, and a test writer goes before whoever writes the code.
 fn plan(run: &AgentRun, host: CodeHost) -> Vec<(&'static str, &'static str)> {
     const BUILD: [(&str, &str); 7] = [
         ("sealed", "Sealed"),
@@ -86,8 +87,11 @@ fn plan(run: &AgentRun, host: CodeHost) -> Vec<(&'static str, &'static str)> {
         RunMode::Assist => ASSIST.to_vec(),
         RunMode::Analyze => ANALYZE.to_vec(),
     };
-    if run.team {
-        steps.splice(1..2, [("plan", "Plan"), ("agent", "Agents")]);
+    if run.has_parts() {
+        let plan = run.team.then_some(("plan", "Plan"));
+        let tests = run.tests_first.then_some(("tests", "Tests"));
+        let agents = ("agent", if run.team { "Agents" } else { "Code" });
+        steps.splice(1..2, plan.into_iter().chain(tests).chain([agents]));
     }
     steps
 }
@@ -106,6 +110,15 @@ pub fn of(run: &AgentRun, host: CodeHost, events: &[RunEvent]) -> Vec<Step> {
     };
     let outcome = run.outcome.as_ref().map(|outcome| &outcome.0);
 
+    // When the parts of the step that `is` picks were joined.
+    let joined = |is: &dyn Fn(&Value) -> bool| {
+        events
+            .iter()
+            .filter(|event| event.agent_run_id == run.id && event.kind == "team.joined")
+            .find(|event| serde_json::from_str::<Value>(&event.payload).is_ok_and(|payload| is(&payload)))
+            .map(|event| (StepState::Done, event.created_at))
+    };
+
     // What the journal says of each step: done, failed, or not reached.
     let recorded = |key: &str| -> Option<(StepState, Option<Timestamp>)> {
         let checked = |kind: &str| {
@@ -121,13 +134,8 @@ pub fn of(run: &AgentRun, host: CodeHost, events: &[RunEvent]) -> Vec<Step> {
         match key {
             "sealed" => checked("sealed"),
             "plan" => checked("team.started"),
-            "agent" if run.team => events
-                .iter()
-                .filter(|event| event.agent_run_id == run.id && event.kind == "team.joined")
-                .find(|event| {
-                    serde_json::from_str::<Value>(&event.payload).is_ok_and(|payload| payload["last"] == true)
-                })
-                .map(|event| (StepState::Done, event.created_at)),
+            "tests" => joined(&|payload| payload["step"] == teams::TESTS_STEP),
+            "agent" if run.has_parts() => joined(&|payload| payload["last"] == true),
             "agent" => checked("agent.finished"),
             "scope" => checked("scope.checked"),
             "verified" => checked("verified"),

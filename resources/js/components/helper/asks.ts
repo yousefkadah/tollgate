@@ -100,16 +100,23 @@ const pages: Record<string, (props: Record<string, unknown>) => Ask[]> = {
     ],
     'Runs/Create': () => [
         { says: 'Write the task with me' },
-        { says: 'Is this a task for one agent or a team?' },
+        {
+            says: 'One agent, a team or a test writer?',
+            typed: 'Is this a task for one agent or a team, and should another agent write the tests first?',
+        },
         { says: 'What should an agent do next?', reads: true },
     ],
     'Runs/Show': ({ run }) => {
-        const { id, status, team_run_id } = run as AgentRun;
+        const { id, status, team_run_id, tests_first } = run as AgentRun;
         if (status === 'completed' && team_run_id) {
             return [
                 { says: 'What did this agent change?', typed: `Explain what run ${id} changed`, reads: true },
                 { says: 'How do the parts fit together?', typed: `Explain what run ${team_run_id} does`, reads: true },
             ];
+        }
+        if (status === 'awaiting_approval' && tests_first) {
+            const prove = `What do the new tests in run ${id} prove, and what do they miss?`;
+            return [...after[status](id).slice(0, 2), { says: 'What do the tests prove?', typed: prove, reads: true }];
         }
         return after[status](id);
     },

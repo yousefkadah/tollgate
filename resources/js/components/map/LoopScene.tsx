@@ -16,6 +16,7 @@ import {
     Robot,
     Room,
     type Sign,
+    TestsWall,
     type Tone,
     Way,
 } from './drawing';
@@ -98,6 +99,8 @@ export interface LoopSceneProps {
     agent: Mood;
     /** How many agents work on it. A few of them stand for the rest. */
     crew?: number;
+    /** The wall between whoever writes the tests and whoever writes the code, shut once there are tests. */
+    wall?: 'open' | 'shut';
     waitedFor: boolean;
     gate: 'idle' | 'open' | 'bad';
     checks: 'off' | 'busy' | 'passed' | 'bad';
@@ -152,7 +155,8 @@ export function LoopScene(props: LoopSceneProps) {
             {beside.slice(0, (props.crew ?? 1) - 1).map((by) => (
                 <Robot key={by[0]} at={places.agent} mood={props.agent} scale={0.7} by={by} />
             ))}
-            <Robot at={places.agent} mood={props.agent} />
+            {props.wall && <TestsWall at={places.agent} by={[-31, 6]} shut={props.wall === 'shut'} />}
+            <Robot at={places.agent} mood={props.agent} by={props.wall ? [10, 6] : undefined} />
             <Label at={places.agent} dy={26}>
                 {names.agent}
             </Label>

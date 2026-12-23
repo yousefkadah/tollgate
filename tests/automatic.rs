@@ -488,6 +488,7 @@ async fn an_agent_told_what_failed_gets_it_right_the_second_time(_app: Applicati
         improvement: None,
         by_itself: None,
         team: None,
+        tests_first: false,
     };
 
     let first = runs::submit(&project, &engineer, new).await?;

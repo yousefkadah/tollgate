@@ -109,10 +109,23 @@ pub async fn queue(run_id: u64, kind: JobKind) -> laravel::Result<u64> {
     })
     .await?;
     journal::record(&run, "job.queued", json!({ "job": job.id, "kind": kind })).await?;
-    if kind == JobKind::Person && !run.is_part() {
-        notifications::person_wanted(&run).await;
+    if kind == JobKind::Person
+        && let Some(whole) = first_wanted(run).await?
+    {
+        notifications::person_wanted(&whole).await;
     }
     Ok(job.id)
+}
+
+/// The run whose person hears that `run` waits for them. The parts of one task wait together,
+/// so only the first of them counts, and none if there was a lead before them.
+async fn first_wanted(run: AgentRun) -> laravel::Result<Option<AgentRun>> {
+    let Some(team) = run.team_run_id else {
+        return Ok(Some(run));
+    };
+    let whole = AgentRun::find_or_fail(team).await?;
+    let first = !whole.team && teams::parts(team).await?.len() == 1;
+    Ok(first.then_some(whole))
 }
 
 /// Hands `worker` the oldest job it may take, if there is one. It may take a job only
@@ -187,11 +200,13 @@ pub async fn claim(worker: &Worker, sandbox: &str) -> laravel::Result<Option<Ass
 
 /// Whether several agents have a hand in the change `run` works on.
 fn many_hands(run: &AgentRun) -> bool {
-    run.team || run.is_part() || run.carries_on
+    run.has_parts() || run.is_part() || run.carries_on
 }
 
 async fn may_take(worker: &Worker, sandbox: &str, job: &WorkerJob, run: &AgentRun) -> laravel::Result<bool> {
-    if run.status != RunStatus::Running {
+    // Tests are tried once whoever wrote them is done.
+    let tries_tests = run.is_part() && job.kind == JobKind::Checks && run.status == RunStatus::Completed;
+    if run.status != RunStatus::Running && !tries_tests {
         return Ok(false);
     }
     // A part made while its team was being stopped is ended a moment after it.
@@ -289,7 +304,12 @@ pub async fn seal(worker: &Worker, job: &WorkerJob) -> laravel::Result<Vec<u8>> 
     held_by(worker, job)?;
     let run = AgentRun::find_or_fail(job.agent_run_id).await?;
     let sealed = runs::sealed(&run)?;
-    let dirs = RunDirs::of(run.id);
+    // A part whose tests are tried is done and left nothing here. It started from the source
+    // its team still has.
+    let dirs = RunDirs::of(match (job.kind, run.team_run_id) {
+        (JobKind::Checks, Some(team)) => team,
+        _ => run.id,
+    });
     task::spawn_blocking(move || -> laravel::Result<Vec<u8>> {
         let seal = runs::load_seal(&dirs, &sealed)?;
         let bundle = Bundle::tree(&seal.dir)?;
@@ -462,21 +482,36 @@ pub async fn finish_checks(run_id: u64, job_id: u64) -> laravel::Result<bool> {
         Some(answer) => answer,
         None => return Ok(false),
     };
+    match report_in(&answer, &job) {
+        Ok(report) => runs::record_report(run_id, &report).await,
+        Err(why) => refuse(&mut run, why).await,
+    }
+}
+
+fn report_in(answer: &serde_json::Value, job: &WorkerJob) -> Result<Report, &'static str> {
     let report = answer
         .get("report")
         .and_then(|report| serde_json::from_value::<StoredReport>(report.clone()).ok())
-        .and_then(|stored| Report::try_from(&stored).ok());
-    let Some(report) = report else {
-        return refuse(&mut run, "The worker's verification report is malformed.").await;
-    };
-    if Some(&report.sandbox) != job.sandbox.as_ref() {
-        return refuse(
-            &mut run,
-            "The worker ran the checks in another sandbox than it said it had.",
-        )
-        .await;
+        .and_then(|stored| Report::try_from(&stored).ok())
+        .ok_or("The worker's verification report is malformed.")?;
+    match Some(&report.sandbox) == job.sandbox.as_ref() {
+        true => Ok(report),
+        false => Err("The worker ran the checks in another sandbox than it said it had."),
     }
-    runs::record_report(run_id, &report).await
+}
+
+/// After the job that tries a team's tests without their code: the worker's report, or why
+/// there is none to use. It stops nothing.
+pub async fn finish_trial(job_id: u64) -> laravel::Result<Result<Report, String>> {
+    let job = close(job_id).await?;
+    if job.status == JobStatus::Expired {
+        return Ok(Err("no worker was free to try them in time".into()));
+    }
+    let answer = job.result.as_ref().map(|result| result.0.clone()).unwrap_or_default();
+    if let Some(error) = answer.get("error").and_then(|error| error.as_str()) {
+        return Ok(Err(format!("the worker could not run the checks: {error}")));
+    }
+    Ok(report_in(&answer, &job).map_err(Into::into))
 }
 
 /// After the review job: records each reviewer the worker ran, in the sandbox it said it

@@ -258,6 +258,14 @@ impl EffectiveScope {
         narrowed
     }
 
+    /// These rules with more protected paths, set by `level`. It never allows more.
+    pub(crate) fn protecting(&self, level: &str, protected: &[Pattern]) -> EffectiveScope {
+        let mut narrowed = self.clone();
+        let more = protected.iter().map(|pattern| (level.to_string(), pattern.clone()));
+        narrowed.protected.extend(more);
+        narrowed
+    }
+
     /// A stable hash of the resolved rules.
     ///
     /// Two scopes that enforce the same rules get the same fingerprint, whatever the

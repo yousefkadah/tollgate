@@ -85,6 +85,20 @@ impl RunDirs {
         }
     }
 
+    /// Keeps the side of the attempt before that a part goes on from, while it is at work.
+    pub(crate) fn carry(&self, side: &Patch) -> io::Result<()> {
+        fs::write(self.root.join("carried.patch"), side.bytes())?;
+        fs::write(self.root.join("carried.tree"), side.tree().to_hex())
+    }
+
+    fn carried(&self) -> laravel::Result<Patch> {
+        let tree = fs::read_to_string(self.root.join("carried.tree"))?;
+        Ok(Patch::new(
+            fs::read(self.root.join("carried.patch"))?,
+            digest(&tree, "carried tree")?,
+        ))
+    }
+
     /// The delivered patch for a run.
     pub fn delivered_patch(run_id: u64) -> PathBuf {
         settings().work_dir().join("deliveries").join(format!("{run_id}.patch"))
@@ -138,6 +152,8 @@ pub struct NewRun {
     pub by_itself: Option<ByItself>,
     /// What is asked of a team of agents, if one shares the task.
     pub team: Option<teams::Wanted>,
+    /// Whether another agent writes the tests first. The rules may ask for that by themselves.
+    pub tests_first: bool,
 }
 
 /// The most of a sent-back change its next attempt's task quotes. Bigger changes are
@@ -162,16 +178,35 @@ struct NextAttempt {
     updates: Option<u64>,
     /// Whether the agent finds the previous attempt's change in its copy and goes on from it.
     carries_on: bool,
+    /// The run whose tests it keeps, if nobody is to write them again.
+    tests_from: Option<u64>,
 }
 
-/// Whether the attempt after `run` starts from its change instead of the original source: a
-/// team's change is more than one agent could be told, so whoever comes after it goes on from
+/// Whether the attempt after `run` starts from its change instead of the original source: what
+/// several agents made is more than one could be told, so whoever comes after them goes on from
 /// it, as long as the rules in force now still allow all of it.
 fn carries_on(run: &AgentRun, rules: &rules::Rules) -> laravel::Result<bool> {
-    if !(run.team || run.carries_on) || run.patch.is_none() {
+    if !(run.has_parts() || run.carries_on) || run.patch.is_none() {
         return Ok(false);
     }
     Ok(scope::check(&rules.scope, &rules::stored_changes(run)?).passed())
+}
+
+/// The rules in force now for the attempt after `run`, with a test writer if it gets one.
+async fn rules_after(run: &AgentRun, project: &Project) -> laravel::Result<rules::Rules> {
+    let rules = rules::combine_for(&rules::in_force(project).await?, run.improvement)?;
+    Ok(
+        match run.tests_first || asks_for_tests(&rules, run.mode, run.improvement) {
+            true => rules.with_test_writer(),
+            false => rules,
+        },
+    )
+}
+
+/// Whether the rules have another agent write the tests of a run first, whoever starts it. An
+/// improvement is about one kind of file already.
+fn asks_for_tests(rules: &rules::Rules, mode: RunMode, improvement: Option<ImprovementKind>) -> bool {
+    rules.tests_always && mode.core().verifies() && improvement.is_none()
 }
 
 /// Records a run under the rules in force now and starts its workflow. Callers authorize.
@@ -266,6 +301,11 @@ async fn record(
     if new.team.is_some() {
         teams::may_start(&rules, new.mode)?;
     }
+    let tests_first = new.tests_first || asks_for_tests(&rules, new.mode, new.improvement);
+    if tests_first {
+        teams::may_write_tests(&rules, new.mode)?;
+        rules = rules.with_test_writer();
+    }
     if new.mode.core().verifies() && rules.checks.is_empty() {
         return Err(laravel::abort_with(
             422,
@@ -275,7 +315,7 @@ async fn record(
 
     let rule_version_ids: Vec<u64> = levels.iter().map(|(_, version)| version.id).collect();
     let base_ref = new.base_ref.unwrap_or_else(|| project.default_branch.clone());
-    let reservation = if agent == Agent::OwnComputer {
+    let mut reservation = if agent == Agent::OwnComputer {
         // The person's own Claude Code reaches its model by itself, so there is no route to
         // choose and nothing to reserve. How sensitive the code may be still holds.
         budgets::allowed_class(project, &rules)?;
@@ -283,6 +323,15 @@ async fn record(
     } else {
         budgets::route_and_reserve(project, requester.id, &rules, agent.provider()).await?
     };
+    // Without a lead only the parts have an agent at work, and each has a budget of its own.
+    if tests_first
+        && new.team.is_none()
+        && let Some(held) = &mut reservation
+        && let Some(month) = held.month.take()
+    {
+        budgets::release(project.organization_id, &month, held.cents).await?;
+        held.cents = 0;
+    }
     let created = create!(AgentRun {
         project_id: project.id,
         requested_by_id: requester.id,
@@ -314,6 +363,7 @@ async fn record(
         updates_run_id: attempt.as_ref().and_then(|next| next.updates),
         follows_run_id: follows,
         team: new.team.is_some(),
+        tests_first,
         carries_on: attempt.as_ref().is_some_and(|next| next.carries_on),
     })
     .await;
@@ -328,8 +378,9 @@ async fn record(
             return Err(error);
         }
     };
-    if let Some(wanted) = new.team {
-        teams::prepare(&run, wanted).await?;
+    let tests_from = attempt.as_ref().and_then(|next| next.tests_from);
+    if run.has_parts() {
+        teams::prepare(&run, &rules, new.team, tests_from).await?;
     }
     let previous = match &attempt {
         Some(next) => Some(AgentRun::find_or_fail(next.previous).await?),
@@ -370,6 +421,9 @@ async fn record(
     if let Some(wanted) = new.team {
         submitted["team"] = json!({ "at_most": rules.team_size, "see_first": wanted.see_first });
     }
+    if run.tests_first {
+        submitted["tests_first"] = json!({ "places": rules.tests.all(), "kept": tests_from });
+    }
     if let Some(next) = &attempt {
         submitted["attempt"] = json!({
             "number": next.number,
@@ -405,9 +459,9 @@ async fn draw_challenger(
     previous: Option<&AgentRun>,
     sandbox: Option<&str>,
 ) -> laravel::Result<Option<ChallengerDraw>> {
-    // Whoever asked to run the agent themselves gets to, and what a team makes says nothing
-    // about one agent or route.
-    if run.mode != RunMode::Build || run.on_own_computer() || run.team {
+    // Whoever asked to run the agent themselves gets to, and what several make together says
+    // nothing about one agent or route.
+    if run.mode != RunMode::Build || run.on_own_computer() || run.has_parts() {
         return Ok(None);
     }
     let named = rules.challenger.as_ref();
@@ -487,13 +541,14 @@ async fn draw_challenger(
 
 /// Records the run that does part `index` of the task of `team`, under the same rules, with a
 /// budget of its own. It is at work from the start: its source is `seal_hash`, what the team
-/// has made so far.
+/// has made so far. With `carries_on` it finds its side of the attempt before in its copy.
 pub(crate) async fn record_part(
     team: &AgentRun,
     rules: &rules::Rules,
     index: usize,
     task: String,
     seal_hash: &str,
+    carries_on: bool,
 ) -> laravel::Result<AgentRun> {
     let project = Project::find_or_fail(team.project_id).await?;
     let provider = Agent::named(&team.agent).and_then(Agent::provider);
@@ -517,6 +572,8 @@ pub(crate) async fn record_part(
         improvement: team.improvement,
         team_run_id: team.id,
         team_part: i32::try_from(index).unwrap_or(i32::MAX),
+        tests_first: team.tests_first,
+        carries_on,
         route: reservation.as_ref().map(|r| r.route.clone()),
         budget_reserved_cents: reservation
             .as_ref()
@@ -578,14 +635,18 @@ pub(crate) async fn launch(mut run: AgentRun, on_workers: bool) -> laravel::Resu
     }
     if run.team {
         tokens.push(teams::plan_token(run.id).as_ref().to_string());
+    }
+    if run.has_parts() {
         tokens.push(teams::parts_token(run.id).as_ref().to_string());
     }
-    let workflow_run_id = if run.team {
+    let workflow_run_id = if run.has_parts() {
         let start = RunTeam {
             agent_run_id,
             mode,
             on_workers,
             on_own_computer,
+            without_lead: !run.team,
+            tests_first: run.tests_first,
             // Waiting for an answer from elsewhere ends the queue job as well, and the `sync`
             // queue has no worker that would go on after a rest.
             rests: !on_workers && !on_own_computer && laravel::config().queue.default != "sync",
@@ -822,7 +883,7 @@ pub async fn agent_job(run: &mut AgentRun, read_only: Vec<String>) -> laravel::R
     let mut mode = run.mode;
     if run.team {
         // A lead only reads and plans.
-        (ticket, mode) = (teams::lead_task(&ticket, &rules), RunMode::Analyze);
+        (ticket, mode) = (teams::lead_task(run, &ticket, &rules), RunMode::Analyze);
     }
     Ok(Some(AgentJob {
         agent: run.agent.clone(),
@@ -841,8 +902,16 @@ pub async fn agent_job(run: &mut AgentRun, read_only: Vec<String>) -> laravel::R
     }))
 }
 
-/// The change of the attempt before `run`, if its agent finds that in its copy.
+/// The change of the attempt before `run`, if its agent finds that in its copy. A part finds
+/// its own side of it, which its team left beside its source.
 pub(crate) async fn change_before(run: &AgentRun) -> laravel::Result<Option<Patch>> {
+    if run.is_part() {
+        let dirs = RunDirs::of(run.id);
+        return match run.carries_on {
+            true => task::spawn_blocking(move || dirs.carried().map(Some)).await?,
+            false => Ok(None),
+        };
+    }
     match run.previous_run_id.filter(|_| run.carries_on) {
         Some(previous) => Ok(Some(stored_patch(&AgentRun::find_or_fail(previous).await?)?)),
         None => Ok(None),
@@ -853,7 +922,11 @@ pub(crate) async fn change_before(run: &AgentRun) -> laravel::Result<Option<Patc
 /// attempt, the notes it answers, the checks that failed and the change before it, which it
 /// no longer has.
 pub async fn agent_task(run: &AgentRun) -> laravel::Result<String> {
-    let mut task = task_with_notes(run);
+    let mut task = match run.is_part() {
+        // Its team put all of the task but the submodules together.
+        true => run.ticket.clone(),
+        false => coding_task(run).await?,
+    };
     if let Some(submodules) = &run.submodules {
         let named: Vec<String> = submodules
             .iter()
@@ -869,6 +942,13 @@ pub async fn agent_task(run: &AgentRun) -> laravel::Result<String> {
             named.join("\n")
         ));
     }
+    Ok(task)
+}
+
+/// The task of whoever writes the code of `run`. A test writer is told only the first part of
+/// it, [`task_with_notes`]: tests are for what was asked, not for what an attempt made.
+pub(crate) async fn coding_task(run: &AgentRun) -> laravel::Result<String> {
+    let mut task = task_with_notes(run);
     if let Some(failed) = &run.failed_checks {
         let again = match run.carries_on {
             true => "Go on from the change so far until every required check passes.",
@@ -1404,9 +1484,35 @@ pub async fn verify(run_id: u64) -> laravel::Result<bool> {
     }
     let patch = stored_patch(&run)?;
     let image = Image::pinned(run.image_in(&project))?;
+    let report = run_checks(&run, &rules, patch, image, RunDirs::of(run_id), stop, sandbox).await?;
+    if is_over(run_id).await? {
+        return Ok(false);
+    }
+    let report = match report {
+        Ok(report) => report,
+        Err(tollgate_core::Error::SandboxRefused { reason }) => {
+            let failure = format!("The checks need services, and {reason}.");
+            end(&mut run, RunStatus::Failed, &failure).await?;
+            return Ok(false);
+        }
+        Err(error) => return Err(error.into()),
+    };
+
+    record_report(run_id, &report).await
+}
+
+/// Runs the required checks here on the source of `run` with `patch`, until the run is over.
+async fn run_checks(
+    run: &AgentRun,
+    rules: &rules::Rules,
+    patch: Patch,
+    image: Image,
+    dirs: RunDirs,
+    stop: Stop,
+    sandbox: Box<dyn Sandbox + Send + Sync>,
+) -> laravel::Result<tollgate_core::Result<Report>> {
     let timeout = Duration::from_secs(settings().check_timeout_seconds);
-    let dirs = RunDirs::of(run_id);
-    let sealed = sealed(&run)?;
+    let sealed = sealed(run)?;
     let checks = rules.checks.clone();
     let services = rules.services.clone();
     let named = checks
@@ -1434,21 +1540,50 @@ pub async fn verify(run_id: u64) -> laravel::Result<bool> {
         remove(&dirs.verify)?;
         Ok(report)
     });
-    let report = until_over(run_id, &stop, working).await?;
-    if is_over(run_id).await? {
-        return Ok(false);
-    }
-    let report = match report? {
-        Ok(report) => report,
-        Err(tollgate_core::Error::SandboxRefused { reason }) => {
-            let failure = format!("The checks need services, and {reason}.");
-            end(&mut run, RunStatus::Failed, &failure).await?;
-            return Ok(false);
-        }
-        Err(error) => return Err(error.into()),
-    };
+    until_over(run.id, &stop, working).await?
+}
 
-    record_report(run_id, &report).await
+/// Runs the required checks here on the source of `run` with only `tests` in it, what its test
+/// writer made. Returns their report, or why there is none.
+pub(crate) async fn check_tests_alone(run: &AgentRun, tests: &AgentRun) -> laravel::Result<Result<Report, String>> {
+    let project = Project::find_or_fail(run.project_id).await?;
+    let rules = rules::for_run(run).await?;
+    let stop = Stop::new();
+    let sandbox = sandbox(&stop)?;
+    if let Some(refusal) = rules.sandbox_refusal(sandbox.name()) {
+        return Ok(Err(refusal));
+    }
+    if let Some(problem) = docker_missing().await {
+        return Ok(Err(problem));
+    }
+    // The checks of the whole change may be running by now, in a folder of their own.
+    let mut dirs = RunDirs::of(run.id);
+    dirs.verify = dirs.root.join("tests-alone");
+    let image = Image::pinned(run.image_in(&project))?;
+    let report = run_checks(run, &rules, stored_patch(tests)?, image, dirs, stop, sandbox).await?;
+    Ok(report.map_err(|error| error.to_string()))
+}
+
+/// Keeps what the required checks said of `tests` alone, beside what its test writer made. A
+/// report that doesn't answer exactly the required checks counts as none. Returns why it was
+/// refused, if it was.
+pub(crate) async fn keep_tests_alone(
+    run: &AgentRun,
+    tests: &mut AgentRun,
+    report: &Report,
+) -> laravel::Result<Result<(), String>> {
+    let project = Project::find_or_fail(run.project_id).await?;
+    let rules = rules::for_run(run).await?;
+    let image = Image::pinned(run.image_in(&project))?;
+    if let Err(error) = report.answers(&rules.checks, &rules.services, &image) {
+        return Ok(Err(error.to_string()));
+    }
+    update!(tests {
+        report: &StoredReport::from(report),
+        report_hash: &report.hash().to_hex(),
+    })
+    .await?;
+    Ok(Ok(()))
 }
 
 /// Stores a verification report and ends the run if it failed. A report that doesn't
@@ -1589,6 +1724,7 @@ async fn next_after(run: &AgentRun, report: &Report) -> laravel::Result<(AgentRu
         notes,
         failed,
         run.updates_run_id,
+        true,
     ))
     .await
 }
@@ -1601,6 +1737,7 @@ pub(crate) async fn follow_up(
     notes: Option<String>,
     failed: Option<String>,
 ) -> laravel::Result<(AgentRun, bool)> {
+    let keeps_tests = notes.is_none();
     let notes = notes.or_else(|| run.notes.clone());
     Box::pin(attempt_after(
         run,
@@ -1608,18 +1745,21 @@ pub(crate) async fn follow_up(
         notes,
         failed,
         Some(run.id),
+        keeps_tests,
     ))
     .await
 }
 
 /// Records the attempt after `run` that Tollgate starts by itself, for the person who asked
-/// for the change, if they still may start runs.
+/// for the change, if they still may start runs. With `keeps_tests` nobody asked for anything
+/// new, so the tests another agent wrote stay as they are.
 async fn attempt_after(
     run: &AgentRun,
     why: ByItself,
     notes: Option<String>,
     failed_checks: Option<String>,
     updates: Option<u64>,
+    keeps_tests: bool,
 ) -> laravel::Result<(AgentRun, bool)> {
     let project = Project::find_or_fail(run.project_id).await?;
     let requester = User::find_or_fail(run.requested_by_id).await?;
@@ -1630,7 +1770,7 @@ async fn attempt_after(
         ));
     }
     let base_commit = sealed(run)?.base_commit;
-    let rules = rules::combine_for(&rules::in_force(&project).await?, run.improvement)?;
+    let rules = rules_after(run, &project).await?;
     let next = NextAttempt {
         previous: run.id,
         number: run.attempt + 1,
@@ -1639,6 +1779,10 @@ async fn attempt_after(
         base_commit,
         updates,
         carries_on: carries_on(run, &rules)?,
+        tests_from: match keeps_tests {
+            true => teams::tests_of(run, &rules).await?,
+            false => None,
+        },
     };
     let again = NewRun {
         by_itself: Some(why),
@@ -1663,6 +1807,7 @@ fn same_again(run: &AgentRun) -> NewRun {
         by_itself: None,
         // One agent goes on from what a team made.
         team: None,
+        tests_first: run.tests_first,
     }
 }
 
@@ -2091,8 +2236,7 @@ pub async fn send_back(run: &AgentRun, by: &User, notes: &str) -> laravel::Resul
     }
     let base_commit = sealed(run)?.base_commit;
     let project = Project::find_or_fail(run.project_id).await?;
-    let in_force = rules::combine_for(&rules::in_force(&project).await?, run.improvement)?;
-    let carries_on = carries_on(run, &in_force)?;
+    let carries_on = carries_on(run, &rules_after(run, &project).await?)?;
     let token = approval_token(run.id, &candidate);
     if workflow::waiting_for(&token).await?.is_none() {
         return Err(laravel::abort_with(409, "No run is waiting for this approval."));
@@ -2114,6 +2258,8 @@ pub async fn send_back(run: &AgentRun, by: &User, notes: &str) -> laravel::Resul
         base_commit,
         updates: run.updates_run_id,
         carries_on,
+        // The notes may be about the tests, so whoever writes those reads them first.
+        tests_from: None,
     };
     let (next, on_workers) = match record(
         &project,
@@ -2621,7 +2767,7 @@ async fn record_shadows(
         levels.push((shadow_set.clone(), shadow.clone()));
         levels.sort_by_key(|(set, _)| set.level);
 
-        let report = scope::check(&rules::combine_for(&levels, run.improvement)?.scope, changes);
+        let report = scope::check(&rules::combine_like(&levels, run)?.scope, changes);
         journal::record(
             run,
             "shadow.checked",

@@ -51,7 +51,7 @@ pub use rule::{
     AutomaticDocument, ChallengerDocument, CheckSpec, GuideSpec, HighRiskReview, ImprovementsDocument, PathReview,
     RequestDocument, ReviewDocument, ReviewerSpec, RuleDocument, RuleDraft, RuleDraftPolicy, RuleDraftStatus,
     RuleLevel, RuleSet, RuleSetFactory, RuleSetPolicy, RuleStatus, RuleVersion, RuleVersionFactory, RuleVersionPolicy,
-    ServiceSpec,
+    ServiceSpec, TestsDocument,
 };
 pub use study::{StudiedProject, Study, SuggestedPlace, Suggestion, SuggestionPolicy, SuggestionState};
 pub use team_plan::{StoredPart, StoredPlan, TeamPlan};

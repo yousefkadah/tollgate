@@ -95,6 +95,19 @@ export function settings(document: Partial<RuleDocument>): Setting[] {
             unset: (document.protected ?? []).length === 0,
         },
         {
+            key: 'tests.paths',
+            label: 'Only a test writer may change',
+            value: document.tests?.paths ?? [],
+            none: 'The usual places for tests, in runs with a test writer',
+            unset: (document.tests?.paths ?? []).length === 0,
+        },
+        {
+            key: 'tests.always',
+            label: 'Another agent writes the tests',
+            value: document.tests?.always ? 'In every run' : 'When whoever starts the run asks',
+            unset: !document.tests?.always,
+        },
+        {
             key: 'max_changed_files',
             label: 'Files per change',
             value:

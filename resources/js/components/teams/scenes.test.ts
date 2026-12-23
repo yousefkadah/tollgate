@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vite-plus/test';
 
-import type { RunStep, StepState, Team, TeamPart } from '../../types';
-import { counted, during, ending, reached, says, scenesOf, standing, stepsOf, without } from './scenes';
+import type { RunStep, StepState, Team, TeamPart, TestsAlone } from '../../types';
+import {
+    counted,
+    during,
+    ending,
+    proofs,
+    reached,
+    says,
+    scenesOf,
+    standing,
+    stepsOf,
+    verdict,
+    without,
+} from './scenes';
 
 const part = (title: string, step: number, state: TeamPart['state'] = 'later'): TeamPart => ({
     title,
@@ -19,6 +31,8 @@ const part = (title: string, step: number, state: TeamPart['state'] = 'later'): 
 });
 
 const team = (parts: TeamPart[] | null, more: Partial<Team> = {}): Team => ({
+    led: true,
+    tests: null,
     see_first: true,
     plan: parts && { summary: '', parts },
     failure: null,
@@ -142,5 +156,70 @@ describe('a team’s picture', () => {
         expect(without(plan, 0).map((one) => one.step)).toEqual([2, 1]);
         expect(without([part('api', 1), part('docs', 2)], 0).map((one) => one.step)).toEqual([1]);
         expect(counted([part('a', 3), part('b', 7)]).map((one) => one.step)).toEqual([1, 2]);
+    });
+});
+
+describe('a test writer and a coder', () => {
+    const tests = { ...part('The tests', 1), tests: true };
+    const pair = [tests, part('The code', 2)];
+    const two = (states: [TeamPart['state'], TeamPart['state']], more: Partial<Team> = {}) =>
+        team(
+            pair.map((one, index) => ({ ...one, state: states[index] })),
+            { led: false, ...more },
+        );
+    const step = (key: string, state: StepState): RunStep => ({ key, label: key, state, at: null });
+
+    it('needs no lead and no plan', () => {
+        expect(scenesOf(pair, false).map((scene) => scene.at)).toEqual(['step', 'step', 'join', 'checks', 'person']);
+        const drawn = scenesOf(pair, false).map((scene) => during(scene, pair, false));
+        expect(drawn[0].parts).toEqual(['working', 'later']);
+        expect(drawn[1]).toMatchObject({ parts: ['done', 'working'], joins: ['done', 'idle'] });
+        drawn.forEach((one, index) => expect(reached(one, pair, false)).toBe(index));
+    });
+
+    it('shuts the wall once the tests are there', () => {
+        const writing = [step('sealed', 'done'), step('tests', 'current'), step('agent', 'waiting')];
+        const before = standing({ status: 'running' }, two(['working', 'later']), writing);
+        expect(before).toMatchObject({ lead: 'done', plan: 'done', joins: ['idle', 'idle'] });
+        const after = standing({ status: 'running' }, two(['kept', 'working'], { joined_steps: 1 }), writing);
+        expect(after.joins).toEqual(['done', 'idle']);
+        expect(reached(after, pair, false)).toBe(1);
+    });
+
+    it('never calls the two a team', () => {
+        for (const status of ['failed', 'stopped', 'declined', 'sent_back', 'rejected'] as const) {
+            expect(ending({ status }, two(['done', 'failed'])), status).not.toMatch(/team/i);
+        }
+        const asked = { see_first: false, delivers: true };
+        expect(says({ at: 'step', step: 0 }, pair, asked)).toContain('writes the tests');
+        expect(says({ at: 'step', step: 1 }, pair, asked)).toContain('Another agent writes the code');
+    });
+});
+
+describe('what the tests prove', () => {
+    const alone = (state: TestsAlone['state'], checks: string[] = []): TestsAlone => ({
+        state,
+        checks,
+        reason: null,
+        run: 2,
+    });
+    const report = (passed: boolean) => ({ checks: [{ name: 'unit', passed }] });
+    const says = (tests: TestsAlone, whole: ReturnType<typeof report> | null) => verdict(tests, proofs(tests, whole));
+
+    it('is something only once what failed without the code passes with it', () => {
+        const asks = alone('asks', ['unit']);
+        expect(says(asks, null).tone).toBe('now');
+        expect(says(asks, report(false)).tone).toBe('warn');
+        expect(says(asks, report(true))).toMatchObject({ tone: 'good', title: 'The tests prove something' });
+        // A check the whole change was never held to says nothing about it.
+        expect(says(alone('asks', ['unit', 'gone']), report(true)).tone).toBe('now');
+    });
+
+    it('is nothing when they passed before there was any code', () => {
+        expect(says(alone('nothing'), report(true))).toMatchObject({ tone: 'warn' });
+        expect(says(alone('nothing'), report(true)).title).toContain('prove nothing');
+        for (const state of ['none', 'unclear', 'untried'] as const) {
+            expect(says(alone(state), report(true)).tone, state).toBe('warn');
+        }
     });
 });

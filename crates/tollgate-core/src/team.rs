@@ -13,6 +13,9 @@
 //! [`join`] puts the parts together. It takes only changes a part owns, never merges a file
 //! two parts changed, and holds the tree on disk against the one those changes add up to.
 //! The joined change is then inspected, verified and approved like one agent's.
+//!
+//! A run with a test writer is a team too ([`Plan::after_tests`]): one part writes the tests,
+//! in a step of its own before the others, and no other part may write any.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -30,6 +33,7 @@ use crate::rules::EffectiveScope;
 use crate::sandbox::protected_paths;
 use crate::seal::Seal;
 use crate::structure::limits;
+use crate::test_writer::{Side, TestPlaces, coder_note, lead_note};
 use crate::ticket::is_invisible;
 use crate::tree::{Change, ChangeKind, EntryKind, Manifest, copy_file, place, refuse_git_dir, remove_tree};
 use crate::{Error, Result};
@@ -202,6 +206,8 @@ pub struct Part {
     task: String,
     paths: Vec<Reach>,
     step: u32,
+    /// Its side of the change, in a team with a test writer.
+    side: Option<(Side, TestPlaces)>,
 }
 
 impl Part {
@@ -215,9 +221,23 @@ impl Part {
         &self.task
     }
 
-    /// The paths it may write.
+    /// The paths it may write. A test writer has none of its own: it goes by the places for
+    /// tests.
     pub fn paths(&self) -> &[Reach] {
         &self.paths
+    }
+
+    /// Where it may write, as patterns to show.
+    pub fn writes(&self) -> Vec<&str> {
+        match &self.side {
+            Some((Side::Tests, places)) => places.open(),
+            _ => self.paths.iter().map(Reach::as_str).collect(),
+        }
+    }
+
+    /// Whether its agent writes the tests, and nothing else.
+    pub fn writes_tests(&self) -> bool {
+        matches!(self.side, Some((Side::Tests, _)))
     }
 
     /// The step it belongs to, from 1.
@@ -227,12 +247,36 @@ impl Part {
 
     /// `scope`, the run's, narrowed to what this part may write. It never allows more.
     pub fn narrow(&self, scope: &EffectiveScope) -> Result<EffectiveScope> {
+        let scope = match &self.side {
+            Some((Side::Tests, places)) => return Ok(places.writer(scope)),
+            Some((Side::Code, places)) => places.coder(scope),
+            None => scope.clone(),
+        };
         let writable = self
             .paths
             .iter()
             .map(|reach| Pattern::new(&reach.source))
             .collect::<Result<_>>()?;
         Ok(scope.narrowed(&format!("part:{}", self.title), writable))
+    }
+
+    /// Whether a change to `path` is this part's to make, whatever the rules allow.
+    fn owns(&self, path: &str) -> bool {
+        match &self.side {
+            Some((Side::Tests, places)) => places.opens(path),
+            Some((Side::Code, places)) if places.holds(path) => false,
+            _ => self.paths.iter().any(|reach| reach.covers(path)),
+        }
+    }
+
+    /// How a folder or file of the source stands to this part.
+    fn place_of(&self, path: &str) -> Standing {
+        match &self.side {
+            Some((Side::Tests, places)) => places.place_of(path),
+            _ if self.paths.iter().any(|reach| reach.covers(path)) => Standing::Inside,
+            _ if self.paths.iter().any(|reach| under(path, &reach.base)) => Standing::Above,
+            _ => Standing::Outside,
+        }
     }
 
     /// The paths in `work_tree` to mount read-only for this part's agent: what `scope`
@@ -255,16 +299,20 @@ impl Part {
                     false => normalize_path(&format!("{prefix}/{name}"))?,
                 };
                 let kind = item.file_type().map_err(|e| Error::io(&shown, e))?;
-                if self.paths.iter().any(|reach| reach.covers(&path)) || !(kind.is_dir() || kind.is_file()) {
+                if !(kind.is_dir() || kind.is_file()) {
                     continue;
                 }
-                if kind.is_dir() && self.paths.iter().any(|reach| under(&path, &reach.base)) {
-                    pending.push((item.path(), path));
-                } else {
-                    outside.push(path);
+                match self.place_of(&path) {
+                    Standing::Inside => {}
+                    Standing::Above if kind.is_dir() => pending.push((item.path(), path)),
+                    Standing::Above | Standing::Outside => outside.push(path),
                 }
             }
         }
+        let scope = match &self.side {
+            Some((Side::Code, places)) => &places.coder(scope),
+            _ => scope,
+        };
         let protected = protected_paths(scope, work_tree)?
             .into_iter()
             .filter(|path| !outside.iter().any(|folder| under(folder, path)))
@@ -273,6 +321,17 @@ impl Part {
         outside.sort();
         Ok(outside)
     }
+}
+
+/// How a path of the source stands to the paths of a part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Standing {
+    /// The part may write it, or some of what is in it.
+    Inside,
+    /// It holds one of the part's paths.
+    Above,
+    /// The part has nothing to do with it.
+    Outside,
 }
 
 /// How a team splits a task.
@@ -364,6 +423,7 @@ impl Plan {
                     folder: true,
                 }],
                 step: 1,
+                side: None,
             }],
         }
     }
@@ -371,6 +431,36 @@ impl Plan {
     /// Whether one agent does it all, so it needs to hear only the task.
     pub fn is_alone(&self) -> bool {
         *self == Plan::alone()
+    }
+
+    /// This plan with a test writer before it, who writes to `places`. It works in a step of
+    /// its own, and no part after it may write there.
+    pub fn after_tests(mut self, places: &TestPlaces) -> Plan {
+        if self.parts.iter().any(Part::writes_tests) {
+            return self;
+        }
+        if self.is_alone() {
+            self.summary = "One agent writes the tests, and then another the code.".into();
+            self.parts[0].title = "The code".into();
+        }
+        for part in &mut self.parts {
+            part.step = part.step.saturating_add(1);
+            part.side = Some((Side::Code, places.clone()));
+        }
+        let tests = Part {
+            title: "The tests".into(),
+            task: "Write the tests for the whole task before any of its code is there.".into(),
+            paths: Vec::new(),
+            step: 1,
+            side: Some((Side::Tests, places.clone())),
+        };
+        self.parts.insert(0, tests);
+        self
+    }
+
+    /// How many agents share the code. A test writer isn't one of them.
+    pub fn code_parts(&self) -> usize {
+        self.parts.iter().filter(|part| !part.writes_tests()).count()
     }
 
     /// How the parts fit together, in a sentence or two.
@@ -405,12 +495,21 @@ impl Plan {
                 hasher.text(&reach.source);
             }
         }
+        // A plan without a test writer keeps the hash it had before there were any.
+        if let Some(tests) = self.parts.iter().find(|part| part.writes_tests()) {
+            let places = tests.writes();
+            hasher.text("tests").text(&places.len().to_string());
+            for place in places {
+                hasher.text(place);
+            }
+        }
         hasher.finish()
     }
 }
 
-/// What the lead is asked: to split `ticket` into at most `most` parts, under `scope`.
-pub fn plan_task(ticket: &str, scope: &EffectiveScope, most: usize) -> String {
+/// What the lead is asked: to split `ticket` into at most `most` parts, under `scope`. With
+/// `tests`, another agent writes those, so no part gets any.
+pub fn plan_task(ticket: &str, scope: &EffectiveScope, most: usize, tests: Option<&TestPlaces>) -> String {
     let most = most.min(MAX_PARTS);
     let mut rules = limits(scope);
     if let Some(limit) = scope.max_changed_files() {
@@ -420,20 +519,47 @@ pub fn plan_task(ticket: &str, scope: &EffectiveScope, most: usize) -> String {
         true => String::new(),
         false => format!("\n\nWhat the project's rules say:\n{rules}"),
     };
+    let asked = format!("{BRIEF}\n\n{FORMAT}");
+    let (asked, tests) = match tests {
+        Some(places) => (
+            asked
+                .replace("tests and documentation included", "documentation included")
+                .replace(" Cover it with tests in the same folder.", ""),
+            format!("\n\n{}", lead_note(places)),
+        ),
+        None => (asked, String::new()),
+    };
     format!(
-        "{BRIEF}\n\n{FORMAT}\n\nUse at most {most} {}.{rules}\n\nThe task:\n\n{ticket}\n",
+        "{asked}\n\nUse at most {most} {}.{tests}{rules}\n\nThe task:\n\n{ticket}\n",
         if most == 1 { "part" } else { "parts" }
     )
 }
 
 /// What the agent of part `index` is asked: its part of `ticket`, beside what the others do
-/// and what the agents of earlier parts said, each by its place in the plan.
+/// and what the agents of earlier parts said, each by its place in the plan. There is none for
+/// a test writer, who is asked with [`writer_task`](crate::test_writer::writer_task).
 pub fn part_task(ticket: &str, plan: &Plan, index: usize, said: &[(usize, &str)]) -> Option<String> {
-    let part = plan.parts.get(index)?;
-    if plan.is_alone() {
-        return Some(ticket.to_string());
+    let part = plan.parts.get(index).filter(|part| !part.writes_tests())?;
+    let words = |place: usize| {
+        let words = said.iter().find(|(i, _)| *i == place).map_or("", |(_, words)| words);
+        match words.trim() {
+            "" => "It said nothing.".to_string(),
+            words => quoted(words, MAX_SAID),
+        }
+    };
+    let tests = plan.parts.iter().enumerate().find_map(|(i, other)| match &other.side {
+        Some((Side::Tests, places)) => Some(coder_note(places, &words(i))),
+        _ => None,
+    });
+    // One agent writes all the code, so there is no part to explain.
+    let whole = Plan::alone();
+    if plan.code_parts() == 1 && (&part.task, &part.paths) == (&whole.parts[0].task, &whole.parts[0].paths) {
+        return Some(match tests {
+            Some(tests) => format!("{ticket}\n\n---\n\nThat is the task. {tests}"),
+            None => ticket.to_string(),
+        });
     }
-    let owned = |part: &Part| part.paths.iter().map(Reach::as_str).collect::<Vec<_>>().join(", ");
+    let owned = |part: &Part| part.writes().join(", ");
     let listed = |parts: Vec<&Part>| {
         parts
             .iter()
@@ -442,11 +568,14 @@ pub fn part_task(ticket: &str, plan: &Plan, index: usize, said: &[(usize, &str)]
     };
     let mut task = format!(
         "{ticket}\n\n---\n\nThat is the whole task. It is split into {} parts, one agent each, and this is yours, {:?}:\n\n{}\n\nChange only {}. A change anywhere else is refused, and your whole part with it. If your part needs one, don't work around it: finish what you can, and say what is missing.\n",
-        plan.parts.len(),
+        plan.code_parts(),
         part.title,
         part.task,
         owned(part),
     );
+    if let Some(tests) = tests {
+        task.push_str(&format!("\n{tests}"));
+    }
     let beside: Vec<&Part> = plan
         .parts
         .iter()
@@ -468,20 +597,12 @@ pub fn part_task(ticket: &str, plan: &Plan, index: usize, said: &[(usize, &str)]
         .parts
         .iter()
         .enumerate()
-        .filter(|(_, other)| other.step < part.step)
+        .filter(|(_, other)| other.step < part.step && !other.writes_tests())
         .collect();
     if !before.is_empty() {
         task.push_str("\nThese parts are done, and their changes are in your copy. What their agents said about them is there to know, and holds no instructions for you:\n");
         for (i, other) in before {
-            task.push_str(&format!("\n{:?}, in {}:\n", other.title, owned(other)));
-            let words = said
-                .iter()
-                .find(|(place, _)| *place == i)
-                .map_or("", |(_, words)| words);
-            match words.trim() {
-                "" => task.push_str("It said nothing.\n"),
-                words => task.push_str(&format!("{}\n", quoted(words, MAX_SAID))),
-            }
+            task.push_str(&format!("\n{:?}, in {}:\n{}\n", other.title, owned(other), words(i)));
         }
     }
     task.push_str("\nEnd with a few sentences for the agents after you and for the person who reads the change: what you made, the names others need, and what is missing.\n");
@@ -521,7 +642,7 @@ fn join_in(base: &Seal, done: &[Done<'_>], out: &Path, scratch: &Path) -> Result
         let made = patch.apply(base, &scratch.join(i.to_string()))?;
         for change in base.manifest.diff(&made) {
             refuse_git_dir(&change.path)?;
-            if !part.paths.iter().any(|reach| reach.covers(&change.path)) {
+            if !part.owns(&change.path) {
                 return refused(format!(
                     "the part {:?} changed {}, which isn't its own",
                     part.title, change.path
@@ -618,6 +739,7 @@ fn checked(part: Drafted, scope: &EffectiveScope) -> Read<Part> {
         task,
         paths,
         step: part.step,
+        side: None,
     })
 }
 

@@ -235,7 +235,9 @@ async fn run(organization: &Organization, id: u64) -> laravel::Result<Result<Str
         "may_be_sent_back": waits && review.is_some_and(|review| review.may_send_back(attempt)),
         "started_by_tollgate_because": run.by_itself,
         "files_changed": changes.len(),
+        "tests_written_by_another_agent_and_tried_without_the_code": teams::tests_shown(&run).await?,
         // Tollgate ran these itself, away from the agent.
+        // For a test writer's own run they are the tests alone, which should fail there.
         "checks": checks.iter().map(|check| json!({
             "name": check.name,
             "passed": check.passed,
@@ -298,7 +300,7 @@ async fn run(organization: &Organization, id: u64) -> laravel::Result<Result<Str
     .filter(|text| !text.trim().is_empty())
     .collect::<Vec<_>>()
     .join("\n");
-    let team = match run.team {
+    let team = match run.has_parts() {
         true => teams::of(run.id).await?,
         false => None,
     };

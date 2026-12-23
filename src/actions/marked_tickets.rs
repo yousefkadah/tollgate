@@ -234,6 +234,7 @@ async fn start(
             improvement: None,
             by_itself: Some(ByItself::MarkedTicket),
             team: None,
+            tests_first: false,
         },
     )
     .await

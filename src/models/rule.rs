@@ -256,6 +256,10 @@ pub struct RuleDocument {
     /// any level names wins, and 4 when none does. Left out of the fingerprint when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team_size: Option<u32>,
+    /// Where a project's tests are, and whether every change gets a test writer. Left out of
+    /// the fingerprint when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tests: Option<TestsDocument>,
     /// Another agent, model route or both that a share of build runs goes to, so the
     /// scorecards can set it beside the usual route. The most specific level that names
     /// one decides. Left out of the fingerprint when absent, like `sandboxes`.
@@ -288,6 +292,21 @@ pub struct RequestDocument {
     /// the request doesn't pass either.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<String>,
+}
+
+/// What a level says about tests: an agent that writes nothing else writes them, and whoever
+/// writes the code can't touch them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TestsDocument {
+    /// The places for tests, as patterns. Only a test writer may change what is there, which
+    /// goes for paths this level doesn't name as writable too. Protected paths stay protected
+    /// from it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
+    /// Whether every run that makes a change gets a test writer. Any level saying yes wins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub always: Option<bool>,
 }
 
 /// What a level says about work Tollgate starts by itself. Any level saying no wins, and

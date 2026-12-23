@@ -158,14 +158,25 @@ impl Pattern {
         &self.source
     }
 
-    /// Whether the pattern could match some path inside `folder`, going by the segments it
-    /// starts with that hold no wildcard. It may say yes where nothing would match.
-    pub(crate) fn may_match_in(&self, folder: &str) -> bool {
+    /// The folder or file its first segments name, up to the first wildcard. Empty if it
+    /// starts with one.
+    pub(crate) fn root(&self) -> String {
         let named = self.segments.iter().map_while(|segment| match segment {
             Segment::Glob(glob) if !glob.contains(['*', '?']) => Some(glob.as_str()),
             _ => None,
         });
-        named.zip(folder.split('/')).all(|(named, segment)| named == segment)
+        named.collect::<Vec<_>>().join("/")
+    }
+
+    /// Whether the pattern could match some path inside `folder`, going by the segments it
+    /// starts with that hold no wildcard. It may say yes where nothing would match.
+    pub(crate) fn may_match_in(&self, folder: &str) -> bool {
+        let root = self.root();
+        root.is_empty()
+            || root
+                .split('/')
+                .zip(folder.split('/'))
+                .all(|(named, segment)| named == segment)
     }
 
     /// Whether the pattern matches `path` itself or one of its ancestor directories.

@@ -46,7 +46,7 @@ pub async fn claude(
     }
     loop {
         let code = match AgentRun::find(id).await? {
-            Some(run) if run.team => claude_team::take_on(console, id, &version).await?,
+            Some(run) if run.has_parts() => claude_team::take_on(console, id, &version).await?,
             _ => take_on(console, id, &version).await?,
         };
         let Some(next) = own_computer::next_attempt(id).await? else {

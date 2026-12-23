@@ -387,6 +387,39 @@ export function Robot({ at, mood, scale = 1, by = [0, 0] }: { at: Point; mood: M
     );
 }
 
+/** The wall between two agents in one room, with a lock on it that is shut once the tests are there. */
+export function TestsWall({ at, by: [dx, dy], shut }: { at: Point; by: Point; shut: boolean }) {
+    const [x, y] = onFloor(at);
+    return (
+        <g transform={moved([x + dx, y + dy])}>
+            <polygon
+                points="-26,15 26,-15 26,-79 -26,-49"
+                fill={shut ? paint.good : paint.white}
+                fillOpacity={shut ? 0.85 : 0.6}
+                strokeDasharray={shut ? undefined : '7 6'}
+                {...outline}
+            />
+            <g transform="translate(0 -32)">
+                <path
+                    d={shut ? 'M-6-4v-5a6 6 0 0 1 12 0v5' : 'M-6-4v-7a6 6 0 0 1 12 0'}
+                    fill="none"
+                    {...outline}
+                    strokeWidth={3}
+                />
+                <rect
+                    x={-10}
+                    y={-4}
+                    width={20}
+                    height={15}
+                    rx={3.5}
+                    fill={shut ? paint.sign : paint.white}
+                    {...outline}
+                />
+            </g>
+        </g>
+    );
+}
+
 /** The person who decides. Their stand is amber while something waits for them. */
 export function Person({ at, waitedFor }: { at: Point; waitedFor: boolean }) {
     const [x, y] = onFloor(at);

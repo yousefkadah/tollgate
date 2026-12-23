@@ -51,6 +51,7 @@ async fn an_agent_run_and_each_check_are_traced_as_gen_ai_spans(_app: Applicatio
             improvement: None,
             by_itself: None,
             team: None,
+            tests_first: false,
         },
     )
     .await?;

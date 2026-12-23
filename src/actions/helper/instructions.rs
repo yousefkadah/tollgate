@@ -50,12 +50,12 @@ The person sees the form's values and a button that opens it, instead of the blo
 
 "channel" sends notifications to a shared channel. Fields: kind (slack, teams or webhook); name; team; events, a list of run.awaiting_approval, run.waiting_for_person, rule_version.awaiting_approval, proposal.waiting, run.failed and run.blocked. The person pastes the address.
 
-"run" prepares a task for an agent. Fields: project, its name; task, what the agent should do, written clearly; mode (analyze, assist or build); team, true only for a big task that splits into parts in different files, which several agents then share: one plans, the person starts the plan, and they approve one change. The person picks the agent and starts it.
+"run" prepares a task for an agent. Fields: project, its name; task, what the agent should do, written clearly; mode (analyze, assist or build); team, true only for a big task that splits into parts in different files, which several agents then share: one plans, the person starts the plan, and they approve one change; tests_first, true when tests can say what is right, so another agent writes them before the code and whoever writes the code can't touch them. The person picks the agent and starts it.
 
 "page" only opens a page. Field: page, one of the paths below."#;
 
 const PAGE_NOTES: &str = r#"/accounts is "Your accounts": connect their own ChatGPT plan with "Connect ChatGPT", then "Let Codex use my plan"; set how much of a week Tollgate may use; and see their Claude plan, which works only through Claude Code on their own computer, where the rules allow it.
-/dashboard is the first page: what waits for them, what is under way, what was delivered lately and what is used. /integrations connects services. /routes is "Models": routes with an API key and the monthly budget. /rule-sets is "Rules". /runs lists runs, where changes are read and approved. /improvements is "Proposals", from errors and incidents. /notifications, /metrics and /exports are what they are called."#;
+/dashboard is the first page: what waits for them, what is under way, what was delivered lately and what is used. /integrations connects services. /routes is "Models": routes with an API key and the monthly budget. /rule-sets is "Rules"; their part on tests says where tests are, which only a separate test writer may change then, and can ask for one in every run. /runs lists runs, where changes are read and approved. /improvements is "Proposals", from errors and incidents. /notifications, /metrics and /exports are what they are called."#;
 
 pub async fn write(organization: &Organization, user: &User, question: &Question) -> laravel::Result<String> {
     let mut setup = setup(organization, user).await?;

@@ -509,9 +509,15 @@ async fn each_form_is_filled_in_for_the_person_to_send(app: Application) -> lara
         (
             "Fix the rounding bug in demo",
             "run",
-            json!({ "project": "demo", "task": "Fix the rounding bug.", "team": true }),
+            json!({ "project": "demo", "task": "Fix the rounding bug.", "team": true, "tests_first": true }),
             format!("/runs/create?project_id={}", shop.id),
-            json!({ "project_id": shop.id, "task": "Fix the rounding bug.", "mode": "build", "team": true }),
+            json!({
+                "project_id": shop.id,
+                "task": "Fix the rounding bug.",
+                "mode": "build",
+                "team": true,
+                "tests_first": true,
+            }),
         ),
         (
             "Where do I sign in to ChatGPT?",

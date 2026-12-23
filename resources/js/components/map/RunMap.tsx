@@ -143,7 +143,7 @@ export function RunMap({
             <div className="grid @4xl:grid-cols-[minmax(0,1fr)_19rem]">
                 <div className="min-w-0">
                     <ul className="flex flex-wrap gap-2 px-4 pt-3 pb-2 sm:px-5 sm:pb-0">
-                        <Chip label={told.team ? 'The team is' : `${agentName(run.agent)} is`} tone={agentTone(told)}>
+                        <Chip label={crewIs(told)} tone={agentTone(told)}>
                             {agentDoes(told, steps[here].key, steps[here].state)}
                         </Chip>
                         {delivers && (
@@ -159,7 +159,7 @@ export function RunMap({
                         <LoopScene
                             names={{
                                 project: short(told.project.name),
-                                agent: told.team ? 'Your team' : agentShort(run.agent),
+                                agent: told.team ? (told.team.led ? 'Your team' : 'Two agents') : agentShort(run.agent),
                                 person: person(told),
                                 host: hostNames[told.project.code_host],
                             }}
@@ -171,14 +171,15 @@ export function RunMap({
                             paths={paths}
                             moving={ended ? [] : moving}
                             agent={
-                                (on('agent') || on('plan')) && story.tone === 'bad'
+                                (on('agent') || on('tests') || on('plan')) && story.tone === 'bad'
                                     ? 'bad'
-                                    : (on('agent') || (on('plan') && story.tone !== 'you')) &&
+                                    : (on('agent') || on('tests') || (on('plan') && story.tone !== 'you')) &&
                                         steps[index].state !== 'waiting'
                                       ? 'work'
                                       : 'rest'
                             }
                             crew={on('plan') ? 1 : told.team?.plan?.parts.length}
+                            wall={run.tests_first && !part ? (on('tests') ? 'open' : 'shut') : undefined}
                             waitedFor={waitedFor}
                             gate={
                                 gateShut
@@ -296,8 +297,14 @@ function waitsFor({ run, canApprove, approvedByYou, ownComputer, requester, step
     return 'Nobody';
 }
 
+/** Who the map says is at work. */
+function crewIs({ run, team }: Told): string {
+    if (!team) return `${agentName(run.agent)} is`;
+    return team.led ? 'The team is' : 'The agents are';
+}
+
 function agentTone({ run, ownComputer, steps }: Told): Tone | undefined {
-    if (steps.some((step) => ['agent', 'plan'].includes(step.key) && step.state === 'failed')) return 'bad';
+    if (steps.some((step) => ['agent', 'tests', 'plan'].includes(step.key) && step.state === 'failed')) return 'bad';
     if (run.status === 'rejected') return 'bad';
     return ownComputer?.yours && !ownComputer.opened ? 'you' : undefined;
 }
@@ -308,10 +315,10 @@ function agentDoes({ run, ownComputer, next }: Told, key: string, state: string)
     if (key === 'sealed') return state === 'failed' ? 'Not started' : 'Getting ready';
     if (run.status === 'awaiting_plan') return 'Waiting for its plan’s start';
     if (key === 'plan' && state === 'current' && !ownComputer) return 'Planning';
-    if (key === 'agent' || key === 'plan') {
+    if (key === 'agent' || key === 'tests' || key === 'plan') {
         if (state === 'failed') return 'Stopped';
         if (ownComputer) return ownComputer.opened ? 'Open' : 'Not open yet';
-        return 'Working';
+        return key === 'tests' ? 'On the tests' : 'Working';
     }
     return run.status === 'rejected' ? 'Stopped' : 'Finished';
 }
