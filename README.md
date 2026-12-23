@@ -4,7 +4,7 @@
 
 Tollgate is an open-source control plane for AI coding agents. A chief engineer sets one set of rules for every agent and repository. Tollgate then runs each agent in a sandbox under those rules, verifies its work independently, and delivers only the exact diff a human approved.
 
-> **Status: 1.0 beta.** Everything planned for 1.0 is built and tested, and [v1.0.0-beta.1](https://github.com/yousefkadah/tollgate/releases/tag/v1.0.0-beta.1) is out. Try it on real projects, but don't rely on it in production yet.
+> **Status: 1.0 beta.** Every feature planned for 1.0 is built and tested, and [v1.0.0-beta.2](https://github.com/yousefkadah/tollgate/releases/tag/v1.0.0-beta.2) is out. Try it on real projects, but don't rely on it in production yet.
 
 What it does today:
 
@@ -48,18 +48,20 @@ Tollgate is a neutral layer that works across code hosts and agents, and you run
 
 ## Quickstart
 
-See the gate stop an agent in about ten minutes, with one binary and a SQLite file. Needs Docker and Git.
+See the gate stop an agent in about ten minutes, with one binary and a SQLite file. Needs a Mac or Linux, Git, and Docker installed and running. Tollgate doesn't run on Windows.
 
-Download [the beta](https://github.com/yousefkadah/tollgate/releases/tag/v1.0.0-beta.1) for your computer. With the [GitHub CLI](https://cli.github.com), on a Mac with an Apple chip (use `x86_64-unknown-linux-gnu` or `aarch64-unknown-linux-gnu` on Linux):
+Download [the beta](https://github.com/yousefkadah/tollgate/releases/tag/v1.0.0-beta.2) for your computer. With the [GitHub CLI](https://cli.github.com) 2.49 or newer, signed in with `gh auth login`, on a Mac with an Apple chip:
 
 ```sh
-gh release download v1.0.0-beta.1 --repo yousefkadah/tollgate --pattern '*aarch64-apple-darwin*'
-gh attestation verify tollgate-v1.0.0-beta.1-aarch64-apple-darwin.tar.gz --repo yousefkadah/tollgate
-tar -xzf tollgate-v1.0.0-beta.1-aarch64-apple-darwin.tar.gz
-cd tollgate-v1.0.0-beta.1-aarch64-apple-darwin
+gh release download v1.0.0-beta.2 --repo yousefkadah/tollgate --pattern '*aarch64-apple-darwin*'
+gh attestation verify tollgate-v1.0.0-beta.2-aarch64-apple-darwin.tar.gz --repo yousefkadah/tollgate
+tar -xzf tollgate-v1.0.0-beta.2-aarch64-apple-darwin.tar.gz
+cd tollgate-v1.0.0-beta.2-aarch64-apple-darwin
 ```
 
-The second command checks that this repository's release workflow built the file ([SECURITY.md](SECURITY.md#verifying-a-release)). A Mac may refuse to open the program if you download it in a browser instead, because it isn't signed with an Apple certificate. Then, in that folder:
+On Linux, put `x86_64-unknown-linux-gnu` or `aarch64-unknown-linux-gnu` in place of `aarch64-apple-darwin`, and get the GitHub CLI from its own site: the one some distributions ship is too old for the second command. That command checks that this repository's release workflow built the file ([SECURITY.md](SECURITY.md#verifying-a-release)). A Mac may refuse to open the program if you download it in a browser instead, because it isn't signed with an Apple certificate.
+
+Then, in that folder, as an ordinary user who may use Docker, not as root:
 
 ```sh
 cp .env.example .env
@@ -69,7 +71,9 @@ cp .env.example .env
 ./tollgate serve
 ```
 
-Releases are built for Linux (x86-64 and Arm) and macOS (Arm). On another platform, or to try unreleased changes, build from a checkout with `npm ci && npm run build && cargo build --release`. Then run the same commands from the checkout's folder, with `target/release/tollgate` in place of `./tollgate`.
+If the quickstart says an agent exited with status 125, Docker couldn't start its container. Check that Docker is running, then run it again.
+
+Releases are built for Linux (x86-64 and Arm) and macOS (Arm). On an Intel Mac, which nobody has tried yet, or to try unreleased changes, build from a checkout with Rust 1.99 or newer and Node 24: `npm ci && npm run build && cargo build --release`. Then run the same commands from the checkout's folder, with `target/release/tollgate` in place of `./tollgate`.
 
 The quickstart makes a small repository whose `src/total.sh` subtracts instead of adding, a test that catches it, and rules that protect `tests/**`. Two agents get the same ticket:
 
@@ -80,7 +84,7 @@ Open http://localhost:8000, sign in as `chief@example.com` with the password `pa
 
 ## Use it alone, on your own projects
 
-If you look after your projects by yourself, you hold every role: you set the rules, start the runs and approve the changes. Needs Docker and Git. Download and unpack the release as in the [quickstart](#quickstart), and in its folder run:
+If you look after your projects by yourself, you hold every role: you set the rules, start the runs and approve the changes. Download and unpack the release as in the [quickstart](#quickstart), and in its folder run the commands below. If you ran the quickstart there, skip the first two and set `DATABASE_URL` in `.env` to a new file, such as `sqlite://storage/app/mine.sqlite?mode=rwc`, since the demo has people of its own.
 
 ```sh
 cp .env.example .env
@@ -114,7 +118,7 @@ Then name `my-app-checks` as the image. Tollgate copies your source to `/work`, 
 
 ### Let it start work by itself
 
-Open **Autopilot** in the menu. It shows three switches for each project, both off until your rules turn them on:
+Open **Autopilot** in the menu. It shows three switches for each project, all off until your rules turn them on:
 
 - **Retry failed checks.** When a required check fails, the agent tries again from the same source, told the end of what the check printed, within the attempts a change gets (three unless your rules say otherwise). A change that broke a scope rule, or the same change handed in again, isn't retried.
 - **Start marked tickets.** Label an issue `tollgate` on GitHub or GitLab, or a ticket on Jira or Linear, and Tollgate starts it as a build run, one at a time unless your rules allow more. Tickets written by someone outside your team, by a bot, or hiding text wait for you, on this page and the dashboard. Each ticket starts once.
@@ -122,7 +126,7 @@ Open **Autopilot** in the menu. It shows three switches for each project, both o
 
 "Turn it on in the rules" opens the rules form with the switch already set. For marked tickets you then name the tracker and the agent, and runs start in your name: your budget pays, and where the rules say so, someone else approves. `./tollgate serve` looks for marked tickets every minute, with no cron entry needed; `./tollgate tollgate:start-marked` does it once. It looks at open pull requests every five minutes; `./tollgate tollgate:follow-up-requests` does that once.
 
-**If you connected GitHub before this version,** allow the app to read Checks and Actions in its settings on GitHub, then accept the change where it is installed. With a token instead of the app, allow it to read Actions. Without that, Tollgate still answers comments, and says on the run's page that it can't read the checks.
+**If you connected GitHub before 1.0.0-beta.2,** allow the app to read Checks and Actions in its settings on GitHub, then accept the change where it is installed. With a token instead of the app, allow it to read Actions. Without that, Tollgate still answers comments, and says on the run's page that it can't read the checks.
 
 **With your own Claude plan, no API key needed.** Choose "Claude Code on your computer" as the agent, where your rules allow it. Tollgate prepares each run, shows it on your dashboard under "Waiting for you", and sends you a message if you set up email, Slack or Teams. Read the task on the run's page, then open Claude Code with the one command it shows. If a check fails, the same terminal offers the next attempt, told what failed. Tollgate never starts Claude Code by itself, and a run nobody opens ends after seven days ([DECISIONS.md](docs/DECISIONS.md), 0068).
 
@@ -137,8 +141,6 @@ Once an AI is connected, press **Setup help** on any page and say what you want,
 - **It never needs a token.** Paste tokens into their own form. The helper refuses a message that looks like it has one, and sees how Tollgate is set up, never your code.
 
 [DECISIONS.md](docs/DECISIONS.md), 0061, says what it is told and what it may fill in.
-
-If you tried the quickstart first, set `DATABASE_URL` in `.env` to an empty database, since the demo has people of its own.
 
 ## Try the trust core
 
@@ -191,7 +193,7 @@ If you have a Claude plan and run Tollgate on your own computer, you can do a ru
 
 It opens your own Claude Code in a copy of the source, with the task. Claude Code first asks whether you trust that folder. Leave with `/exit` and hand the change over. If you closed the terminal instead, your work is kept, and the same command offers to hand it over: Tollgate checks its scope, runs the checks in the sandbox and waits for approval, as for any agent. On **Your accounts**, set how much of your Claude week it may reach, such as 80%; Claude Code reports the week as it works, and stops there. Tollgate never reads your sign-in. This agent runs outside Tollgate's sandbox, so read what Claude Code asks before you allow it, and use a sandboxed agent for tickets from people you don't trust. It has been tried with Claude Code 2.1.353 on a real Claude plan ([DECISIONS.md](docs/DECISIONS.md), 0059).
 
-For a repository on GitHub, press **Connect GitHub** on the Integrations page. GitHub makes a private app for you with only the permissions Tollgate uses, you choose the repositories, and GitHub sends you back. There is no token to copy, and you can change the repositories or take it back on GitHub at any time ([DECISIONS.md](docs/DECISIONS.md), 0062). GitLab, Linear, Azure DevOps and Sentry connect the same way: allow Tollgate there and come back. The first time, the page walks you through telling the service about your Tollgate, which gives a public ID to paste. GitHub Enterprise, Jira, Bitbucket, PagerDuty and Datadog take a token, and the page opens the right form there. Each connection shows whose it is and what it reaches, and Tollgate checks it daily ([DECISIONS.md](docs/DECISIONS.md), 0069). Then add the project: on the Runs page if you work alone, or with `tollgate:project` and `--host github --repo owner/name` or `--host gitlab --repo group/project`. For Azure DevOps, give the organization's address, such as `https://dev.azure.com/contoso`, then use `--host azure-devops --repo project/repository`. For Bitbucket Cloud, give the workspace's name and an access token or API token, and use `--host bitbucket --repo workspace/repository`. Runs on it can start from a ticket on the Runs page, and approved changes arrive as draft pull or merge requests. Every fifteen minutes the scheduler asks the host what became of each one still open, for the metrics page's time to merge. It also flags a request merged with commits added after delivery. Every hour it audits each change merged two weeks before (0040) and follows up each proposal merged two weeks before (0044), and it reads production signals for proposals (0041). `./tollgate serve` runs these timed jobs itself, once a minute. A cron entry with `./tollgate schedule:run`, or `./tollgate schedule:work`, may run them as well, as for a Tollgate with no web server: each job still runs once a minute, because the database cache is shared (0067).
+For a repository on GitHub, press **Connect GitHub** on the Integrations page. GitHub makes a private app for you with only the permissions Tollgate uses, you choose the repositories, and GitHub sends you back. There is no token to copy, and you can change the repositories or take it back on GitHub at any time ([DECISIONS.md](docs/DECISIONS.md), 0062). GitLab, Linear, Azure DevOps and Sentry connect the same way: allow Tollgate there and come back. The first time, the page walks you through telling the service about your Tollgate, which gives a public ID to paste. GitHub Enterprise, Jira, Bitbucket, PagerDuty and Datadog take a token, and the page opens the right form there. Each connection shows whose it is and what it reaches, and Tollgate checks it daily ([DECISIONS.md](docs/DECISIONS.md), 0069). Then add the project: on the Runs page if you work alone, or with `tollgate:project` and `--host github --repo owner/name` or `--host gitlab --repo group/project`. For Azure DevOps, give the organization's address, such as `https://dev.azure.com/contoso`, then use `--host azure-devops --repo project/repository`. For Bitbucket Cloud, give the workspace's name and an access token or API token, and use `--host bitbucket --repo workspace/repository`. Runs on it can start from a ticket on the Runs page, and approved changes arrive as pull or merge requests: ready for review if you work alone, drafts in a team, or as your rules say. Every fifteen minutes the scheduler asks the host what became of each one still open, for the metrics page's time to merge. It also flags a request merged with commits added after delivery. Every hour it audits each change merged two weeks before (0040) and follows up each proposal merged two weeks before (0044), and it reads production signals for proposals (0041). `./tollgate serve` runs these timed jobs itself, once a minute. A cron entry with `./tollgate schedule:run`, or `./tollgate schedule:work`, may run them as well, as for a Tollgate with no web server: each job still runs once a minute, because the database cache is shared (0067).
 
 Agents run in Docker containers under runc by default. To keep them away from the host's kernel, install [gVisor](https://gvisor.dev/docs/user_guide/install/) or [Kata Containers](https://katacontainers.io/) for Docker and set `TOLLGATE_SANDBOX=gvisor` or `kata`. Rules can require one with `"sandboxes": ["gvisor", "kata"]`, and runs then stop on any worker without it.
 

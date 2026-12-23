@@ -2,35 +2,65 @@
 
 What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](docs/DECISIONS.md) says why.
 
-## Not released yet
+## 1.0.0-beta.2 (December 2026)
 
-- **Suggestions for how your projects are built.** On the new Structure page, your own Claude Code reads your projects together, draws the parts of each and suggests what would make them easier to change. Start a suggestion as an ordinary run, or turn it down and the next study is told why. Run `./tollgate migrate` after updating.
-- **Structure studies in the sandbox.** Name an agent under *Agents and models* in the rules, and it studies your projects in Tollgate's sandbox, so no code goes to anyone's computer. The strictest rules of all the projects it reads hold.
-- **Suggestions follow your rules.** A study is told which files your rules keep from agents. A suggestion that needs one says a person has to make the change, instead of offering a run that would be rejected.
-- A button that starts something shows a spinner until it is done, and takes no second press meanwhile.
-- Fixed: a run's page stayed empty when it offered or showed a guide to its change.
-- A run's page shows the first line of a long task as its title, with the whole task one click away.
-- Adding a second project leads to the Projects page, where you say which one uses which.
-- **Projects that use each other.** A new Projects page draws how your projects fit together: say which one uses which, and what for. A change's page then names the projects that use the changed one, its guide says what the change may mean for each, and once it waits for approval one click opens the next run there with the task already written. You read it and start it. Run `./tollgate migrate` after updating.
-- **Changes that merge in order.** A run started from a change in another project waits for that change: Tollgate's check on its pull request passes only once the other one is merged. The run's page draws the changes that belong together in merge order. You approve each one as before, and can have one stop waiting.
-- **Checks from your other systems.** A delivered run's page shows every check on its pull request, such as CI, Snyk, SonarQube or CodeQL: passed, running or failed, with a link. Nothing to set up. Rules can name the ones that must pass, and then Tollgate's own check on the pull request waits for them, so your code host only has to require `tollgate`.
-- **Pull requests can open ready.** If you work alone they now do, so services that skip drafts run too. In a team they stay drafts. Rules can say either, under Pull requests. Run `./tollgate migrate` after updating.
-- **A guide to each change.** An agent can explain a change above its files, in two views. **Simple flow** shows what happens before and now, step by step. **Performance flow** shows what gets faster or slower. With your own Claude plan, `tollgate:claude` offers it once the checks pass, and `tollgate:guide <run>` writes it later; Claude can only read the change. A team can name an agent for it in the rules, under Review guide. It only explains: approvals and scores ignore it.
-- AI reviewers are told their name, so one called `security` or `speed` looks for that first.
-- **Changes you can read.** A run's change is now a list of files, code first, with line numbers, the exact words that changed, and long lines that wrap. Tick each file as you read it. Characters that hide or reorder text are shown by their code. It sits right above the approval, and Git's own text is one click away.
-- **A live map.** Each run's page now draws the run: where its agent is in the loop, what happened at every step, and the rules you set for it. Pick a step to go back to it, or play the run from its start.
+The second beta. Tollgate can now start work and follow it up by itself, shows where every agent is, and makes a change easier to read. A person still approves every change.
+
+**Work that starts by itself**
+
+- **Autopilot.** A new page with three switches for each project, all off until your rules turn them on.
+    - **Retry failed checks** sends a change whose required checks failed back to its agent, told what failed, within the attempts a change gets.
+    - **Start marked tickets** starts open tickets labelled `tollgate` on GitHub, GitLab, Jira or Linear, in the name of whoever switched it on, one at a time by default. Tickets from outside the team, from bots or hiding text wait for a person.
+    - **Follow up on pull requests** has the agent try again when a check fails on a delivered pull request, or your team comments on its code. You approve the new change, and it goes to the same pull request as one more commit, on GitHub, GitLab, Azure DevOps and Bitbucket.
+- **Autopilot with your own Claude plan.** No API key needed. Tollgate prepares the run and puts it on your dashboard, you open Claude Code with one command, and if a check fails the same terminal offers the next attempt.
+- **`serve` runs the timed jobs itself,** so nothing needs cron any more: marked tickets, open pull requests, merges, audits, production signals, policy repositories and journal exports. A cron entry beside it is fine. After a computer slept, Tollgate does what it missed.
+
+**Seeing what happens**
+
 - **Your whole system on the dashboard.** One map of everything Tollgate connects, which of its ten steps run by themselves, which need you, and what is at each now. A second view shows every agent at once.
-- While AI reviewers read a change, its run says so instead of "Waiting for approval".
-- **Connect services by going there.** GitLab, Linear, Azure DevOps and Sentry now work like GitHub: press Connect, allow Tollgate there and come back, with no token to copy. The first time, the page walks you through telling the service about your Tollgate. Jira, Bitbucket, PagerDuty and Datadog don't offer this to an open-source tool, so they still take a token.
-- **The Integrations page shows what works.** Each service shows whose connection it is and what it reaches. A wrong token is explained when you enter it, and Tollgate asks every service again once a day. If you connected Bitbucket before, connect it again to give its workspace.
-- **Pick a repository on any code host.** Tollgate lists your repositories on GitLab, Azure DevOps and Bitbucket too, and reads the one you pick to suggest its check and protected paths.
-- **Autopilot.** A new page with two switches per project, both off until your rules turn them on. **Retry failed checks** sends a change whose required checks failed back to its agent, told what failed, within the attempts a change gets. **Start marked tickets** starts open tickets labelled `tollgate` on GitHub, GitLab, Jira or Linear, in the name of whoever switched it on, one at a time by default. Tickets from outside the team, from bots or hiding text wait for a person. A person still approves every change.
-- **Autopilot with your own Claude plan.** Both switches now work with Claude Code on your computer, with no API key. Tollgate prepares the run and puts it on your dashboard, you open Claude Code with one command, and if a check fails the same terminal offers the next attempt. If you chose your notifications before, tick "A run waits for your Claude Code" to hear about it.
-- **Follow up on pull requests.** A third Autopilot switch, also off until your rules turn it on. When a check fails on a delivered pull request, or your team comments on its code, the agent tries again, told so. You approve the new change, and it goes to the same pull request as one more commit, on GitHub, GitLab, Azure DevOps and Bitbucket. It works with your own Claude plan too. **If you connected GitHub before,** allow your app to read Checks and Actions in its settings on GitHub, so Tollgate can see what failed.
-- A failed check's run page shows the end of what it printed.
-- `serve` now looks for marked tickets every minute; `tollgate:start-marked` does the same once. Run `./tollgate migrate` after updating: two migrations add what this needs.
-- **`serve` runs the timed jobs itself.** Checking merges, audits two weeks after a merge, follow-ups, production signals, policy repositories and journal exports used to need `schedule:run` from cron or `schedule:work`. They now run once a minute inside `serve`. A cron entry beside it is fine: each job still runs once a minute.
-- **A computer that sleeps catches up.** Audits and follow-ups ran once a day, at midnight UTC, and a laptop asleep then skipped the day. They now look every hour for what is due and not done yet.
+- **A live map of each run.** Where its agent is in the loop, what happened at every step, and the rules you set for it. Pick a step to go back to it, or play the run from its start.
+- A failed check's run page shows the end of what it printed. While AI reviewers read a change, its run says so. A long task shows its first line as the title.
+
+**Reading a change**
+
+- **A list of files, code first,** with line numbers, the exact words that changed, and long lines that wrap. Tick each file as you read it. Characters that hide or reorder text are shown by their code.
+- **A guide to each change.** An agent can explain it above the files: what happens before and now, step by step, and what gets faster or slower. Your own Claude Code can write it, or an agent your rules name. It only explains: approvals and scores ignore it.
+- AI reviewers are told their name, so one called `security` or `speed` looks for that first.
+
+**Pull requests**
+
+- **Checks from your other systems.** A delivered run's page shows every check on its pull request, such as CI, Snyk, SonarQube or CodeQL. Rules can name the ones that must pass, and Tollgate's own check then waits for them, so your code host only has to require `tollgate`.
+- **They can open ready.** If you work alone they now do. In a team they stay drafts. Rules can say either.
+
+**Projects that belong together**
+
+- **Say which project uses which,** on the new Projects page. A change's page then names the projects that use the changed one, and once it waits for approval one click opens the next run there with the task written.
+- **Changes that merge in order.** A run started from a change in another project waits for that change: Tollgate's check on its pull request passes only once the other one is merged.
+- **Suggestions for how your projects are built.** On the new Structure page, an agent reads your projects together, draws the parts of each and suggests what would make them easier to change. Use your own Claude Code, or an agent your rules name, in the sandbox. Start a suggestion as an ordinary run, or turn it down and the next study is told why. One that needs files your rules keep from agents is marked for a person.
+
+**Connecting services**
+
+- **GitLab, Linear, Azure DevOps and Sentry now connect like GitHub:** press Connect, allow Tollgate there and come back, with no token to copy. The first time, the page walks you through telling the service about your Tollgate. Jira, Bitbucket, PagerDuty and Datadog still take a token.
+- **The Integrations page shows what works.** Each service shows whose connection it is and what it reaches. A wrong token is explained when you enter it, and Tollgate asks every service again once a day.
+- **Pick a repository on any code host.** Tollgate also lists your repositories on GitLab, Azure DevOps and Bitbucket, and reads the one you pick to suggest its check and protected paths.
+
+A button that starts something now shows a spinner until it is done, and takes no second press meanwhile.
+
+**Tried for real, and not yet**
+
+- Tried: a comment on a real GitHub pull request, answered with a second attempt on it; changes in two linked GitHub projects, merged in order; and guides and studies of real projects, written by Claude Code on a Claude plan.
+- Connecting by going there is tested against stand-ins for GitLab, Linear, Azure DevOps and Sentry. Following up on pull requests has met a real one only on GitHub, and no real security scanner has reported a check yet.
+- A structure study in the sandbox has only been answered by a stand-in for the model.
+- What the first beta hadn't tried is still so: Codex on a ChatGPT plan, the setup helper's chat, E2B, Kata Containers and the model providers' own APIs.
+- Nobody outside the project has reviewed the threat model yet, so don't rely on it in production.
+
+**Upgrading from 1.0.0-beta.1**
+
+Stop Tollgate and back up your database. Unpack the new release beside the old one, copy your `.env` into it, and replace its empty `storage` folder with yours. Then run `./tollgate migrate`, and `./tollgate serve`. A database can't go back to beta.1 afterwards. Then:
+
+- **If you connected GitHub,** allow your app to read Checks and Actions in its settings on GitHub, so Tollgate can see what failed.
+- **If you connected Bitbucket,** connect it again to give its workspace.
+- **If you chose your notifications,** tick "A run waits for your Claude Code" to hear about it.
 
 ## 1.0.0-beta.1 (December 2026)
 
