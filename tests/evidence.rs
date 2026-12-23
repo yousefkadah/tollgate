@@ -27,7 +27,13 @@ fn signing_app() -> Application {
 
 /// Approves the fixture's change, which delivers it, and returns the delivered run.
 async fn delivered(app: &Application, scratch: &mut Scratch) -> laravel::Result<(AgentRun, common::AwaitingApproval)> {
-    let fixture = awaiting_approval(scratch).await?;
+    deliver(app, awaiting_approval(scratch).await?).await
+}
+
+async fn deliver(
+    app: &Application,
+    fixture: common::AwaitingApproval,
+) -> laravel::Result<(AgentRun, common::AwaitingApproval)> {
     let workflow = app
         .workflow(RunAgent {
             agent_run_id: fixture.run.id,
@@ -69,6 +75,7 @@ async fn a_delivered_change_gets_a_signed_statement_that_says_what_happened(app:
     assert_eq!(predicate["candidate"], json!(fixture.candidate));
     assert_eq!(predicate["rules"]["fingerprint"], json!(run.rules_fingerprint));
     assert_eq!(predicate["seal"]["tree"], json!(run.seal_hash));
+    assert_eq!(predicate["seal"].get("submodules"), None);
     assert_eq!(predicate["verification"]["checks"][0]["passed"], true);
     assert_eq!(predicate["approval"]["by"]["id"], fixture.engineer.id);
     assert_eq!(predicate["agent"]["image"], common::IMAGE);
@@ -104,6 +111,23 @@ async fn a_delivered_change_gets_a_signed_statement_that_says_what_happened(app:
         .token(&submitter)
         .await
         .assert_forbidden();
+    Ok(())
+}
+
+#[laravel::test(app = signing_app)]
+async fn a_statement_names_the_links_the_copy_left_out(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let mut fixture = awaiting_approval(&mut scratch).await?;
+    update!(fixture.run {
+        submodules: vec!["vendor/lib".to_string()],
+    })
+    .await?;
+    let (run, _) = deliver(&app, fixture).await?;
+
+    let key = SigningKey::parse(key())?;
+    let statement = evidence::open(&run.evidence.as_ref().unwrap().0, key.public_key()).unwrap();
+    assert_eq!(statement["predicate"]["seal"]["submodules"], json!(["vendor/lib"]));
+    assert!(evidence::check(&run, key.public_key()).await?.is_empty());
     Ok(())
 }
 

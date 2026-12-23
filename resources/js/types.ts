@@ -249,6 +249,8 @@ export interface AgentRun {
     agent: string;
     base_ref: string;
     base_commit: string | null;
+    /** Paths that link to other repositories, which the sealed copy leaves out. */
+    submodules: string[] | null;
     seal_hash: string | null;
     /** 1, or more once earlier attempts at the change were sent back or failed their checks. */
     attempt: number;

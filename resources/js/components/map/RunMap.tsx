@@ -406,6 +406,14 @@ function rulesOf({ run, loopRules, week, requester, approvals }: Told): Rule[] {
                     : `Checked at the gate, with at most ${loopRules.max_changed_files} changed files`,
         },
     ];
+    if (run.submodules?.length) {
+        rules.push({
+            key: 'links',
+            icon: 'chain',
+            title: 'Leaves links to other repositories alone',
+            note: 'Checked at the gate',
+        });
+    }
     if (run.mode !== 'analyze') {
         rules.push({
             key: 'checks',

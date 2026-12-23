@@ -14,7 +14,7 @@ use std::path::Path;
 
 use crate::git;
 use crate::hash::{Digest, sha256};
-use crate::scope::Inspection;
+use crate::scope::{self, Inspection};
 use crate::seal::Seal;
 use crate::tree::{self, ChangeKind, EntryKind, Manifest, copy_file, place, refuse_git_dir};
 use crate::{Error, Result};
@@ -46,9 +46,10 @@ impl Patch {
 
     /// Builds the patch for the changes in `inspection`.
     ///
-    /// Refuses if the scope check failed, if any change is a symlink or touches `.git`,
-    /// or if the work tree no longer matches what was inspected. `scratch` must not
-    /// exist; it holds the throwaway repository and is removed afterwards.
+    /// Refuses if the scope check failed, if any change is a symlink, touches `.git` or a
+    /// link to another repository, or if the work tree no longer matches what was
+    /// inspected. `scratch` must not exist; it holds the throwaway repository and is
+    /// removed afterwards.
     pub fn build(seal: &Seal, work_tree: &Path, inspection: &Inspection, scratch: &Path) -> Result<Patch> {
         if !inspection.report.passed() {
             return Err(Error::NotVerified {
@@ -62,6 +63,12 @@ impl Patch {
                     reason: "a patch never adds or changes a symlink",
                 });
             }
+        }
+
+        if !scope::submodules_touched(&seal.submodules, &inspection.changes).is_empty() {
+            return Err(Error::NotVerified {
+                reason: "a patch never changes a link to another repository",
+            });
         }
 
         let expected = seal.manifest.apply(&inspection.changes);

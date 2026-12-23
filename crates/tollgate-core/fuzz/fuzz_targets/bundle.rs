@@ -39,6 +39,7 @@ fuzz_target!(|data: &[u8]| {
         base_commit: "0".repeat(40),
         included: Vec::new(),
         manifest: manifest.clone(),
+        submodules: Vec::new(),
         dir: sealed.clone(),
     };
     let dest = root.join("dest");

@@ -173,7 +173,7 @@ pub async fn open(run_id: u64, claude_version: &str) -> laravel::Result<Session>
 impl Session {
     async fn lay_out(&self) -> laravel::Result<()> {
         let rules = rules::for_run(&self.run).await?;
-        let (base_commit, seal_hash) = runs::sealed(&self.run)?;
+        let sealed = runs::sealed(&self.run)?;
         let dirs = RunDirs::of(self.run.id);
         let mode = self.run.mode.core();
         let (root, folder, control) = (self.root.clone(), self.folder.clone(), self.control.clone());
@@ -182,7 +182,7 @@ impl Session {
             fs::DirBuilder::new().recursive(true).mode(0o700).create(&root)?;
             fs::create_dir_all(&control)?;
             if fs::symlink_metadata(&folder).is_err() {
-                runs::load_seal(&dirs, &base_commit, &seal_hash)?.restore(&folder)?;
+                runs::load_seal(&dirs, &sealed)?.restore(&folder)?;
             }
             Ok(scope::read_only_paths(mode, &rules.scope, &folder)?)
         })
@@ -325,16 +325,16 @@ impl Session {
     /// such as installed packages, unless they were part of the source.
     pub async fn made(&self) -> laravel::Result<Made> {
         let rules = rules::for_run(&self.run).await?;
-        let (base_commit, seal_hash) = runs::sealed(&self.run)?;
+        let sealed = runs::sealed(&self.run)?;
         let dirs = RunDirs::of(self.run.id);
         let mode = self.run.mode.core();
         let (folder, control) = (self.folder.clone(), self.control.clone());
         let outgoing = self.root.join(".outgoing");
         task::spawn_blocking(move || -> laravel::Result<Made> {
-            let seal = runs::load_seal(&dirs, &base_commit, &seal_hash)?;
+            let seal = runs::load_seal(&dirs, &sealed)?;
             remove_tree(&outgoing)?;
             let repositories = gather(&folder, &control, &seal.manifest, &outgoing)?;
-            let inspection = scope::inspect(mode, &rules.scope, &seal.manifest, &outgoing)?;
+            let inspection = scope::inspect(mode, &rules.scope, &seal, &outgoing)?;
             let changes = Bundle::changes(&seal.manifest, &outgoing)?.to_bytes();
             remove_tree(&outgoing)?;
             Ok(Made {
@@ -811,7 +811,7 @@ fn own_dir() -> laravel::Result<PathBuf> {
 /// A run's folder on this computer, which another Tollgate's run of the same number
 /// doesn't share.
 fn folder_name(run: &AgentRun) -> laravel::Result<String> {
-    let (_, seal_hash) = runs::sealed(run)?;
+    let seal_hash = runs::sealed(run)?.hash;
     Ok(format!("{}-{}", run.id, seal_hash.chars().take(12).collect::<String>()))
 }
 

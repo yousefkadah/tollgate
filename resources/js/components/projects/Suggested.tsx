@@ -8,6 +8,7 @@ import { Icon, type IconName } from '../icons';
 import { Logo } from '../logos';
 import { hostNames } from '../map/LoopScene';
 import { type StepperItem, Stepper } from '../progress';
+import { LeftOut } from './LeftOut';
 import { Mark } from './Prepare';
 import { Simulator } from './Simulator';
 import type { Simulated } from './simulation';
@@ -36,7 +37,16 @@ export interface Suggestion {
     wait_for: string[];
     watch_out: string[];
     uses: { project: string; how: string | null }[];
-    trial: { commit: string | null; problem: string | null; printed: string | null; checks: TriedCheck[] } | null;
+    trial: {
+        commit: string | null;
+        problem: string | null;
+        printed: string | null;
+        checks: TriedCheck[];
+        /** Paths that link to other repositories, which no copy holds. */
+        submodules: string[];
+        /** Whether nothing says where they lead. */
+        stray_submodules: boolean;
+    } | null;
     /** The step of the try that is under way. */
     doing: 'image' | 'checks' | 'broken_code' | null;
     proven: boolean;
@@ -189,6 +199,9 @@ function Card({
                     )}
                     {trial?.problem && <Failure title={trial.problem} printed={trial.printed ?? ''} />}
                     <Checks suggestion={suggestion} />
+                    {trial && trial.submodules.length > 0 && (
+                        <LeftOut paths={trial.submodules} stray={trial.stray_submodules} />
+                    )}
                     <dl className="grid gap-4 text-sm sm:grid-cols-2">
                         <Fact icon="branch" label="Runs start from">
                             <code className="font-mono text-xs">{suggestion.branch}</code>

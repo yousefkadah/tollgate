@@ -194,7 +194,7 @@ async fn may_take(worker: &Worker, sandbox: &str, job: &WorkerJob, run: &AgentRu
 }
 
 async fn assign(job: &WorkerJob, mut run: AgentRun, sandbox: &str) -> laravel::Result<Assignment> {
-    let (base_commit, seal) = runs::sealed(&run)?;
+    let sealed = runs::sealed(&run)?;
     let work = match job.kind {
         JobKind::Person => return Err(laravel::Error::msg("a person runs this agent, never a worker")),
         JobKind::Agent => {
@@ -241,8 +241,8 @@ async fn assign(job: &WorkerJob, mut run: AgentRun, sandbox: &str) -> laravel::R
     Ok(Assignment {
         job: job.id,
         run: run.id,
-        base_commit,
-        seal,
+        base_commit: sealed.base_commit,
+        seal: sealed.hash,
         work,
     })
 }
@@ -252,10 +252,10 @@ async fn assign(job: &WorkerJob, mut run: AgentRun, sandbox: &str) -> laravel::R
 pub async fn seal(worker: &Worker, job: &WorkerJob) -> laravel::Result<Vec<u8>> {
     held_by(worker, job)?;
     let run = AgentRun::find_or_fail(job.agent_run_id).await?;
-    let (base_commit, seal_hash) = runs::sealed(&run)?;
+    let sealed = runs::sealed(&run)?;
     let dirs = RunDirs::of(run.id);
     task::spawn_blocking(move || -> laravel::Result<Vec<u8>> {
-        let seal = runs::load_seal(&dirs, &base_commit, &seal_hash)?;
+        let seal = runs::load_seal(&dirs, &sealed)?;
         let bundle = Bundle::tree(&seal.dir)?;
         if bundle.tree_hash() != seal.tree_hash() {
             return Err(laravel::Error::msg("the seal changed while it was bundled"));
@@ -381,9 +381,9 @@ pub async fn finish_agent(run_id: u64, job_id: u64) -> laravel::Result<bool> {
     }
 
     let dirs = RunDirs::of(run_id);
-    let (base_commit, seal_hash) = runs::sealed(&run)?;
+    let sealed = runs::sealed(&run)?;
     let applied = task::spawn_blocking(move || -> laravel::Result<Result<(), String>> {
-        let seal = runs::load_seal(&dirs, &base_commit, &seal_hash)?;
+        let seal = runs::load_seal(&dirs, &sealed)?;
         let path = dirs.root.join(CHANGES);
         let bytes = fs::read(&path).unwrap_or_default();
         let _ = fs::remove_file(&path);

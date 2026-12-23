@@ -127,6 +127,8 @@ It reads each project and its CI: which branch changes go to, which checks are q
 
 Each project then waits on the Projects page with everything it would get: the commands, the paths, the image and what to watch out for. Press **See what would happen** to watch, on a small map, what Tollgate would do with a good change, a broken one or one to a protected file. Under **Ask your Claude Code** are ready words to have it fix a failing check, explain the project or change something. When it is right, press **Add this project**. Nothing is added before that. If your clone comes from GitHub, GitLab, Bitbucket or Azure DevOps and you connected it, approved changes arrive there as pull or merge requests; otherwise they stay on your computer ([DECISIONS.md](docs/DECISIONS.md), 0085).
 
+A project may link to other repositories, as submodules or because a work tree was committed by accident. Those links stay out of the agent's copy and as they are in every change, and the project's card names them. A check that needs a submodule's files can't pass yet (0087).
+
 This is for someone who works alone, on the computer Tollgate runs on. A team's projects are added with `tollgate:project`.
 
 ### Rule changes

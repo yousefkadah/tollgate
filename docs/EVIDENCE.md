@@ -29,7 +29,7 @@ The signature covers DSSE's pre-authentication encoding of `application/vnd.in-t
 | `agent` | `name`, the sandbox `image` (pinned by digest) and the `command` it ran, as the journal recorded it: for a CLI agent, the CLI's whole command line |
 | `model` | `route`, `provider`, `model`, `spentCents` and `ownPlanTokens`, or `null` when the run had no route. `ownPlanTokens` is the tokens the run used of its requester's own ChatGPT plan, or `null` when the organization paid |
 | `rules` | `fingerprint` of the rules in force and the rule `versions` |
-| `seal` | `repository`, base `commit` and the sealed `tree` hash |
+| `seal` | `repository`, base `commit` and the sealed `tree` hash. `submodules` lists the paths that link to other repositories, which the sealed tree leaves out; it is there only if the commit has any |
 | `verification` | `report` hash, `sandbox`, `isolated`, and each check's `name` and `passed` |
 | `candidate` | The candidate hash the human approved |
 | `approval` | `by` (`id`, `name`) and `at` |

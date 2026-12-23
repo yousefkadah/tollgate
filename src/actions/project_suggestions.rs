@@ -393,6 +393,8 @@ async fn try_in(
         problem: None,
         printed: None,
         checks: Vec::new(),
+        submodules: Vec::new(),
+        stray_submodules: false,
         at: laravel::now().timestamp(),
     };
     let sealed = dir.join("sealed");
@@ -412,6 +414,8 @@ async fn try_in(
         }
     };
     trial.commit = Some(seal.base_commit.clone());
+    trial.submodules.clone_from(&seal.submodules);
+    trial.stray_submodules = !seal.submodules.is_empty() && seal.manifest.get(".gitmodules").is_none();
 
     let rules = rules::with(suggestion.organization_id, &suggestion.name, &suggestion.document).await?;
     if seal.manifest.iter().all(|(path, _)| rules.scope.denial(path).is_some()) {

@@ -108,6 +108,13 @@ pub struct Trial {
     pub problem: Option<String>,
     pub printed: Option<String>,
     pub checks: Vec<TriedCheck>,
+    /// The paths on the branch that link to other repositories, which no copy holds.
+    #[serde(default)]
+    pub submodules: Vec<String>,
+    /// Whether the branch has such links and no `.gitmodules` to say where they come from,
+    /// as when someone committed a repository or a work tree by accident.
+    #[serde(default)]
+    pub stray_submodules: bool,
     pub at: Timestamp,
 }
 

@@ -17,6 +17,7 @@ use crate::hash::{Digest, FieldHasher, sha256};
 use crate::patch::Patch;
 use crate::rules::EffectiveScope;
 use crate::sandbox::{Exit, Image, Network, RunSpec, Sandbox, ServiceUsed, Services};
+use crate::scope::submodule_violation;
 use crate::seal::Seal;
 use crate::tree::EntryKind;
 use crate::{Error, Result};
@@ -422,7 +423,8 @@ pub fn pass_on_broken_code(
 ) -> Result<Vec<String>> {
     seal.restore(dest)?;
     for (path, entry) in seal.manifest.iter() {
-        if entry.kind != EntryKind::Symlink && scope.denial(path).is_none() {
+        let changeable = scope.denial(path).is_none() && submodule_violation(&seal.submodules, path).is_none();
+        if entry.kind != EntryKind::Symlink && changeable {
             fs::write(dest.join(path), BROKEN).map_err(|e| Error::io(path, e))?;
         }
     }
