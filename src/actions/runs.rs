@@ -2423,7 +2423,7 @@ pub(crate) fn load_seal(dirs: &RunDirs, base_commit: &str, seal_hash: &str) -> l
 
 /// The sandbox this deployment is set up with, which ends what it runs once `stop` is
 /// asked for.
-fn sandbox(stop: &Stop) -> laravel::Result<Box<dyn Sandbox + Send + Sync>> {
+pub(crate) fn sandbox(stop: &Stop) -> laravel::Result<Box<dyn Sandbox + Send + Sync>> {
     let settings = settings();
     if settings.sandbox == "local" {
         return Ok(Box::new(LocalSandbox::new(Some("local"))?.with_stop(stop)));

@@ -128,6 +128,18 @@ pub fn combine(levels: &[(RuleSet, RuleVersion)]) -> laravel::Result<Rules> {
 /// [`combine`] for a run proposed as `improvement`, if it was: its writable paths are
 /// narrowed to the ones every level gives that kind. Fails as well if no level does.
 pub fn combine_for(levels: &[(RuleSet, RuleVersion)], improvement: Option<ImprovementKind>) -> laravel::Result<Rules> {
+    combine_documents(&documents_of(levels)?, improvement)
+}
+
+/// What a project of the organization would be held to if `document` were its own rules.
+pub async fn with(organization_id: u64, name: &str, document: &RuleDocument) -> laravel::Result<Rules> {
+    let levels = organization_levels(organization_id).await?;
+    let mut documents = documents_of(&levels)?;
+    documents.push((format!("repo:{name}"), document));
+    combine_documents(&documents, None)
+}
+
+fn documents_of(levels: &[(RuleSet, RuleVersion)]) -> laravel::Result<Vec<(String, &RuleDocument)>> {
     let mut documents = Vec::new();
     for (set, version) in levels {
         if !version.is_intact() {
@@ -138,7 +150,7 @@ pub fn combine_for(levels: &[(RuleSet, RuleVersion)], improvement: Option<Improv
         }
         documents.push((set.label(), &version.document));
     }
-    combine_documents(&documents, improvement)
+    Ok(documents)
 }
 
 fn combine_documents(
@@ -320,6 +332,10 @@ pub async fn in_force(project: &Project) -> laravel::Result<Vec<(RuleSet, RuleVe
 
 /// What the organization's own rules say, without any team's or project's.
 pub async fn of_organization(organization_id: u64) -> laravel::Result<Rules> {
+    combine(&organization_levels(organization_id).await?)
+}
+
+async fn organization_levels(organization_id: u64) -> laravel::Result<Vec<(RuleSet, RuleVersion)>> {
     let sets = RuleSet::query()
         .filter(RuleSet::organization_id.eq(organization_id) & RuleSet::level.eq(RuleLevel::Org))
         .get()
@@ -330,7 +346,7 @@ pub async fn of_organization(organization_id: u64) -> laravel::Result<Rules> {
             levels.push((set, version));
         }
     }
-    combine(&levels)
+    Ok(levels)
 }
 
 /// The version of `set` in force, if one is.

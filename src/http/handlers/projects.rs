@@ -2,9 +2,10 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use tollgate_core::solo::Source;
 
+use crate::actions::project_suggestions;
 use crate::actions::projects::{self, Found, NewProject, Refused, Settings};
 use crate::integrations::Connection;
 use crate::integrations::code_host::browse::{self, Repository};
@@ -59,6 +60,7 @@ pub struct ChangeProject {
 /// Every project of the person's organizations, and which uses which.
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let mut organizations = Vec::new();
+    let mut prepares = false;
     for membership in Membership::of(&user).await? {
         let organization = Organization::find_or_fail(membership.organization_id).await?;
         let projects = Project::query()
@@ -74,6 +76,9 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             .order_by(ProjectUse::id.asc())
             .get()
             .await?;
+        let may_add = user.can(OrganizationPolicy::add_projects, &organization).await?;
+        let folders = may_add && organization.may_add_project(Source::Folder).await?.is_ok();
+        prepares |= folders;
         organizations.push(json!({
             "id": organization.id,
             "name": organization.name,
@@ -81,10 +86,60 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             "removed": removed,
             "uses": uses,
             "may_link": user.can(OrganizationPolicy::propose_rules, &organization).await?,
-            "may_add": user.can(OrganizationPolicy::add_projects, &organization).await?,
+            "may_add": may_add,
+            "suggestions": if folders { suggestions(&organization).await? } else { Vec::new() },
         }));
     }
-    Ok(inertia::render("Projects/Index", props! { organizations }))
+    // Whether their Claude Code has the skill that prepares projects, for whoever may add them.
+    let skill = if prepares {
+        Some(project_suggestions::skill_standing()?)
+    } else {
+        None
+    };
+    Ok(inertia::render("Projects/Index", props! { organizations, skill }))
+}
+
+/// The projects someone's own Claude Code prepared, with everything adding one would do.
+async fn suggestions(organization: &Organization) -> laravel::Result<Vec<Value>> {
+    let hosts = connected(organization).await?;
+    let mut shown = Vec::new();
+    for suggestion in project_suggestions::open(organization).await? {
+        let document = &suggestion.document;
+        let on_host = suggestion
+            .code_host
+            .zip(suggestion.host_repo.as_deref())
+            .map(|(host, repo)| json!({ "host": host, "repo": repo, "connected": hosts.contains(&host) }));
+        let here = json!({ "host": CodeHost::Local, "repo": suggestion.folder, "connected": true });
+        shown.push(json!({
+            "id": suggestion.id,
+            "folder": suggestion.folder,
+            "name": suggestion.name,
+            "about": suggestion.about,
+            "why_here": suggestion.why_here,
+            "branch": suggestion.branch,
+            "dockerfile": suggestion.dockerfile,
+            "image": suggestion.image,
+            // Each is one line for `sh`, as its file gave it.
+            "checks": document.checks.iter().map(|check| json!({
+                "name": check.name,
+                "command": check.command.last(),
+            })).collect::<Vec<_>>(),
+            "services": document.services.iter().map(|service| {
+                service.image.split('@').next().unwrap_or(&service.image)
+            }).collect::<Vec<_>>(),
+            "protected": document.protected,
+            "sensitive": document.review.as_ref().map(|review| review.sensitive.clone()).unwrap_or_default(),
+            "wait_for": document.request.as_ref().map(|request| request.checks.clone()).unwrap_or_default(),
+            "watch_out": suggestion.watch_out,
+            "uses": suggestion.uses,
+            "trial": suggestion.trial,
+            "doing": suggestion.under_way(),
+            "proven": suggestion.proven(),
+            "seen": suggestion.fingerprint()?,
+            "places": on_host.into_iter().chain([here]).collect::<Vec<_>>(),
+        }));
+    }
+    Ok(shown)
 }
 
 pub async fn create(
@@ -192,7 +247,8 @@ pub async fn store(
         agent_command: Vec::new(),
         sentry_project: None,
     };
-    let project = match projects::add_with_rules(&organization, &user, new, check, protected).await {
+    let project = match projects::add_with_rules(&organization, &user, new, projects::rules_for(check, protected)).await
+    {
         // The one thing left the trust core can refuse is a pattern it can't read.
         Err(error) if error.status().as_u16() == 422 => invalid!(protected => error.to_string()),
         added => added?,

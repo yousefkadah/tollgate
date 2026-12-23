@@ -1157,3 +1157,26 @@ A model route names the variable its key is in and the address its calls go to. 
 - **An entry that can't be read is dropped without a word in the log,** since it may be a key pasted in the wrong place.
 
 **Trade-off:** a route with a key of another name, or with its own address, needs one more line in `.env` and a restart. The page gives the line.
+
+## 0085 The owner's own Claude Code prepares their projects, and Tollgate tries the result
+
+**Decided:** December 2026.
+
+Adding a project needs answers that file names don't give: which branch changes go to, which checks are quick enough, what packages and services those need, what a merge sets off, and which project to start with. Tried on four real repositories of one company, the reading of file names (0060) recognized one as another language, had nothing to say about a second, and gave a check that couldn't pass for a third. The owner suggested a skill that people add to their own Claude Code.
+
+- **The skill is a page of instructions,** `skills/add-to-tollgate/SKILL.md`. One click on the Projects page saves it with the person's own skills, with this Tollgate's command in it. Only the person can start it, by typing `/add-to-tollgate`. It asks for no tools in advance, so Claude Code asks for permission as it always does.
+- **It reads and asks, and changes nothing in the projects.** It reads the CI workflows first, since they already work on a clean machine. It never opens secrets, and asks at most three questions that no file can answer.
+- **It hands Tollgate a file with `tollgate:suggest-projects`.** The file is read strictly: an unknown field, a hidden character or a second line where one belongs is refused.
+- **Tollgate tries the checks itself,** in the sandbox and beside the services runs will have, on the branch as it is. They must pass. It then breaks every file an agent may change and runs them again, and at least one must fail: checks that all pass on broken code would let any change through. The trust core decides which files those are and breaks them (`verify::pass_on_broken_code`). A single check that doesn't notice is shown as such and allowed, since a search for leaked keys never would. An empty folder was tried first and dropped: `node --test 'test/*.test.js'` passes there, though it is a good check.
+- **The image is built from the committed files alone,** so nothing Git ignores, such as a `.env`, can end up in it.
+- **Nothing is added until the owner reads it and adds it,** in their browser session. The page shows every command, path and service, and what the person sends stands for exactly what they read. If it changed meanwhile, they read it again. A project whose checks haven't passed can't be added this way.
+- **The page shows it rather than tells it.** The projects stand on a road in the order to start with, and each shows how far its try has got while it runs. A simulator plays on the map of a run what this project's rules and checks would do with a good change, a broken one, one to a protected path and one to a sensitive path. It uses what the try found, so it also shows broken code reaching the owner when no check notices it.
+- **Claude Code helps at each step, not only the first.** Each project has ready words to copy, such as `/add-to-tollgate fix shop-web`. The skill then reads what Tollgate has with `tollgate:suggest-projects --show`, changes it and hands it in again, where it keeps its place in the order. It still can't add anything.
+- **It follows the rule for adding projects** (0060): only someone alone, on a Tollgate where nobody else has an account.
+- **Changes go to the code host the clone's remote names,** if it is connected, or stay in the folder. A sign-in inside the remote's address is dropped before anything is shown or stored.
+- **Projects that use each other are linked** as soon as both are added.
+- No dependency was added.
+
+**Trade-off:** a team still adds projects on the command line, and the skill needs Claude Code on the computer Tollgate runs on. Remotes on a company's own GitHub or GitLab server aren't recognized yet, so those projects are added by hand.
+
+See THREAT-MODEL.md, T47.

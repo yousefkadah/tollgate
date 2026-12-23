@@ -21,6 +21,7 @@ pub mod own_computer;
 pub mod plans;
 pub mod policy_repository;
 pub mod progress;
+pub mod project_suggestions;
 pub mod project_uses;
 pub mod projects;
 pub mod request_follow_ups;

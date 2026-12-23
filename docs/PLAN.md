@@ -508,6 +508,23 @@ Acceptance tests:
 - [x] A key goes only to a server named for it, however the address is written, and Tollgate's own secrets are never one (`crates/tollgate-core/tests/model_key.rs`)
 - [x] A route is refused on save, and again before each call if it was changed since; no run is sent to it, and no redirect takes the key along (`tests/model_routes.rs`)
 
+### V22 Tollgate helps people add their projects
+
+- [x] A skill for the owner's own Claude Code reads their projects and prepares them, in the order to start with (0085)
+- [x] Tollgate builds each image from the committed files and tries the checks in the sandbox before anyone adds the project
+- [x] The Projects page shows what was prepared, how it was tried and where changes will go, and adds it with one click
+- [x] The projects on a road in their order, each try step by step while it runs, and a simulator of what a project's rules do with a good, a broken and a forbidden change
+- [x] Words to copy for each project, so the same Claude Code explains it, fixes it or changes it
+- [ ] The same for a team, and for a Tollgate on another computer
+
+Acceptance tests:
+
+- [x] Nothing is a project until its owner adds exactly what they read, and never one whose checks fail or prove nothing (`tests/project_suggestions.rs`, `crates/tollgate-core/tests/verification.rs`)
+- [x] An image never holds a file Git ignores, and a sign-in in a remote's address is neither shown nor stored (`tests/project_suggestions.rs`)
+- [x] A prepared project can be read back, changed and handed in again without losing its place (`tests/project_suggestions.rs`)
+- [x] The simulator says what the try found, also when no check notices broken code (`resources/js/components/projects/simulation.test.ts`)
+- [x] The skill's own example is one Tollgate reads, and one click gives it to Claude Code (`tests/project_suggestions.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).
