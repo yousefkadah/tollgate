@@ -1,5 +1,6 @@
 import type { IconName } from '../icons';
 import { type Role, aRole, roleNames } from '../people/roles';
+import { NOT_CHECKED } from '../security/types';
 
 export type About = 'runs' | 'rules' | 'people' | 'projects' | 'connections';
 
@@ -86,6 +87,17 @@ const ways: Record<string, string> = {
     single_sign_on: 'through the identity provider',
 };
 
+/** Which open security points somebody approved a change with. */
+function lookedAt(detail: unknown): string | undefined {
+    const keys = at(detail, 'security', 'looked_at');
+    if (!Array.isArray(keys) || keys.length === 0) return undefined;
+    if (keys.includes(NOT_CHECKED))
+        return 'Nobody could check its security, so they went through the points themselves';
+    return keys.length === 1
+        ? 'They looked at the security point that was open'
+        : `They looked at the ${keys.length} security points that were open`;
+}
+
 /** Every kind of entry in words. One Tollgate starts writing later shows by its own name. */
 export function says(entry: Entry): Said {
     const { kind, detail, by } = entry;
@@ -107,11 +119,12 @@ export function says(entry: Entry): Said {
             return {
                 icon: 'check',
                 text: 'approved a change, which needs one more approval',
+                more: lookedAt(detail),
                 tone: 'yes',
                 href: run,
             };
         case 'approved':
-            return { icon: 'check', text: 'approved a change', tone: 'yes', href: run };
+            return { icon: 'check', text: 'approved a change', more: lookedAt(detail), tone: 'yes', href: run };
         case 'declined':
             return { icon: 'blocked', text: 'declined a change', more: word(detail, 'reason'), tone: 'no', href: run };
         case 'sent_back':

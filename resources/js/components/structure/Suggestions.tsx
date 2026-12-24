@@ -2,13 +2,14 @@ import { Form, Link } from '@inertiajs/react';
 import { useState } from 'react';
 
 import type { Project } from '../../types';
+import { SeverityBadge } from '../changes/Findings';
 import { Text } from '../changes/Text';
 import { Icon } from '../icons';
 import { ProjectName } from '../projects/Mark';
 import { groupOf, groups } from '../progress';
 import type { Suggestion } from './types';
 
-const sizes = { small: 1, medium: 2, large: 3 };
+const sizes = { small: 1, medium: 2, large: 3, '': 0 };
 
 /** How much work it is, as one to three bars beside the word. */
 function Size({ size }: { size: Suggestion['size'] }) {
@@ -28,6 +29,34 @@ function Size({ size }: { size: Suggestion['size'] }) {
     );
 }
 
+/** What a card says of a change to the structure, and of a security point that is open. */
+const says = {
+    structure: {
+        why: 'What is in the way',
+        places: 'Files it would change',
+        start: 'Start this change',
+        refuse: 'Not for us',
+        reason: 'Why not? The next study is told, so it won’t suggest it again.',
+        example: 'Such as: we replace this part soon',
+        put: 'Turn it down',
+        kept: 'the next study sees that it’s done',
+        decided: 'Turned down',
+    },
+    security: {
+        why: 'What was found',
+        places: 'Where it was found',
+        start: 'Fix it with a run',
+        refuse: 'Set it aside',
+        reason: 'Why is it fine as it is? The next check-up is told.',
+        example: 'Such as: the server in front limits this',
+        put: 'Set it aside',
+        kept: 'the next check-up sees that it’s done',
+        decided: 'Set aside',
+    },
+};
+
+const saysOf = (suggestion: Suggestion) => (suggestion.point ? says.security : says.structure);
+
 export function SuggestionCard({
     suggestion,
     project,
@@ -39,6 +68,7 @@ export function SuggestionCard({
 }) {
     const [refusing, setRefusing] = useState(false);
     const { id, places, kept_from_agents: kept } = suggestion;
+    const words = saysOf(suggestion);
     return (
         <li className="rounded-xl border border-rule bg-white p-5 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
@@ -47,14 +77,14 @@ export function SuggestionCard({
                         <ProjectName id={project.id} name={project.name} />
                     </span>
                 )}
-                <Size size={suggestion.size} />
+                {suggestion.weight ? <SeverityBadge severity={suggestion.weight} /> : <Size size={suggestion.size} />}
             </div>
             <h3 className="mt-1 font-medium break-words">
                 <Text text={suggestion.title} />
             </h3>
             <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
                 <div>
-                    <dt className="text-xs text-muted">What is in the way</dt>
+                    <dt className="text-xs text-muted">{words.why}</dt>
                     <dd className="mt-0.5 break-words">
                         <Text text={suggestion.why} />
                     </dd>
@@ -67,7 +97,7 @@ export function SuggestionCard({
                 </div>
             </dl>
             {places.length > 0 && (
-                <ul className="mt-3 flex flex-wrap gap-1.5" aria-label="Files it would change">
+                <ul className="mt-3 flex flex-wrap gap-1.5" aria-label={words.places}>
                     {places.map((place, index) => (
                         <li
                             key={index}
@@ -91,8 +121,7 @@ export function SuggestionCard({
                 <p className="mt-4 rounded-lg bg-paper p-3 text-sm">
                     <span className="font-medium">A person has to make this change.</span>{' '}
                     <span className="text-muted">
-                        Your rules keep agents out of the files with a lock. Make it yourself, and the next study sees
-                        that it’s done.
+                        Your rules keep agents out of the files with a lock. Make it yourself, and {words.kept}.
                     </span>
                 </p>
             )}
@@ -104,7 +133,7 @@ export function SuggestionCard({
                             className="flex min-h-10 items-center gap-1.5 rounded-lg bg-sign px-4 text-sm font-medium text-white hover:bg-sign-deep"
                         >
                             <Icon name="build" />
-                            Start this change
+                            {words.start}
                         </Link>
                     )}
                     <button
@@ -112,7 +141,7 @@ export function SuggestionCard({
                         onClick={() => setRefusing(true)}
                         className="min-h-10 rounded-lg px-3 text-sm text-muted hover:bg-paper hover:text-ink"
                     >
-                        Not for us
+                        {words.refuse}
                     </button>
                 </div>
             )}
@@ -126,14 +155,14 @@ export function SuggestionCard({
                     {({ errors, processing }) => (
                         <>
                             <label htmlFor={`reason-${id}`} className="mb-1 block text-sm">
-                                Why not? The next study is told, so it won’t suggest it again.
+                                {words.reason}
                             </label>
                             <div className="flex flex-wrap gap-2">
                                 <input
                                     id={`reason-${id}`}
                                     name="reason"
                                     maxLength={200}
-                                    placeholder="Such as: we replace this part soon"
+                                    placeholder={words.example}
                                     className="h-10 min-w-0 flex-1 basis-56 rounded-lg border border-rule bg-white px-3 text-sm"
                                 />
                                 <button
@@ -141,7 +170,7 @@ export function SuggestionCard({
                                     disabled={processing}
                                     className="h-10 rounded-lg bg-sign px-4 text-sm font-medium text-white hover:bg-sign-deep disabled:opacity-60"
                                 >
-                                    Turn it down
+                                    {words.put}
                                 </button>
                                 <button
                                     type="button"
@@ -193,7 +222,8 @@ export function Decided({ suggestions, projects }: { suggestions: Suggestion[]; 
                         ) : (
                             <span className="flex items-center gap-2 text-muted">
                                 <span className="size-2 rounded-full bg-rule" />
-                                Turned down{suggestion.decided_by && ` by ${suggestion.decided_by}`}
+                                {saysOf(suggestion).decided}
+                                {suggestion.decided_by && ` by ${suggestion.decided_by}`}
                             </span>
                         )}
                         {suggestion.state === 'started' && suggestion.startable && (

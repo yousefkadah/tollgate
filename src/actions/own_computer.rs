@@ -599,8 +599,11 @@ pub async fn tidy() -> laravel::Result<()> {
         };
         // Another Tollgate on this computer may have a run with the same number.
         let Some(run) = AgentRun::find(id).await? else { continue };
-        // A guide's folder is there only while it is written, before the change is decided on.
-        if run.status != RunStatus::AwaitingApproval && guide_folder(&run).is_ok_and(|folder| folder == item.path()) {
+        // These are there only while they are read, before the change is decided on.
+        let read = [GUIDE, CHECK]
+            .iter()
+            .any(|what| reading_folder(&run, what).is_ok_and(|folder| folder == item.path()));
+        if run.status != RunStatus::AwaitingApproval && read {
             remove_tree(&item.path())?;
             continue;
         }
@@ -651,9 +654,14 @@ pub fn program_line() -> laravel::Result<String> {
     Ok(format!("cd {} && {program}", word(&here)))
 }
 
-/// Where the source with the change applied is while its guide is written.
-pub fn guide_folder(run: &AgentRun) -> laravel::Result<PathBuf> {
-    Ok(own_dir()?.join(format!("{}-guide", folder_name(run)?)))
+/// What the person's Claude Code reads a change for: to explain it, and to check it against
+/// its security lists.
+pub const GUIDE: &str = "guide";
+pub const CHECK: &str = "security";
+
+/// Where the source with the change applied is while Claude Code reads it, `what` for.
+pub fn reading_folder(run: &AgentRun, what: &str) -> laravel::Result<PathBuf> {
+    Ok(own_dir()?.join(format!("{}-{what}", folder_name(run)?)))
 }
 
 /// Where the projects of a study are while they are read.

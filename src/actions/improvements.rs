@@ -254,6 +254,7 @@ pub async fn start(improvement: &Improvement, user: &User, agent: String) -> lar
             by_itself: None,
             team: None,
             tests_first: false,
+            security: Vec::new(),
         },
         None,
     )

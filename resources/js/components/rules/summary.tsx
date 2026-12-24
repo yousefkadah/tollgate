@@ -304,6 +304,14 @@ export function settings(document: Partial<RuleDocument>): Setting[] {
             unset: reviewers.length === 0,
         },
         {
+            key: 'review.security',
+            label: 'Security check',
+            value: review?.security
+                ? `${agentLabels[review.security.agent] ?? review.security.agent} holds each change against its security lists: an open point needs ${approvals(review.security.approvals, review.security.role)}`
+                : 'No agent from these rules',
+            unset: !review?.security,
+        },
+        {
             key: 'review.guide',
             label: 'Review guide',
             value: review?.guide

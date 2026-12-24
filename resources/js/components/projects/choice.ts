@@ -11,6 +11,7 @@ const FOLLOWING = [
     '/improvements',
     '/lessons',
     '/structure',
+    '/security',
     '/autopilot',
     '/rule-sets',
     '/metrics',

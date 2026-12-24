@@ -602,6 +602,12 @@ export interface GuideSpec {
     command?: string[];
 }
 
+/** Who holds a change against its security lists, and what an open point costs. */
+export interface SecuritySpec extends GuideSpec {
+    approvals: number;
+    role?: string | null;
+}
+
 export interface ReviewDocument {
     approvals: number | null;
     sensitive: string[];
@@ -610,6 +616,8 @@ export interface ReviewDocument {
     reviewers?: ReviewerSpec[];
     /** Who writes each change's review guide. */
     guide?: GuideSpec;
+    /** Who checks each change against the security lists it touches. */
+    security?: SecuritySpec;
     /** Attempts a change gets, the first included. Three when no level says. */
     attempts?: number | null;
 }

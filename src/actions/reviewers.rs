@@ -8,11 +8,13 @@
 //! what the change needs. A reviewer that can't run, fails or answers out of format gives
 //! no verdict, which counts against the change, never for it.
 //!
-//! The agent that writes the review guide runs the same way, last, under a name no reviewer
-//! can have. It explains the change and counts for nothing (`guides`).
+//! Two more agents run the same way, under names no reviewer can have. One checks the change
+//! against the security lists it touches (`security`). The last writes the review guide, which
+//! explains the change and counts for nothing (`guides`).
 
 use std::path::Path;
 
+use laravel::db::Json;
 use laravel::model::{create, update};
 use laravel::task;
 use serde::{Deserialize, Serialize};
@@ -23,12 +25,15 @@ use tollgate_core::patch::Patch;
 use tollgate_core::review::{MAX_ANSWER, Verdict, reviewer_task};
 use tollgate_core::sandbox::{Exit, Stop};
 use tollgate_core::seal::Seal;
+use tollgate_core::security::{CHECKER, check_task};
 
 use crate::actions::agents::Agent;
+use crate::actions::guides::Answered;
 use crate::actions::rules::Rules;
 use crate::actions::runs::{self, AgentJob, AgentRan, GatewayGrant, Machine, RunDirs};
-use crate::actions::{budgets, journal, project_uses, rules};
+use crate::actions::{budgets, journal, project_uses, rules, security};
 use crate::models::{AgentRun, ModelRoute, Project, ReviewerRun, ReviewerSpec, RunMode, RunStatus, Worker};
+use crate::support::artifacts::StoredTopic;
 
 /// What one reviewer is given, wherever it runs. Not `Debug`: it holds the reviewer's
 /// gateway token.
@@ -51,22 +56,31 @@ pub struct Reviewed {
     pub failure: Option<String>,
 }
 
-/// Whether the run's rules ask for any reviewer, or for a guide.
+/// Whether the run's rules ask for anyone to read its change.
 pub async fn needed(run_id: u64) -> laravel::Result<bool> {
     let run = AgentRun::find_or_fail(run_id).await?;
     let rules = rules::for_run(&run).await?;
-    Ok(!rules.reviewers.is_empty() || rules.guide.is_some())
+    wanted(&run, &rules)
 }
 
-/// Runs every reviewer the rules ask for, and then the guide's writer, here, one after another. Reviewers never stop
-/// a run; returns whether it is still running.
+/// Whether the rules ask for a reviewer, a guide, or a check of a change that touches a
+/// security list.
+fn wanted(run: &AgentRun, rules: &Rules) -> laravel::Result<bool> {
+    Ok(!rules.reviewers.is_empty()
+        || rules.guide.is_some()
+        || (rules.security.is_some() && !security::asked(run)?.is_empty()))
+}
+
+/// Runs everyone the rules have read the change here, one after another: the reviewers, then
+/// who checks its security, then the guide's writer. None of them stops a run; returns whether
+/// it is still running.
 pub async fn review(run_id: u64) -> laravel::Result<bool> {
     if runs::is_over(run_id).await? {
         return Ok(false);
     }
     let mut run = AgentRun::find_or_fail(run_id).await?;
     let rules = rules::for_run(&run).await?;
-    if rules.reviewers.is_empty() && rules.guide.is_none() {
+    if !wanted(&run, &rules)? {
         return Ok(true);
     }
     if run.status != RunStatus::Running {
@@ -102,18 +116,17 @@ pub async fn jobs(run: &mut AgentRun, rules: &Rules, sandbox: &str) -> laravel::
     let changes = rules::stored_changes(run)?;
     let ticket = runs::task_with_notes(run);
     let related = project_uses::related(run).await?;
-    let writer = rules.guide.as_ref().map(|guide| ReviewerSpec {
-        name: WRITER.into(),
-        agent: guide.agent.clone(),
-        image: guide.image.clone(),
-        command: guide.command.clone(),
-        on: None,
-        approvals: 1,
-        role: None,
-    });
+    let topics = security::asked(run)?;
+    let checker = rules.security.as_ref().filter(|_| !topics.is_empty());
+    let checker = checker.map(|named| beside(CHECKER, &named.agent, &named.image, &named.command));
+    let writer = rules
+        .guide
+        .as_ref()
+        .map(|guide| beside(WRITER, &guide.agent, &guide.image, &guide.command));
     let mut jobs = Vec::new();
-    for spec in rules.reviewers.iter().chain(&writer) {
+    for spec in rules.reviewers.iter().chain(&checker).chain(&writer) {
         let task = match spec.name.as_str() {
+            CHECKER => check_task(&topics, &ticket, &patch, &changes),
             WRITER => guide_task(&ticket, &patch, &changes, &related),
             name => reviewer_task(name, &ticket, &patch, &changes),
         };
@@ -132,6 +145,7 @@ pub async fn jobs(run: &mut AgentRun, rules: &Rules, sandbox: &str) -> laravel::
                     name: &spec.name,
                     agent: &spec.agent,
                     tree: patch.tree().to_hex(),
+                    asked: (spec.name == CHECKER).then(|| Json(topics.iter().map(StoredTopic::from).collect())),
                 })
                 .await?
             }
@@ -188,6 +202,57 @@ pub async fn jobs(run: &mut AgentRun, rules: &Rules, sandbox: &str) -> laravel::
         });
     }
     Ok(jobs)
+}
+
+/// An agent that reads the change beside the reviewers, under a `name` none of them can have.
+fn beside(name: &str, agent: &str, image: &Option<String>, command: &[String]) -> ReviewerSpec {
+    ReviewerSpec {
+        name: name.into(),
+        agent: agent.into(),
+        image: image.clone(),
+        command: command.to_vec(),
+        on: None,
+        approvals: 1,
+        role: None,
+    }
+}
+
+/// Keeps what the requester's own Claude Code `answered` about the change of `run`, whose
+/// patched tree is `tree`, under `name` and in place of what was there. `asked` holds the
+/// security lists it was asked about, if it was.
+pub async fn keep_own(
+    run: &AgentRun,
+    name: &str,
+    tree: Digest,
+    asked: Option<Json<Vec<StoredTopic>>>,
+    answered: &Answered,
+) -> laravel::Result<()> {
+    let earlier = ReviewerRun::first_where(ReviewerRun::agent_run_id.eq(run.id) & ReviewerRun::name.eq(name)).await?;
+    let mut kept = match earlier {
+        Some(kept) => kept,
+        None => {
+            create!(ReviewerRun {
+                agent_run_id: run.id,
+                name,
+                agent: Agent::OWN_COMPUTER,
+                tree: tree.to_hex(),
+            })
+            .await?
+        }
+    };
+    update!(kept {
+        agent: Agent::OWN_COMPUTER,
+        tree: tree.to_hex(),
+        asked: asked,
+        answer: answered.answer.as_ref().ok().cloned(),
+        failure: answered.answer.as_ref().err().cloned(),
+        sandbox: Some(tollgate_core::own_computer::NAME.to_string()),
+        duration_ms: Some(i64::try_from(answered.took.as_millis()).unwrap_or(i64::MAX)),
+        settled_at: Some(laravel::now()),
+        finished_at: Some(laravel::now()),
+    })
+    .await?;
+    Ok(())
 }
 
 /// Runs one reviewer on a fresh copy of `seal` with `patch` applied, in `dir`, which is
@@ -256,6 +321,11 @@ pub async fn finish(
         let read = guide_of(&reviewer);
         let entry = json!({ "agent": reviewer.agent, "no_guide": read.err(), "answer": hash });
         ("guided", entry)
+    } else if reviewer.name == CHECKER {
+        let mut entry = security::checked(&security::check_of(&reviewer)?);
+        entry["agent"] = json!(reviewer.agent);
+        entry["answer"] = json!(hash);
+        ("security.checked", entry)
     } else {
         let verdict = Verdict::read(
             &reviewer.name,
@@ -302,7 +372,7 @@ pub async fn verdicts(run: &AgentRun) -> laravel::Result<Vec<Verdict>> {
     let finished = ReviewerRun::query()
         .filter(
             ReviewerRun::agent_run_id.eq(run.id)
-                & ReviewerRun::name.ne(WRITER)
+                & ReviewerRun::name.is_not_in([WRITER, CHECKER])
                 & ReviewerRun::finished_at.is_not_null(),
         )
         .order_by(ReviewerRun::id.asc())

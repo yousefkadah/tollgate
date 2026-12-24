@@ -9,6 +9,8 @@ import { ToldList, lessonsOf } from '../../components/lessons/OnRun';
 import type { ToldLesson } from '../../components/lessons/types';
 import { Logo } from '../../components/logos';
 import { OWN_COMPUTER } from '../../components/rules/summary';
+import { SecurityPicker } from '../../components/security/Picker';
+import type { Topic } from '../../components/security/types';
 import { Pair } from '../../components/teams/Pair';
 import { useChoice } from '../../components/projects/choice';
 import type { Project, Provider, TicketSource } from '../../types';
@@ -26,8 +28,12 @@ interface Props {
     agentText: string | null;
     /** The task that follows from a change to a project this one uses. */
     followOn: string | null;
-    /** The task that carries out a suggestion from the Structure page. */
+    /** The task that carries out a suggestion from the Structure page or the Security page. */
     suggested: string | null;
+    /** The security lists that suggestion is about, by key. */
+    suggestedLists: string[];
+    /** Every security list there is. */
+    securityLists: Topic[];
     previewError: string | null;
     /** The projects whose rules let people run Claude Code on their own computer. */
     ownComputer: number[];
@@ -392,6 +398,8 @@ export default function Create({
     agentText,
     followOn: following,
     suggested,
+    suggestedLists,
+    securityLists,
     previewError,
     ownComputer,
     teamSizes,
@@ -414,6 +422,7 @@ export default function Create({
     const opened = useDraft('run');
     const draft = opened && !fromTicket && opened.fields.project_id === projectId ? opened.fields : null;
     const [mode, setMode] = useState<string>(draft?.mode ?? 'build');
+    const [typed, setTyped] = useState<string | null>(null);
     const most = projectId === undefined ? 1 : (teamSizes[projectId] ?? 1);
     const writer = projectId === undefined ? undefined : testWriters[projectId];
     const told = projectId === undefined ? [] : (lessons[projectId] ?? []);
@@ -586,6 +595,7 @@ export default function Create({
                                     rows={written ? 14 : 6}
                                     placeholder="What should the agent do?"
                                     defaultValue={draft?.task ?? written ?? undefined}
+                                    onChange={(event) => setTyped(event.target.value)}
                                     className="mb-1 w-full rounded-lg border border-rule p-3 text-sm"
                                 />
                             </>
@@ -632,6 +642,16 @@ export default function Create({
                                 ))}
                             </div>
                         </fieldset>
+
+                        {mode !== 'analyze' && (
+                            <SecurityPicker
+                                key={projectId}
+                                lists={securityLists}
+                                text={fromTicket ? (agentText ?? '') : (typed ?? draft?.task ?? written ?? '')}
+                                sure={suggestion ? suggestedLists : []}
+                            />
+                        )}
+                        {errors.security && <p className="mt-1 text-sm text-stop">{errors.security}</p>}
 
                         {mode !== 'analyze' && (
                             <Workers key={`${most}-${draft?.team}`} most={most} asked={draft?.team} />

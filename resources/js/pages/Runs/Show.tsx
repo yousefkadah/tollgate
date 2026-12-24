@@ -19,6 +19,8 @@ import { Stepper, type StepperItem, groupOf, stepDetail, whereItIs } from '../..
 import { kindPaths } from '../../components/proposals';
 import { LessonsOnRun } from '../../components/lessons/OnRun';
 import type { RunLessons } from '../../components/lessons/types';
+import { Looks, SecurityOnRun, lookAt } from '../../components/security/OnRun';
+import { type Point, type RunSecurity, fixes } from '../../components/security/types';
 import { PartNote, TeamCard } from '../../components/teams/TeamCard';
 import { TestsProof } from '../../components/teams/TestsProof';
 import { coders, isDone } from '../../components/teams/scenes';
@@ -121,6 +123,8 @@ interface Props {
     team: Team | null;
     /** Which part of a team's task this is, when it is one. */
     part: PartOf | null;
+    /** The security lists it is about, and what a check of its change said. */
+    security: RunSecurity | null;
     /** What its agents were told by earlier runs, and what they leave for later ones. */
     lessons: RunLessons;
     /** How much of their Claude week the person reading this used, when it pays for the run. */
@@ -173,6 +177,7 @@ export default function Show({
     team,
     part,
     lessons,
+    security,
 }: Props) {
     const { auth } = usePage<SharedProps>().props;
     const [title, ...rest] = run.ticket.trim().split('\n');
@@ -322,6 +327,7 @@ export default function Show({
                     team,
                     next: next ? { id: next.id, number: next.number } : null,
                     mostCalls: MOST_CALLS,
+                    checksSecurity: security !== null && security.wanted && security.check === null,
                 }}
                 patch={patch}
                 attempts={attempts}
@@ -546,8 +552,16 @@ export default function Show({
                 ready={['awaiting_approval', 'approved', 'delivered'].includes(run.status)}
             />
 
+            <SecurityOnRun
+                security={security}
+                goTo={goTo}
+                ready={patch !== null}
+                over={!live && run.status !== 'awaiting_approval'}
+            />
+
             {run.status === 'awaiting_approval' && code && (
                 <ApprovalPanel
+                    security={security}
                     runId={run.id}
                     code={code}
                     canApprove={canApprove}
@@ -875,6 +889,7 @@ function ChallengerNote({ draw }: { draw: ChallengerDraw }) {
 }
 
 function ApprovalPanel({
+    security,
     runId,
     code,
     canApprove,
@@ -888,6 +903,7 @@ function ApprovalPanel({
     stillNeeded,
     challenger,
 }: {
+    security: RunSecurity | null;
     runId: number;
     code: string;
     canApprove: boolean;
@@ -908,7 +924,7 @@ function ApprovalPanel({
     const delivers = stillNeeded.length === 1 && !last.role && last.approvals - (last.have ?? 0) === 1;
     return (
         <section aria-labelledby="approve" className="mb-8 scroll-mt-20 rounded-lg border-2 border-amber bg-white p-5">
-            <h2 id="approve" className="text-lg font-semibold">
+            <h2 id="approve" className="scroll-mt-26 text-lg font-semibold lg:scroll-mt-10">
                 Approve this exact change
             </h2>
             <p className="mt-1 text-sm text-muted">
@@ -941,6 +957,7 @@ function ApprovalPanel({
                 <Form action={`/runs/${runId}/approval`} method="post" className="mt-4 flex flex-wrap items-end gap-3">
                     {({ errors, processing }) => (
                         <>
+                            <Looks security={security} error={errors.looked_at} />
                             <div>
                                 <label htmlFor="code" className="mb-1 block text-sm">
                                     Type the confirmation code{' '}
@@ -982,6 +999,7 @@ function ApprovalPanel({
                     attemptsLeft={attemptsLeft}
                     team={team}
                     tested={tested}
+                    open={lookAt(security).open}
                 />
             )}
         </section>
@@ -998,16 +1016,21 @@ function NotReady({
     attemptsLeft,
     team,
     tested,
+    open: openPoints,
 }: {
     runId: number;
     canSendBack: boolean;
     attemptsLeft: number;
     team: boolean;
     tested: boolean;
+    /** What the security check left open. */
+    open: Point[];
 }) {
     const drafted = useDraft('send_back');
     const draft = canSendBack && drafted?.fields.run === runId ? drafted.fields : null;
     const [open, setOpen] = useState<'send-back' | 'decline' | null>(draft ? 'send-back' : null);
+    /** The notes written from the open points, once someone asked for them. */
+    const [written, setWritten] = useState<string | null>(null);
     const toggle = (form: 'send-back' | 'decline') => setOpen(open === form ? null : form);
     const choice = (form: 'send-back' | 'decline', active: string, idle: string) =>
         `flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium ${open === form ? active : idle}`;
@@ -1016,6 +1039,19 @@ function NotReady({
             {draft && <DraftNote next="Read the notes and change what you like, then send it back." />}
             <p className="mb-2 text-sm text-muted">Not ready to approve it?</p>
             <div className="flex flex-wrap gap-2">
+                {canSendBack && openPoints.length > 0 && (
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setWritten(fixes(openPoints));
+                            setOpen('send-back');
+                        }}
+                        className="flex items-center gap-1.5 rounded-lg border border-sign px-3 py-1.5 text-sm font-medium text-sign hover:bg-tint"
+                    >
+                        <Icon name="guard" className="size-4" />
+                        Have the agent fix {openPoints.length === 1 ? 'the open point' : 'the open points'}
+                    </button>
+                )}
                 {canSendBack ? (
                     <button
                         type="button"
@@ -1071,10 +1107,11 @@ function NotReady({
                                     : `The rules allow ${attemptsLeft} more attempts.`}
                             </p>
                             <textarea
+                                key={written ? 'written' : 'own'}
                                 id="notes"
                                 name="notes"
-                                defaultValue={draft?.notes}
-                                rows={draft ? 8 : 4}
+                                defaultValue={written ?? draft?.notes}
+                                rows={written || draft ? 8 : 4}
                                 maxLength={4000}
                                 required
                                 className="w-full rounded-lg border border-rule p-3 text-sm"

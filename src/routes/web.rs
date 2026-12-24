@@ -13,8 +13,8 @@ use crate::http::handlers::{
     project_people, project_restorations, project_suggestions, project_uses, projects, restorations,
     rule_draft_proposals, rule_drafts, rule_sets, rule_version_approvals, rule_version_files, rule_version_replays,
     rule_versions, run_approvals, run_declines, run_evidence, run_follows, run_send_backs, run_stops, run_teams, runs,
-    second_steps, session_codes, sessions, setups, single_sign_on, studies, suggested_projects, suggestion_dismissals,
-    ticket_watch_checks, ticket_watches, you,
+    second_steps, security, security_checkups, security_topics, session_codes, sessions, setups, single_sign_on,
+    studies, suggested_projects, suggestion_dismissals, ticket_watch_checks, ticket_watches, you,
 };
 use crate::http::middleware::{require_browser_session, still_vouched_for};
 
@@ -199,6 +199,11 @@ pub fn routes(route: &mut Router) {
             route.get("/structure", studies::index);
             route.post("/studies", studies::store);
             route.post("/suggestions/{suggestion}/dismissal", suggestion_dismissals::store);
+            route.get("/security", security::index);
+            route.post("/security/checkups", security_checkups::store);
+            route
+                .post("/security/topics", security_topics::store)
+                .middleware(Throttle::per_minute(120).bucket("topics"));
             route.get("/organizations/{organization}/projects/create", projects::create);
             route.post("/organizations/{organization}/projects", projects::store);
             route.post(

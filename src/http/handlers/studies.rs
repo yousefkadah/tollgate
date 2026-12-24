@@ -2,12 +2,13 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use tollgate_core::structure::MAX_PROJECTS;
 
 use crate::actions::project_choice::Choice;
+use crate::actions::studies::About;
 use crate::actions::{own_computer, studies};
-use crate::models::{Membership, Organization, OrganizationPolicy, Project, Study, User};
+use crate::models::{Membership, Organization, OrganizationPolicy, Project, Study, StudyKind, User};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -55,42 +56,17 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
         };
         let readable = among(studies::readable(&organization).await?);
         let sandboxed = among(studies::sandboxed(&organization).await?);
-        // The command names folders on this machine, so only whoever runs it sees it.
-        let waiting = match studies::waiting(organization.id, &user).await? {
-            Some(study) => Some(json!({
-                "id": study.id,
-                "projects": study.projects.iter().map(|one| one.id).collect::<Vec<_>>(),
-                "run": study.agent_run_id,
-                "command": match study.agent_run_id {
-                    Some(_) => None,
-                    None => Some(own_computer::typed_for("tollgate:study", study.id)?),
-                },
-                "refusal": match study.agent_run_id {
-                    Some(_) => None,
-                    None => studies::refusal(&study).await?,
-                },
-            })),
-            None => None,
-        };
-        let last = Study::query()
-            .filter(
-                Study::organization_id.eq(organization.id)
-                    & Study::requested_by_id.eq(user.id)
-                    & Study::finished_at.is_not_null(),
-            )
-            .latest(Study::id)
-            .first()
-            .await?;
+        let kind = StudyKind::Structure;
         organizations.push(json!({
             "id": organization.id,
             "name": organization.name,
-            "suggestions": studies::suggestions(&choice.among(projects.clone())).await?,
+            "suggestions": studies::suggestions(&choice.among(projects.clone()), kind).await?,
             "projects": projects,
             "readable": readable,
             "sandboxed": sandboxed,
             "study": studies::latest(&organization, &seen).await?,
-            "waiting": waiting,
-            "failed": last.and_then(|study| study.failure),
+            "waiting": waiting(organization.id, &user, kind).await?,
+            "failed": failed(organization.id, &user, kind).await?,
             "may_study": user.can(OrganizationPolicy::study, &organization).await?,
         }));
     }
@@ -98,6 +74,44 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
         "Structure/Index",
         props! { organizations, mostProjects => MAX_PROJECTS },
     ))
+}
+
+/// The study of `kind` that `user` asked for and nobody did yet, for its page.
+pub(super) async fn waiting(organization_id: u64, user: &User, kind: StudyKind) -> laravel::Result<Option<Value>> {
+    let Some(study) = studies::waiting(organization_id, user, kind).await? else {
+        return Ok(None);
+    };
+    // The command names folders on this machine, so only whoever runs it sees it.
+    let (command, refusal) = match study.agent_run_id {
+        Some(_) => (None, None),
+        None => (
+            Some(own_computer::typed_for("tollgate:study", study.id)?),
+            studies::refusal(&study).await?,
+        ),
+    };
+    Ok(Some(json!({
+        "id": study.id,
+        "projects": study.projects.iter().map(|one| one.id).collect::<Vec<_>>(),
+        "topics": study.asked.iter().flat_map(|asked| asked.iter().map(|topic| &topic.key)).collect::<Vec<_>>(),
+        "run": study.agent_run_id,
+        "command": command,
+        "refusal": refusal,
+    })))
+}
+
+/// Why the last study of `kind` that `user` asked for came to nothing, if it did.
+pub(super) async fn failed(organization_id: u64, user: &User, kind: StudyKind) -> laravel::Result<Option<String>> {
+    let last = Study::query()
+        .filter(
+            Study::organization_id.eq(organization_id)
+                & Study::requested_by_id.eq(user.id)
+                & Study::kind.eq(kind)
+                & Study::finished_at.is_not_null(),
+        )
+        .latest(Study::id)
+        .first()
+        .await?;
+    Ok(last.and_then(|study| study.failure))
 }
 
 pub async fn store(
@@ -132,8 +146,8 @@ pub async fn store(
         invalid!(projects => format!("Pick between 1 and {MAX_PROJECTS} projects."));
     }
     let asked = match form.place {
-        StudyPlace::OwnComputer => studies::ask_for(&organization, &user, &projects).await,
-        StudyPlace::Sandbox => studies::start(&organization, &user, &projects).await,
+        StudyPlace::OwnComputer => studies::ask_for(&organization, &user, &projects, About::Structure).await,
+        StudyPlace::Sandbox => studies::start(&organization, &user, &projects, About::Structure).await,
     };
     match asked {
         // Said beside the choice it refuses, not on a page of its own.

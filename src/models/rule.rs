@@ -412,6 +412,11 @@ pub struct ReviewDocument {
     /// nearest level that names one decides. Left out of the fingerprint when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guide: Option<GuideSpec>,
+    /// The agent that checks each change against the security lists it touches, and what a
+    /// point it leaves open needs. The nearest level that names one decides which agent, and
+    /// every level's approvals hold. Left out of the fingerprint when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security: Option<SecuritySpec>,
     /// How many attempts a change gets, the first included, before it must be approved
     /// or declined. Three when no level says; the fewest any level allows wins. Left out
     /// of the fingerprint when unset, so older versions keep theirs.
@@ -431,6 +436,26 @@ pub struct GuideSpec {
     /// What it runs: required for `command` and `acp` agents; for a CLI, what starts it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub command: Vec<String>,
+}
+
+/// Who checks changes against the security lists they touch, and what an open point needs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecuritySpec {
+    /// The agent, by the name a run gives one, such as `claude-code`.
+    pub agent: String,
+    /// The image it runs in, pinned by digest. The project's image when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    /// What it runs: required for `command` and `acp` agents; for a CLI, what starts it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub command: Vec<String>,
+    /// How many approvals a change needs while a point is open or the check gave no answer.
+    #[serde(default = "one")]
+    pub approvals: u32,
+    /// The role they must come from, if not anyone who approves changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<Role>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

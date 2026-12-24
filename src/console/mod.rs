@@ -7,6 +7,7 @@ mod guide;
 mod people;
 mod projects;
 mod quickstart;
+mod security;
 mod server;
 mod setup;
 mod study;

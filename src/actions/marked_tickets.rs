@@ -239,6 +239,7 @@ async fn start(
             by_itself: Some(ByItself::MarkedTicket),
             team: None,
             tests_first: false,
+            security: Vec::new(),
         },
         None,
     )

@@ -20,6 +20,8 @@ export interface Told {
     events: RunEvent[];
     gateway: GatewayRequest[];
     loopRules: LoopRules | null;
+    /** Whether an agent still has to hold the change against its security lists. */
+    checksSecurity: boolean;
     /** How much of their week the person reading this used, when their own plan pays for the run. */
     week: { used_percent: number | null; limit_percent: number | null } | null;
     /** How the agent's work on a person's own computer stands: whether it is this person's, and open. */
@@ -550,12 +552,21 @@ function checks({ run, loopRules }: Told, now: boolean, failed: boolean, why: st
     };
 }
 
-function reviewers({ loopRules, events }: Told): Part {
+function reviewers({ loopRules, events, checksSecurity }: Told): Part {
     const names = loopRules?.reviewers ?? [];
     const finished = events
         .filter((event) => event.kind === 'reviewed')
         .map((event) => (JSON.parse(event.payload) as { reviewer?: string }).reviewer);
-    // The guide's writer comes after the last reviewer.
+    // Who checks the security comes after the last reviewer, and the guide's writer at the end.
+    if (finished.length >= names.length && checksSecurity) {
+        return {
+            at: 'checks',
+            title: 'An agent checks its security',
+            text: 'The checks passed. It goes through each point of the security lists. What is open needs a look from whoever approves.',
+            facts: [],
+            moving: [{ way: 'through', kind: 'change' }],
+        };
+    }
     if (finished.length >= names.length) {
         return {
             at: 'checks',

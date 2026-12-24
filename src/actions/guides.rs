@@ -15,11 +15,12 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::task;
 use serde_json::{Value, json};
 use tollgate_core::guide::{Guide, Place, Step, WRITER, guide_task};
+use tollgate_core::hash::sha256;
+use tollgate_core::patch::Patch;
 use tollgate_core::review::MAX_ANSWER;
 use tollgate_core::tree::remove_tree;
 
@@ -80,13 +81,52 @@ pub async fn write_here(run: &AgentRun, claude_version: &str) -> laravel::Result
         &rules::stored_changes(run)?,
         &project_uses::related(run).await?,
     );
+    let tree = patch.tree();
+    let root = own_computer::reading_folder(run, own_computer::GUIDE)?;
+    let answered = read_change(run, patch, &root, task).await?;
+    let read = answered.answer.as_deref().map_err(String::clone).and_then(Guide::read);
+    // A guide that can be read is worth more than a failed try at a new one.
+    if read.is_err() && has(run).await? {
+        return Ok(read);
+    }
+    reviewers::keep_own(run, WRITER, tree, None, &answered).await?;
+    journal::record(
+        run,
+        "guided",
+        json!({
+            "agent": Agent::OWN_COMPUTER,
+            "claude_code": claude_version,
+            "no_guide": read.as_ref().err(),
+            "answer": answered.hash(),
+        }),
+    )
+    .await?;
+    Ok(read)
+}
+
+/// What a person's Claude Code answered about a change it could only read.
+pub struct Answered {
+    /// Its answer, or why there is none.
+    pub answer: Result<String, String>,
+    pub took: Duration,
+}
+
+impl Answered {
+    /// The hash of its answer, for the journal.
+    pub fn hash(&self) -> Option<String> {
+        let answer = self.answer.as_ref().ok()?;
+        Some(sha256(answer.as_bytes()).to_hex())
+    }
+}
+
+/// Lays the source of `run` out in `root` with its change, `patch`, applied, and has the
+/// person's Claude Code answer `task` about it. Nothing stays in `root`.
+pub async fn read_change(run: &AgentRun, patch: Patch, root: &Path, task: String) -> laravel::Result<Answered> {
     let sealed = runs::sealed(run)?;
     let dirs = RunDirs::of(run.id);
-    let root = own_computer::guide_folder(run)?;
     let source = root.join("source");
-    let tree = patch.tree().to_hex();
     {
-        let (root, source) = (root.clone(), source.clone());
+        let (root, source) = (root.to_path_buf(), source.clone());
         task::spawn_blocking(move || -> laravel::Result<()> {
             remove_tree(&root)?;
             // Source code, so for this person's eyes only.
@@ -97,58 +137,13 @@ pub async fn write_here(run: &AgentRun, claude_version: &str) -> laravel::Result
         })
         .await??;
     }
-
     let started = Instant::now();
-    let answered = ask(&root, &source, PATIENCE).await;
-    remove_tree(&root)?;
-    let (answer, failure) = match answered? {
-        Ok(answer) => (Some(answer), None),
-        Err(failure) => (None, Some(failure)),
-    };
-
-    let mut kept = match writer(run).await? {
-        Some(kept) => kept,
-        None => {
-            create!(ReviewerRun {
-                agent_run_id: run.id,
-                name: WRITER,
-                agent: Agent::OWN_COMPUTER,
-                tree: &tree,
-            })
-            .await?
-        }
-    };
-    let read = match (&answer, &failure) {
-        (Some(answer), _) => Guide::read(answer),
-        (None, failure) => Err(failure.clone().unwrap_or_default()),
-    };
-    // A guide that can be read is worth more than a failed try at a new one.
-    if read.is_err() && reviewers::guide_of(&kept).is_ok() {
-        return Ok(read);
-    }
-    update!(kept {
-        agent: Agent::OWN_COMPUTER,
-        tree: &tree,
-        answer: answer.clone(),
-        failure: failure.clone(),
-        sandbox: Some(tollgate_core::own_computer::NAME.to_string()),
-        duration_ms: Some(i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX)),
-        settled_at: Some(laravel::now()),
-        finished_at: Some(laravel::now()),
+    let answered = ask(root, &source, PATIENCE).await;
+    remove_tree(root)?;
+    Ok(Answered {
+        answer: answered?,
+        took: started.elapsed(),
     })
-    .await?;
-    journal::record(
-        run,
-        "guided",
-        json!({
-            "agent": Agent::OWN_COMPUTER,
-            "claude_code": claude_version,
-            "no_guide": read.as_ref().err(),
-            "answer": answer.map(|answer| tollgate_core::hash::sha256(answer.as_bytes()).to_hex()),
-        }),
-    )
-    .await?;
-    Ok(read)
 }
 
 /// Has the person's Claude Code answer the task in `root/task`, in the folder `source`,

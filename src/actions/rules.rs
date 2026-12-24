@@ -5,7 +5,7 @@ use tollgate_core::automatic::{self, Automatic, Label};
 use tollgate_core::hash::Digest;
 use tollgate_core::own_computer;
 use tollgate_core::request::{self, CheckName, OpensAs, RequestRules};
-use tollgate_core::review::{HighRisk, PathRule, Review, ReviewRules, ReviewerRule, Severity};
+use tollgate_core::review::{HighRisk, PathRule, Review, ReviewRules, ReviewerRule, SecurityRule, Severity};
 use tollgate_core::routing;
 use tollgate_core::rules::{DataClass, EffectiveScope, ScopeRules};
 use tollgate_core::sandbox::{Image, Service, Services};
@@ -20,7 +20,7 @@ use crate::actions::agents::Agent;
 use crate::actions::{journal, notifications, studies, teams};
 use crate::models::{
     AgentRun, ChallengerDocument, GuideSpec, ImprovementKind, ImprovementsDocument, Organization, Project,
-    ReviewerSpec, Role, RuleDocument, RuleLevel, RuleSet, RuleStatus, RuleVersion, StudiedProject, User,
+    ReviewerSpec, Role, RuleDocument, RuleLevel, RuleSet, RuleStatus, RuleVersion, SecuritySpec, StudiedProject, User,
 };
 
 /// The levels that give one kind of proposal paths, each with its paths.
@@ -71,6 +71,9 @@ pub struct Rules {
     /// Who writes each change's review guide, if anyone. Not in the fingerprint: a guide
     /// counts for nothing.
     pub guide: Option<GuideSpec>,
+    /// Who checks changes against the security lists they touch, if a level asks for that.
+    /// What an open point needs is in `review`.
+    pub security: Option<SecuritySpec>,
     /// Who studies how the project is built, if anyone does in the sandbox. Not in the
     /// fingerprint: a study counts for nothing.
     pub study: Option<GuideSpec>,
@@ -226,6 +229,7 @@ fn combine_documents(
     let mut reviews = Vec::new();
     let mut reviewers = Vec::new();
     let mut guide: Option<GuideSpec> = None;
+    let mut security: Option<SecuritySpec> = None;
     let mut study: Option<GuideSpec> = None;
     let mut agents: Option<Vec<String>> = None;
     let mut models: Option<Vec<String>> = None;
@@ -272,6 +276,15 @@ fn combine_documents(
         if let Some(named) = document.review.as_ref().and_then(|review| review.guide.as_ref()) {
             runnable("The review guide", &named.agent, named.image.as_deref(), &named.command)?;
             guide = Some(named.clone());
+        }
+        if let Some(named) = document.review.as_ref().and_then(|review| review.security.as_ref()) {
+            runnable(
+                "The security check",
+                &named.agent,
+                named.image.as_deref(),
+                &named.command,
+            )?;
+            security = Some(named.clone());
         }
         if let Some(named) = &document.study {
             runnable(
@@ -368,6 +381,7 @@ fn combine_documents(
         review,
         reviewers,
         guide,
+        security,
         study,
         proposal_paths,
         fingerprint,
@@ -391,6 +405,15 @@ fn combine_documents(
             format!(
                 "The review guide is written by {}, an agent the rules don't allow.",
                 guide.agent
+            ),
+        ));
+    }
+    if let Some(security) = rules.security.iter().find(|named| !rules.allows_agent(&named.agent)) {
+        return Err(laravel::abort_with(
+            422,
+            format!(
+                "The security check is done by {}, an agent the rules don't allow.",
+                security.agent
             ),
         ));
     }
@@ -833,6 +856,10 @@ fn review_rules(label: &str, document: &RuleDocument) -> laravel::Result<(Review
     }
     for reviewer in &review.reviewers {
         rules = rules.reviewer(reviewer_rule(reviewer)?);
+    }
+    if let Some(security) = &review.security {
+        let role = approving_role(security.role)?;
+        rules = rules.security(SecurityRule::new(security.approvals, role).map_err(invalid_rules)?);
     }
     if let Some(attempts) = review.attempts {
         rules = rules.attempts(attempts).map_err(invalid_rules)?;

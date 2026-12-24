@@ -13,6 +13,7 @@ What it does today:
 - **Several projects, clearly apart.** One switcher narrows every page to a project, shows which ones need you, and each project has its own mark and its own dashboard.
 - **A team of agents on one task.** One agent plans, you start the plan, several work at once on their own parts, and you approve one change.
 - **Agents that learn your project.** What one agent finds out the hard way, the next one starts with, once you approved its change and kept the lesson.
+- **Ready security lists.** What keeps a login, a super admin, a newsletter and more safe. The agent gets the list its task needs, another agent holds the change against it, and you tick what is still open before you approve. Projects you already have get a check-up.
 - **For a team of people.** Invite people in the browser and choose who sees which project. Roles, a second step at sign-in, single sign-on, rules that ask for more approvals as risk rises, AI reviewers, budgets and model routes, notifications, rules from a Git repository, and one page that says who did what.
 - **On a server of your own.** One Compose file with `https`, a database and a backup every day, and agents on machines you choose.
 - **Where it works.** GitHub, GitLab, Bitbucket and Azure DevOps for code, and tickets from GitHub, GitLab, Jira and Linear. Runs can go to your own workers, gVisor or E2B.
@@ -175,6 +176,18 @@ When a later run finds that a lesson no longer holds, the page says so and you d
 
 Lessons are advice. They change no rule and no check, agents that review a change aren't told them, and they stay in their project, 20 at most. They work in sandboxes, in teams and with your own Claude plan. To turn them off, open **Agents and models** in the rules ([DECISIONS.md](docs/DECISIONS.md), 0091).
 
+### Avoid the usual security holes
+
+Most break-ins use the same few holes: a login that lets anyone guess, an admin page that only hides its buttons, a newsletter that carries anybody's links. Tollgate brings lists against them in plain words, on the **Security** page: login and sign-up, super admin and roles, customer data, marketing messages, payments, file uploads, API keys and webhooks, and forms. They work at three moments:
+
+1. **Before the work,** the agent gets the lists your task touches. The start form shows which, and why. Add another with a click.
+2. **Before you approve,** another agent goes through each point and says whether the change meets it, where, and what to do if it doesn't. You tick each open point, or press **Have the agent fix the open points**.
+3. **For a project you already have,** press **Check** on the Security page. An agent reads the whole project and lists what is open, the worst first. One click starts a run that fixes a point, and you approve its change like any other.
+
+With your own Claude plan, `tollgate:claude` offers the check when a change passes, and `tollgate:security <run>` does it later. To have an agent check every change that is about one of the lists, pick it under **Security check** in the rules, or write `{"review": {"security": {"agent": "claude-code", "approvals": 2}}}`. An open point then needs that many approvals, and so does a check that gave no answer.
+
+Type a task under **Try it** on the page to see all three moments. An agent finds a lot and not everything, so this doesn't replace a security test by a person ([DECISIONS.md](docs/DECISIONS.md), 0106).
+
 ### Rule changes
 
 **Rule changes take two people, except when there is only one.** While you are the only member of your organization, you approve your own rule changes, after reading what they change. Each is marked as self-approved in the database, in the organization's journal and on its page. As soon as someone else joins, a second admin is needed again, also for a change you proposed before. An organization people join through single sign-on always needs two ([DECISIONS.md](docs/DECISIONS.md), 0060).
@@ -266,7 +279,7 @@ cargo run -- tollgate:run 1 --ticket 'Fix the bug' --as engineer@example.com
 
 You land on the **dashboard**. It lists what waits for you, each with the one button that opens it: a change to approve, a run that needs your own Claude Code, rules a colleague proposed, a proposal to start. Beside that it shows the runs under way with how far each has got, what the last two weeks' runs ended with, the changes delivered lately with their pull requests, and how much of your Claude or ChatGPT plan and of the month's budget is used. A change is listed as yours only if you may approve it now, by the same check as on its own page (0063). The menu is down the left side: it shrinks to icons, and slides in on a phone.
 
-With more than one project, the **project switcher** at the top of the menu narrows the dashboard, Runs, Proposals, Lessons, Structure, Autopilot, Rules and Metrics to one of them. The choice stays from page to page and is in the page's link. Beside each project the switcher shows how much waits for you there and how much is under way. *All projects* gives each a card on the dashboard, those that need you first; one project's dashboard adds the projects it works with and the rules that hold there, and says when more waits for you elsewhere. Every run, proposal, ticket and rule set carries its project's mark, two letters and a color. The switcher only narrows what you may see anyway (0090).
+With more than one project, the **project switcher** at the top of the menu narrows the dashboard, Runs, Proposals, Lessons, Structure, Security, Autopilot, Rules and Metrics to one of them. The choice stays from page to page and is in the page's link. Beside each project the switcher shows how much waits for you there and how much is under way. *All projects* gives each a card on the dashboard, those that need you first; one project's dashboard adds the projects it works with and the rules that hold there, and says when more waits for you elsewhere. Every run, proposal, ticket and rule set carries its project's mark, two letters and a color. The switcher only narrows what you may see anyway (0090).
 
 The dashboard also has a **live map** with two views. *Whole system* shows everything Tollgate connects, from where the work comes in to the look back two weeks after a merge: ten steps, which of them run by themselves, which need a person, which aren't connected yet, and what is at each now. *My agents* pins every run in the loop to where it is. The map moves only where work is under way, and stays still for people who asked their computer for less motion (0065).
 

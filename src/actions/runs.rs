@@ -39,7 +39,7 @@ use tollgate_core::verify::{self, Findings, Report};
 use crate::actions::agents::{Agent, Gateway};
 use crate::actions::own_computer::word;
 use crate::actions::{
-    budgets, evidence, journal, lessons, notifications, outside_checks, reviewers, rules, studies, teams,
+    budgets, evidence, journal, lessons, notifications, outside_checks, reviewers, rules, security, studies, teams,
 };
 use crate::config::tollgate::Tollgate;
 use crate::integrations::code_host::{self, Earlier, Proposal};
@@ -163,6 +163,8 @@ pub struct NewRun {
     pub team: Option<teams::Wanted>,
     /// Whether another agent writes the tests first. The rules may ask for that by themselves.
     pub tests_first: bool,
+    /// The security lists a person added to those the task touches by its words, by key.
+    pub security: Vec<String>,
 }
 
 /// The most of a sent-back change its next attempt's task quotes. Bigger changes are
@@ -325,6 +327,25 @@ async fn record(
         true => lessons::for_the_next_run(project.id).await?,
         false => Vec::new(),
     };
+    let previous = match &attempt {
+        Some(next) => Some(AgentRun::find_or_fail(next.previous).await?),
+        None => None,
+    };
+    let security = match new.mode.core().verifies() && studied.is_empty() {
+        true => {
+            let notes = attempt
+                .as_ref()
+                .and_then(|next| next.notes.as_deref())
+                .unwrap_or_default();
+            let earlier = previous.as_ref().and_then(|run| run.security.as_ref());
+            security::for_a_run(
+                &format!("{}\n{notes}", new.ticket),
+                &new.security,
+                earlier.map(|kept| &kept.0),
+            )?
+        }
+        false => None,
+    };
     let base_ref = new.base_ref.unwrap_or_else(|| project.default_branch.clone());
     let mut reservation = if agent == Agent::OwnComputer {
         // The person's own Claude Code reaches its model by itself, so there is no route to
@@ -377,6 +398,7 @@ async fn record(
         tests_first,
         carries_on: attempt.as_ref().is_some_and(|next| next.carries_on),
         lessons: (!told.is_empty()).then(|| laravel::db::Json(told.clone())),
+        security: security.clone().map(laravel::db::Json),
     })
     .await;
     let mut run = match created {
@@ -394,10 +416,6 @@ async fn record(
     if run.has_parts() {
         teams::prepare(&run, &rules, new.team, tests_from).await?;
     }
-    let previous = match &attempt {
-        Some(next) => Some(AgentRun::find_or_fail(next.previous).await?),
-        None => None,
-    };
     let challenger = draw_challenger(project, &rules, &mut run, previous.as_ref(), local_sandbox.as_deref()).await?;
 
     let ticket = run
@@ -438,6 +456,9 @@ async fn record(
     }
     if !told.is_empty() {
         submitted["lessons"] = lessons::recorded(&told)?;
+    }
+    if let Some(security) = &security {
+        submitted["security"] = security::recorded(security)?;
     }
     if let Some(next) = &attempt {
         submitted["attempt"] = json!({
@@ -907,7 +928,7 @@ pub async fn agent_job(run: &mut AgentRun, read_only: Vec<String>) -> laravel::R
                 .clone()
                 .unwrap_or_else(|| run.image_in(&project).to_string()),
             named.command.clone(),
-            studies::brief(&study.projects).await?,
+            studies::brief(study, &study.projects).await?,
         ),
         _ => (
             run.image_in(&project).to_string(),
@@ -956,7 +977,7 @@ pub(crate) async fn change_before(run: &AgentRun) -> laravel::Result<Option<Patc
 
 /// What a run's agent is asked to do: the ticket, what its copy leaves out and, for a later
 /// attempt, the notes it answers, the checks that failed and the change before it, which it
-/// no longer has. Below that stand the project's lessons.
+/// no longer has. Below that stand the security lists it touches and the project's lessons.
 pub async fn agent_task(run: &AgentRun) -> laravel::Result<String> {
     let mut task = match run.is_part() {
         // Its team put all of the task but the submodules together.
@@ -978,6 +999,7 @@ pub async fn agent_task(run: &AgentRun) -> laravel::Result<String> {
             named.join("\n")
         ));
     }
+    task.push_str(&security::brief(run).await?);
     task.push_str(&lessons::brief(&lessons::told(run).await?)?);
     Ok(task)
 }
@@ -1446,7 +1468,7 @@ pub async fn inspect(run_id: u64) -> laravel::Result<bool> {
     let sealed = sealed(&run)?;
 
     let scope = rules.scope.clone();
-    let (inspection, patch) = task::spawn_blocking(move || -> laravel::Result<_> {
+    let (inspection, patch, touched) = task::spawn_blocking(move || -> laravel::Result<_> {
         let seal = load_seal(&dirs, &sealed)?;
         let inspection = scope::inspect(mode, &scope, &seal, &dirs.work)?;
         let patch = if inspection.report.passed() && mode.verifies() {
@@ -1455,7 +1477,10 @@ pub async fn inspect(run_id: u64) -> laravel::Result<bool> {
             None
         };
         remove(&dirs.work)?;
-        Ok((inspection, patch))
+        let touched = patch
+            .as_ref()
+            .map(|patch| tollgate_core::security::found_in_change(&inspection.changes, patch));
+        Ok((inspection, patch, touched.unwrap_or_default()))
     })
     .await??;
 
@@ -1491,6 +1516,14 @@ pub async fn inspect(run_id: u64) -> laravel::Result<bool> {
             patch_tree: &patch_tree,
         })
         .await?;
+        // A part's change is only some of what is checked.
+        if !run.is_part() {
+            let security = security::with_change(run.security.clone().map(|kept| kept.0), touched)?;
+            update!(run {
+                security: security.map(laravel::db::Json)
+            })
+            .await?;
+        }
         journal::record(
             &run,
             "patch.built",
@@ -1848,6 +1881,8 @@ fn same_again(run: &AgentRun) -> NewRun {
         // One agent goes on from what a team made.
         team: None,
         tests_first: run.tests_first,
+        // What the attempt before was about is told anyway.
+        security: Vec::new(),
     }
 }
 
@@ -1982,6 +2017,7 @@ async fn assess_on(run: &AgentRun, seal: fn(&RunDirs, &Sealed) -> laravel::Resul
     let patch = stored_patch(run)?;
     let changes = rules::stored_changes(run)?;
     let verdicts = reviewers::verdicts(run).await?;
+    let security = security::counted(run, &rules, patch.tree()).await?;
     let Some(stored) = &run.report else {
         return Err(laravel::abort_with(409, "This run has not been verified."));
     };
@@ -1998,9 +2034,14 @@ async fn assess_on(run: &AgentRun, seal: fn(&RunDirs, &Sealed) -> laravel::Resul
     task::spawn_blocking(move || -> laravel::Result<Assessed> {
         let seal = seal(&dirs, &sealed)?;
         let candidate = Candidate::assemble(&seal, &patch, &report, rules.fingerprint, &agent, &requested_by)?;
-        let assessment = rules
-            .review
-            .assess(&seal.manifest, &changes, &patch, rules.checks.len(), &verdicts)?;
+        let assessment = rules.review.assess_checked(
+            &seal.manifest,
+            &changes,
+            &patch,
+            rules.checks.len(),
+            &verdicts,
+            security.as_ref(),
+        )?;
         Ok(Assessed {
             candidate: candidate.reviewed(assessment.verdicts()).attempted(attempt),
             assessment,
@@ -2165,12 +2206,18 @@ pub fn describe(shortfalls: &[Shortfall]) -> String {
     parts.join("; ")
 }
 
-const NOT_WHAT_WAS_CHECKED: &str = "The stored change no longer matches the one that was verified.";
+pub const NOT_WHAT_WAS_CHECKED: &str = "The stored change no longer matches the one that was verified.";
 
 /// Records a human approval of the exact candidate. Once the approvals meet every
 /// requirement of the run's review rules, the run is approved and resumed. Returns what
-/// is still needed. Callers authorize; this checks the typed code and who may approve.
-pub async fn approve(run: &AgentRun, approver: &User, typed_code: &str) -> laravel::Result<Vec<Shortfall>> {
+/// is still needed. Callers authorize; this checks the typed code, who may approve, and that
+/// the approver looked at each security point that is open: `looked_at` holds their keys.
+pub async fn approve(
+    run: &AgentRun,
+    approver: &User,
+    typed_code: &str,
+    looked_at: &[String],
+) -> laravel::Result<Vec<Shortfall>> {
     if run.status != RunStatus::AwaitingApproval {
         return Err(laravel::abort_with(409, "This run is not waiting for approval."));
     }
@@ -2210,6 +2257,13 @@ pub async fn approve(run: &AgentRun, approver: &User, typed_code: &str) -> larav
         }
         Err(error) => return Err(error.into()),
     };
+    let check = security::to_look_at(run, &assessment).await?;
+    if check
+        .as_ref()
+        .is_some_and(|check| !check.not_looked_at(looked_at).is_empty())
+    {
+        invalid!(looked_at => "Look at each open point of the security check first, and tick it.");
+    }
 
     let approval = create!(Approval {
         agent_run_id: run.id,
@@ -2236,12 +2290,12 @@ pub async fn approve(run: &AgentRun, approver: &User, typed_code: &str) -> larav
         false
     };
     let remaining: Vec<StoredRequirement> = still_needed.iter().map(StoredRequirement::from).collect();
-    journal::record(
-        run,
-        if moved { "approved" } else { "approval.recorded" },
-        json!({ "approver": grant.approver, "candidate": hash, "approval": approval.id, "still_needed": remaining }),
-    )
-    .await?;
+    let mut entry =
+        json!({ "approver": grant.approver, "candidate": hash, "approval": approval.id, "still_needed": remaining });
+    if let Some(check) = &check {
+        entry["security"] = json!({ "check": check.hash().to_hex(), "looked_at": check.to_look_at() });
+    }
+    journal::record(run, if moved { "approved" } else { "approval.recorded" }, entry).await?;
 
     if moved {
         let decision = Decision {

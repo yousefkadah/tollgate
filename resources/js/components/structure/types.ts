@@ -1,4 +1,4 @@
-import type { RunStatus } from '../../types';
+import type { RunStatus, Severity } from '../../types';
 
 export interface Part {
     name: string;
@@ -21,7 +21,11 @@ export interface Suggestion {
     title: string;
     why: string;
     change: string;
-    size: 'small' | 'medium' | 'large';
+    /** How much work it is. Empty for a security point. */
+    size: 'small' | 'medium' | 'large' | '';
+    /** The security point it is about, and how bad it is, when a check-up found it. */
+    point?: string | null;
+    weight?: Severity | null;
     places: { path: string; line: number | null }[];
     state: 'open' | 'started' | 'turned_down';
     reason: string | null;

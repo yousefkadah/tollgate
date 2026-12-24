@@ -61,6 +61,7 @@ fn build(ticket: &str) -> NewRun {
         by_itself: None,
         team: None,
         tests_first: false,
+        security: Vec::new(),
     }
 }
 

@@ -1,7 +1,9 @@
+use laravel::db::Json;
 use laravel::model::{BelongsTo, model};
 use laravel::time::Timestamp;
 
 use crate::models::AgentRun;
+use crate::support::artifacts::StoredTopic;
 
 /// One AI reviewer's pass over a run's verified change. It holds its own gateway token
 /// and budget while it runs, and keeps what it answered: the trust core reads that
@@ -32,6 +34,9 @@ pub struct ReviewerRun {
     pub sandbox: Option<String>,
     pub exit: Option<String>,
     pub duration_ms: Option<i64>,
+    /// The security lists a check was asked to go through, every word of them.
+    #[serde(skip)]
+    pub asked: Option<Json<Vec<StoredTopic>>>,
     /// Its answer, with its gateway token removed.
     pub answer: Option<String>,
     /// Why it didn't finish, if it didn't.

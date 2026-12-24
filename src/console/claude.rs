@@ -7,7 +7,7 @@ use laravel::task;
 use tollgate_core::sandbox::Exit;
 use tollgate_core::tree::ChangeKind;
 
-use super::{claude_start, claude_team, guide};
+use super::{claude_start, claude_team, guide, security};
 use crate::actions::own_computer::{self, Made, Next, Session};
 use crate::actions::runs;
 use crate::models::{AgentRun, ByItself, RunStatus, User};
@@ -144,6 +144,7 @@ pub(super) async fn take_on(console: &mut Console, id: u64, version: &str) -> la
                 console.info("Handing the change over. Tollgate checks it now.");
                 let run = session.hand_over(made, exit, worked, None).await?;
                 let code = report(console, &run);
+                security::offer(console, &run, version).await?;
                 guide::offer(console, &run, version).await?;
                 return Ok(code);
             }
