@@ -1526,3 +1526,20 @@ The first run in a company's repository, with 33,000 files, took 9 seconds to op
 We considered showing the code the change was proposed with, without checking anything. We decided against it: the code would stand beside a change nobody had compared it with.
 
 No dependency was added.
+
+## 0105 A patch is built from the changed files alone
+
+**Decided:** December 2026. Changes how 0008 builds a patch, not what comes out.
+
+After an agent finished, building its patch copied the whole sealed tree into a throwaway repository and had Git add and commit every file. In a repository with 33,000 files that took one to two minutes for a one-line change.
+
+- **Only the changed paths go into the throwaway repository**: what was sealed there, then what the agent left. The bytes are the same. Git reads no attributes from the tree and looks for no renames, so what a patch says about a path comes from the two versions of that path. Approvals bind to the patch's hash, so this has to hold for any tree.
+- **A test holds it.** For random trees and changes, `Patch::build` must give the bytes the old way gives, which the test still does step by step, or refuse where that refuses. The trees have attributes that turn text into binary or convert line endings, execute bits, symlinks, files in place of folders and the other way round, and names that sort between a file and a folder of the same name. One patch with every kind of change is pinned to the digest it had in 1.0.0.
+- **Every check is still there.** Both trees are read in full first. A work tree that isn't what was inspected is refused, and so is a sealed tree with any file changed, also one the agent never touched. The copies in the throwaway repository are hashed too, so a file that changes after that is refused. At the end the sealed manifest with what Git was given must have the expected tree hash.
+- **Git still checks the names of the files that stay out.** It refuses a tree with a name such as `git~1`, or a symlink at `.gitmodules`. It gets those names without the files.
+
+On a made-up repository with 33,000 files (803 MB), a one-line change took 79 to 105 seconds before and takes 4 to 5 now, on a busy Mac. Most of that is reading both trees. We considered reading only the changed files of the seal, which would halve it, and decided against it: a source that was changed on disk would be noticed only later, when the checks run.
+
+A file in place of a folder is still refused, as before.
+
+No dependency was added.

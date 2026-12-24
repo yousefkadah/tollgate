@@ -30,7 +30,9 @@ use crate::glob::{self, normalize_path};
 use crate::hash::Digest;
 use crate::rules::ALWAYS_PROTECTED;
 use crate::scope;
-use crate::tree::{self, Manifest, copy_file, is_executable, make_symlink, place, refuse_git_dir, set_executable};
+use crate::tree::{
+    self, Manifest, copy_entry, copy_file, is_executable, make_symlink, place, refuse_git_dir, set_executable,
+};
 use crate::{Error, Result};
 
 /// A sealed source tree.
@@ -100,16 +102,49 @@ impl Seal {
     /// longer matches the seal.
     pub fn restore(&self, dest: &Path) -> Result<()> {
         let copy = tree::copy_tree(&self.dir, dest)?;
-        if copy.tree_hash() != self.tree_hash() {
+        let same = same_tree(&self.manifest, &copy);
+        if same.is_err() {
             let _ = tree::remove_tree(dest);
-            return Err(Error::TreeMismatch {
-                what: "sealed tree",
-                expected: self.tree_hash().to_hex(),
-                actual: copy.tree_hash().to_hex(),
-            });
         }
-        Ok(())
+        same
     }
+
+    /// Reads the sealed tree on disk again and fails if it no longer matches the seal.
+    pub(crate) fn check(&self) -> Result<()> {
+        same_tree(&self.manifest, &Manifest::scan(&self.dir)?)
+    }
+
+    /// Copies what was sealed at `paths` into `dest`, which must not exist yet, and returns
+    /// its manifest. A path the seal doesn't hold is left out. Fails if the copy is not what
+    /// was sealed there; the caller removes `dest`.
+    pub(crate) fn restore_only<'a>(&self, paths: impl Iterator<Item = &'a str>, dest: &Path) -> Result<Manifest> {
+        fs::create_dir(dest).map_err(|e| Error::io(dest.display().to_string(), e))?;
+        let mut sealed = Manifest::new();
+        for path in paths {
+            let Some(entry) = self.manifest.get(path) else {
+                continue;
+            };
+            sealed.insert(path, *entry)?;
+            let from = self.dir.join(path);
+            let metadata = fs::symlink_metadata(&from).map_err(|e| Error::io(from.display().to_string(), e))?;
+            copy_entry(&from, &metadata, &place(dest, path)?)?;
+        }
+        same_tree(&sealed, &Manifest::scan(dest)?)?;
+        Ok(sealed)
+    }
+}
+
+/// Refuses `found`, read from disk, unless it is what was `sealed`.
+fn same_tree(sealed: &Manifest, found: &Manifest) -> Result<()> {
+    let (expected, actual) = (sealed.tree_hash(), found.tree_hash());
+    if actual != expected {
+        return Err(Error::TreeMismatch {
+            what: "sealed tree",
+            expected: expected.to_hex(),
+            actual: actual.to_hex(),
+        });
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

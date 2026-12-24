@@ -740,6 +740,7 @@ Acceptance tests:
 - [x] The page of a waiting change goes by the list made when its source was sealed (0104)
 - [x] Approving answers while the change is delivered
 - [x] The core reads files on several threads
+- [x] A run's patch is built from the changed files alone, with the same bytes (0105)
 - [ ] A release with V34
 
 Acceptance tests:
@@ -749,6 +750,9 @@ Acceptance tests:
 - [x] A source changed after the approval is not delivered (`tests/approvals.rs`)
 - [x] Approving answers while the change is still being delivered (`tests/closed_pages.rs`)
 - [x] A kept list is the sealed tree or is refused, whatever bytes it has, and many files are read whole (`crates/tollgate-core/tests/seal.rs`, `crates/tollgate-core/tests/random_inputs.rs`)
+- [x] For random trees and changes the patch has the bytes it had when every sealed file went into it, or both ways refuse (`crates/tollgate-core/tests/random_inputs.rs`)
+- [x] A patch with every kind of change keeps the digest it had in 1.0.0 (`crates/tollgate-core/tests/verification.rs`)
+- [x] A sealed file or a work tree that changed gets no patch, before the files are copied or after (`crates/tollgate-core/tests/verification.rs`, `crates/tollgate-core/src/patch.rs`)
 
 ## Open questions
 
