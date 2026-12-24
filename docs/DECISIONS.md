@@ -1526,3 +1526,31 @@ The first run in a company's repository, with 33,000 files, took 9 seconds to op
 We considered showing the code the change was proposed with, without checking anything. We decided against it: the code would stand beside a change nobody had compared it with.
 
 No dependency was added.
+
+## 0106 Ready security lists, at three moments
+
+**Decided:** December 2026. Adds to 0039, 0059, 0072 and 0076.
+
+The same holes come back in every project: a login that lets anyone guess, an admin page that only hides its buttons, a newsletter that carries anybody's links. People who build alone often learn of them from whoever gets in. So Tollgate brings eight lists: login, super admin, customer data, marketing messages, payments, file uploads, API keys and forms. Each has five to eight points in plain words, and each point says what to do and how bad it is without it.
+
+- **Before the work, the agent gets the lists its task touches.** Words in the task choose them, such as "sign in" or "campaign". The start form shows which and why, and a person can add one. They are kept on the run, and later attempts keep them.
+- **After the work, the change is looked at too.** A list also counts when the change touches a path or adds a word it is about. The page then says that the agent wasn't told.
+- **Another agent goes through the points** and says for each whether the change meets it, where, and what to do if not. A level's rules can name one (`review.security`). It runs in a sandbox of its own that can only read, after the reviewers. For a run on someone's own Claude plan the terminal offers it, or `tollgate:security` does it later.
+- **An open point needs a look.** Whoever approves ticks each one, and the journal and the evidence keep which. Where the rules name an agent, an open point also asks for the approvals they say. Alone, that is one person looking twice.
+- **No answer is not a pass.** If the rules ask for the check and it fails, the points count as not looked at. A point the agent leaves out counts as open.
+- **A project you already have gets a check-up.** An agent reads the whole of it against the lists. Each open point is a suggestion, the worst first, and one click starts a run that fixes it.
+
+The core has the lists, the words, the reading of the answer and what has to be looked at (`security`). The app calls it.
+
+We decided against:
+
+- **Blocking a change with an open point.** The agent can be wrong, and a person decides. The rules can ask for more people.
+- **Letting a person's own check count for an approval.** It runs on their computer, so it is advice, like a guide. What it leaves open still has to be ticked.
+- **A model that decides which lists apply.** Words can be read, tested and explained on the page. They miss a feature nobody names, and then a person can add the list.
+- **Lists of an organization's own,** for now. The points here are the ones that hold everywhere. An organization's own can stand in the files its agents read anyway, such as `CLAUDE.md`.
+
+No dependency was added.
+
+**Trade-off:** an agent told 20 points reads more, and a check takes a few minutes and some of a plan. Neither replaces a security test by a person.
+
+See THREAT-MODEL.md, T60.

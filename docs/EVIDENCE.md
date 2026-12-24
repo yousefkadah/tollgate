@@ -33,6 +33,8 @@ The signature covers DSSE's pre-authentication encoding of `application/vnd.in-t
 | `verification` | `report` hash, `sandbox`, `isolated`, and each check's `name` and `passed` |
 | `candidate` | The candidate hash the human approved |
 | `approval` | `by` (`id`, `name`) and `at` |
+| `approvals` | Everyone whose approval counted |
+| `review` | The risk `score` and its `model`, each of the `requirements`, the `reviewers` with their findings, and `security`: the `topics` the change was about, whether the check `counts` for approvals, its hash (`check`), the points left `open` and, if it gave no answer, why (`no_check`). `security` is `null` for a change about none of the lists |
 | `delivery` | Where the change went: `provider`, `branch`, `commit`, `url`, `number`, or `null` for a local project |
 | `journal` | The hash of the run's journal event the statement was issued after. The next event, `evidence.issued`, records the statement's SHA-256, so the journal and the statement point at each other |
 

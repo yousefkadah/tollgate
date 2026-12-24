@@ -1430,9 +1430,9 @@ export default function RulesEditor({ document, onChange, options, closedTests =
                     />
                 </Field>
                 <Field
-                    label="Agent that studies the structure"
+                    label="Agent that reads whole projects"
                     htmlFor="study"
-                    hint="On the Structure page, this agent reads projects together in the sandbox and suggests changes to how they are built. It can only read, and people start each one."
+                    hint="It studies how projects are built for the Structure page and goes through the security lists for the Security page, in the sandbox. It can only read, and people start each change it suggests."
                 >
                     <AgentThatReads
                         id="study"

@@ -750,6 +750,27 @@ Acceptance tests:
 - [x] Approving answers while the change is still being delivered (`tests/closed_pages.rs`)
 - [x] A kept list is the sealed tree or is refused, whatever bytes it has, and many files are read whole (`crates/tollgate-core/tests/seal.rs`, `crates/tollgate-core/tests/random_inputs.rs`)
 
+### V35 Ready security lists
+
+- [x] Eight lists in plain words, from login to forms (0106)
+- [x] The agent gets the lists its task touches, and a person can add one
+- [x] Another agent goes through the points of a change, by a rule or on someone's own Claude plan
+- [x] Whoever approves ticks each open point, and one click has the agent fix them
+- [x] A check-up of a project they already have, with a run to fix each open point
+- [x] A Security page with the lists and a picture to try a task with
+- [ ] Lists of an organization's own
+- [ ] A release with V35
+
+Acceptance tests:
+
+- [x] The words find the lists in a task and in a change, and leave alone what only looks alike (`crates/tollgate-core/tests/security.rs`)
+- [x] An answer speaks only of the points it was asked about, and one it leaves out counts as open (`crates/tollgate-core/tests/security.rs`)
+- [x] The agent is told the lists of its task, and the page says when only the change showed one (`tests/security.rs`)
+- [x] An open point asks for the approvals the rules say, and nobody approves without ticking it (`tests/security.rs`)
+- [x] A check that fails counts as not looked at (`tests/security.rs`)
+- [x] A person's own check is kept with its change, adds no approval and has to be looked at (`tests/security.rs`)
+- [x] A check-up suggests what is open, the worst first, and a click starts the run that fixes it (`tests/security.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

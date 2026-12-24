@@ -338,7 +338,7 @@ async fn waiting(app: &Application, verified: Verified) -> laravel::Result<Await
     .with_step("review", true)
     .with_step("candidate", fixture.candidate.clone())
     .await
-    .assert_waiting_for(&approval_token(fixture.run.id, &fixture.candidate));
+    .assert_waiting_for(approval_token(fixture.run.id, &fixture.candidate));
     Ok(fixture)
 }
 

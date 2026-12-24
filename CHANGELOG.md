@@ -4,6 +4,14 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 ## Not released yet
 
+**Ready security lists**
+
+- **A new page, Security,** has what keeps eight kinds of features safe, in plain words: login and sign-up, super admin and roles, customer data, marketing messages, payments, file uploads, API keys and webhooks, and forms. Type a task there to see what would happen with it.
+- **Agents get the list their task needs.** Write "add a login page" and the agent reads how to do it safely before it starts. The start form shows which lists it gets and why, and you can add one.
+- **Another agent holds the change against the list** and shows each point as met or open, with the file and what to do. Tick each open point before you approve, or send them all back with one click. With your own Claude plan, `tollgate:claude` offers it, or run `tollgate:security` later. In the rules, **Security check** names an agent that does it every time, and says how many people an open point takes.
+- **A check-up for a project you already have.** It lists what is open, the worst first, and a click starts a run that fixes it.
+- An agent finds a lot and not everything. This doesn't replace a security test by a person.
+
 **Big repositories**
 
 - **A run's page opens at once.** While a change waited for approval, every look at its page read the whole repository again. With 33,000 files that took 5 to 9 seconds. Now it takes about a tenth of a second.
