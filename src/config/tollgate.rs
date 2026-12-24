@@ -9,6 +9,14 @@ pub struct Tollgate {
     #[env("TOLLGATE_WORK_DIR")]
     pub work_dir: Option<String>,
 
+    /// Where a backup is made by itself every day. Not made by itself unless set.
+    #[env("TOLLGATE_BACKUP_DIR")]
+    pub backup_dir: Option<String>,
+
+    /// How many backups stay in a folder. The oldest go first.
+    #[env("TOLLGATE_BACKUP_KEEP", default = 14)]
+    pub backup_keep: usize,
+
     /// `docker`, `gvisor` or `kata`, which run agents in Docker under runc, gVisor or
     /// Kata Containers, or `e2b`, which runs them in E2B's cloud and so only where the
     /// rules name it. `local` is for development only: local runs are never isolated,

@@ -1,6 +1,7 @@
 pub mod activity;
 pub mod agents;
 pub mod audits;
+pub mod backups;
 pub mod budgets;
 pub mod change_sets;
 pub mod claude_code;

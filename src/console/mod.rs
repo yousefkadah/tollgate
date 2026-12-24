@@ -1,4 +1,5 @@
 mod ask;
+mod backup;
 mod claude;
 mod claude_start;
 mod claude_team;
@@ -6,6 +7,7 @@ mod guide;
 mod people;
 mod projects;
 mod quickstart;
+mod server;
 mod setup;
 mod study;
 mod task_box;
@@ -58,4 +60,9 @@ fn schedule(schedule: &mut Schedule) {
         .on_one_runner()
         .without_overlapping_for(3.hours());
     schedule.command("tollgate:export").every_minute().on_one_runner();
+    schedule
+        .command("tollgate:backup --when-due")
+        .hourly()
+        .on_one_runner()
+        .without_overlapping_for(6.hours());
 }

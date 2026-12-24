@@ -52,7 +52,8 @@ export interface WaitingRef {
         | 'person'
         | 'link'
         | 'code'
-        | 'route';
+        | 'route'
+        | 'backup';
     id: number;
 }
 

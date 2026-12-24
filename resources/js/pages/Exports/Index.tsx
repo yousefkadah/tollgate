@@ -1,6 +1,7 @@
 import { router, useForm } from '@inertiajs/react';
 import { type ReactNode, useState } from 'react';
 
+import { type BackupsState, Backups } from '../../components/exports/Backups';
 import Layout from '../../components/Layout';
 import { copyText } from '../../components/copy';
 import { Icon, type IconName } from '../../components/icons';
@@ -94,7 +95,13 @@ const kindOrder: Kind[] = ['splunk', 'datadog', 'elastic', 'webhook', 's3'];
 
 const inputClass = 'w-full rounded-md border border-rule bg-white px-3 py-2 text-sm';
 
-export default function ExportsIndex({ organizations }: { organizations: OrganizationExports[] }) {
+export default function ExportsIndex({
+    organizations,
+    backups,
+}: {
+    organizations: OrganizationExports[];
+    backups: BackupsState | null;
+}) {
     return (
         <Layout title="Exports">
             <div className="mb-6">
@@ -114,6 +121,7 @@ export default function ExportsIndex({ organizations }: { organizations: Organiz
                     <OrganizationSection key={entry.organization.id} entry={entry} named={organizations.length > 1} />
                 ))
             )}
+            {backups && <Backups backups={backups} />}
         </Layout>
     );
 }

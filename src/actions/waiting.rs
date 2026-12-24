@@ -8,11 +8,11 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use crate::actions::{lessons, own_computer, runs};
+use crate::actions::{backups, lessons, own_computer, runs};
 use crate::models::{
     AgentRun, AgentRunPolicy, Improvement, ImprovementPolicy, ImprovementState, Invitation, InvitationPolicy,
-    InvitationState, Lesson, LessonPolicy, MarkedTicket, MarkedTicketState, ModelRoute, ModelRoutePolicy, Project,
-    ProjectPolicy, RuleLevel, RuleSet, RuleStatus, RuleVersion, RuleVersionPolicy, RunStatus, User,
+    InvitationState, Lesson, LessonPolicy, MarkedTicket, MarkedTicketState, Membership, ModelRoute, ModelRoutePolicy,
+    Project, ProjectPolicy, Role, RuleLevel, RuleSet, RuleStatus, RuleVersion, RuleVersionPolicy, RunStatus, User,
 };
 
 /// About how many entries of each kind are looked at. What a person has to do is a short
@@ -67,6 +67,8 @@ pub enum Kind {
     Proposal,
     /// A marked ticket that waits for a person to read it before it starts.
     Ticket,
+    /// Tollgate's own backups, which are no longer being made.
+    Backup,
     /// What a run whose change was delivered left for the next ones, to keep or dismiss.
     Lessons,
 }
@@ -227,6 +229,24 @@ pub async fn of(user: &User, projects: &[Project], organizations: &BTreeMap<u64,
                 tier: None,
                 since: route.updated_at,
             });
+        }
+    }
+
+    if let Some(since) = backups::late_since() {
+        for (id, name) in organizations {
+            if Membership::role_of(*id, user.id).await? == Some(Role::ChiefEngineer) {
+                for_you.push(Item {
+                    kind: Kind::Backup,
+                    id: *id,
+                    title: "No backup in two days".to_string(),
+                    place: name.clone(),
+                    project: None,
+                    tier: None,
+                    since,
+                });
+                // There is one Tollgate, however many organizations are in it.
+                break;
+            }
         }
     }
 

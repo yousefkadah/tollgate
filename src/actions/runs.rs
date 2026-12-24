@@ -2673,6 +2673,23 @@ pub async fn stop(run: &AgentRun, by: &User) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Ends every run that isn't over, because what they worked on is gone. Returns how many.
+pub(crate) async fn end_unfinished(why: &str) -> laravel::Result<usize> {
+    let open = AgentRun::query().filter(AgentRun::status.is_not_in(FINISHED));
+    let runs = open.order_by(AgentRun::id.asc()).get().await?;
+    let mut ended = 0;
+    for mut run in runs {
+        coordinator::call_off(&run).await?;
+        if close(&mut run, RunStatus::Stopped, why).await? {
+            ended += 1;
+        }
+        if let Some(workflow_run) = run.workflow_run_id {
+            workflow::cancel(workflow_run).reason(why).await?;
+        }
+    }
+    Ok(ended)
+}
+
 /// Gives `run` its last status before [`close`] ends it, unless it ended already. Returns
 /// whether it did, so two that stop it at once don't both end it.
 pub(crate) async fn claim(run: &AgentRun, status: RunStatus) -> laravel::Result<bool> {

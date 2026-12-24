@@ -81,3 +81,50 @@ async fn only_a_named_proxy_says_who_is_asking(app: Application) -> laravel::Res
     assert_eq!(heard(&app, &other.email, [198, 51, 100, 7], 8).await, 5);
     Ok(())
 }
+
+// One command makes everything `deploy/compose.yaml` asks for, with keys of its own each time.
+#[laravel::test(app = in_production)]
+async fn a_servers_settings_are_made_in_one_go(app: Application) -> laravel::Result<()> {
+    let settings = async |args: &str| {
+        let made = app.command(&format!("tollgate:server-settings {args}")).await;
+        made.assert_successful();
+        let lines = made.output();
+        lines
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .filter_map(|line| line.split_once('='))
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let one = settings("Tollgate.Example.com --private-address=10.0.0.5").await;
+    assert_eq!(one["APP_URL"], "https://tollgate.example.com");
+    assert_eq!(one["TOLLGATE_HOSTS"], "10.0.0.5");
+    assert_eq!(one["TOLLGATE_VERSION"], env!("CARGO_PKG_VERSION"));
+    let compose = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/deploy/compose.yaml"))?;
+    let needed = compose
+        .split("${")
+        .skip(1)
+        .filter_map(|rest| rest.split([':', '}']).next());
+    for name in needed.filter(|name| *name != "TOLLGATE_IMAGE") {
+        assert!(one.contains_key(name), "compose.yaml needs {name}");
+    }
+    let other = settings("tollgate.example.com").await;
+    for key in ["APP_KEY", "TOLLGATE_EVIDENCE_KEY", "POSTGRES_PASSWORD"] {
+        assert_ne!(one[key], other[key]);
+    }
+    assert!(!other.contains_key("TOLLGATE_PRIVATE_ADDRESS"));
+
+    for wrong in [
+        "localhost",
+        "https://tollgate.example.com",
+        "10.0.0.5",
+        "a.b{evil",
+        "tollgate.example.com --private-address=8.8.8.8",
+        "tollgate.example.com --private-address=0.0.0.0",
+    ] {
+        app.command(&format!("tollgate:server-settings {wrong}"))
+            .await
+            .assert_exit_code(2);
+    }
+    Ok(())
+}

@@ -283,6 +283,14 @@ export function says(entry: Entry): Said {
                 more: `Before: ${dollars(at(detail, 'from'))}`,
                 href: '/routes',
             };
+        case 'backup.restored':
+            return {
+                icon: 'exports',
+                text: 'was put back from a backup',
+                more: `Made ${word(detail, 'made_at').slice(0, 16).replace('T', ' at ')} UTC. What happened after that is undone.`,
+                tone: 'no',
+                href: '/exports',
+            };
         case 'export.added':
             return {
                 icon: 'exports',

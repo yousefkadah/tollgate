@@ -7,6 +7,11 @@ pub fn create() -> Application {
 }
 
 pub fn configure() -> ApplicationBuilder {
+    on_its_own_database().refresh_database()
+}
+
+/// The same, but what a test writes stays in the database it names with `DATABASE_URL`.
+pub fn on_its_own_database() -> ApplicationBuilder {
     // Tests remove their work directory, so it must never be the one this checkout's own
     // runs are in.
     let work_dir = std::env::temp_dir().join(format!("tollgate-testing-{}", std::process::id()));
@@ -34,5 +39,4 @@ pub fn configure() -> ApplicationBuilder {
             ("WORKFLOW_STORE", "memory"),
         ])
         .with_env("TOLLGATE_WORK_DIR", work_dir.display().to_string())
-        .refresh_database()
 }

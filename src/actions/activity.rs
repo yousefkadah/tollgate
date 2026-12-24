@@ -34,7 +34,14 @@ impl About {
             About::Rules => &["rule_version.", "policy_repository."],
             About::People => &["person.", "token.", "organization."],
             About::Projects => &["project."],
-            About::Connections => &["integration.", "model_route.", "budget.", "export.", "retention."],
+            About::Connections => &[
+                "integration.",
+                "model_route.",
+                "budget.",
+                "export.",
+                "retention.",
+                "backup.",
+            ],
         }
     }
 

@@ -127,6 +127,7 @@ async fn everything(organization: &Organization, user: &User) -> laravel::Result
                 Kind::Proposal => format!("{}/improvements/{}", app_url(), item.id),
                 Kind::Ticket => format!("{}/autopilot", app_url()),
                 Kind::Lessons => format!("{}/lessons", app_url()),
+                Kind::Backup => format!("{}/exports", app_url()),
             };
             json!({
                 "what": item.kind,

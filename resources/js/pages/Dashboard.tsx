@@ -29,7 +29,8 @@ interface Waiting {
         | 'person'
         | 'link'
         | 'code'
-        | 'route';
+        | 'route'
+        | 'backup';
     id: number;
     title: string;
     /** The project it is about, or the organization whose rules they are. */
@@ -289,6 +290,7 @@ const kinds: Record<Waiting['kind'], { icon: IconName; says: string; action: str
     link: { icon: 'chain', says: 'Agreed to: send them their link', action: 'Make it', href: () => '/people' },
     code: { icon: 'key', says: 'Your new role: enter the code', action: 'Enter it', href: () => '/people' },
     route: { icon: 'models', says: 'A model’s new address or key', action: 'Decide', href: () => '/routes' },
+    backup: { icon: 'warning', says: 'Backups have stopped', action: 'Look', href: () => '/exports' },
 };
 
 const tierStyles: Record<Risk['tier'], string> = {
