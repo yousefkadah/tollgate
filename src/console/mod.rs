@@ -1,11 +1,13 @@
 mod ask;
 mod claude;
+mod claude_start;
 mod claude_team;
 mod guide;
 mod projects;
 mod quickstart;
 mod setup;
 mod study;
+mod task_box;
 mod tollgate;
 
 use laravel::prelude::*;

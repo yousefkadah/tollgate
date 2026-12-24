@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use tollgate_core::solo::Source;
 
 use crate::models::organization::access;
-use crate::models::{Organization, Role, User};
+use crate::models::{Membership, Organization, Role, User};
 
 /// A repository Tollgate runs agents on.
 #[model]
@@ -55,6 +55,23 @@ impl Project {
     /// Every project nobody removed.
     pub fn kept() -> Builder<Project> {
         Project::query().filter(Project::removed_at.is_null())
+    }
+
+    /// Every project `user` may start runs on, by organization and name.
+    pub async fn startable_by(user: &User) -> laravel::Result<Vec<Project>> {
+        let mut projects = Vec::new();
+        for membership in Membership::of(user).await? {
+            if !membership.role.starts_runs() {
+                continue;
+            }
+            let owned = Project::kept()
+                .filter(Project::organization_id.eq(membership.organization_id))
+                .order_by(Project::name.asc())
+                .get()
+                .await?;
+            projects.extend(owned);
+        }
+        Ok(projects)
     }
 
     pub async fn load_organization(&self) -> laravel::Result<Organization> {

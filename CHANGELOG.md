@@ -4,6 +4,14 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 ## Not released yet
 
+**Start in the terminal**
+
+- **`tollgate:claude` starts a run when none is waiting.** It asks for the project and the task, gets the code ready and opens your Claude Code. Before, it only said that no run was waiting.
+- **Type the task or paste it.** Enter sends it, and a paste of many lines arrives in one piece. Text a reader wouldn't see is shown first, and left out.
+- **It says what is in the way** when nothing can start: no project, rules that don't allow it, a missing check, or code it can't read, with the page that solves it.
+- The page **Your accounts** has the command to copy. Where several people have an account, `--as` says who you are.
+- You still read and approve every change in the browser.
+
 **Several GitHub accounts**
 
 - **Your own account and your company's, side by side.** Press **Connect another GitHub account** on the Integrations page. The first stays connected, with its projects. It works for GitLab, Azure DevOps and Bitbucket too.

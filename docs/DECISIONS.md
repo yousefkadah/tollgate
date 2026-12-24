@@ -1353,3 +1353,19 @@ No dependency was added.
 **Trade-off:** disconnecting an account and connecting another no longer moves every project by itself. Someone chooses, once for each project that the new account doesn't own.
 
 See THREAT-MODEL.md, T53.
+
+## 0094 A run can start in the terminal
+
+**Decided:** December 2026. Adds to 0059.
+
+Someone who works with their own Claude Code typed `tollgate:claude` and read that no run was waiting. To go on they had to open the browser, find the form, choose the agent, start, and come back to the same command.
+
+- **With no run waiting, the command asks for the project and the task and starts one.** It offers the projects its person may start runs on and whose rules let people use their own Claude Code, the last one used first, and doesn't ask when there is only one. The run then goes through the same function as one from the New run page, so the rules, the checks and the journal are the same. A run that waits is still opened first.
+- **It asks nothing more.** Another branch, a team, tests first or a ticket stay on the page, whose link it prints. Rules that ask for a test writer still get one.
+- **Nothing is approved in the terminal.** The change waits for a person in the browser, as before.
+- **It never guesses who is there.** With one account on this Tollgate it is that person's run. With more, they say so with `--as` and their email address, as `tollgate:run` already asks. Like every Tollgate command it trusts whoever can run Tollgate on that computer, but a wrong guess would record a run under someone who didn't ask for it, and could let its real author approve it. With `--as`, only that person's runs are opened.
+- **Hidden text is shown before the run starts**, with the trust core's `ticket::inspect`, as on the page. It has to be confirmed and is left out.
+- **It says why the code isn't ready.** A step that fails is tried again after a while, which would leave someone at a terminal waiting for minutes. The command gives the reason of the first failure and the run's page. A branch that isn't there is now named; before, the message was only that a Git command had failed.
+- **The task has an input box of its own.** The console library's prompt reads one key at a time and gives the terminal back in between, where it keeps at most 1,024 bytes of a line. When we pasted a long paragraph the rest of it was lost without a word, and every character drew the whole text again. The box keeps the terminal until the task is sent, takes a paste in one piece, shows a long one as its number of lines, drops control characters, and puts the terminal back as it was. It uses the system's `stty`, and the library's prompt where there is no terminal, such as in tests.
+
+No dependency was added.

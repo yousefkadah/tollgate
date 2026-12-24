@@ -1,6 +1,7 @@
 import { Form, Link, router, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 
+import CommandBox from '../../components/CommandBox';
 import Layout, { Section } from '../../components/Layout';
 import { Icon } from '../../components/icons';
 import { Logo } from '../../components/logos';
@@ -54,6 +55,8 @@ interface Day {
 interface Props {
     chatgpt: ChatGpt | null;
     claude: Claude | null;
+    /** What to type in a terminal to start a run there, where the rules allow it. */
+    terminal: string | null;
     sign_in: { url: string; returns_here: boolean } | null;
     days: Day[];
     models: { slug: string; name: string }[];
@@ -65,7 +68,7 @@ const primary =
 const secondary =
     'inline-flex items-center gap-2 rounded-lg border border-rule bg-white px-3 py-1.5 text-sm hover:bg-paper disabled:opacity-60';
 
-export default function Index({ chatgpt, claude, sign_in, days, models, organizations }: Props) {
+export default function Index({ chatgpt, claude, terminal, sign_in, days, models, organizations }: Props) {
     const standing = chatgpt?.standing ?? 'not_connected';
     const connected = standing === 'ready' || standing === 'week_used';
     const routed = organizations.filter((place) => place.routes.length > 0);
@@ -79,7 +82,7 @@ export default function Index({ chatgpt, claude, sign_in, days, models, organiza
                 much of it they may take.
             </p>
 
-            <ClaudePlan claude={claude} organizations={organizations} />
+            <ClaudePlan claude={claude} terminal={terminal} organizations={organizations} />
 
             <section className="rounded-2xl border border-rule bg-white shadow-sm" aria-labelledby="chatgpt">
                 <header className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-rule p-5">
@@ -172,7 +175,15 @@ export default function Index({ chatgpt, claude, sign_in, days, models, organiza
 }
 
 /** Claude Code on the person's own computer: allow it, start a run, and see the limits it reports. */
-function ClaudePlan({ claude, organizations }: { claude: Claude | null; organizations: Place[] }) {
+function ClaudePlan({
+    claude,
+    terminal,
+    organizations,
+}: {
+    claude: Claude | null;
+    terminal: string | null;
+    organizations: Place[];
+}) {
     const allowed = organizations.some((place) => place.own_computer.allowed);
     const mine = organizations.find((place) => place.own_computer.rule_set !== null);
     const limits = claude ? limitsOf(claude) : [];
@@ -216,7 +227,7 @@ function ClaudePlan({ claude, organizations }: { claude: Claude | null; organiza
                         },
                         {
                             label: 'Open it',
-                            detail: 'With the command on the run’s page',
+                            detail: 'With one command in your terminal',
                             state: claude?.reported_at ? 'done' : 'waiting',
                         },
                     ]}
@@ -245,10 +256,21 @@ function ClaudePlan({ claude, organizations }: { claude: Claude | null; organiza
                     )}
                     <div className="mt-5">
                         {allowed ? (
-                            <Link href="/runs/create" className={primary}>
-                                <Icon name="runs" className="size-3.5" />
-                                Start a run
-                            </Link>
+                            <>
+                                <Link href="/runs/create" className={primary}>
+                                    <Icon name="runs" className="size-3.5" />
+                                    Start a run
+                                </Link>
+                                {terminal && (
+                                    <div className="mt-4">
+                                        <p className="mb-1.5 text-sm text-muted">
+                                            Or start in your terminal. This opens the run that waits for you. If none
+                                            does, it asks for the project and the task.
+                                        </p>
+                                        <CommandBox command={terminal} />
+                                    </div>
+                                )}
+                            </>
                         ) : mine ? (
                             <>
                                 <Link
