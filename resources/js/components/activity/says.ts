@@ -179,7 +179,7 @@ export function says(entry: Entry): Said {
         case 'person.code_made':
             return { icon: 'key', text: `made a new code for ${person}`, ...people };
         case 'person.link_made':
-            return { icon: 'chain', text: `made a new link for ${person}`, ...people };
+            return { icon: 'chain', text: `made a link for ${person}`, ...people };
         case 'person.joined':
             return themselves
                 ? { icon: 'connected', text: `joined${as}`, ...people }

@@ -9,6 +9,10 @@ void createInertiaApp({
     progress: {
         color: '#7692FF',
     },
+    defaults: {
+        // A form that wasn't accepted stays where it is, so what was wrong with it is in sight.
+        visitOptions: (_href, options) => ({ ...options, preserveScroll: options.preserveScroll ?? 'errors' }),
+    },
 });
 
 if (typeof document !== 'undefined') {
@@ -16,6 +20,12 @@ if (typeof document !== 'undefined') {
     watchPresses();
     router.on('start', ({ detail: { visit } }) => {
         if (!visit.prefetch) working.set(visit.id, begin());
+    });
+    router.on('error', () => {
+        // Once the page shows it. A long form's first mistake may be above or below the screen.
+        requestAnimationFrame(() => {
+            document.querySelector('[aria-invalid="true"]')?.scrollIntoView({ block: 'nearest' });
+        });
     });
     router.on('finish', ({ detail: { visit } }) => {
         working.get(visit.id)?.();

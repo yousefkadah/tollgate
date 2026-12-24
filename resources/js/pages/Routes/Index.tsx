@@ -435,7 +435,7 @@ export default function Index({ organizations, routes, budgets, keys }: Props) {
                                     No routes, so agents run with no network at all.
                                 </p>
                             ) : (
-                                <ul className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+                                <ul className="grid items-start gap-3 md:grid-cols-2 lg:grid-cols-3">
                                     {[...own]
                                         .sort(
                                             (a, b) =>

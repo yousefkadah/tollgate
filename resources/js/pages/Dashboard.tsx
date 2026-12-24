@@ -209,6 +209,7 @@ export default function Dashboard(props: Props) {
                 {(begun || !guide) && (
                     <>
                         {home && <ProjectHome home={home} />}
+                        {overview.length > 0 && <OfNoProject waiting={waiting.for_you} />}
                         <Overview cards={overview} />
                         <div className="mb-6 grid grid-cols-2 gap-3 @3xl:grid-cols-4">
                             {tiles.map((tile) => {
@@ -292,6 +293,39 @@ const kinds: Record<Waiting['kind'], { icon: IconName; says: string; action: str
     route: { icon: 'models', says: 'A model’s new address or key', action: 'Decide', href: () => '/routes' },
     backup: { icon: 'warning', says: 'Backups have stopped', action: 'Look', href: () => '/exports' },
 };
+
+/** What waits and is on no project's card, such as people, models and the organization's rules. */
+function OfNoProject({ waiting }: { waiting: Waiting[] }) {
+    const items = waiting.filter((item) => item.project === null);
+    if (items.length === 0) return null;
+    return (
+        <ul className="mb-3 grid gap-3 @lg:grid-cols-2 @4xl:grid-cols-3" aria-label="For the whole organization">
+            {items.map((item) => {
+                const kind = kinds[item.kind];
+                return (
+                    <li key={`${item.kind}-${item.id}`} className="min-w-0">
+                        <Link
+                            href={kind.href(item.id)}
+                            className="flex h-full items-center gap-3 rounded-2xl border border-amber bg-white p-4 shadow-sm transition hover:border-sign hover:shadow"
+                        >
+                            <span
+                                className="flex size-9 shrink-0 items-center justify-center rounded-full bg-amber/25"
+                                aria-hidden="true"
+                            >
+                                <Icon name={kind.icon} className="size-4.5" />
+                            </span>
+                            <span className="min-w-0 flex-1">
+                                <span className="line-clamp-2 text-sm font-medium break-words">{item.title}</span>
+                                <span className="mt-0.5 block text-xs text-muted">{kind.says}</span>
+                            </span>
+                            <Icon name="arrow" className="size-4 shrink-0 text-sign" />
+                        </Link>
+                    </li>
+                );
+            })}
+        </ul>
+    );
+}
 
 const tierStyles: Record<Risk['tier'], string> = {
     low: 'bg-sign/10 text-sign-deep',

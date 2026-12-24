@@ -80,10 +80,16 @@ export function TextField({
                 id={id}
                 name={name}
                 required
-                className="w-full rounded-lg border border-rule px-3 py-2 focus:border-sign"
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? `${id}-error` : undefined}
+                className="w-full scroll-my-24 rounded-lg border border-rule px-3 py-2 focus:border-sign"
                 {...rest}
             />
-            {error && <p className="mt-1 text-sm text-stop">{error}</p>}
+            {error && (
+                <p id={`${id}-error`} className="mt-1 text-sm text-stop">
+                    {error}
+                </p>
+            )}
         </div>
     );
 }
