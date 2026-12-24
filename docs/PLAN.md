@@ -670,6 +670,7 @@ Acceptance tests:
 - [x] With no run waiting, `tollgate:claude` asks for the project and the task, starts the run and opens Claude Code (0094)
 - [x] A task is typed or pasted, also one of many lines
 - [x] The page Your accounts gives the command to copy
+- [x] A release with V29 and V30: [v1.0.0-beta.4](https://github.com/yousefkadah/tollgate/releases/tag/v1.0.0-beta.4)
 
 Acceptance tests:
 
