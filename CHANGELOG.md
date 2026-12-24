@@ -2,7 +2,9 @@
 
 What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](docs/DECISIONS.md) says why.
 
-## Not released yet
+## 1.0.0 (December 2026)
+
+The first stable release. A whole team can use Tollgate now: invite people in the browser, choose who sees which project, and read who did what on one page. It runs on a server of your own with one Compose file and a backup every day. What you build on it goes on working in every 1.x. A person still approves every change.
 
 **People**
 
