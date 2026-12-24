@@ -710,7 +710,7 @@ fn already_decided() -> laravel::Error {
 }
 
 /// A reason of the trust core as a sentence of its own.
-fn sentence(why: &str) -> String {
+pub(crate) fn sentence(why: &str) -> String {
     let mut chars = why.chars();
     match chars.next() {
         Some(first) => format!("{}{}.", first.to_uppercase(), chars.as_str()),

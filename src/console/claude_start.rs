@@ -63,6 +63,7 @@ pub(super) async fn start(console: &mut Console, person: Option<User>) -> larave
         by_itself: None,
         team: None,
         tests_first: false,
+        security: Vec::new(),
     };
     let ready = console.spinner("Getting the code ready…")?;
     let run = match runs::submit_beside(&project, &person, new, None).await {

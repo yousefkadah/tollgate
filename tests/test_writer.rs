@@ -141,6 +141,7 @@ fn new_run() -> NewRun {
         by_itself: None,
         team: None,
         tests_first: true,
+        security: Vec::new(),
     }
 }
 
@@ -298,6 +299,7 @@ async fn an_agent_alone_cant_write_where_only_a_test_writer_may(_app: Applicatio
     let place = place(&mut scratch, rules(), TESTS).await?;
     let alone = NewRun {
         tests_first: false,
+        security: Vec::new(),
         ..new_run()
     };
     let run = submitted(&place, alone).await?;
@@ -450,6 +452,7 @@ async fn the_rules_can_ask_for_a_test_writer_every_time(app: Application) -> lar
         .equals(&format!("testWriters.{}.always", place.project.id), true);
     let unasked = NewRun {
         tests_first: false,
+        security: Vec::new(),
         ..new_run()
     };
     let run = submitted(&place, unasked).await?;
@@ -458,6 +461,7 @@ async fn the_rules_can_ask_for_a_test_writer_every_time(app: Application) -> lar
     let analyze = NewRun {
         mode: RunMode::Analyze,
         tests_first: false,
+        security: Vec::new(),
         ..new_run()
     };
     assert!(!submitted(&place, analyze).await?.tests_first);

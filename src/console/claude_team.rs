@@ -9,7 +9,7 @@ use laravel::task;
 use tollgate_core::sandbox::Exit;
 
 use super::claude::{PULSE, ended, report, show, take_on as take_on_one};
-use super::guide;
+use super::{guide, security};
 use crate::actions::own_computer::{self, Decided, Made, Session, Turn};
 use crate::actions::{runs, teams};
 use crate::models::{AgentRun, TeamPlan, User};
@@ -69,6 +69,7 @@ pub(super) async fn take_on(console: &mut Console, id: u64, version: &str) -> la
             }
             Turn::Done => {
                 let code = report(console, &run);
+                security::offer(console, &run, version).await?;
                 guide::offer(console, &run, version).await?;
                 Some(code)
             }

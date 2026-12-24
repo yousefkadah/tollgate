@@ -7,14 +7,21 @@ use serde::{Deserialize, Serialize};
 
 use crate::models::organization::access_in;
 use crate::models::{Project, Role, User};
+use crate::support::artifacts::StoredTopic;
 
-/// One reading of how an organization's projects are built, by the Claude Code of the
-/// person who asked for it or by the agent the rules name. It decides nothing.
+/// One reading of an organization's projects, by the Claude Code of the person who asked for
+/// it or by the agent the rules name: how they are built, or how one of them keeps its users
+/// safe. It decides nothing.
 #[model]
 pub struct Study {
     pub id: u64,
     pub organization_id: u64,
     pub requested_by_id: u64,
+    #[default]
+    pub kind: StudyKind,
+    /// The security lists a check-up goes through, every word of them.
+    #[serde(skip)]
+    pub asked: Option<Json<Vec<StoredTopic>>>,
     pub projects: Json<Vec<StudiedProject>>,
     /// The run that does it in the sandbox. `None` for one on the person's own computer.
     pub agent_run_id: Option<u64>,
@@ -26,6 +33,17 @@ pub struct Study {
     pub finished_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+/// What a study is about.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum StudyKind {
+    /// How the projects are built.
+    #[default]
+    Structure,
+    /// A check-up of one project against security lists.
+    Security,
 }
 
 /// A project as a study read it.
@@ -41,8 +59,8 @@ pub struct StudiedProject {
     pub rule_version_ids: Vec<u64>,
 }
 
-/// A change to one project's structure that a study suggests. A person starts it as an
-/// ordinary run, or turns it down.
+/// A change to one project that a study suggests, or a security point it found open. A person
+/// starts it as an ordinary run, or turns it down.
 #[model]
 pub struct Suggestion {
     pub id: u64,
@@ -51,8 +69,13 @@ pub struct Suggestion {
     pub title: String,
     pub why: String,
     pub change: String,
-    /// `small`, `medium` or `large`, as the trust core names them.
+    /// `small`, `medium` or `large`, as the trust core names them. Empty for a security point,
+    /// which has a weight instead.
     pub size: String,
+    /// The key of the security point it is about, such as `login.tries`.
+    pub point: Option<String>,
+    /// How bad it is without that point: `medium`, `high` or `critical`.
+    pub weight: Option<String>,
     pub places: Json<Vec<SuggestedPlace>>,
     pub state: SuggestionState,
     /// Why it was turned down, in the person's words. The next study is told.

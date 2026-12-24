@@ -107,6 +107,7 @@ fn new_run(see_first: bool) -> NewRun {
         by_itself: None,
         team: Some(Wanted { see_first }),
         tests_first: false,
+        security: Vec::new(),
     }
 }
 

@@ -124,6 +124,7 @@ pub async fn store(input: ValidRequest<SubmitRun>) -> laravel::Result<(StatusCod
                 see_first: !form.start_at_once,
             }),
             tests_first: form.tests_first,
+            security: Vec::new(),
         },
         None,
     )

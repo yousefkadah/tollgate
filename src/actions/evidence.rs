@@ -15,7 +15,7 @@ use tollgate_core::hash::sha256;
 use tollgate_core::review::Assessment;
 
 use crate::actions::runs::{RunDirs, run_url};
-use crate::actions::{journal, plans};
+use crate::actions::{journal, plans, security};
 use crate::config::tollgate::Tollgate;
 use crate::models::{AgentRun, Approval, ModelRoute, Project, RunEvent, User};
 
@@ -189,6 +189,7 @@ async fn statement(
         None => None,
     };
     let report = run.report.as_ref().map(|report| &report.0);
+    let security = security::for_evidence(run, review).await?;
 
     let mut seal = json!({ "repository": project.repo, "commit": run.base_commit, "tree": run.seal_hash });
     if let Some(submodules) = &run.submodules {
@@ -266,6 +267,7 @@ async fn statement(
                     })).collect::<Vec<_>>(),
                     "no_verdict": verdict.failure(),
                 })).collect::<Vec<_>>(),
+                "security": security,
             },
             "delivery": run.delivery.as_ref().map(|delivery| &delivery.0),
             "journal": head,
