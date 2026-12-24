@@ -17,6 +17,7 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - **A run's page opens at once.** While a change waited for approval, every look at its page read the whole repository again. With 33,000 files that took 5 to 9 seconds. Now it takes about a tenth of a second.
 - **Approving answers while the change is delivered.** The page used to wait for the delivery. When that took more than 30 seconds it said "the request took longer than 30s to handle", although the approval counted and the change was delivered. Now the page shows the delivery as it happens.
 - **Reading a repository is three to four times as fast**, which also shortens getting a run's code ready and delivering its change.
+- **A run's change is ready for its checks sooner.** Once the agent was done, working out the exact patch took one to two minutes with 33,000 files, even for one changed line. Now it takes about 5 seconds, and the patch is the same, byte for byte.
 - An approval checks what it did before: every file, when you approve and again before the change is delivered. If the source was changed on disk meanwhile, approving says so.
 
 ## 1.0.0 (December 2026)

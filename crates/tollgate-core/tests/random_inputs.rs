@@ -1,7 +1,7 @@
 //! Thousands of generated hostile inputs for the parts that read untrusted input:
 //! path normalization, path patterns, the manifest scanner, the scope check, bundles, tar
-//! archives, reviewers' answers, the plans and changes of a team, and the two sides of a
-//! change with a test writer. Each checks invariants, not examples, and must never panic.
+//! archives, patches, reviewers' answers, the plans and changes of a team, and the two sides
+//! of a change with a test writer. Each checks invariants, not examples, and must never panic.
 //! Dependency-free, so it runs on stable in CI; the coverage-guided fuzz targets in `fuzz/`
 //! run nightly in CI.
 //!
@@ -11,18 +11,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
+use tollgate_core::Error;
 use tollgate_core::bundle::Bundle;
 use tollgate_core::glob::{Pattern, fold_path, normalize_path};
 use tollgate_core::hash::sha256;
 use tollgate_core::patch::Patch;
 use tollgate_core::review::{Review, ReviewRules, ReviewerRule, Severity, Verdict};
 use tollgate_core::rules::{ALWAYS_PROTECTED, EffectiveScope, Mode, ScopeRules};
-use tollgate_core::scope::{self, Violation};
+use tollgate_core::scope::{self, Inspection, ScopeReport, Violation};
 use tollgate_core::seal::Seal;
 use tollgate_core::team::{Done, Drafted, Plan, join};
 use tollgate_core::test_writer::{Side, TestPlaces, carried};
-use tollgate_core::tree::{Change, ChangeKind, Entry, EntryKind, Manifest};
+use tollgate_core::tree::{Change, ChangeKind, Entry, EntryKind, Manifest, copy_tree, remove_tree};
 
 /// xorshift64*: small, fast and reproducible from its seed.
 struct Rng(u64);
@@ -993,6 +995,364 @@ fn a_joined_tree_is_every_parts_change_and_nothing_else() {
         joined += usize::from(made != seal.manifest);
     }
     assert!(joined > 0, "seed {seed}: no case changed anything");
+}
+
+/// A file with its execute bit, or a symlink with its target.
+#[derive(Clone, PartialEq)]
+enum Node {
+    File(Vec<u8>, bool),
+    Link(&'static str),
+}
+
+/// Names that sort around `a/`, need quoting in a patch, or mean something to Git.
+const PATCHED_NAMES: &[&str] = &[
+    "a",
+    "a-",
+    "a.b",
+    "a0",
+    "b",
+    "src",
+    "lib.rs",
+    "x.bin",
+    "é",
+    "sp ace ",
+    "q\"uote",
+    "new\nline",
+    "-flag",
+    ".gitattributes",
+    ".gitignore",
+    ".gitmodules",
+];
+
+const ATTRIBUTES: &[&str] = &[
+    "* text=auto eol=crlf",
+    "* text eol=lf",
+    "* binary",
+    "* -diff",
+    "* -text diff",
+    "* ident",
+    "* filter=lfs diff=lfs merge=lfs -text",
+    "* working-tree-encoding=UTF-16",
+    "*.rs diff=rust",
+    "x.bin diff",
+    "[attr]odd -diff",
+    "a* odd",
+    "* whitespace=cr-at-eol export-ignore",
+];
+
+const LINES: &[&str] = &[
+    "fn one() {",
+    "fn two() {",
+    "    let x = 1;",
+    "}",
+    "",
+    "$Id$",
+    "\ttab",
+    "caf\u{e9}",
+    "trailing  ",
+    "-- a/b",
+];
+
+fn patched_text(rng: &mut Rng) -> Vec<u8> {
+    let end = if rng.chance(25) { "\r\n" } else { "\n" };
+    let mut text: String = (0..rng.below(60))
+        .map(|_| format!("{}{end}", rng.pick(LINES)))
+        .collect();
+    if rng.chance(20) {
+        text.push_str("no newline at the end");
+    }
+    text.into_bytes()
+}
+
+fn patched_bytes(rng: &mut Rng, name: &str) -> Vec<u8> {
+    match (name, rng.below(10)) {
+        (".gitattributes", 0..=8) => (0..1 + rng.below(3))
+            .map(|_| format!("{}\n", rng.pick(ATTRIBUTES)))
+            .collect::<String>()
+            .into_bytes(),
+        (".gitignore", 0..=8) => b"*\n".to_vec(),
+        (_, 0) => Vec::new(),
+        (_, 1..=2) => random_bytes(rng),
+        // Git looks for a NUL byte only at the start of a file.
+        (_, 3) => {
+            let mut late = b"a line of text\n".repeat(540 + rng.below(20));
+            late.push(0);
+            late
+        }
+        _ => patched_text(rng),
+    }
+}
+
+/// Puts `node` at `path`, in place of whatever a tree can't hold beside it.
+fn put(tree: &mut BTreeMap<String, Node>, path: String, node: Node) {
+    let under = |path: &str, folder: &str| path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'));
+    tree.retain(|other, _| !under(other, &path) && !under(&path, other));
+    tree.insert(path, node);
+}
+
+fn patched_path(rng: &mut Rng) -> String {
+    let segments: Vec<&str> = (0..1 + rng.below(3)).map(|_| *rng.pick(PATCHED_NAMES)).collect();
+    segments.join("/")
+}
+
+fn patched_node(rng: &mut Rng, path: &str) -> Node {
+    Node::File(patched_bytes(rng, path.rsplit('/').next().unwrap()), rng.chance(20))
+}
+
+/// What an agent may leave of `sealed`: anything but a new or changed symlink.
+fn changed_tree(rng: &mut Rng, sealed: &BTreeMap<String, Node>) -> BTreeMap<String, Node> {
+    let mut tree = sealed.clone();
+    for _ in 0..1 + rng.below(5) {
+        let known: Vec<String> = tree.keys().cloned().collect();
+        let path = match known.is_empty() || rng.chance(30) {
+            true => patched_path(rng),
+            false => rng.pick(&known).clone(),
+        };
+        let old = tree.get(&path).cloned();
+        match (rng.below(8), old) {
+            (0, Some(_)) => drop(tree.remove(&path)),
+            (1, Some(Node::File(bytes, executable))) => put(&mut tree, path, Node::File(bytes, !executable)),
+            (2..=4, Some(Node::File(mut bytes, executable))) if !bytes.is_empty() => {
+                let at = rng.below(bytes.len());
+                let to = (at + rng.below(12)).min(bytes.len());
+                bytes.splice(at..to, rng.pick(LINES).bytes());
+                put(&mut tree, path, Node::File(bytes, executable));
+            }
+            // Moved, which must not become a rename in the patch.
+            (5, Some(Node::File(bytes, executable))) => {
+                tree.remove(&path);
+                put(&mut tree, patched_path(rng), Node::File(bytes, executable));
+            }
+            // A file, or a symlink, becomes a folder.
+            (6, _) => {
+                let inside = format!("{path}/{}", rng.pick(PATCHED_NAMES));
+                let node = patched_node(rng, &inside);
+                put(&mut tree, inside, node);
+            }
+            // A folder becomes a file.
+            (7, _) if path.contains('/') => {
+                let folder = path.rsplit_once('/').unwrap().0.to_string();
+                let node = patched_node(rng, &folder);
+                put(&mut tree, folder, node);
+            }
+            _ => {
+                let node = patched_node(rng, &path);
+                put(&mut tree, path, node);
+            }
+        }
+    }
+    tree
+}
+
+fn write_nodes(root: &Path, tree: &BTreeMap<String, Node>) {
+    fs::create_dir_all(root).unwrap();
+    for (path, node) in tree {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        match node {
+            Node::File(bytes, executable) => {
+                fs::write(&path, bytes).unwrap();
+                let mode = if *executable { 0o755 } else { 0o644 };
+                fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            }
+            Node::Link(target) => symlink(target, &path).unwrap(),
+        }
+    }
+}
+
+/// The patch as it was built up to 1.0.0, with every sealed file in the throwaway repository,
+/// or `None` where that refused. Approvals bind to these bytes, so they stay what they were.
+fn patch_of_the_whole_tree(seal: &Seal, work: &Path, changes: &[Change], scratch: &Path) -> Option<Vec<u8>> {
+    let tree = scratch.join("tree");
+    let git = |args: &[&str]| {
+        let mut command = Command::new("git");
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("GIT_") {
+                command.env_remove(key);
+            }
+        }
+        command
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .stdin(Stdio::null());
+        for setting in [
+            "core.autocrlf=false",
+            "core.safecrlf=false",
+            "core.precomposeUnicode=false",
+            "core.fileMode=true",
+            "core.symlinks=true",
+            "core.excludesFile=/dev/null",
+            "core.hooksPath=/dev/null",
+            "core.fsmonitor=false",
+            "gc.auto=0",
+            "user.name=Tollgate",
+            "user.email=tollgate@localhost",
+            "commit.gpgSign=false",
+        ] {
+            command.args(["-c", setting]);
+        }
+        let output = command
+            .arg("--git-dir")
+            .arg(scratch.join("git"))
+            .arg("--work-tree")
+            .arg(&tree)
+            .arg("--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904")
+            .args(args)
+            .output()
+            .unwrap();
+        output.status.success().then_some(output.stdout)
+    };
+
+    fs::create_dir(scratch).unwrap();
+    copy_tree(&seal.dir, &tree).unwrap();
+    git(&["init", "--quiet"])?;
+    git(&["add", "--all", "--force"])?;
+    git(&["commit", "--quiet", "--no-verify", "--allow-empty", "-m", "sealed"])?;
+    for change in changes {
+        let target = tree.join(&change.path);
+        fs::create_dir_all(target.parent().unwrap()).ok()?;
+        if change.kind != ChangeKind::Added {
+            fs::remove_file(&target).ok()?;
+        }
+        if change.after.is_some() {
+            // A folder is still there when a file takes its place, and that is refused.
+            if fs::symlink_metadata(&target).is_ok() {
+                return None;
+            }
+            fs::copy(work.join(&change.path), &target).unwrap();
+        }
+    }
+    assert_eq!(
+        Manifest::scan(&tree).unwrap().tree_hash(),
+        Manifest::scan(work).unwrap().tree_hash()
+    );
+    git(&["add", "--all", "--force"])?;
+    git(&[
+        "diff",
+        "--cached",
+        "--binary",
+        "--full-index",
+        "--no-renames",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "HEAD",
+    ])
+}
+
+// Approvals bind to a patch's bytes. Whatever is in the tree and whatever changed, they are
+// the ones a repository with every sealed file gives, and a source or work tree that changed
+// since the inspection is refused.
+#[test]
+fn a_patch_has_the_bytes_the_whole_tree_gives() {
+    let (mut rng, seed) = Rng::from_env();
+    let base = std::env::temp_dir().join(format!("tollgate-random-patches-{}", std::process::id()));
+    let _cleanup = Trees(base.clone());
+    let (mut built, mut refused, mut folders, mut links, mut tampered) = (0, 0, 0, 0, 0);
+
+    for case in 0..(iterations() / 400).max(20) {
+        let dir = base.join(case.to_string());
+        let context = format!("seed {seed}, case {case}");
+        let mut files = BTreeMap::new();
+        for _ in 0..rng.below(16) {
+            let mut path = patched_path(&mut rng);
+            // Git refuses this name, and a symlink at or in `.gitmodules`.
+            if rng.chance(1) {
+                path.push_str("/git~1");
+            }
+            let node = match rng.chance(15) {
+                true => Node::Link(rng.pick(TARGETS)),
+                false => patched_node(&mut rng, &path),
+            };
+            put(&mut files, path, node);
+        }
+        let changed = changed_tree(&mut rng, &files);
+        let (sealed, work, scratch) = (dir.join("sealed"), dir.join("work"), dir.join("scratch"));
+        write_nodes(&sealed, &files);
+        write_nodes(&work, &changed);
+        let seal = Seal {
+            base_commit: "0".repeat(40),
+            included: Vec::new(),
+            manifest: Manifest::scan(&sealed).unwrap(),
+            submodules: Vec::new(),
+            dir: sealed.clone(),
+        };
+        let wanted = Manifest::scan(&work).unwrap();
+        let changes = seal.manifest.diff(&wanted);
+        let inspection = Inspection {
+            report: ScopeReport {
+                changed: changes.len(),
+                violations: Vec::new(),
+            },
+            changes,
+        };
+        let paths: Vec<&str> = inspection.changes.iter().map(|change| change.path.as_str()).collect();
+
+        let before = patch_of_the_whole_tree(&seal, &work, &inspection.changes, &dir.join("whole"));
+        let now = Patch::build(&seal, &work, &inspection, &scratch);
+        assert!(!scratch.exists(), "{context}: the throwaway repository was left behind");
+        match (&before, &now) {
+            (Some(before), Ok(now)) => {
+                assert_eq!(
+                    String::from_utf8_lossy(now.bytes()),
+                    String::from_utf8_lossy(before),
+                    "{context}: {paths:?}"
+                );
+                assert_eq!(now.bytes(), before, "{context}: {paths:?}");
+                assert_eq!(now.tree(), wanted.tree_hash(), "{context}");
+                let applied = now.apply(&seal, &dir.join("applied")).unwrap();
+                assert_eq!(applied.tree_hash(), wanted.tree_hash(), "{context}: {paths:?}");
+                built += 1;
+            }
+            (None, Err(_)) => refused += 1,
+            _ => panic!("{context}: {paths:?} gave {before:?} before and {now:?} now"),
+        }
+        folders += usize::from(
+            now.is_ok()
+                && inspection.changes.iter().any(|change| {
+                    change.before.is_some() && paths.iter().any(|path| path.starts_with(&format!("{}/", change.path)))
+                }),
+        );
+        links += usize::from(
+            now.is_ok()
+                && inspection
+                    .changes
+                    .iter()
+                    .any(|change| change.before.is_some_and(|entry| entry.kind == EntryKind::Symlink)),
+        );
+
+        for (root, tree) in [(&sealed, &files), (&work, &changed)] {
+            let known: Vec<&String> = tree
+                .iter()
+                .filter(|(_, node)| matches!(node, Node::File(..)))
+                .map(|(path, _)| path)
+                .collect();
+            if known.is_empty() {
+                continue;
+            }
+            let path = root.join(rng.pick(&known));
+            let bytes = fs::read(&path).unwrap();
+            fs::write(&path, [bytes.as_slice(), b"\n"].concat()).unwrap();
+            let late = Patch::build(&seal, &work, &inspection, &scratch);
+            assert!(
+                matches!(late, Err(Error::TreeMismatch { .. })),
+                "{context}: {path:?} changed and gave {late:?}"
+            );
+            assert!(!scratch.exists(), "{context}: a refused patch left files");
+            fs::write(&path, bytes).unwrap();
+            tampered += 1;
+        }
+        remove_tree(&dir).unwrap();
+    }
+    eprintln!(
+        "patches: {built} the same, {refused} refused by both, {folders} with a folder in a file's place, \
+         {links} that replace or remove a symlink, {tampered} refused after a late change"
+    );
+    assert!(
+        built > 10 && folders > 0 && links > 0 && tampered > 10,
+        "seed {seed}: the cases ran out before testing much"
+    );
 }
 
 const PLACES: &[&str] = &[

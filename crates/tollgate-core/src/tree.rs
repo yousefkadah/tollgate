@@ -327,31 +327,37 @@ fn copy_entries(from: &Path, to: &Path) -> Result<()> {
         for item in listing {
             let item = item.map_err(|e| Error::io(source.display().to_string(), e))?;
             let path = item.path();
-            let shown = path.display().to_string();
             let destination = target.join(item.file_name());
-            let metadata = fs::symlink_metadata(&path).map_err(|e| Error::io(&shown, e))?;
-            let file_type = metadata.file_type();
-            if file_type.is_dir() {
+            let metadata = fs::symlink_metadata(&path).map_err(|e| Error::io(path.display().to_string(), e))?;
+            if metadata.is_dir() {
                 fs::create_dir(&destination).map_err(|e| Error::io(destination.display().to_string(), e))?;
                 pending.push((path, destination));
-            } else if file_type.is_symlink() {
-                let link = fs::read_link(&path).map_err(|e| Error::io(&shown, e))?;
-                let link = link.to_str().ok_or_else(|| Error::InvalidPath {
-                    path: shown.clone(),
-                    reason: "symlink target is not valid UTF-8",
-                })?;
-                make_symlink(link, &destination, &shown)?;
-            } else if file_type.is_file() {
-                copy_file(&path, &destination, is_executable(&metadata))?;
             } else {
-                return Err(Error::InvalidPath {
-                    path: shown,
-                    reason: "special files (sockets, devices, FIFOs) are not allowed",
-                });
+                copy_entry(&path, &metadata, &destination)?;
             }
         }
     }
     Ok(())
+}
+
+/// Copies the file or symlink at `from`, which has `metadata`, to a new path.
+pub(crate) fn copy_entry(from: &Path, metadata: &fs::Metadata, to: &Path) -> Result<()> {
+    let shown = from.display().to_string();
+    if metadata.is_symlink() {
+        let link = fs::read_link(from).map_err(|e| Error::io(&shown, e))?;
+        let link = link.to_str().ok_or_else(|| Error::InvalidPath {
+            path: shown.clone(),
+            reason: "symlink target is not valid UTF-8",
+        })?;
+        return make_symlink(link, to, &shown);
+    }
+    if !metadata.is_file() {
+        return Err(Error::InvalidPath {
+            path: shown,
+            reason: "special files (sockets, devices, FIFOs) are not allowed",
+        });
+    }
+    copy_file(from, to, is_executable(metadata))
 }
 
 /// Copies one regular file to a new path, never through an existing file or symlink.

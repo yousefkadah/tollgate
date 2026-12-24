@@ -300,9 +300,97 @@ fn tampering_with_the_seal_or_the_work_tree_after_inspection_is_detected() {
     fs::remove_file(run.work().join("src/extra.rs")).unwrap();
 
     let patch = Patch::build(&run.seal, &run.work(), &inspection, &run.at("patch")).unwrap();
-    write(&run.sealed(), "tests/add.rs", "assert!(true);\n");
-    let applied = patch.apply(&run.seal, &run.at("applied"));
-    assert!(matches!(applied, Err(Error::TreeMismatch { .. })), "{applied:?}");
+    // One file the agent changed, and one it didn't.
+    for path in ["src/lib.rs", "tests/add.rs"] {
+        let sealed = read(&run.sealed(), path);
+        write(&run.sealed(), path, "assert!(true);\n");
+        let late = Patch::build(&run.seal, &run.work(), &inspection, &run.at("late"));
+        assert!(
+            matches!(
+                late,
+                Err(Error::TreeMismatch {
+                    what: "sealed tree",
+                    ..
+                })
+            ),
+            "{path}: {late:?}"
+        );
+        assert!(!run.at("late").exists(), "a failed build leaves nothing behind");
+        let applied = patch.apply(&run.seal, &run.at("applied"));
+        assert!(
+            matches!(applied, Err(Error::TreeMismatch { .. })),
+            "{path}: {applied:?}"
+        );
+        write(&run.sealed(), path, &sealed);
+    }
+}
+
+// Every kind of change at once, with the digest its patch had in 1.0.0: approvals bind to it.
+// It has no binary file, which Git compresses with whatever zlib it was built with.
+#[cfg(unix)]
+#[test]
+fn a_patch_keeps_the_bytes_it_had_in_earlier_versions() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let repo = TempDir::new("repo");
+    common::git(repo.path(), &["init", "-q"]);
+    write(repo.path(), ".gitattributes", "* text eol=crlf\n*.txt -diff\n");
+    write(repo.path(), "edited.txt", "one\r\ntwo\nthree\n");
+    write(repo.path(), "folder-to-be", "a file\n");
+    write(
+        repo.path(),
+        "folder-to-be.txt",
+        "sorts between the file and the folder\n",
+    );
+    write(repo.path(), "gone.rs", "fn gone() {}\n");
+    write(repo.path(), "run.sh", "#!/bin/sh\n");
+    write(repo.path(), "untouched.rs", "fn untouched() {}\n");
+    symlink("untouched.rs", repo.path().join("link")).unwrap();
+    symlink("untouched.rs", repo.path().join("link-to-be-a-file")).unwrap();
+    let commit = commit_all(repo.path(), "base");
+    let run = Run::from_repo(repo, &commit);
+
+    let work = run.work();
+    write(&work, "edited.txt", "one\r\n2\nthree\n");
+    for path in ["folder-to-be", "gone.rs", "link", "link-to-be-a-file"] {
+        fs::remove_file(work.join(path)).unwrap();
+    }
+    write(&work, "folder-to-be/inside.rs", "fn inside() {}\n");
+    write(&work, "link-to-be-a-file", "a file\n");
+    write(&work, "moved.rs", "fn gone() {}\n");
+    fs::set_permissions(work.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+
+    let open = ScopeRules::new("repo", Some(&["**"]), &[], None).unwrap();
+    let scope = EffectiveScope::resolve(&[open]).unwrap();
+    let mut inspection = scope::inspect(Mode::Build, &scope, &run.seal, &work).unwrap();
+    inspection.report.violations.clear();
+    let patch = Patch::build(&run.seal, &work, &inspection, &run.at("patch")).unwrap();
+    assert_eq!(
+        patch.digest().to_hex(),
+        "52992966634f18a3697e2c4b09ce35b80fc1b53cd6178598bd22a86125425332"
+    );
+    let applied = patch.apply(&run.seal, &run.at("applied")).unwrap();
+    assert_eq!(applied.tree_hash(), Manifest::scan(&work).unwrap().tree_hash());
+}
+
+// Git refuses some names, such as `git~1`, which is `.git` on Windows. A source that has one
+// gets no patch, wherever the change is.
+#[test]
+fn a_name_git_refuses_stops_a_patch_even_when_it_did_not_change() {
+    let mut run = Run::new();
+    for root in [run.sealed(), run.work()] {
+        write(&root, "git~1/config", "sealed\n");
+    }
+    run.seal.manifest = Manifest::scan(&run.sealed()).unwrap();
+    write(&run.work(), "src/lib.rs", "// changed\n");
+
+    let inspection = scope::inspect(Mode::Build, &scope(), &run.seal, &run.work()).unwrap();
+    assert!(inspection.report.passed(), "{:?}", inspection.report.violations);
+    let refused = Patch::build(&run.seal, &run.work(), &inspection, &run.at("patch"));
+    assert!(
+        matches!(&refused, Err(Error::InvalidPath { path, .. }) if path == "git~1/config"),
+        "{refused:?}"
+    );
+    assert!(!run.at("patch").exists(), "a failed build leaves nothing behind");
 }
 
 #[cfg(unix)]

@@ -1,16 +1,23 @@
 //! The exact patch that gets verified, approved and delivered.
 //!
-//! A [`Patch`] is built from manifests, never from the agent's `.git`: the sealed tree
-//! is copied into a throwaway repository, committed, overlaid with exactly the changes
-//! the scope check passed, and diffed with `git diff --binary`. The throwaway
-//! repository ignores every Git setting and `.gitattributes` or `.gitignore` file, so
-//! the patch is byte-exact, and its git directory sits outside the tree.
+//! A [`Patch`] is built from manifests, never from the agent's `.git`: what was sealed at
+//! the changed paths is copied into a throwaway repository, committed, overlaid with
+//! exactly the changes the scope check passed, and diffed with `git diff --binary`. The
+//! throwaway repository ignores every Git setting and `.gitattributes` or `.gitignore`
+//! file, so the patch is byte-exact, and its git directory sits outside the tree.
+//!
+//! Files that didn't change stay out of that repository: with no attributes read from the
+//! tree and no renames looked for, the bytes for a path come from its two versions alone,
+//! and a repository can hold tens of thousands of files. They are still read and compared
+//! with the manifest, and Git still checks their names. See docs/DECISIONS.md, 0105.
 //!
 //! A patch also records the tree hash it must produce. [`Patch::apply`] refuses a result
 //! that differs, so a patch can never quietly mean something other than what was checked.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 use crate::git;
 use crate::hash::{Digest, sha256};
@@ -48,8 +55,8 @@ impl Patch {
     ///
     /// Refuses if the scope check failed, if any change is a symlink, touches `.git` or a
     /// link to another repository, or if the work tree no longer matches what was
-    /// inspected. `scratch` must not exist; it holds the throwaway repository and is
-    /// removed afterwards.
+    /// inspected or the sealed tree what was sealed. `scratch` must not exist; it holds the
+    /// throwaway repository and is removed afterwards.
     pub fn build(seal: &Seal, work_tree: &Path, inspection: &Inspection, scratch: &Path) -> Result<Patch> {
         if !inspection.report.passed() {
             return Err(Error::NotVerified {
@@ -80,6 +87,7 @@ impl Patch {
                 actual: now.tree_hash().to_hex(),
             });
         }
+        seal.check()?;
 
         fs::create_dir(scratch).map_err(|e| Error::io(scratch.display().to_string(), e))?;
         let built = diff(seal, work_tree, inspection, scratch, &expected);
@@ -153,8 +161,13 @@ fn diff(
         git::output(command, &format!("git {}", args[0]), None)
     };
 
-    seal.restore(&tree)?;
+    let sealed = seal.restore_only(inspection.changes.iter().map(|change| change.path.as_str()), &tree)?;
     run(&["init", "--quiet"])?;
+    check_names(&seal.manifest, || {
+        let mut command = git::scratch(&git_dir, &tree);
+        command.env("GIT_INDEX_FILE", scratch.join("names"));
+        command
+    })?;
     run(&["add", "--all", "--force"])?;
     run(&["commit", "--quiet", "--no-verify", "--allow-empty", "-m", "sealed"])?;
 
@@ -168,7 +181,7 @@ fn diff(
             copy_file(&work_tree.join(&change.path), &target, executable)?;
         }
     }
-    let overlaid = Manifest::scan(&tree)?;
+    let overlaid = seal.manifest.apply(&sealed.diff(&Manifest::scan(&tree)?));
     if overlaid.tree_hash() != expected.tree_hash() {
         return Err(Error::TreeMismatch {
             what: "patch work tree",
@@ -189,4 +202,89 @@ fn diff(
         "--no-textconv",
         "HEAD",
     ])
+}
+
+/// Refuses a tree with a path Git doesn't take, such as `git~1` or a symlink at
+/// `.gitmodules`, whether it changed or not. `git` gives a command with an index of its own,
+/// from which Git leaves such paths out. Only names and kinds count, so every file in it is
+/// an empty one.
+fn check_names(manifest: &Manifest, git: impl Fn() -> Command) -> Result<()> {
+    const EMPTY_BLOB: &str = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
+    let mut info = Vec::new();
+    for (path, entry) in manifest.iter() {
+        let mode = match entry.kind {
+            EntryKind::File { executable: false } => "100644",
+            EntryKind::File { executable: true } => "100755",
+            EntryKind::Symlink => "120000",
+        };
+        info.extend_from_slice(format!("{mode} {EMPTY_BLOB}\t{path}\0").as_bytes());
+    }
+    let mut add = git();
+    add.args(["update-index", "-z", "--index-info"]);
+    git::output(add, "git update-index", Some(&info))?;
+    let mut list = git();
+    list.args(["ls-files", "-z"]);
+    let listed = git::output(list, "git ls-files", None)?;
+
+    let taken: HashSet<&[u8]> = listed.split(|byte| *byte == 0).collect();
+    match manifest.iter().find(|(path, _)| !taken.contains(path.as_bytes())) {
+        Some((path, _)) => Err(Error::InvalidPath {
+            path: path.to_string(),
+            reason: "Git doesn't take a file or symlink with this name",
+        }),
+        None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // `build` compares both trees first. What is copied after that is compared again, so a file
+    // that changes in between is refused too.
+    #[test]
+    fn what_changes_while_the_patch_is_built_is_refused() {
+        let dir = std::env::temp_dir().join(format!("tollgate-patch-unit-{}", std::process::id()));
+        let (sealed, work) = (dir.join("sealed"), dir.join("work"));
+        for (root, content) in [(&sealed, "one\n"), (&work, "two\n")] {
+            fs::create_dir_all(root).unwrap();
+            fs::write(root.join("a.txt"), content).unwrap();
+        }
+        let seal = Seal {
+            base_commit: "0".repeat(40),
+            included: Vec::new(),
+            manifest: Manifest::scan(&sealed).unwrap(),
+            submodules: Vec::new(),
+            dir: sealed.clone(),
+        };
+        let expected = Manifest::scan(&work).unwrap();
+        let changes = seal.manifest.diff(&expected);
+        let inspection = Inspection {
+            report: scope::ScopeReport {
+                changed: changes.len(),
+                violations: Vec::new(),
+            },
+            changes,
+        };
+        let build = |name: &str| {
+            let scratch = dir.join(name);
+            fs::create_dir(&scratch).unwrap();
+            diff(&seal, &work, &inspection, &scratch, &expected)
+        };
+        let as_it_was = build("as-it-was");
+        fs::write(work.join("a.txt"), "six\n").unwrap();
+        let other_work = build("other-work");
+        fs::write(work.join("a.txt"), "two\n").unwrap();
+        fs::write(sealed.join("a.txt"), "six\n").unwrap();
+        let other_seal = build("other-seal");
+        let _ = tree::remove_tree(&dir);
+
+        assert!(as_it_was.unwrap().ends_with(b"-one\n+two\n"));
+        for (refused, tree) in [(other_work, "patch work tree"), (other_seal, "sealed tree")] {
+            assert!(
+                matches!(refused, Err(Error::TreeMismatch { what, .. }) if what == tree),
+                "{tree}: {refused:?}"
+            );
+        }
+    }
 }
