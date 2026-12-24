@@ -52,6 +52,7 @@ async fn an_agent_run_and_each_check_are_traced_as_gen_ai_spans(_app: Applicatio
             by_itself: None,
             team: None,
             tests_first: false,
+            security: Vec::new(),
         },
     )
     .await?;

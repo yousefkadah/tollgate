@@ -13,6 +13,9 @@
 //!   one at its rule's severity adds the rule's requirement. A reviewer that gives no
 //!   usable verdict counts as one that found a problem. Nothing a reviewer says can
 //!   approve a change, take away a point or loosen a requirement.
+//! - **So does a security check.** A level may ask an agent to go through the lists a change
+//!   touches ([`crate::security`]). A point left open adds what it weighs and the rule's
+//!   requirement, and so does a check that gave no answer.
 //!
 //! Every level's requirements apply together, so a level can add a requirement or ask
 //! for more approvals, never loosen another level's. Approvals count once per person,
@@ -24,6 +27,7 @@ use crate::glob::{self, Pattern, normalize_path};
 use crate::hash::{Digest, FieldHasher};
 use crate::json::{self, Value};
 use crate::patch::Patch;
+use crate::security::Check;
 use crate::tree::{Change, ChangeKind, EntryKind, Manifest};
 use crate::{Error, Result};
 
@@ -205,6 +209,24 @@ impl ReviewerRule {
     }
 }
 
+/// What a level asks of a change whose security check left something open.
+#[derive(Clone, Debug)]
+pub struct SecurityRule {
+    approvals: u32,
+    role: Option<String>,
+}
+
+impl SecurityRule {
+    /// An open point, or a check that gave no answer, needs `approvals` approvals, from people
+    /// with `role` if one is named.
+    pub fn new(approvals: u32, role: Option<&str>) -> Result<SecurityRule> {
+        Ok(SecurityRule {
+            approvals: approvals_in_range(approvals)?,
+            role: role.map(role_label).transpose()?,
+        })
+    }
+}
+
 /// One level's review rules.
 #[derive(Clone, Debug)]
 pub struct ReviewRules {
@@ -214,6 +236,7 @@ pub struct ReviewRules {
     require: Vec<PathRule>,
     high_risk: Option<HighRisk>,
     reviewers: Vec<ReviewerRule>,
+    security: Option<SecurityRule>,
     attempts: Option<u32>,
 }
 
@@ -227,6 +250,7 @@ impl ReviewRules {
             require: Vec::new(),
             high_risk: None,
             reviewers: Vec::new(),
+            security: None,
             attempts: None,
         }
     }
@@ -270,6 +294,12 @@ impl ReviewRules {
     /// Asks a reviewer to read every change.
     pub fn reviewer(mut self, rule: ReviewerRule) -> ReviewRules {
         self.reviewers.push(rule);
+        self
+    }
+
+    /// Asks for a security check of every change that touches one of the lists.
+    pub fn security(mut self, rule: SecurityRule) -> ReviewRules {
+        self.security = Some(rule);
         self
     }
 }
@@ -328,13 +358,13 @@ impl Review {
             .collect()
     }
 
-    /// Scores a change and says what its approval needs.
-    ///
-    /// `changes` must be exactly the difference between `seal` and the tree the patch
-    /// was verified to produce, as [`Manifest::diff`] gives it, or this refuses: a stored
-    /// change list is checked, not trusted. `checks` is how many checks the rules
-    /// require. `verdicts` are the reviewers', each for the patched tree and from a
-    /// reviewer the rules ask for, at most once; a reviewer without one gave no verdict.
+    /// Whether any level asks for a security check.
+    pub fn asks_for_security(&self) -> bool {
+        self.levels.iter().any(|level| level.security.is_some())
+    }
+
+    /// Scores a change and says what its approval needs, with no security check to count.
+    /// [`Review::assess_checked`] says the rest.
     pub fn assess(
         &self,
         seal: &Manifest,
@@ -342,6 +372,27 @@ impl Review {
         patch: &Patch,
         checks: usize,
         verdicts: &[Verdict],
+    ) -> Result<Assessment> {
+        self.assess_checked(seal, changes, patch, checks, verdicts, None)
+    }
+
+    /// Scores a change and says what its approval needs.
+    ///
+    /// `changes` must be exactly the difference between `seal` and the tree the patch
+    /// was verified to produce, as [`Manifest::diff`] gives it, or this refuses: a stored
+    /// change list is checked, not trusted. `checks` is how many checks the rules
+    /// require. `verdicts` are the reviewers', each for the patched tree and from a
+    /// reviewer the rules ask for, at most once; a reviewer without one gave no verdict.
+    /// `security` is the security check of the same tree, if the change touches a list and a
+    /// level asks for one ([`crate::security::standing`]).
+    pub fn assess_checked(
+        &self,
+        seal: &Manifest,
+        changes: &[Change],
+        patch: &Patch,
+        checks: usize,
+        verdicts: &[Verdict],
+        security: Option<&Check>,
     ) -> Result<Assessment> {
         let after = seal.apply(changes);
         if after.tree_hash() != patch.tree() || seal.diff(&after) != changes {
@@ -352,17 +403,37 @@ impl Review {
             });
         }
         let reviews = self.verdicts(patch.tree(), verdicts)?;
+        if let Some(check) = security {
+            self.accepts(check, patch.tree())?;
+        }
         let mut factors = self.factors(changes, patch, checks);
         factors.extend(reviews.iter().filter_map(Verdict::factor));
+        factors.extend(security.and_then(check_factor));
         let score = factors.iter().map(|factor| factor.points).sum();
-        let requirements = self.requirements(changes, score, &reviews);
+        let requirements = self.requirements(changes, score, &reviews, security);
         Ok(Assessment {
             model: RISK_MODEL,
             score,
             factors,
             requirements,
             reviews,
+            security: security.cloned(),
         })
+    }
+
+    /// Refuses a security check of another tree, or one no level asks for.
+    fn accepts(&self, check: &Check, tree: Digest) -> Result<()> {
+        if check.tree() != tree {
+            return Err(Error::TreeMismatch {
+                what: "security check",
+                expected: tree.to_hex(),
+                actual: check.tree().to_hex(),
+            });
+        }
+        if !self.asks_for_security() {
+            return invalid("a security check no rule asks for");
+        }
+        Ok(())
     }
 
     /// One verdict for each reviewer, in the order of [`Review::reviewers`].
@@ -493,7 +564,13 @@ impl Review {
         factors
     }
 
-    fn requirements(&self, changes: &[Change], score: u32, reviews: &[Verdict]) -> Vec<Requirement> {
+    fn requirements(
+        &self,
+        changes: &[Change],
+        score: u32,
+        reviews: &[Verdict],
+        security: Option<&Check>,
+    ) -> Vec<Requirement> {
         let baseline = self
             .levels
             .iter()
@@ -547,6 +624,19 @@ impl Review {
                 });
             }
         }
+        if let Some((check, reason)) = security.and_then(|check| Some((check, left_open(check)?))) {
+            for level in &self.levels {
+                if let Some(rule) = &level.security {
+                    requirements.push(Requirement {
+                        level: level.level.clone(),
+                        reason: reason.clone(),
+                        approvals: rule.approvals,
+                        role: rule.role.clone(),
+                        paths: check.open_paths(),
+                    });
+                }
+            }
+        }
         for level in &self.levels {
             if let Some(high) = level.high_risk.as_ref().filter(|high| score >= high.score) {
                 requirements.push(Requirement {
@@ -575,16 +665,24 @@ pub struct Assessment {
     pub requirements: Vec<Requirement>,
     /// Every reviewer's verdict, in the order of [`Review::reviewers`].
     pub reviews: Vec<Verdict>,
+    /// The security check the rules asked for, if the change touches a list.
+    pub security: Option<Check>,
 }
 
 impl Assessment {
-    /// One digest of every reviewer's verdict, for the candidate to bind, so an approval
-    /// is for the findings it was shown. `None` when the rules ask for no reviewer.
+    /// One digest of every reviewer's verdict and of the security check, for the candidate to
+    /// bind, so an approval is for the findings it was shown. `None` when the rules ask for
+    /// neither. Without a security check it is what it always was.
     pub fn verdicts(&self) -> Option<Digest> {
-        if self.reviews.is_empty() {
-            return None;
-        }
-        let mut hasher = FieldHasher::new("tollgate.verdicts.v1");
+        let mut hasher = match &self.security {
+            Some(check) => {
+                let mut hasher = FieldHasher::new("tollgate.verdicts.v2");
+                hasher.digest(&check.hash());
+                hasher
+            }
+            None if self.reviews.is_empty() => return None,
+            None => FieldHasher::new("tollgate.verdicts.v1"),
+        };
         for verdict in &self.reviews {
             hasher.digest(&verdict.hash());
         }
@@ -839,6 +937,39 @@ impl Verdict {
     }
 }
 
+/// The points a security check adds to the score, with why.
+fn check_factor(check: &Check) -> Option<Factor> {
+    if let Some(why) = check.failure() {
+        return Some(Factor {
+            name: "security",
+            points: NO_VERDICT,
+            reason: format!("The security check gave no answer: {why}."),
+            paths: Vec::new(),
+        });
+    }
+    let points = check
+        .open()
+        .map(|said| said.point.weight.points())
+        .fold(0, u32::saturating_add)
+        .min(MOST_FROM_ONE_REVIEWER);
+    let open = check.open().count();
+    (open > 0).then(|| Factor {
+        name: "security",
+        points,
+        reason: format!("The security check left {} open.", count(open, "point")),
+        paths: check.open_paths(),
+    })
+}
+
+/// What a security check left for people to look at, as the reason for an approval.
+fn left_open(check: &Check) -> Option<String> {
+    if check.failure().is_some() {
+        return Some("a security check that gave no answer".into());
+    }
+    let open = check.open().count();
+    (open > 0).then(|| format!("{} of the security check", count(open, "open point")))
+}
+
 /// What a reviewer is asked: to review the change in its working directory, the ticket
 /// the agent was given, the patch (or its paths, if it is too long to include) and
 /// [`ANSWER_FORMAT`].
@@ -1011,7 +1142,7 @@ fn finding(item: &Value) -> std::result::Result<Finding, String> {
 
 /// A reviewer's failure as the rest of a sentence: trimmed, without its full stop, and
 /// short.
-fn reason(failure: &str) -> String {
+pub(crate) fn reason(failure: &str) -> String {
     let why: String = failure.trim().trim_end_matches('.').chars().take(300).collect();
     if why.is_empty() { "it failed".into() } else { why }
 }
@@ -1092,7 +1223,7 @@ fn name(path: &str) -> &str {
 }
 
 /// Manifests and lock files that say what the code depends on.
-fn is_dependency(path: &str) -> bool {
+pub(crate) fn is_dependency(path: &str) -> bool {
     const NAMES: &[&str] = &[
         "Cargo.toml",
         "Cargo.lock",
@@ -1180,7 +1311,7 @@ fn is_build(path: &str) -> bool {
 }
 
 /// Test files, by the names test runners look for.
-fn is_test(path: &str) -> bool {
+pub(crate) fn is_test(path: &str) -> bool {
     const DIRECTORIES: &[&str] = &["test", "tests", "spec", "specs", "__tests__"];
     let segments: Vec<&str> = path.split('/').collect();
     let (file, directories) = segments.split_last().expect("split always yields a segment");

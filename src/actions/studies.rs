@@ -1,12 +1,13 @@
-//! Studies of how projects are built. A person asks for one, and an agent reads the projects
-//! together with no way to change anything: their own Claude Code on their plan, or in the
-//! sandbox the agent the rules name, as a run that only analyzes. It is told
-//! how people linked them and what became of what it suggested before. The trust core reads
-//! what it found (`structure::Structure`).
+//! Studies of how projects are built, and check-ups of how one keeps its users safe. A person
+//! asks for one, and an agent reads the projects together with no way to change anything: their
+//! own Claude Code on their plan, or in the sandbox the agent the rules name, as a run that only
+//! analyzes. It is told how people linked them and what became of what it suggested before. The
+//! trust core reads what it found (`structure::Structure`, `security::Answers`).
 //!
 //! A study decides nothing. A person starts a suggestion as an ordinary run, or turns it
 //! down and says why.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::DirBuilderExt;
@@ -16,27 +17,36 @@ use std::time::Duration;
 use laravel::db::Json;
 use laravel::model::{create, update};
 use laravel::task;
+use laravel::time::Timestamp;
 use serde_json::{Value, json};
+use tollgate_core::guide::Place;
+use tollgate_core::review::Severity;
 use tollgate_core::rules::{DataClass, EffectiveScope};
 use tollgate_core::seal::Seal;
-use tollgate_core::structure::{
-    Earlier, MAX_PROJECTS, Structure, Studied, Suggestion as Suggested, kept_from_agents, structure_task,
-};
+use tollgate_core::security::{self, Answers, Said, SetAside, State, Topic};
+use tollgate_core::structure::{Earlier, MAX_PROJECTS, Structure, Studied, kept_from_agents, structure_task};
 use tollgate_core::tree::{Manifest, remove_tree};
 
 use crate::actions::runs::{NewRun, RunDirs};
 use crate::actions::{change_sets, guides, journal, own_computer, rules, runs};
 use crate::integrations::OutcomeState;
 use crate::models::{
-    AgentRun, Organization, Project, ProjectUse, RunMode, RunStatus, StudiedProject, Study, SuggestedPlace, Suggestion,
-    SuggestionState, User,
+    AgentRun, Organization, Project, ProjectUse, RunMode, RunStatus, StudiedProject, Study, StudyKind, SuggestedPlace,
+    Suggestion, SuggestionState, User,
 };
+use crate::support::artifacts::StoredTopic;
 
 /// The longest a study may take: several projects are more to read than one change.
 const PATIENCE: Duration = Duration::from_secs(30 * 60);
 
 /// The most earlier suggestions a study is told of.
 const REMEMBERED: u64 = 60;
+
+/// The same for the points of a check-up, which has one for each that is open.
+const POINTS_REMEMBERED: u64 = 300;
+
+/// The most check-ups a page looks back at for the latest word on each list.
+const CHECKUPS_READ: u64 = 200;
 
 /// The projects of `organization` a study may read: those whose rules let a person's own
 /// Claude Code work on them.
@@ -73,15 +83,48 @@ pub async fn sandboxed(organization: &Organization) -> laravel::Result<Vec<Proje
     Ok(named)
 }
 
+/// What a study is asked for: how projects are built, or how one meets these security lists.
+#[derive(Clone, Debug)]
+pub enum About {
+    Structure,
+    Security(Vec<StoredTopic>),
+}
+
+impl About {
+    fn kind(&self) -> StudyKind {
+        match self {
+            About::Structure => StudyKind::Structure,
+            About::Security(_) => StudyKind::Security,
+        }
+    }
+
+    fn asked(self) -> Option<Json<Vec<StoredTopic>>> {
+        match self {
+            About::Structure => None,
+            About::Security(topics) => Some(Json(topics)),
+        }
+    }
+}
+
 /// Asks for a study of `projects` on `person`'s own computer, in place of one they asked
 /// for and didn't run. Callers authorize.
-pub async fn ask_for(organization: &Organization, person: &User, projects: &[Project]) -> laravel::Result<Study> {
+pub async fn ask_for(
+    organization: &Organization,
+    person: &User,
+    projects: &[Project],
+    about: About,
+) -> laravel::Result<Study> {
     let folders = folders(projects)?;
-    keep(organization, person, folders, None).await
+    keep(organization, person, folders, about, None).await
 }
 
 /// Has the agent the rules name study `projects` in the sandbox, now. Callers authorize.
-pub async fn start(organization: &Organization, person: &User, projects: &[Project]) -> laravel::Result<Study> {
+pub async fn start(
+    organization: &Organization,
+    person: &User,
+    projects: &[Project],
+    about: About,
+) -> laravel::Result<Study> {
     let mut studied = folders(projects)?;
     for (one, project) in studied.iter_mut().zip(projects) {
         let levels = rules::in_force(project).await?;
@@ -100,14 +143,18 @@ pub async fn start(organization: &Organization, person: &User, projects: &[Proje
             format!("The rules name no agent that studies {}.", project.name),
         ));
     };
-    refuse_second(organization.id, person).await?;
+    refuse_second(organization.id, person, about.kind()).await?;
+    let what = match about {
+        About::Structure => "Study the structure of",
+        About::Security(_) => "Check the security of",
+    };
     // Its title is in lists the run itself isn't shown in, so a project that is only for some
     // people isn't named there.
     let title = if projects.iter().any(|project| project.limited) && projects.len() > 1 {
-        format!("Study the structure of {} projects", projects.len())
+        format!("{what} {} projects", projects.len())
     } else {
         let names: Vec<&str> = projects.iter().map(|project| project.name.as_str()).collect();
-        format!("Study the structure of {}", names.join(", "))
+        format!("{what} {}", names.join(", "))
     };
     let (run, on_workers) = runs::record_study(
         project,
@@ -122,6 +169,7 @@ pub async fn start(organization: &Organization, person: &User, projects: &[Proje
             by_itself: None,
             team: None,
             tests_first: false,
+            security: Vec::new(),
         },
         &studied,
     )
@@ -130,15 +178,16 @@ pub async fn start(organization: &Organization, person: &User, projects: &[Proje
         .iter()
         .map(|one| json!({ "project": one.id, "rule_versions": one.rule_version_ids }))
         .collect();
-    let study = keep(organization, person, studied, Some(run.id)).await?;
+    let study = keep(organization, person, studied, about, Some(run.id)).await?;
     journal::record(&run, "study", json!({ "study": study.id, "reads": read })).await?;
     runs::launch_beside(run, on_workers).await?;
     Ok(study)
 }
 
-/// Refuses a study while an agent still does the one `person` asked for before.
-async fn refuse_second(organization_id: u64, person: &User) -> laravel::Result<()> {
-    match waiting(organization_id, person).await? {
+/// Refuses a study while an agent still does the one of its `kind` that `person` asked for
+/// before.
+async fn refuse_second(organization_id: u64, person: &User, kind: StudyKind) -> laravel::Result<()> {
+    match waiting(organization_id, person, kind).await? {
         Some(study) if study.agent_run_id.is_some() => Err(laravel::abort_with(
             422,
             "An agent still does the study you asked for before. Wait until it is done.",
@@ -180,11 +229,14 @@ async fn keep(
     organization: &Organization,
     person: &User,
     folders: Vec<StudiedProject>,
+    about: About,
     run: Option<u64>,
 ) -> laravel::Result<Study> {
-    refuse_second(organization.id, person).await?;
-    if let Some(mut waiting) = waiting(organization.id, person).await? {
+    let kind = about.kind();
+    refuse_second(organization.id, person, kind).await?;
+    if let Some(mut waiting) = waiting(organization.id, person, kind).await? {
         update!(waiting {
+            asked: about.asked(),
             projects: Json(folders),
             agent_run_id: run,
         })
@@ -194,6 +246,8 @@ async fn keep(
     create!(Study {
         organization_id: organization.id,
         requested_by_id: person.id,
+        kind,
+        asked: about.asked(),
         projects: Json(folders),
         agent_run_id: run,
     })
@@ -208,21 +262,31 @@ pub async fn done_by(run: &AgentRun) -> laravel::Result<Option<Study>> {
     Study::first_where(Study::agent_run_id.eq(run.id)).await
 }
 
-/// The study `person` asked for and hasn't run yet.
-pub async fn waiting(organization_id: u64, person: &User) -> laravel::Result<Option<Study>> {
+/// The study of its `kind` that `person` asked for and hasn't run yet.
+pub async fn waiting(organization_id: u64, person: &User, kind: StudyKind) -> laravel::Result<Option<Study>> {
     Study::first_where(
         Study::organization_id.eq(organization_id)
             & Study::requested_by_id.eq(person.id)
+            & Study::kind.eq(kind)
             & Study::finished_at.is_null(),
     )
     .await
 }
 
+/// The page a study of `kind` is asked for on, by its name and where it is.
+pub fn page(kind: StudyKind) -> (&'static str, &'static str) {
+    match kind {
+        StudyKind::Structure => ("Structure", "/structure"),
+        StudyKind::Security => ("Security", "/security"),
+    }
+}
+
 /// Why `study` can't be done on this computer now, if it can't.
 pub async fn refusal(study: &Study) -> laravel::Result<Option<String>> {
+    let (page, _) = page(study.kind);
     if study.finished_at.is_some() {
         return Ok(Some(format!(
-            "Study {} is done. Ask for a new one on the Structure page.",
+            "Study {} is done. Ask for a new one on the {page} page.",
             study.id
         )));
     }
@@ -235,9 +299,9 @@ pub async fn refusal(study: &Study) -> laravel::Result<Option<String>> {
     for studied in study.projects.iter() {
         let project = Project::find(studied.id).await?;
         let Some(project) = project.filter(|project| project.removed_at.is_none()) else {
-            return Ok(Some(
-                "One of its projects is gone. Ask for a new study on the Structure page.".into(),
-            ));
+            return Ok(Some(format!(
+                "One of its projects is gone. Ask for a new study on the {page} page."
+            )));
         };
         // The rules may have changed since it was asked for.
         if !own_computer::may_read(&project).await? {
@@ -250,8 +314,8 @@ pub async fn refusal(study: &Study) -> laravel::Result<Option<String>> {
     own_computer::stopped(study.requested_by_id).await
 }
 
-/// Has Claude Code on this computer do `study`. Returns how many changes it suggests, or
-/// why there is no study.
+/// Has Claude Code on this computer do `study`. Returns how many changes it suggests, or how
+/// many security points are open, or why there is no study.
 pub async fn run_here(mut study: Study) -> laravel::Result<Result<usize, String>> {
     if let Some(why) = refusal(&study).await? {
         return Err(laravel::abort_with(409, why));
@@ -304,9 +368,8 @@ async fn conclude(
     mut study: Study,
     answered: Result<(String, Files), String>,
 ) -> laravel::Result<Result<usize, String>> {
-    let folders: Vec<&str> = study.projects.iter().map(|studied| studied.folder.as_str()).collect();
     let read = match &answered {
-        Ok((answer, _)) => Structure::read(answer, &folders),
+        Ok((answer, _)) => suggested(&study, answer),
         Err(why) => Err(why.clone()),
     };
     let (read, seen) = match (read, answered) {
@@ -321,13 +384,79 @@ async fn conclude(
         }
     };
     let (answer, files) = seen;
-    keep_suggestions(&study, &read.suggestions, &files).await?;
+    keep_suggestions(&study, &read, &files).await?;
     update!(study {
         answer: Some(answer),
         finished_at: Some(laravel::now()),
     })
     .await?;
-    Ok(Ok(read.suggestions.len()))
+    Ok(Ok(read.len()))
+}
+
+/// What an answer suggests, whatever kind of study it is to.
+struct Suggested {
+    /// The folder of the project it is about.
+    project: String,
+    title: String,
+    why: String,
+    change: String,
+    size: &'static str,
+    places: Vec<Place>,
+    point: Option<String>,
+    weight: Option<&'static str>,
+}
+
+/// Reads an answer to `study`: a change for each thing the structure misses, or for each
+/// security point that is open. A point nobody answered for is one to look at, not to change.
+fn suggested(study: &Study, answer: &str) -> Result<Vec<Suggested>, String> {
+    let folders: Vec<&str> = study.projects.iter().map(|studied| studied.folder.as_str()).collect();
+    if study.kind == StudyKind::Structure {
+        let read = Structure::read(answer, &folders)?;
+        return Ok(read
+            .suggestions
+            .into_iter()
+            .map(|one| Suggested {
+                project: one.project,
+                title: one.title,
+                why: one.why,
+                change: one.change,
+                size: one.size.as_str(),
+                places: one.places,
+                point: None,
+                weight: None,
+            })
+            .collect());
+    }
+    let folder = folders.first().copied().unwrap_or_default();
+    Ok(Answers::read(answer, &asked(study)?)?
+        .points
+        .into_iter()
+        .filter(|said| said.state == State::Open)
+        .map(|said| Suggested {
+            project: folder.to_string(),
+            title: said.point.title,
+            why: said.why,
+            change: said.fix.unwrap_or(said.point.detail),
+            size: "",
+            places: said.places,
+            point: Some(said.point.key),
+            weight: Some(said.point.weight.as_str()),
+        })
+        .collect())
+}
+
+/// The security lists `study` goes through.
+fn asked(study: &Study) -> Result<Vec<Topic>, String> {
+    let stored = study.asked.as_ref().map_or(&[][..], |asked| &asked[..]);
+    stored
+        .iter()
+        .map(|topic| Topic::try_from(topic).map_err(|error| error.to_string()))
+        .collect()
+}
+
+/// The key of the list a point's key is under: `login` of `login.tries`.
+pub fn topic_of(point: &str) -> &str {
+    point.split_once('.').map_or(point, |(topic, _)| topic)
 }
 
 /// The files of each studied project, by its folder's name and a slash.
@@ -340,7 +469,7 @@ async fn read_projects(study: &mut Study, root: &Path) -> laravel::Result<Result
     let source = root.join("source");
     fs::create_dir(&source)?;
     let (studied, files, _) = lay_out(&study.projects, root, &source).await?;
-    let task = brief(&studied).await?;
+    let task = brief(study, &studied).await?;
     let at = root.join("task");
     task::spawn_blocking(move || fs::write(at, task)).await??;
     update!(study {
@@ -413,9 +542,44 @@ pub async fn seal(mut study: Study, run: &AgentRun, dirs: &RunDirs) -> laravel::
     .await?
 }
 
-/// What an agent that studies `studied` is asked.
-pub async fn brief(studied: &[StudiedProject]) -> laravel::Result<String> {
-    Ok(structure_task(&told(studied).await?, &earlier(studied).await?))
+/// What an agent that does `study` is asked about `studied`, its projects as they were laid out.
+pub async fn brief(study: &Study, studied: &[StudiedProject]) -> laravel::Result<String> {
+    if study.kind == StudyKind::Structure {
+        let earlier = earlier(studied, StudyKind::Structure).await?;
+        return Ok(structure_task(&told(studied).await?, &earlier));
+    }
+    let Some(one) = studied.first() else {
+        return Err(laravel::Error::msg("a check-up is of one project"));
+    };
+    let asked = asked(study).map_err(laravel::Error::msg)?;
+    let project = Project::find_or_fail(one.id).await?;
+    let mut uses = Vec::new();
+    for link in ProjectUse::query()
+        .filter(ProjectUse::project_id.eq(project.id))
+        .order_by(ProjectUse::id.asc())
+        .get()
+        .await?
+    {
+        let used = Project::find_or_fail(link.used_project_id).await?;
+        // Whoever reads the answer may not know of one that is only for some people.
+        if used.removed_at.is_none() && !used.limited {
+            uses.push((used.name, link.how));
+        }
+    }
+    let decided: Vec<SetAside> = earlier(studied, StudyKind::Security)
+        .await?
+        .into_iter()
+        .map(|one| SetAside {
+            title: one.title,
+            outcome: one.outcome,
+        })
+        .collect();
+    let told = security::Project {
+        name: one.folder.clone(),
+        uses,
+        scope: rules::combine(&rules::in_force(&project).await?)?.scope,
+    };
+    Ok(security::checkup_task(&told, &asked, &decided))
 }
 
 /// The projects with the links people drew between them.
@@ -443,15 +607,27 @@ async fn told(studied: &[StudiedProject]) -> laravel::Result<Vec<Studied>> {
     Ok(told)
 }
 
-/// What became of the latest suggestions for these projects.
-async fn earlier(studied: &[StudiedProject]) -> laravel::Result<Vec<Earlier>> {
-    let ids: Vec<u64> = studied.iter().map(|one| one.id).collect();
-    let suggestions = Suggestion::query()
-        .filter(Suggestion::project_id.is_in(ids) & Suggestion::state.ne(SuggestionState::Replaced))
-        .latest(Suggestion::id)
-        .limit(REMEMBERED)
-        .get()
-        .await?;
+/// The latest suggestions a study of `kind` made for `projects` that weren't replaced.
+async fn remembered(projects: Vec<u64>, kind: StudyKind) -> laravel::Result<Vec<Suggestion>> {
+    let all = Suggestion::query()
+        .filter(Suggestion::project_id.is_in(projects) & Suggestion::state.ne(SuggestionState::Replaced))
+        .latest(Suggestion::id);
+    match kind {
+        StudyKind::Structure => all.filter(Suggestion::point.is_null()).limit(REMEMBERED),
+        StudyKind::Security => all.filter(Suggestion::point.is_not_null()).limit(POINTS_REMEMBERED),
+    }
+    .get()
+    .await
+}
+
+/// What became of the latest suggestions for these projects. Of a security point, only the
+/// latest word, and nothing while nobody decided: whoever checks finds it again, or doesn't.
+async fn earlier(studied: &[StudiedProject], kind: StudyKind) -> laravel::Result<Vec<Earlier>> {
+    let mut suggestions = remembered(studied.iter().map(|one| one.id).collect(), kind).await?;
+    if kind == StudyKind::Security {
+        let mut seen = BTreeSet::new();
+        suggestions.retain(|one| seen.insert(one.point.clone()) && one.state != SuggestionState::Open);
+    }
     let mut earlier = Vec::new();
     for suggestion in suggestions {
         let Some(project) = studied.iter().find(|one| one.id == suggestion.project_id) else {
@@ -478,14 +654,27 @@ async fn earlier(studied: &[StudiedProject]) -> laravel::Result<Vec<Earlier>> {
     Ok(earlier)
 }
 
-/// Keeps what a study suggests, in place of what was still open for the same projects.
+/// Keeps what a study suggests, in place of what was still open for the same projects. Of
+/// security points, only those on the lists it went through.
 async fn keep_suggestions(study: &Study, suggestions: &[Suggested], files: &Files) -> laravel::Result<()> {
+    let topics: Vec<&str> = study
+        .asked
+        .iter()
+        .flat_map(|asked| asked.iter().map(|topic| topic.key.as_str()))
+        .collect();
     let ids: Vec<u64> = study.projects.iter().map(|one| one.id).collect();
     let open = Suggestion::query()
         .filter(Suggestion::project_id.is_in(ids) & Suggestion::state.eq(SuggestionState::Open))
         .get()
         .await?;
     for mut suggestion in open {
+        let same = match &suggestion.point {
+            None => study.kind == StudyKind::Structure,
+            Some(point) => topics.contains(&topic_of(point)),
+        };
+        if !same {
+            continue;
+        }
         update!(suggestion {
             state: SuggestionState::Replaced
         })
@@ -518,7 +707,9 @@ async fn keep_suggestions(study: &Study, suggestions: &[Suggested], files: &File
             title: &suggestion.title,
             why: &suggestion.why,
             change: &suggestion.change,
-            size: suggestion.size.as_str(),
+            size: suggestion.size,
+            point: suggestion.point.clone(),
+            weight: suggestion.weight,
             places: Json(places),
             state: SuggestionState::Open,
         })
@@ -608,7 +799,10 @@ pub async fn task(suggestion: &Suggestion) -> laravel::Result<String> {
         suggestion.why, suggestion.change
     ));
     if !suggestion.places.is_empty() {
-        task.push_str("\nFiles it would change:\n");
+        task.push_str(match suggestion.point {
+            None => "\nFiles it would change:\n",
+            Some(_) => "\nWhere it was found:\n",
+        });
         for place in suggestion.places.iter() {
             match place.line {
                 Some(line) => task.push_str(&format!("- {}, line {line}\n", place.path)),
@@ -616,9 +810,10 @@ pub async fn task(suggestion: &Suggestion) -> laravel::Result<String> {
             }
         }
     }
-    task.push_str(
-        "\nThis changes how the code is arranged, not what it does. First check that the reason still holds. Keep the change as small as it can be, and leave everything else as it is.",
-    );
+    task.push_str(match suggestion.point {
+        None => "\nThis changes how the code is arranged, not what it does. First check that the reason still holds. Keep the change as small as it can be, and leave everything else as it is.",
+        Some(_) => "\nA security check-up found this. First check that it is still so, and look for the same in other places. Use what the project and its framework have before you write your own. Keep the change as small as it can be, and leave everything else as it is.",
+    });
     Ok(task)
 }
 
@@ -652,11 +847,15 @@ pub async fn turn_down(mut suggestion: Suggestion, reason: Option<String>, perso
     Ok(())
 }
 
-/// The latest study of `organization` that can be read, as its page draws it. One that read
+/// The latest study of the structure of `organization` that can be read, as its page draws it. One that read
 /// a project beyond those in `seen` says something about it, so it isn't shown.
 pub async fn latest(organization: &Organization, seen: &[u64]) -> laravel::Result<Option<Value>> {
     let study = Study::query()
-        .filter(Study::organization_id.eq(organization.id) & Study::answer.is_not_null())
+        .filter(
+            Study::organization_id.eq(organization.id)
+                & Study::kind.eq(StudyKind::Structure)
+                & Study::answer.is_not_null(),
+        )
         .latest(Study::id)
         .first()
         .await?;
@@ -690,17 +889,12 @@ pub async fn latest(organization: &Organization, seen: &[u64]) -> laravel::Resul
     })))
 }
 
-/// The suggestions of `organization` that are open or were decided, the open ones first in
-/// the order the study gave them.
-pub async fn suggestions(projects: &[Project]) -> laravel::Result<Vec<Value>> {
-    let ids: Vec<u64> = projects.iter().map(|project| project.id).collect();
-    let mut suggestions = Suggestion::query()
-        .filter(Suggestion::project_id.is_in(ids) & Suggestion::state.ne(SuggestionState::Replaced))
-        .latest(Suggestion::id)
-        .limit(REMEMBERED)
-        .get()
-        .await?;
-    suggestions.sort_by_key(|one| (one.state != SuggestionState::Open, one.id));
+/// The suggestions studies of `kind` made for `projects` that are open or were decided, the
+/// open ones first: the heaviest points before the others, then in the order they were given.
+pub async fn suggestions(projects: &[Project], kind: StudyKind) -> laravel::Result<Vec<Value>> {
+    let mut suggestions = remembered(projects.iter().map(|project| project.id).collect(), kind).await?;
+    let weight = |one: &Suggestion| one.weight.as_deref().and_then(Severity::parse);
+    suggestions.sort_by_key(|one| (one.state != SuggestionState::Open, Reverse(weight(one)), one.id));
     let mut scopes = BTreeMap::new();
     for project in projects {
         scopes.insert(project.id, scope_of(project).await?);
@@ -722,6 +916,8 @@ pub async fn suggestions(projects: &[Project]) -> laravel::Result<Vec<Value>> {
             "why": suggestion.why,
             "change": suggestion.change,
             "size": suggestion.size,
+            "point": suggestion.point,
+            "weight": suggestion.weight,
             "places": suggestion.places,
             "state": suggestion.state,
             "reason": suggestion.reason,
@@ -732,4 +928,87 @@ pub async fn suggestions(projects: &[Project]) -> laravel::Result<Vec<Value>> {
         }));
     }
     Ok(shown)
+}
+
+/// The latest word on one security list of a project, from the last check-up that went through
+/// it and could be read.
+pub struct CheckedList {
+    pub topic: StoredTopic,
+    pub points: Vec<Said>,
+    pub at: Option<Timestamp>,
+}
+
+/// How one project stands against the security lists it was checked against.
+pub struct Checkup {
+    pub project_id: u64,
+    /// The latest check-up, its commit and what it said of the whole.
+    pub study: u64,
+    pub by: u64,
+    pub commit: Option<String>,
+    pub summary: String,
+    pub lists: Vec<CheckedList>,
+}
+
+/// The check-ups of `projects`, each as far as it goes. A check-up of a few lists says nothing
+/// about the others, so those keep what an earlier one said.
+pub async fn checkups(organization_id: u64, projects: &[Project]) -> laravel::Result<Vec<Checkup>> {
+    let studies = Study::query()
+        .filter(
+            Study::organization_id.eq(organization_id)
+                & Study::kind.eq(StudyKind::Security)
+                & Study::answer.is_not_null(),
+        )
+        .latest(Study::id)
+        .limit(CHECKUPS_READ)
+        .get()
+        .await?;
+    let order: Vec<String> = security::lists().into_iter().map(|topic| topic.key).collect();
+    let mut found: Vec<Checkup> = Vec::new();
+    for study in studies {
+        let Some(studied) = study.projects.first() else {
+            continue;
+        };
+        if !projects.iter().any(|project| project.id == studied.id) {
+            continue;
+        }
+        let read = asked(&study).and_then(|asked| Answers::read(study.answer.as_deref().unwrap_or_default(), &asked));
+        let Ok(answers) = read else { continue };
+        let known = found.iter().position(|one| one.project_id == studied.id);
+        let checkup = match known {
+            Some(index) => &mut found[index],
+            None => {
+                found.push(Checkup {
+                    project_id: studied.id,
+                    study: study.id,
+                    by: study.requested_by_id,
+                    commit: studied.commit.clone(),
+                    summary: answers.summary.clone(),
+                    lists: Vec::new(),
+                });
+                let last = found.len() - 1;
+                &mut found[last]
+            }
+        };
+        for topic in study.asked.iter().flat_map(|asked| &asked.0) {
+            if checkup.lists.iter().any(|list| list.topic.key == topic.key) {
+                continue;
+            }
+            checkup.lists.push(CheckedList {
+                topic: topic.clone(),
+                points: answers
+                    .points
+                    .iter()
+                    .filter(|said| topic_of(&said.point.key) == topic.key)
+                    .cloned()
+                    .collect(),
+                at: study.finished_at,
+            });
+        }
+    }
+    for checkup in &mut found {
+        checkup
+            .lists
+            .sort_by_key(|list| order.iter().position(|key| *key == list.topic.key));
+    }
+    Ok(found)
 }

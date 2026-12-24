@@ -2,7 +2,7 @@ use laravel::prelude::*;
 use laravel::validation::invalid;
 
 use crate::actions::studies;
-use crate::models::{Suggestion, SuggestionPolicy, User};
+use crate::models::{StudyKind, Suggestion, SuggestionPolicy, User};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -23,6 +23,10 @@ pub async fn store(
         invalid!(reason => "Write it in plain words, on one line.");
     }
     let reason = reason.visible.trim();
+    let (kind, status) = match suggestion.point {
+        None => (StudyKind::Structure, "Turned down. The next study is told."),
+        Some(_) => (StudyKind::Security, "Set aside. The next check-up is told."),
+    };
     studies::turn_down(suggestion, (!reason.is_empty()).then(|| reason.to_string()), &user).await?;
-    Ok(Redirect::to("/structure").with("status", "Turned down. The next study is told."))
+    Ok(Redirect::to(studies::page(kind).1).with("status", status))
 }

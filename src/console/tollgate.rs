@@ -80,6 +80,7 @@ pub async fn run(
                 see_first: !start_at_once,
             }),
             tests_first,
+            security: Vec::new(),
         },
     )
     .await?;

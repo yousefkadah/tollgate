@@ -107,6 +107,7 @@ fn new_run(see_first: bool) -> NewRun {
         by_itself: None,
         team: Some(Wanted { see_first }),
         tests_first: false,
+        security: Vec::new(),
     }
 }
 
@@ -202,6 +203,11 @@ async fn a_team_makes_one_change_with_one_approval(app: Application) -> laravel:
         teams::parts(run.id).await?.is_empty(),
         "nobody starts before the plan is read"
     );
+    // They are told a moment after the run waits, and the page that started it answered before.
+    let started = Instant::now();
+    while notifications.sent::<Notice>().is_empty() && started.elapsed() < Duration::from_secs(30) {
+        task::sleep(Duration::from_millis(20)).await;
+    }
     notifications.assert_sent_to::<Notice>(&Person::of(&place.engineer).await?);
 
     let page = app.get(format!("/runs/{}", run.id)).acting_as(&place.engineer).await;

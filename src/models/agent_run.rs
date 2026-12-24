@@ -10,7 +10,7 @@ use crate::actions::studies;
 use crate::integrations::{DeliveryRecord, Review, TicketSource};
 use crate::models::organization::access_in;
 use crate::models::{Project, Role, RouteConsidered, User};
-use crate::support::artifacts::{StoredChange, StoredReport};
+use crate::support::artifacts::{RunSecurity, StoredChange, StoredReport};
 
 /// One agent run, from ticket to delivered change. Not `Run`: that name belongs to the
 /// workflow API.
@@ -119,6 +119,10 @@ pub struct AgentRun {
     /// The project's lessons as its agents were told them. `None` if there were none, and on
     /// a part, which was told its team's.
     pub lessons: Option<Json<Vec<crate::models::ToldLesson>>>,
+    /// The security lists its agents were told, and those its change turned out to touch.
+    /// `None` if there are none, and on a part, which was told its team's.
+    #[serde(skip)]
+    pub security: Option<Json<RunSecurity>>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

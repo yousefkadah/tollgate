@@ -39,6 +39,7 @@ pub mod rules;
 pub mod runs;
 pub mod scorecards;
 pub mod second_step;
+pub mod security;
 pub mod setup;
 pub mod studies;
 pub mod teams;

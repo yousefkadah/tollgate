@@ -18,7 +18,7 @@ use crate::actions::waiting::{self, Kind};
 use crate::actions::{lessons, metrics, own_computer, progress, rules, studies, teams};
 use crate::models::{
     AgentRun, AgentRunPolicy, Improvement, ImprovementState, LessonState, Organization, OrganizationPolicy, Project,
-    RuleSet, RuleVersion, RuleVersionPolicy, RunEvent, RunStatus, User,
+    RuleSet, RuleVersion, RuleVersionPolicy, RunEvent, RunStatus, StudyKind, User,
 };
 use crate::support::artifacts::StoredChangeKind;
 
@@ -411,8 +411,11 @@ async fn proposals(organization: &Organization, user: &User) -> laravel::Result<
         .limit(LISTED)
         .get()
         .await?;
-    let mut suggestions = studies::suggestions(&projects).await?;
+    let mut suggestions = studies::suggestions(&projects, StudyKind::Structure).await?;
     suggestions.retain(|suggestion| suggestion["state"] == "open");
+    let mut points = studies::suggestions(&projects, StudyKind::Security).await?;
+    points.retain(|point| point["state"] == "open");
+    points.truncate(usize::try_from(LISTED).unwrap_or(usize::MAX));
 
     let facts = json!({
         "from_errors_and_incidents": improvements.iter().map(|improvement| json!({
@@ -429,6 +432,13 @@ async fn proposals(organization: &Organization, user: &User) -> laravel::Result<
             "can_be_started": suggestion["startable"],
             "page": format!("{}/structure", app_url()),
         })).collect::<Vec<_>>(),
+        "open_points_of_security_check_ups": points.iter().map(|point| json!({
+            "suggestion": point["id"],
+            "project": name(point["project_id"].as_u64().unwrap_or_default()),
+            "how_bad": point["weight"],
+            "can_be_started": point["startable"],
+            "page": format!("{}/security", app_url()),
+        })).collect::<Vec<_>>(),
     });
     let mut parts: Vec<Option<Part>> = improvements
         .iter()
@@ -437,7 +447,7 @@ async fn proposals(organization: &Organization, user: &User) -> laravel::Result<
             Part::of(format!("Proposal {}", improvement.id), Some(&text), PRINTED)
         })
         .collect();
-    parts.extend(suggestions.iter().map(|suggestion| {
+    parts.extend(suggestions.iter().chain(&points).map(|suggestion| {
         let said = |key: &str| suggestion[key].as_str().unwrap_or_default();
         let text = format!("{}\n\n{}\n\n{}", said("title"), said("why"), said("change"));
         Part::of(format!("Suggestion {}", suggestion["id"]), Some(&text), PRINTED)

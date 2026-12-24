@@ -7,8 +7,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tollgate_core::audit::Audit;
 use tollgate_core::hash::Digest;
-use tollgate_core::review::{Assessment, Requirement, Shortfall, Verdict};
+use tollgate_core::review::{Assessment, Requirement, Severity, Shortfall, Verdict};
 use tollgate_core::sandbox::Exit;
+use tollgate_core::security::{Found, Point, Topic};
 use tollgate_core::tree::{Change, ChangeKind, Entry, EntryKind};
 use tollgate_core::verify::{self, CheckResult, Report};
 
@@ -134,6 +135,129 @@ impl StoredAudit {
             .filter(|file| file.fate != "kept")
             .map(|file| file.path.clone())
             .collect()
+    }
+}
+
+/// A security list as an agent was told it or asked about it, every word of it: Tollgate's
+/// lists change with its versions.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredTopic {
+    pub key: String,
+    pub name: String,
+    pub about: String,
+    pub points: Vec<StoredPoint>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredPoint {
+    pub key: String,
+    pub title: String,
+    pub detail: String,
+    /// `medium`, `high` or `critical`.
+    pub weight: String,
+}
+
+/// The security lists that are about one run.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunSecurity {
+    pub lists: Vec<StoredTopic>,
+    /// Why its agents were told a list, for each they were told.
+    pub told: Vec<StoredFound>,
+    /// What its change touches, once there is one.
+    #[serde(default)]
+    pub touched: Vec<StoredFound>,
+}
+
+/// Why a security list is about a run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredFound {
+    /// The list's key.
+    pub topic: String,
+    pub how: FoundHow,
+    /// The phrase that told it, where words did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<String>,
+    /// The changed file the phrase is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FoundHow {
+    /// The words of its task.
+    Task,
+    /// A person added it.
+    Person,
+    /// It was about the attempt before.
+    Earlier,
+    /// The change itself.
+    Change,
+}
+
+impl From<&Topic> for StoredTopic {
+    fn from(topic: &Topic) -> Self {
+        StoredTopic {
+            key: topic.key.clone(),
+            name: topic.name.clone(),
+            about: topic.about.clone(),
+            points: topic
+                .points
+                .iter()
+                .map(|point| StoredPoint {
+                    key: point.key.clone(),
+                    title: point.title.clone(),
+                    detail: point.detail.clone(),
+                    weight: point.weight.as_str().to_string(),
+                })
+                .collect(),
+        }
+    }
+}
+
+impl TryFrom<&StoredTopic> for Topic {
+    type Error = Malformed;
+
+    fn try_from(stored: &StoredTopic) -> Result<Self, Malformed> {
+        let points = stored
+            .points
+            .iter()
+            .map(|point| {
+                Ok(Point {
+                    key: point.key.clone(),
+                    title: point.title.clone(),
+                    detail: point.detail.clone(),
+                    weight: Severity::parse(&point.weight).ok_or(Malformed("security point's weight"))?,
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Topic {
+            key: stored.key.clone(),
+            name: stored.name.clone(),
+            about: stored.about.clone(),
+            points,
+        })
+    }
+}
+
+impl StoredFound {
+    pub fn new(found: Found, how: FoundHow) -> StoredFound {
+        StoredFound {
+            topic: found.topic,
+            how,
+            word: Some(found.word),
+            path: found.path,
+        }
+    }
+
+    /// One that no words told.
+    pub fn plain(topic: &str, how: FoundHow) -> StoredFound {
+        StoredFound {
+            topic: topic.to_string(),
+            how,
+            word: None,
+            path: None,
+        }
     }
 }
 

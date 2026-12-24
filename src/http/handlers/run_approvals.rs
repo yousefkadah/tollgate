@@ -9,6 +9,9 @@ use crate::models::{AgentRun, AgentRunPolicy, User};
 pub struct ApproveRun {
     #[validate(required, max_length(32))]
     code: String,
+    /// The open points of the security check the approver ticked, by key.
+    #[serde(default)]
+    looked_at: Vec<String>,
 }
 
 pub async fn store(
@@ -17,7 +20,8 @@ pub async fn store(
     Valid(form): Valid<ApproveRun>,
 ) -> laravel::Result<Redirect> {
     let run = agent_run.clone();
-    let still_needed = stages::carry_out(async move { stages::approve(&run, &user, &form.code).await }).await?;
+    let still_needed =
+        stages::carry_out(async move { stages::approve(&run, &user, &form.code, &form.looked_at).await }).await?;
     let status = if still_needed.is_empty() {
         "Approved. Tollgate is delivering the change.".to_string()
     } else {

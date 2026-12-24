@@ -10,7 +10,7 @@ use crate::actions::live_map::LoopRules;
 use crate::actions::project_choice::Choice;
 use crate::actions::runs::{self as stages, NewRun};
 use crate::actions::{
-    change_sets, guides, lessons, own_computer, plans, progress, project_uses, rules, studies, teams,
+    change_sets, guides, lessons, own_computer, plans, progress, project_uses, rules, security, studies, teams,
 };
 use crate::integrations::{Connection, TicketSource, tickets};
 use crate::models::{
@@ -18,7 +18,7 @@ use crate::models::{
     Project, ProjectPolicy, Provider, RuleSet, RuleSetPolicy, RuleVersion, RunEvent, RunMode, RunStatus, Suggestion,
     SuggestionPolicy, User,
 };
-use crate::support::artifacts::StoredRequirement;
+use crate::support::artifacts::{StoredRequirement, StoredTopic};
 use tollgate_core::own_computer::Window;
 use tollgate_core::review::DEFAULT_ATTEMPTS;
 
@@ -69,6 +69,9 @@ pub struct StartRun {
     /// Whether another agent writes the tests first.
     #[serde(default)]
     tests_first: bool,
+    /// The security lists the person added to those the task touches by its words.
+    #[serde(default)]
+    security: Vec<String>,
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
@@ -221,6 +224,7 @@ pub async fn create(
 
     // The task that carries out what a study suggested.
     let mut suggested = None;
+    let mut suggested_lists = Vec::new();
     if let Some(id) = preview.suggestion
         && let Some(suggestion) = Suggestion::find(id).await?
         && Some(suggestion.project_id) == preview.project_id
@@ -228,6 +232,12 @@ pub async fn create(
         && studies::startable(&suggestion).await?
     {
         suggested = Some(studies::task(&suggestion).await?);
+        suggested_lists.extend(
+            suggestion
+                .point
+                .as_deref()
+                .map(|point| studies::topic_of(point).to_string()),
+        );
     }
 
     let mut own_computer = Vec::new();
@@ -272,6 +282,7 @@ pub async fn create(
         );
     }
 
+    let lists: Vec<StoredTopic> = tollgate_core::security::lists().iter().map(StoredTopic::from).collect();
     Ok(inertia::render(
         "Runs/Create",
         props! {
@@ -281,6 +292,8 @@ pub async fn create(
             agentText => agent_text,
             followOn => follow_on,
             suggested,
+            suggestedLists => suggested_lists,
+            securityLists => lists,
             previewError => preview_error,
             ownComputer => own_computer,
             teamSizes => team_sizes,
@@ -359,6 +372,14 @@ pub async fn store(
         None => None,
     };
 
+    if let Some(why) = security::unknown(&form.security) {
+        invalid!(security => why);
+    }
+    let mut lists = form.security.clone();
+    // The words of the task may no longer say what the point is about.
+    let point = suggestion.as_ref().and_then(|suggestion| suggestion.point.as_deref());
+    lists.extend(point.map(|point| studies::topic_of(point).to_string()));
+
     let submitted = stages::submit_beside(
         &project,
         &user,
@@ -374,6 +395,7 @@ pub async fn store(
                 see_first: !form.start_at_once,
             }),
             tests_first: form.tests_first,
+            security: lists,
         },
         follows,
     )
@@ -415,16 +437,20 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
     }
 
     let awaiting = agent_run.status == RunStatus::AwaitingApproval;
-    let (code, still_needed) = if awaiting {
+    let (code, still_needed, assessment) = if awaiting {
         let change = stages::assess_for_page(&agent_run).await?;
         let still_needed: Vec<StoredRequirement> = stages::still_needed(&agent_run, &change.assessment)
             .await?
             .iter()
             .map(StoredRequirement::from)
             .collect();
-        (Some(change.candidate.confirmation_code()), still_needed)
+        (
+            Some(change.candidate.confirmation_code()),
+            still_needed,
+            Some(change.assessment),
+        )
     } else {
-        (None, Vec::new())
+        (None, Vec::new(), None)
     };
     let can_approve = awaiting
         && user.can(AgentRunPolicy::approve, &agent_run).await?
@@ -489,6 +515,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
         false => None,
     };
     let guide = guides::shown(&agent_run, &user).await?;
+    let security = security::shown(&agent_run, &user, assessment.as_ref()).await?;
     // Only a change that is there to read says anything about the projects that use it.
     let mut used_by = Vec::new();
     if agent_run.mode == RunMode::Build && agent_run.patch.is_some() && !agent_run.is_part() {
@@ -543,6 +570,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             takeHome => take_home,
             // Not `guide`: every page gets the setup guide by that name.
             changeGuide => guide,
+            security,
             usedBy => used_by,
             changeSet => change_sets::of(&agent_run, &user).await?,
             mayLetGo => may_let_go,

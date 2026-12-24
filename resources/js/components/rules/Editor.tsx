@@ -92,6 +92,7 @@ const isEmptyReview = (review: ReviewDocument) =>
     review.high_risk === null &&
     (review.reviewers ?? []).length === 0 &&
     review.guide === undefined &&
+    review.security === undefined &&
     review.attempts == null;
 
 const nameProblem = (name: string) =>
@@ -345,6 +346,17 @@ export function readDocument(value: unknown): RuleDocument | string {
         ) {
             return '“review.guide” needs an “agent”.';
         }
+        if (
+            review.security != null &&
+            !(
+                isRecord(review.security) &&
+                isText(review.security.agent) &&
+                paths(review.security.command ?? []) &&
+                isWhole(review.security.approvals ?? 1)
+            )
+        ) {
+            return '“review.security” needs an “agent”.';
+        }
         if (review.attempts != null && !(isWhole(review.attempts) && review.attempts >= 1 && review.attempts <= 10)) {
             return '“review.attempts” must be null or a whole number from 1 to 10.';
         }
@@ -405,6 +417,14 @@ export function problems(document: RuleDocument): string[] {
     const guide = document.review?.guide;
     if (guide && (guide.agent === 'command' || guide.agent === 'acp') && (guide.command ?? []).length === 0) {
         found.push('Review guide: its agent needs a command to run.');
+    }
+    const security = document.review?.security;
+    if (
+        security &&
+        (security.agent === 'command' || security.agent === 'acp') &&
+        (security.command ?? []).length === 0
+    ) {
+        found.push('Security check: its agent needs a command to run.');
     }
     const study = document.study;
     if (study && (study.agent === 'command' || study.agent === 'acp') && (study.command ?? []).length === 0) {
@@ -1247,6 +1267,64 @@ export default function RulesEditor({ document, onChange, options, closedTests =
                     />
                 </Field>
                 <Field
+                    label="Security check"
+                    htmlFor="review_security"
+                    hint="When a change is about login, payments, customer data or another security list, an agent goes through that list. A point it leaves open asks for the approvals you pick here, and whoever approves has to look at it."
+                >
+                    <AgentThatReads
+                        id="review_security"
+                        value={review?.security}
+                        onChange={(named) =>
+                            setReview({
+                                security: named && {
+                                    approvals:
+                                        review?.security?.approvals ??
+                                        (document.requester_may_approve === false ? 2 : 1),
+                                    role: review?.security?.role ?? null,
+                                    ...named,
+                                },
+                            })
+                        }
+                        agents={options.agents}
+                        commandLabel="The command that checks the security"
+                        placeholder="check-security"
+                    />
+                    {review?.security && (
+                        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-paper p-3 text-sm">
+                            <span>An open point needs</span>
+                            <Stepper
+                                label="approvals for an open security point"
+                                value={review.security.approvals}
+                                min={1}
+                                max={10}
+                                onChange={(approvals) => setReview({ security: { ...review.security!, approvals } })}
+                            />
+                            <span>approvals from</span>
+                            <select
+                                aria-label="Who approves open security points"
+                                value={review.security.role ?? ''}
+                                onChange={(event) =>
+                                    setReview({ security: { ...review.security!, role: event.target.value || null } })
+                                }
+                                className={selectClass}
+                            >
+                                {roleOptions.map((option) => (
+                                    <option key={option.value} value={option.value}>
+                                        {option.value ? roleLabels[option.value]?.many : 'anyone who approves'}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    )}
+                    {review?.security && (
+                        <p className="mt-2 text-xs text-muted">
+                            {review.security.approvals > 1
+                                ? 'So more than one person decides about an open point. Without that many, nobody can approve such a change.'
+                                : 'One is what any change needs anyway: whoever approves still has to tick each open point. Pick 2 to have a second person look.'}
+                        </p>
+                    )}
+                </Field>
+                <Field
                     label="Review guide"
                     htmlFor="review_guide"
                     hint="An agent explains each change on its page: what happens before and now, and what it does to speed. It only explains. With Claude Code on your computer, Tollgate offers a guide without this."
@@ -1352,9 +1430,9 @@ export default function RulesEditor({ document, onChange, options, closedTests =
                     />
                 </Field>
                 <Field
-                    label="Agent that studies the structure"
+                    label="Agent that reads whole projects"
                     htmlFor="study"
-                    hint="On the Structure page, this agent reads projects together in the sandbox and suggests changes to how they are built. It can only read, and people start each one."
+                    hint="It studies how projects are built for the Structure page and goes through the security lists for the Security page, in the sandbox. It can only read, and people start each change it suggests."
                 >
                     <AgentThatReads
                         id="study"

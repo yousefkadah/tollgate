@@ -108,9 +108,20 @@ export function Badge({ value }: { value: string }) {
     );
 }
 
-export function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
+export function Section({
+    title,
+    children,
+    aside,
+    id,
+}: {
+    title: string;
+    children: ReactNode;
+    aside?: ReactNode;
+    /** What a link on the page goes to it by. */
+    id?: string;
+}) {
     return (
-        <section className="mb-8">
+        <section id={id} className="mb-8 scroll-mt-20">
             <div className="mb-3 flex items-baseline justify-between">
                 <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">{title}</h2>
                 {aside}
