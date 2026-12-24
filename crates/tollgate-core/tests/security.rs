@@ -155,7 +155,11 @@ fn what_a_change_takes_out_or_only_says_in_tests_and_words_does_not_count() {
 
     let spoken = adds(
         "src/a.rs",
-        &["// The password is checked elsewhere.", "use crate::webhooks::Webhook;", " * a refund"],
+        &[
+            "// The password is checked elsewhere.",
+            "use crate::webhooks::Webhook;",
+            " * a refund",
+        ],
     );
     assert!(found_in_change(&[changed("src/a.rs")], &spoken).is_empty());
 }

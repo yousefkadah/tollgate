@@ -43,6 +43,19 @@ describe('what someone did', () => {
         expect(says(entry('token.cancelled', token)).text).toBe('cancelled their API token ci');
     });
 
+    it('says which open security points somebody approved a change with', () => {
+        const looked = (keys: string[]) => ({ security: { looked_at: keys } });
+        expect(says(entry('approved', looked(['login.tries', 'login.hash']))).more).toBe(
+            'They looked at the 2 security points that were open',
+        );
+        expect(says(entry('approval.recorded', looked(['login.tries']))).more).toBe(
+            'They looked at the security point that was open',
+        );
+        expect(says(entry('approved', looked(['unchecked']))).more).toContain('Nobody could check');
+        expect(says(entry('approved', looked([]))).more).toBeUndefined();
+        expect(says(entry('approved')).more).toBeUndefined();
+    });
+
     it('leads to the run it is about and quotes what they wrote', () => {
         expect(says(entry('declined', { reason: 'Too wide' }, { run: 7 }))).toMatchObject({
             more: 'Too wide',

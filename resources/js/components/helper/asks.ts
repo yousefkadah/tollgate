@@ -110,6 +110,10 @@ const pages: Record<string, (props: Record<string, unknown>) => Ask[]> = {
         { says: 'Why do my runs stop?', reads: true },
         { says: 'What should an agent do next?', reads: true },
     ],
+    'Security/Index': () => [
+        { says: 'What should I fix first?', typed: 'Which open security point should I fix first?', reads: true },
+        { says: 'What does each list protect me from?' },
+    ],
     'Runs/Create': () => [
         { says: 'Write the task with me' },
         {

@@ -311,9 +311,11 @@ fn counts(path: &str) -> bool {
 /// costs little: a change that makes a feature has many lines about it.
 fn only_speaks(line: &str) -> bool {
     let line = line.trim_start();
-    ["//", "#", "*", "/*", "<!--", "--", "use ", "import ", "pub mod ", "mod "]
-        .iter()
-        .any(|start| line.starts_with(start))
+    [
+        "//", "#", "*", "/*", "<!--", "--", "use ", "import ", "pub mod ", "mod ",
+    ]
+    .iter()
+    .any(|start| line.starts_with(start))
 }
 
 #[derive(Default)]
