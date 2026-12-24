@@ -960,6 +960,8 @@ async fn an_agent_reaches_its_model_only_through_the_gateway(_app: Application) 
     assert_eq!(budget(&organization).await?.reserved_cents, 0);
     let networks = Command::new("docker")
         .args(["network", "ls", "--quiet", "--filter", "label=tollgate=egress"])
+        // Only this process's: other tests may run beside it.
+        .args(["--filter", &format!("name=^tollgate-{}-", std::process::id())])
         .output()
         .unwrap();
     assert!(networks.stdout.is_empty(), "the run's network was left behind");

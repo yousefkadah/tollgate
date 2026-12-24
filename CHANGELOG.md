@@ -2,7 +2,9 @@
 
 What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](docs/DECISIONS.md) says why.
 
-## Not released yet
+## 1.0.0-beta.4 (December 2026)
+
+The fourth beta. One command in your terminal asks what to do, starts the run and opens your own Claude Code. Your own GitHub account and your company's can be connected side by side, and each project uses the right one. A person still approves every change.
 
 **Start in the terminal**
 
@@ -20,6 +22,17 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - **Disconnecting one account leaves the others alone.** The Integrations page lists the projects that have no account now, with a button to choose one.
 - On the console, `tollgate:project` takes `--account` when several could be meant.
 - Your connections and projects stay as they are when you update: each project keeps the account it used.
+
+**Tried for real, and not yet**
+
+- Starting a run in the terminal was tried in a real terminal on a Mac, on made-up projects and with a stand-in for Claude Code. The runs it opens have worked with the real Claude Code before.
+- Several accounts side by side have only met a stand-in for GitHub, not two real accounts.
+- What the earlier betas hadn't tried is still so: an agent that writes the tests first and lessons for the next run with a real model, an agent that reaches its model on a Linux computer, connecting GitLab, Linear, Azure DevOps and Sentry by going there, pull requests followed up anywhere but GitHub, Codex on a ChatGPT plan, the setup helper's chat, E2B, Kata Containers and the model providers' own APIs.
+- Nobody outside the project has reviewed the threat model yet, so don't rely on it in production.
+
+**Upgrading from 1.0.0-beta.3**
+
+Stop Tollgate and back up your database. Unpack the new release beside the old one, copy your `.env` into it, and replace its empty `storage` folder with yours. Then run `./tollgate migrate`, and `./tollgate serve`. A database can't go back to beta.3 afterwards. There is nothing else to do: each project keeps the account it used.
 
 ## 1.0.0-beta.3 (December 2026)
 
