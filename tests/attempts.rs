@@ -106,7 +106,7 @@ async fn only_people_who_may_approve_can_decline_and_never_with_an_api_token(app
     let viewer = member(&fixture.organization, Role::Viewer).await?;
     let outsider = app::models::User::factory().create().await?;
     let chief = member(&fixture.organization, Role::ChiefEngineer).await?;
-    let (_, token) = tokens::issue(&chief, "ci", vec![Scope::SubmitRuns, Scope::ReadRuns]).await?;
+    let (_, token) = tokens::issue(&chief, "ci", vec![Scope::SubmitRuns, Scope::ReadRuns], 30).await?;
     let path = format!("/runs/{}/decline", fixture.run.id);
     let reason = [("reason", "No.")];
 
@@ -436,7 +436,7 @@ async fn only_people_who_may_approve_can_send_back_and_never_with_an_api_token(
     let viewer = member(&fixture.organization, Role::Viewer).await?;
     let outsider = app::models::User::factory().create().await?;
     let chief = member(&fixture.organization, Role::ChiefEngineer).await?;
-    let (_, token) = tokens::issue(&chief, "ci", vec![Scope::SubmitRuns, Scope::ReadRuns]).await?;
+    let (_, token) = tokens::issue(&chief, "ci", vec![Scope::SubmitRuns, Scope::ReadRuns], 30).await?;
     let path = format!("/runs/{}/send-back", fixture.run.id);
     let notes = [("notes", NOTES)];
 

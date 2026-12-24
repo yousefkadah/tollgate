@@ -24,7 +24,7 @@ pub async fn change_waiting(run: &AgentRun, assessment: &Assessment) {
     let result = async {
         let project = Project::find_or_fail(run.project_id).await?;
         let mut people = Vec::new();
-        for (role, user) in members(project.organization_id).await? {
+        for (role, user) in members_seeing(&project).await? {
             if role.approves_changes() && fills(role, &shortfalls) && runs::may_approve(run, &user).await? {
                 people.push(user);
             }
@@ -102,7 +102,7 @@ pub async fn run_stopped(run: &AgentRun, status: RunStatus) {
     let result = async {
         let project = Project::find_or_fail(run.project_id).await?;
         let mut people = Vec::new();
-        for (role, user) in members(project.organization_id).await? {
+        for (role, user) in members_seeing(&project).await? {
             let chief_hears = status == RunStatus::Blocked && role == Role::ChiefEngineer;
             if user.id == run.requested_by_id || chief_hears {
                 people.push(user);
@@ -120,18 +120,19 @@ pub async fn run_stopped(run: &AgentRun, status: RunStatus) {
 pub async fn rule_version_waiting(set: &RuleSet, version: &RuleVersion) {
     let result = async {
         let organization = Organization::find_or_fail(set.organization_id).await?;
-        let (scope, team) = match set.level {
-            RuleLevel::Org => ("Whole organization".to_string(), None),
+        let (scope, team, limited) = match set.level {
+            RuleLevel::Org => ("Whole organization".to_string(), None, false),
             RuleLevel::Team => (
                 format!("Team {}", set.team.as_deref().unwrap_or_default()),
                 set.team.clone(),
+                false,
             ),
             RuleLevel::Repo => match set.project_id {
                 Some(id) => {
                     let project = Project::find_or_fail(id).await?;
-                    (project.name, project.team)
+                    (project.name, project.team, project.limited)
                 }
-                None => ("Project".to_string(), None),
+                None => ("Project".to_string(), None, false),
             },
         };
         let mut people = Vec::new();
@@ -151,6 +152,7 @@ pub async fn rule_version_waiting(set: &RuleSet, version: &RuleVersion) {
             organization_id: organization.id,
             organization: organization.name.clone(),
             team,
+            limited,
             subject: Subject::RuleVersion { id: version.id },
             title: format!("{name}, version {}", version.number),
             project: scope,
@@ -169,7 +171,7 @@ pub async fn proposal_waiting(project: &Project, improvement: &Improvement) {
     let result = async {
         let organization = Organization::find_or_fail(project.organization_id).await?;
         let mut people = Vec::new();
-        for (role, user) in members(project.organization_id).await? {
+        for (role, user) in members_seeing(project).await? {
             if role.starts_runs() {
                 people.push(user);
             }
@@ -179,6 +181,7 @@ pub async fn proposal_waiting(project: &Project, improvement: &Improvement) {
             organization_id: organization.id,
             organization: organization.name.clone(),
             team: project.team.clone(),
+            limited: project.limited,
             subject: Subject::Proposal { id: improvement.id },
             title: ticket::headline(&improvement.title, TITLE_CHARS)
                 .unwrap_or_else(|| format!("Proposal #{}", improvement.id)),
@@ -290,6 +293,7 @@ async fn run_notice(
         organization_id: organization.id,
         organization: organization.name.clone(),
         team: project.team.clone(),
+        limited: project.limited,
         subject: Subject::Run { id: run.id },
         title: run_title(run),
         project: project.name.clone(),
@@ -310,6 +314,17 @@ fn fills(role: Role, shortfalls: &[Shortfall]) -> bool {
             .as_deref()
             .is_none_or(|needed| counts.contains(&needed))
     })
+}
+
+/// The members who see `project`.
+async fn members_seeing(project: &Project) -> laravel::Result<Vec<(Role, User)>> {
+    let mut seeing = Vec::new();
+    for (role, user) in members(project.organization_id).await? {
+        if project.seen_by(&user, role).await? {
+            seeing.push((role, user));
+        }
+    }
+    Ok(seeing)
 }
 
 async fn members(organization_id: u64) -> laravel::Result<Vec<(Role, User)>> {
@@ -344,6 +359,8 @@ async fn tell(notice: Notice, people: Vec<User>) -> laravel::Result<()> {
     for channel in channels
         .iter()
         .filter(|channel| channel.hears(notice.event, notice.team.as_deref()))
+        // A channel for everyone hears nothing about a project only some people see.
+        .filter(|channel| !notice.limited || channel.team.is_some())
     {
         log(notice.event, notification::to(channel).queue(notice.clone()).await);
     }

@@ -36,12 +36,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
         }
         organizations.push(Organization::find_or_fail(membership.organization_id).await?);
     }
-    let names: BTreeMap<u64, String> = organizations.iter().map(|o| (o.id, o.name.clone())).collect();
-    let projects = Project::query()
-        .filter(Project::organization_id.is_in(names.keys().copied().collect::<Vec<_>>()))
-        .get()
-        .await?;
-    let projects = choice.among(projects);
+    let projects = choice.among(Project::all_of(&user).await?);
     let ids: Vec<u64> = projects.iter().map(|project| project.id).collect();
     // A removed project's changes still count, but it is no longer on the map.
     let kept: Vec<Project> = projects
@@ -135,9 +130,11 @@ async fn overview(projects: &[Project], waiting: &Waiting) -> laravel::Result<Ve
 /// What a project's own dashboard says about it before its work: where it is, which
 /// projects it works with and which rules hold for it.
 async fn home(user: &User, project: &Project) -> laravel::Result<Value> {
+    let seen: Vec<u64> = Project::kept_of(user).await?.iter().map(|project| project.id).collect();
     let related = |links: Vec<(Project, ProjectUse)>| -> Vec<Value> {
         links
             .into_iter()
+            .filter(|(project, _)| seen.contains(&project.id))
             .map(|(project, link)| json!({ "id": project.id, "name": project.name, "how": link.how }))
             .collect()
     };

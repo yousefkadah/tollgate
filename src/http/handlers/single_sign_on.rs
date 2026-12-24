@@ -2,7 +2,9 @@ use laravel::auth::Auth;
 use laravel::auth::social;
 use laravel::model::{create, update};
 use laravel::prelude::*;
+use serde_json::{Value, json};
 
+use crate::actions::{journal, people};
 use crate::config::sso::Sso;
 use crate::http::handlers::dashboard;
 use crate::models::{Membership, Organization, User};
@@ -18,7 +20,7 @@ pub async fn redirect() -> laravel::Result<Redirect> {
 /// Signs the person in and sets their role from their groups, every time: someone
 /// removed from a group loses the role at their next sign-in, and someone with no mapped
 /// group loses access to the organization.
-pub async fn callback(auth: Auth<User>) -> laravel::Result<Redirect> {
+pub async fn callback(auth: Auth<User>, session: Session) -> laravel::Result<Redirect> {
     let config = laravel::config().section::<Sso>().clone();
     if !config.enabled() {
         return Err(laravel::abort(404));
@@ -47,7 +49,14 @@ pub async fn callback(auth: Auth<User>) -> laravel::Result<Redirect> {
     match (role_for(&config, &profile.raw), existing) {
         (None, existing) => {
             if let Some(membership) = existing {
-                membership.delete().await?;
+                let role = membership.role;
+                people::end(membership).await?;
+                tell(
+                    &organization,
+                    "person.removed",
+                    json!({ "person": people::named(&user), "role": role }),
+                )
+                .await?;
             }
             return Ok(Redirect::to("/login").with(
                 "status",
@@ -56,21 +65,43 @@ pub async fn callback(auth: Auth<User>) -> laravel::Result<Redirect> {
         }
         (Some(role), Some(mut membership)) => {
             if membership.role != role {
+                let before = membership.role;
                 update!(membership { role }).await?;
+                tell(
+                    &organization,
+                    "person.role_changed",
+                    json!({ "person": people::named(&user), "from": before, "to": role }),
+                )
+                .await?;
             }
         }
         (Some(role), None) => {
-            create!(Membership {
-                organization_id: organization.id,
-                user_id: user.id,
-                role,
-            })
+            people::admit(&organization, &user, role).await?;
+            tell(
+                &organization,
+                "person.joined",
+                json!({ "person": people::named(&user), "role": role }),
+            )
             .await?;
         }
     }
 
     auth.login(&user).await?;
+    session.put(VOUCHED_AT, laravel::now().timestamp().as_second());
+    people::signed_in(&user, "single_sign_on").await?;
     Ok(Redirect::intended(dashboard::index, ()))
+}
+
+/// When the identity provider vouched for whoever has this session, in seconds.
+pub const VOUCHED_AT: &str = "vouched_at";
+
+/// Writes down what the person's groups changed. Nobody here did it, the identity provider
+/// said so.
+async fn tell(organization: &Organization, kind: &str, mut said: Value) -> laravel::Result<()> {
+    said["by"] = Value::Null;
+    said["how"] = json!("single_sign_on");
+    journal::record_organization(organization.id, kind, said).await?;
+    Ok(())
 }
 
 /// The account this identity signs in to. An existing password account is linked by

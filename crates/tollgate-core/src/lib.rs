@@ -36,6 +36,10 @@
 //!   after it are told.
 //! - [`solo`]: when one person alone may approve their own rule change, and add projects
 //!   from the console.
+//! - [`people`]: what letting someone in or raising their role takes, who sees a project, and
+//!   how long a session or an API token holds.
+//! - [`second_step`]: the code that follows a password: which moments count, and that none
+//!   opens twice.
 //! - [`plan`]: a person's own ChatGPT plan: what a sign-in must prove, and the token
 //!   limits that stop it.
 //! - [`helper`]: what the setup helper, an AI model, may be told and may suggest.
@@ -79,6 +83,7 @@ pub mod lesson;
 pub mod model_key;
 pub mod own_computer;
 pub mod patch;
+pub mod people;
 pub mod plan;
 pub mod policy;
 pub mod request;
@@ -88,6 +93,7 @@ pub mod rules;
 pub mod sandbox;
 pub mod scope;
 pub mod seal;
+pub mod second_step;
 pub mod solo;
 pub mod structure;
 pub mod team;

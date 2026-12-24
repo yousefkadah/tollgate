@@ -130,7 +130,7 @@ async fn answer(
             Ok(raw) => raw,
             Err(why) => return Ok(Err(why)),
         };
-        let reply = read(organization, &raw, &written).await?;
+        let reply = read(organization, user, &raw, &written).await?;
         let Some(why) = reply.refused.as_ref().filter(|_| !told) else {
             break reply;
         };
@@ -217,7 +217,7 @@ pub async fn hand_in(
         None => return Ok(Err("It has fields without a form.".into())),
     };
     let draft = match &suggestion {
-        Some(suggestion) => match drafts::draft(organization, suggestion, &[]).await? {
+        Some(suggestion) => match drafts::draft(organization, user, suggestion, &[]).await? {
             Ok(draft) => Some(draft),
             Err(why) => return Ok(Err(why)),
         },
@@ -246,12 +246,12 @@ struct Reply {
     refused: Option<String>,
 }
 
-async fn read(organization: &Organization, raw: &str, written: &[&str]) -> laravel::Result<Reply> {
+async fn read(organization: &Organization, user: &User, raw: &str, written: &[&str]) -> laravel::Result<Reply> {
     let (text, suggestion) = drafts::split(raw);
     let (suggestion, draft, refused) = match suggestion {
         None => (None, None, None),
         Some(Err(why)) => (None, None, Some(why)),
-        Some(Ok(suggestion)) => match drafts::draft(organization, &suggestion, written).await? {
+        Some(Ok(suggestion)) => match drafts::draft(organization, user, &suggestion, written).await? {
             Ok(draft) => (Some(suggestion), Some(draft), None),
             Err(why) => (None, None, Some(why)),
         },

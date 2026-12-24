@@ -42,7 +42,9 @@ pub async fn forward(Params(path): Params<String>, request: Request) -> laravel:
     let project = Project::find_or_fail(caller.run.project_id).await?;
     let route_name = caller.route().unwrap_or_default();
     let Some(route) = ModelRoute::first_where(
-        ModelRoute::organization_id.eq(project.organization_id) & ModelRoute::name.eq(&route_name),
+        ModelRoute::organization_id.eq(project.organization_id)
+            & ModelRoute::name.eq(&route_name)
+            & ModelRoute::in_force.eq(true),
     )
     .await?
     else {

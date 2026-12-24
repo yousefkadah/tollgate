@@ -32,6 +32,7 @@ const menu: { label: string | null; items: Item[] }[] = [
         label: 'Set up',
         items: [
             { href: '/projects', label: 'Projects', icon: 'folder', also: ['/organizations'] },
+            { href: '/people', label: 'People', icon: 'people' },
             { href: '/rule-sets', label: 'Rules', icon: 'rules', also: ['/rule-versions', '/rule-drafts'] },
             { href: '/routes', label: 'Models', icon: 'models' },
             { href: '/integrations', label: 'Integrations', icon: 'integrations' },
@@ -42,6 +43,7 @@ const menu: { label: string | null; items: Item[] }[] = [
         label: 'Look back',
         items: [
             { href: '/metrics', label: 'Metrics', icon: 'metrics' },
+            { href: '/activity', label: 'Activity', icon: 'activity' },
             { href: '/exports', label: 'Exports', icon: 'exports' },
         ],
     },
@@ -96,7 +98,7 @@ function Entries({ look, onChoose }: { look: Look; onChoose?: () => void }) {
     const next = guide?.steps.find((step) => step.state === 'current');
     return (
         <>
-            <nav aria-label="Main" className="flex-1 overflow-y-auto px-3 py-4">
+            <nav aria-label="Main" className="flex-1 overflow-y-auto px-3 py-4 [scrollbar-width:thin]">
                 {menu.map((group, index) => (
                     <div key={group.label ?? 'work'} className={index > 0 ? 'mt-5' : ''}>
                         {group.label && (
@@ -128,9 +130,14 @@ function Entries({ look, onChoose }: { look: Look; onChoose?: () => void }) {
             )}
             {auth.user && (
                 <div className="border-t border-rule px-3 py-3">
-                    <ul>
+                    <ul className="space-y-0.5">
                         <Entry
                             item={{ href: '/accounts', label: 'Your accounts', icon: 'key' }}
+                            look={look}
+                            onChoose={onChoose}
+                        />
+                        <Entry
+                            item={{ href: '/you', label: 'Your sign-in', icon: 'lock' }}
                             look={look}
                             onChoose={onChoose}
                         />

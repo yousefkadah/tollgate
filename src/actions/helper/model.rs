@@ -10,7 +10,7 @@ use tollgate_core::routing::{self, Need, Passed, Usage};
 use tollgate_core::rules::DataClass;
 
 use crate::actions::plans::{self, NoToken};
-use crate::actions::{budgets, rules};
+use crate::actions::{budgets, model_routes, rules};
 use crate::http::handlers::gateway::usage_of;
 use crate::integrations::{chatgpt, provider};
 use crate::models::{HelperCall, ModelProvider, ModelRoute, Organization, User};
@@ -34,8 +34,7 @@ const LOST_AFTER_MINUTES: i64 = 15;
 /// The route that answers `user`: the cheapest the organization's rules allow, so their
 /// own plan if they have one ready. `Err` says what to do when there is none.
 pub async fn choose(organization: &Organization, user: &User) -> laravel::Result<Result<ModelRoute, String>> {
-    let routes = ModelRoute::query()
-        .filter(ModelRoute::organization_id.eq(organization.id))
+    let routes = model_routes::in_force(organization.id)
         .order_by(ModelRoute::name.asc())
         .get()
         .await?;

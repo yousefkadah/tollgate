@@ -22,8 +22,8 @@ use crate::actions::{journal, rules};
 use crate::integrations::Connection;
 use crate::integrations::code_host::browse;
 use crate::models::{
-    AgentRun, CheckSpec, CodeHost, Integration, Organization, Project, RuleDocument, RuleLevel, RuleSet, RunStatus,
-    User,
+    AgentRun, CheckSpec, CodeHost, Integration, Membership, Organization, Project, ProjectPerson, RuleDocument,
+    RuleLevel, RuleSet, RunStatus, User,
 };
 use crate::support::{docker, slug_or};
 
@@ -81,6 +81,55 @@ pub async fn add(organization: &Organization, new: NewProject, by: Option<&User>
     )
     .await?;
     Ok(project)
+}
+
+/// Says who sees a project: everyone in its organization, or only the `people` it names
+/// besides those whose role sees every project. Returns whether anything changed.
+pub async fn limit(project: &mut Project, limited: bool, people: &[u64], by: &User) -> laravel::Result<bool> {
+    let mut named = if limited {
+        Membership::query()
+            .filter(
+                Membership::organization_id.eq(project.organization_id) & Membership::user_id.is_in(people.to_vec()),
+            )
+            .pluck(Membership::user_id)
+            .await?
+    } else {
+        Vec::new()
+    };
+    named.sort_unstable();
+    let mut before = ProjectPerson::of(project.id).await?;
+    before.sort_unstable();
+    if project.limited == limited && before == named {
+        return Ok(false);
+    }
+    db::transaction(async |_tx| {
+        ProjectPerson::query()
+            .filter(ProjectPerson::project_id.eq(project.id))
+            .delete()
+            .await?;
+        for user_id in &named {
+            create!(ProjectPerson {
+                project_id: project.id,
+                user_id: *user_id,
+            })
+            .await?;
+        }
+        update!(project { limited }).await?;
+        let known = User::query().filter(User::id.is_in(named.clone())).get().await?;
+        journal::record_organization(
+            project.organization_id,
+            "project.people",
+            serde_json::json!({
+                "project": { "id": project.id, "name": project.name },
+                "limited": limited,
+                "people": known.iter().map(crate::actions::people::named).collect::<Vec<_>>(),
+                "by": crate::actions::people::named(by),
+            }),
+        )
+        .await?;
+        Ok(true)
+    })
+    .await
 }
 
 /// What can change about a project. The repository can't: another one is another project.

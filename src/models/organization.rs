@@ -3,10 +3,11 @@ use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
+use tollgate_core::people::Say;
 use tollgate_core::solo::{self, People, Source};
 
 use crate::config::sso::Sso;
-use crate::models::User;
+use crate::models::{Project, User};
 
 #[model]
 pub struct Organization {
@@ -17,6 +18,8 @@ pub struct Organization {
     pub monthly_budget_cents: Option<i64>,
     /// How long, in days, exported objects stay locked where the bucket supports it.
     pub retention_days: Option<i64>,
+    /// Since when it isn't one person's own: someone else belonged to it then.
+    pub shared_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -36,7 +39,8 @@ impl Organization {
         let sso = laravel::config().section::<Sso>().clone();
         Ok(People {
             members,
-            single_sign_on: sso.enabled() && sso.organization.as_deref().map(str::trim) == Some(self.slug.as_str()),
+            single_sign_on: sso.speaks_for(&self.slug),
+            shared: self.shared_at.is_some(),
         })
     }
 
@@ -111,6 +115,39 @@ impl Role {
         matches!(self, Role::ChiefEngineer)
     }
 
+    /// Who lets people in, gives them their role and says who sees which project.
+    pub fn manages_people(self) -> bool {
+        matches!(self, Role::ChiefEngineer)
+    }
+
+    /// Who sees every project, also those limited to people they name: whoever sets the
+    /// rules, and whoever checks them.
+    pub fn sees_every_project(self) -> bool {
+        matches!(self, Role::ChiefEngineer | Role::RuleApprover | Role::Auditor)
+    }
+
+    /// Who reads the organization's journal.
+    pub fn reads_activity(self) -> bool {
+        matches!(self, Role::ChiefEngineer | Role::RuleApprover | Role::Auditor)
+    }
+
+    /// What the role has a say in, as the trust core asks.
+    pub fn say(self) -> Say {
+        Say {
+            changes: self.approves_changes(),
+            rules: self.approves_rules(),
+            charge: self.manages_people(),
+        }
+    }
+
+    pub const ALL: [Role; 5] = [
+        Role::ChiefEngineer,
+        Role::RuleApprover,
+        Role::Engineer,
+        Role::Viewer,
+        Role::Auditor,
+    ];
+
     /// Metrics name reviewers and show spend.
     pub fn reads_metrics(self) -> bool {
         matches!(self, Role::ChiefEngineer | Role::RuleApprover | Role::Auditor)
@@ -150,6 +187,14 @@ impl OrganizationPolicy {
             Ok(()) => Access::allow(),
             Err(refusal) => Access::deny(refusal.to_string()),
         })
+    }
+
+    pub async fn manage_people(user: &User, organization: &Organization) -> laravel::Result<Access> {
+        access(user, organization.id, Role::manages_people).await
+    }
+
+    pub async fn read_activity(user: &User, organization: &Organization) -> laravel::Result<Access> {
+        access(user, organization.id, Role::reads_activity).await
     }
 
     /// The retention period decides how long exported objects stay locked.
@@ -204,6 +249,20 @@ pub async fn access(user: &User, organization_id: u64, allowed: fn(Role) -> bool
         None => Access::deny_as_not_found(),
         Some(role) if allowed(role) => Access::allow(),
         Some(_) => Access::deny("Your role does not allow this."),
+    })
+}
+
+/// The same for something in `project`, which stays hidden from people it isn't for.
+pub async fn access_in(user: &User, project: &Project, allowed: fn(Role) -> bool) -> laravel::Result<Access> {
+    let Some(role) = Membership::role_of(project.organization_id, user.id).await? else {
+        return Ok(Access::deny_as_not_found());
+    };
+    if !project.seen_by(user, role).await? {
+        return Ok(Access::deny_as_not_found());
+    }
+    Ok(match allowed(role) {
+        true => Access::allow(),
+        false => Access::deny("Your role does not allow this."),
     })
 }
 

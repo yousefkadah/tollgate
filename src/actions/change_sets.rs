@@ -10,12 +10,13 @@ use std::collections::BTreeSet;
 
 use laravel::db::Json;
 use laravel::model::update;
+use laravel::prelude::*;
 use serde_json::{Value, json};
 use tollgate_core::request::{Attempt, Followed, Standing};
 
 use crate::actions::{journal, runs, waiting};
 use crate::integrations::OutcomeState;
-use crate::models::{AgentRun, OutsideChecks, Project, RunStatus, User};
+use crate::models::{AgentRun, OutsideChecks, Project, ProjectPolicy, RunStatus, User};
 
 /// More changes than anyone sets up by hand.
 const MAX_CHANGES: usize = 50;
@@ -75,8 +76,9 @@ pub async fn followed(run: &AgentRun) -> laravel::Result<Option<Followed>> {
 }
 
 /// The changes that belong together with `run`'s, in the order they merge: each with the
-/// step it is at, one after the change it follows. Empty when `run`'s is on its own.
-pub async fn of(run: &AgentRun) -> laravel::Result<Vec<Value>> {
+/// step it is at, one after the change it follows. Empty when `run`'s is on its own. A
+/// change in a project `user` doesn't see is there without saying what it is.
+pub async fn of(run: &AgentRun, user: &User) -> laravel::Result<Vec<Value>> {
     let mut first = attempts(run).await?;
     let mut seen = BTreeSet::from([first[0].id]);
     while let Some(id) = first[first.len() - 1].follows_run_id
@@ -108,7 +110,7 @@ pub async fn of(run: &AgentRun) -> laravel::Result<Vec<Value>> {
                     next.push((follower, Some(latest.id)));
                 }
             }
-            set.push(told(&change, latest, number, follows, run).await?);
+            set.push(told(&change, latest, number, follows, run, user).await?);
         }
         step = next;
         number += 1;
@@ -122,8 +124,23 @@ async fn told(
     step: usize,
     follows: Option<u64>,
     seen_from: &AgentRun,
+    user: &User,
 ) -> laravel::Result<Value> {
     let project = Project::find_or_fail(latest.project_id).await?;
+    if !user.can(ProjectPolicy::view, &project).await? {
+        return Ok(json!({
+            "id": null,
+            "step": step,
+            "follows": follows,
+            "project": "A project you don't see",
+            "code_host": project.code_host,
+            "title": null,
+            "status": latest.status,
+            "standing": standing(change).as_str(),
+            "url": null,
+            "here": false,
+        }));
+    }
     let delivery = change.iter().rev().find_map(|run| run.delivery.as_ref());
     Ok(json!({
         "id": latest.id,

@@ -44,13 +44,17 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
         {
             continue;
         }
-        let projects = Project::kept()
-            .filter(Project::organization_id.eq(organization.id))
-            .order_by(Project::name.asc())
-            .get()
-            .await?;
-        let readable: Vec<u64> = studies::readable(&organization).await?.iter().map(|p| p.id).collect();
-        let sandboxed: Vec<u64> = studies::sandboxed(&organization).await?.iter().map(|p| p.id).collect();
+        let mut projects = Project::kept_of(&user).await?;
+        projects.retain(|project| project.organization_id == organization.id);
+        let seen: Vec<u64> = Project::all_of(&user).await?.iter().map(|project| project.id).collect();
+        let among = |of: Vec<Project>| -> Vec<u64> {
+            of.iter()
+                .map(|project| project.id)
+                .filter(|id| seen.contains(id))
+                .collect()
+        };
+        let readable = among(studies::readable(&organization).await?);
+        let sandboxed = among(studies::sandboxed(&organization).await?);
         // The command names folders on this machine, so only whoever runs it sees it.
         let waiting = match studies::waiting(organization.id, &user).await? {
             Some(study) => Some(json!({
@@ -84,7 +88,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
             "projects": projects,
             "readable": readable,
             "sandboxed": sandboxed,
-            "study": studies::latest(&organization).await?,
+            "study": studies::latest(&organization, &seen).await?,
             "waiting": waiting,
             "failed": last.and_then(|study| study.failure),
             "may_study": user.can(OrganizationPolicy::study, &organization).await?,
@@ -106,6 +110,12 @@ pub async fn store(
         StudyPlace::OwnComputer => studies::readable(&organization).await?,
         StudyPlace::Sandbox => studies::sandboxed(&organization).await?,
     };
+    let seen: Vec<u64> = Project::kept_of(&user)
+        .await?
+        .iter()
+        .map(|project| project.id)
+        .collect();
+    projects.retain(|project| seen.contains(&project.id));
     if form.projects.is_empty() {
         projects.truncate(MAX_PROJECTS);
     } else {

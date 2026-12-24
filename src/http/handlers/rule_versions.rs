@@ -6,7 +6,7 @@ use tollgate_core::review::Severity;
 use tollgate_core::rules::DataClass;
 
 use crate::actions::agents::Agent;
-use crate::actions::{metrics, outside_checks, rules};
+use crate::actions::{metrics, model_routes, outside_checks, rules};
 use crate::http::handlers::rule_versions;
 use crate::models::{
     ModelRoute, Organization, Role, RuleDocument, RuleSet, RuleSetPolicy, RuleStatus, RuleVersion, RuleVersionPolicy,
@@ -50,8 +50,7 @@ pub async fn create(user: Authenticated<User>, rule_set: RuleSet) -> laravel::Re
 
 /// The values the editor offers, each one the trust core accepts.
 async fn options(rule_set: &RuleSet) -> laravel::Result<Value> {
-    let routes = ModelRoute::query()
-        .filter(ModelRoute::organization_id.eq(rule_set.organization_id))
+    let routes = model_routes::in_force(rule_set.organization_id)
         .order_by(ModelRoute::name.asc())
         .get()
         .await?;

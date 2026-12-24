@@ -3,6 +3,7 @@ mod claude;
 mod claude_start;
 mod claude_team;
 mod guide;
+mod people;
 mod projects;
 mod quickstart;
 mod setup;

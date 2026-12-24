@@ -18,7 +18,17 @@ import { UsageBar, tokens } from '../components/tokens';
 import type { Provider, Risk, RunStatus, RunStep, SharedProps } from '../types';
 
 interface Waiting {
-    kind: 'change' | 'plan' | 'own_computer' | 'rules' | 'proposal' | 'ticket' | 'lessons';
+    kind:
+        | 'change'
+        | 'plan'
+        | 'own_computer'
+        | 'rules'
+        | 'proposal'
+        | 'ticket'
+        | 'lessons'
+        | 'person'
+        | 'link'
+        | 'route';
     id: number;
     title: string;
     /** The project it is about, or the organization whose rules they are. */
@@ -153,12 +163,18 @@ export default function Dashboard(props: Props) {
                             {guide && !begun ? (
                                 <>{many(guide.of - guide.done, 'step', 'steps')} to your first approved change.</>
                             ) : (
-                                <>
+                                <span>
                                     {yours > 0 && waiting.more.length > 0 && 'At least '}
-                                    {yours > 0 ? many(yours, 'thing waits', 'things wait') : 'Nothing waits'} for you
+                                    {yours > 0 ? (
+                                        <a href="#waiting" className="text-sign underline-offset-2 hover:underline">
+                                            {many(yours, 'thing waits', 'things wait')} for you
+                                        </a>
+                                    ) : (
+                                        'Nothing waits for you'
+                                    )}
                                     {home && ' here'}
                                     {live && `, and ${many(counts.in_progress, 'run is', 'runs are')} under way`}.
-                                </>
+                                </span>
                             )}
                         </p>
                     </div>
@@ -211,7 +227,9 @@ export default function Dashboard(props: Props) {
                         <SystemMap map={map} waiting={waiting.for_you} />
                         <div className="grid items-start gap-6 @3xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
                             <div className="grid gap-6">
-                                <ForYou waiting={waiting} />
+                                <div id="waiting" className="scroll-mt-24">
+                                    <ForYou waiting={waiting} />
+                                </div>
                                 <UnderWay running={running} total={counts.in_progress} canStart={canStart} />
                             </div>
                             <div className="grid gap-6">
@@ -266,6 +284,9 @@ const kinds: Record<Waiting['kind'], { icon: IconName; says: string; action: str
     proposal: { icon: 'proposals', says: 'Proposal', action: 'Decide', href: (id) => `/improvements/${id}` },
     ticket: { icon: 'ticket', says: 'Marked ticket', action: 'Read it', href: () => '/autopilot' },
     lessons: { icon: 'lessons', says: 'Learned on a run', action: 'Decide', href: () => '/lessons' },
+    person: { icon: 'people', says: 'Someone to let in or give a role', action: 'Decide', href: () => '/people' },
+    link: { icon: 'chain', says: 'Agreed to: send them their link', action: 'Make it', href: () => '/people' },
+    route: { icon: 'models', says: 'A model’s new address or key', action: 'Decide', href: () => '/routes' },
 };
 
 const tierStyles: Record<Risk['tier'], string> = {

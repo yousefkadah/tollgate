@@ -162,7 +162,7 @@ async fn shown(organization: &Organization, only: Option<&str>, console: &mut Co
     Ok(0)
 }
 
-async fn named_or_only(slug: Option<&str>) -> laravel::Result<Option<Organization>> {
+pub async fn named_or_only(slug: Option<&str>) -> laravel::Result<Option<Organization>> {
     if let Some(slug) = slug {
         return Organization::first_where(Organization::slug.eq(slug)).await;
     }

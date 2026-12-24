@@ -60,13 +60,29 @@ async fn events(run_id: u64) -> laravel::Result<Vec<Event>> {
         .collect()
 }
 
-/// Appends an event to an organization's own journal, checked the same way: rule
-/// versions proposed and put in force, policy repositories linked, exports added and
-/// removed, and the retention period changed.
+/// Appends an event to an organization's own journal, checked the same way: who joined, left
+/// and got another role, rule versions proposed and put in force, and what else someone
+/// changed that holds for more than one run. Two at the same moment go one after the other.
 pub async fn record_organization(
     organization_id: u64,
     kind: &str,
     payload: serde_json::Value,
+) -> laravel::Result<OrganizationEvent> {
+    for _ in 0..3 {
+        // On its own savepoint, so the one that came second leaves whatever it is part of
+        // able to go on.
+        match db::transaction(async |_tx| append_organization(organization_id, kind, &payload).await).await {
+            Err(error) if db::is_unique_violation(&error) => {}
+            recorded => return recorded,
+        }
+    }
+    append_organization(organization_id, kind, &payload).await
+}
+
+async fn append_organization(
+    organization_id: u64,
+    kind: &str,
+    payload: &serde_json::Value,
 ) -> laravel::Result<OrganizationEvent> {
     let mut journal = Journal::resume(organization_events(organization_id).await?)?;
     let payload = payload.to_string();

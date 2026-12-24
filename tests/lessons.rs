@@ -417,7 +417,7 @@ async fn only_who_approves_changes_decides(app: Application) -> laravel::Result<
         .assert_inertia()
         .has_count("lessons", 0);
 
-    let (_, token) = tokens::issue(&place.chief, "ci", vec![Scope::SubmitRuns, Scope::ReadRuns]).await?;
+    let (_, token) = tokens::issue(&place.chief, "ci", vec![Scope::SubmitRuns, Scope::ReadRuns], 30).await?;
     app.post(&keep).token(&token).await.assert_forbidden();
     app.delete(&away).token(&token).await.assert_forbidden();
     app.post("/lessons").token(&token).json(new).await.assert_forbidden();

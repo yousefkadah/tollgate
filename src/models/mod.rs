@@ -8,6 +8,7 @@ mod github_app_setup;
 mod helper;
 mod improvement;
 mod integration;
+mod invitation;
 mod lesson;
 mod marked_ticket;
 mod model_route;
@@ -28,7 +29,7 @@ pub use agent_run::{
     AgentRun, AgentRunFactory, AgentRunPolicy, AnsweredCheck, Approval, ByItself, ChallengerDraw, OutsideCheck,
     OutsideChecks, RequestAnswers, RequestComment, RunEvent, RunMode, RunStatus,
 };
-pub use api_token::{ApiToken, Scope, TokenScopes};
+pub use api_token::{ApiToken, ApiTokenPolicy, Scope, TokenScopes};
 pub use budget::{Budget, GatewayRequest};
 pub use chatgpt_account::ChatgptAccount;
 pub use claude_account::{ClaudeAccount, Reached, resets_in};
@@ -37,6 +38,7 @@ pub use github_app_setup::GithubAppSetup;
 pub use helper::{HelperCall, HelperMessage};
 pub use improvement::{Improvement, ImprovementKind, ImprovementOutcome, ImprovementPolicy, ImprovementState};
 pub use integration::{Integration, IntegrationPolicy, Provider};
+pub use invitation::{Invitation, InvitationPolicy, InvitationState};
 pub use lesson::{Lesson, LessonDoubt, LessonPolicy, LessonState, ToldLesson};
 pub use marked_ticket::{MarkedTicket, MarkedTicketState, TicketWatch, TicketWatchPolicy};
 pub use model_route::{ModelProvider, ModelRoute, ModelRoutePolicy, NoKey, RouteConsidered, key_in, model_keys};
@@ -45,7 +47,7 @@ pub use notification::{
 };
 pub use organization::{Membership, Organization, OrganizationEvent, OrganizationFactory, OrganizationPolicy, Role};
 pub use policy_repository::{PolicyProblem, PolicyRepository};
-pub use project::{CodeHost, Project, ProjectFactory, ProjectPolicy};
+pub use project::{CodeHost, Project, ProjectFactory, ProjectPerson, ProjectPolicy};
 pub use project_suggestion::{CameTo, ProjectSuggestion, SuggestedUse, Trial, TrialStep, TriedCheck};
 pub use project_use::{ProjectUse, ProjectUsePolicy};
 pub use reviewer_run::ReviewerRun;

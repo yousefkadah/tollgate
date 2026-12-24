@@ -676,10 +676,7 @@ function Here({
                 {runs.slice(0, 4).map((run) => {
                     const yours = waiting.some(
                         (item) =>
-                            item.id === run.id &&
-                            item.kind !== 'proposal' &&
-                            item.kind !== 'rules' &&
-                            item.kind !== 'ticket',
+                            item.id === run.id && ['change', 'plan', 'own_computer', 'lessons'].includes(item.kind),
                     );
                     return (
                         <li key={run.id}>

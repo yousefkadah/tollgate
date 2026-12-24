@@ -1,11 +1,15 @@
 mod handle_inertia_requests;
 
-use laravel::http::{Next, middleware};
+use laravel::auth::Auth;
+use laravel::http::{Method, Next, middleware};
 use laravel::prelude::*;
+use tollgate_core::people::session_holds;
 
 pub use handle_inertia_requests::HandleInertiaRequests;
 
-use crate::models::Worker;
+use crate::config::sso::Sso;
+use crate::http::handlers::single_sign_on::VOUCHED_AT;
+use crate::models::{User, Worker};
 use crate::workers::coordinator;
 
 /// Refuses requests that carry an API token. Approving changes, editing rules and
@@ -21,6 +25,38 @@ pub async fn require_browser_session(request: Request, next: Next) -> laravel::R
     }
 
     Ok(next.run(request).await)
+}
+
+/// Ends the session of someone the identity provider vouched for too long ago, so whoever
+/// was removed there is out within that time. Everyone else goes on.
+#[middleware]
+pub async fn still_vouched_for(
+    auth: Auth<User>,
+    session: Session,
+    request: Request,
+    next: Next,
+) -> laravel::Result<Response> {
+    let Some(user) = auth.user().await?.filter(User::vouched_for) else {
+        return Ok(next.run(request).await);
+    };
+    let hours = laravel::config().section::<Sso>().hours;
+    let vouched = session.get::<i64>(VOUCHED_AT).and_then(|at| u64::try_from(at).ok());
+    let now = u64::try_from(laravel::now().timestamp().as_second())?;
+    if session_holds(vouched, now, hours) {
+        return Ok(next.run(request).await);
+    }
+    tracing::info!(user = user.id, "single sign-on has to vouch for this person again");
+    let page = (*request.method() == Method::GET).then(|| request.full_url());
+    auth.logout().await?;
+    if let Some(page) = page {
+        session.put("url.intended", page);
+    }
+    Ok(Redirect::to("/login")
+        .with(
+            "status",
+            "Log in again, so your identity provider can say you still belong here.",
+        )
+        .into_response())
 }
 
 /// Lets in only a registered worker, by its own token. A person's API token is not one,

@@ -645,14 +645,15 @@ pub async fn turn_down(mut suggestion: Suggestion, reason: Option<String>, perso
     Ok(())
 }
 
-/// The latest study of `organization` that can be read, as its page draws it.
-pub async fn latest(organization: &Organization) -> laravel::Result<Option<Value>> {
+/// The latest study of `organization` that can be read, as its page draws it. One that read
+/// a project beyond those in `seen` says something about it, so it isn't shown.
+pub async fn latest(organization: &Organization, seen: &[u64]) -> laravel::Result<Option<Value>> {
     let study = Study::query()
         .filter(Study::organization_id.eq(organization.id) & Study::answer.is_not_null())
         .latest(Study::id)
         .first()
         .await?;
-    let Some(study) = study else {
+    let Some(study) = study.filter(|study| study.projects.iter().all(|one| seen.contains(&one.id))) else {
         return Ok(None);
     };
     let folders: Vec<&str> = study.projects.iter().map(|one| one.folder.as_str()).collect();

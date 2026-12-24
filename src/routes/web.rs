@@ -3,18 +3,20 @@ use laravel::http::middleware::{Throttle, ValidateSignature};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    accounts, autopilot, chatgpt_accounts, chatgpt_sign_ins, claude_accounts, claude_skills, dashboard,
-    export_attempts, exports, github_apps, github_installations, helper_messages, improvement_dismissals,
-    improvement_runs, improvements, integration_checks, integration_sign_ins, integrations, lesson_keeps, lessons,
-    metrics, model_routes, notification_channels, notification_settings, notifications, organization_budgets,
+    accounts, activity, api_tokens, autopilot, chatgpt_accounts, chatgpt_sign_ins, claude_accounts, claude_skills,
+    dashboard, export_attempts, exports, github_apps, github_installations, helper_messages, improvement_dismissals,
+    improvement_runs, improvements, integration_checks, integration_sign_ins, integrations, invitation_approvals,
+    invitation_links, invitations, joins, lesson_keeps, lessons, memberships, metrics, model_route_approvals,
+    model_routes, notification_channels, notification_settings, notifications, organization_budgets,
     organization_exports, organization_policy_repositories, organization_retention, organization_rule_packs,
-    policy_repository_checks, project_accounts, project_restorations, project_suggestions, project_uses, projects,
-    rule_draft_proposals, rule_drafts, rule_sets, rule_version_approvals, rule_version_files, rule_version_replays,
-    rule_versions, run_approvals, run_declines, run_evidence, run_follows, run_send_backs, run_stops, run_teams, runs,
-    sessions, setups, single_sign_on, studies, suggested_projects, suggestion_dismissals, ticket_watch_checks,
-    ticket_watches,
+    password_resets, passwords, people, policy_repository_checks, project_accounts, project_people,
+    project_restorations, project_suggestions, project_uses, projects, rule_draft_proposals, rule_drafts, rule_sets,
+    rule_version_approvals, rule_version_files, rule_version_replays, rule_versions, run_approvals, run_declines,
+    run_evidence, run_follows, run_send_backs, run_stops, run_teams, runs, second_steps, session_codes, sessions,
+    setups, single_sign_on, studies, suggested_projects, suggestion_dismissals, ticket_watch_checks, ticket_watches,
+    you,
 };
-use crate::http::middleware::require_browser_session;
+use crate::http::middleware::{require_browser_session, still_vouched_for};
 
 pub fn routes(route: &mut Router) {
     // Only the link `tollgate:setup` prints carries the signature, for the form and for
@@ -31,9 +33,29 @@ pub fn routes(route: &mut Router) {
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/login", sessions::create);
         route.post("/login", sessions::store);
+        route.get("/login/code", session_codes::create);
+        route.post("/login/code", session_codes::store);
         route.get("/auth/sso/redirect", single_sign_on::redirect);
         route.get("/auth/sso/callback", single_sign_on::callback);
     });
+
+    // Only the link `tollgate:reset-password` prints carries the signature.
+    route
+        .middleware(require_browser_session)
+        .middleware(ValidateSignature)
+        .group(|route| {
+            route.get("/reset/{user}/{stamp}", password_resets::create);
+            route.post("/reset/{user}/{stamp}", password_resets::store);
+        });
+
+    // For whoever holds an invitation's link, with or without an account.
+    route
+        .middleware(require_browser_session)
+        .middleware(Throttle::per_minute(30).bucket("join"))
+        .group(|route| {
+            route.get("/join/{secret}", joins::show);
+            route.post("/join/{secret}", joins::store);
+        });
 
     // Not behind `Authenticate`: OpenAI returns people to 127.0.0.1, where someone using
     // Tollgate at localhost has no session yet.
@@ -44,8 +66,34 @@ pub fn routes(route: &mut Router) {
     route
         .middleware(require_browser_session)
         .middleware(Authenticate)
+        .middleware(still_vouched_for)
         .group(|route| {
             route.post("/logout", sessions::destroy);
+
+            route.get("/you", you::index);
+            route
+                .put("/you/password", passwords::update)
+                .middleware(Throttle::per_minute(10).bucket("password"));
+            route
+                .post("/you/second-step", second_steps::store)
+                .middleware(Throttle::per_minute(10).bucket("password"));
+            route
+                .put("/you/second-step", second_steps::update)
+                .middleware(Throttle::per_minute(10).bucket("password"));
+            route
+                .delete("/you/second-step", second_steps::destroy)
+                .middleware(Throttle::per_minute(10).bucket("password"));
+            route.post("/api-tokens", api_tokens::store);
+            route.delete("/api-tokens/{api_token}", api_tokens::destroy);
+
+            route.get("/people", people::index);
+            route.post("/organizations/{organization}/invitations", invitations::store);
+            route.delete("/invitations/{invitation}", invitations::destroy);
+            route.post("/invitations/{invitation}/link", invitation_links::store);
+            route.post("/invitations/{invitation}/approval", invitation_approvals::store);
+            route.put("/memberships/{membership}", memberships::update);
+            route.delete("/memberships/{membership}", memberships::destroy);
+            route.get("/activity", activity::index);
 
             route.redirect("/", "/dashboard");
             route.get("/dashboard", dashboard::index);
@@ -125,12 +173,15 @@ pub fn routes(route: &mut Router) {
             route.get("/routes", model_routes::index);
             route.post("/routes", model_routes::store);
             route.delete("/routes/{model_route}", model_routes::destroy);
+            route.post("/routes/{model_route}/approval", model_route_approvals::store);
+            route.delete("/routes/{model_route}/approval", model_route_approvals::destroy);
             route.put("/organizations/{organization}/budget", organization_budgets::update);
             route.get("/projects", projects::index);
             route.get("/projects/{project}/edit", projects::edit);
             route.put("/projects/{project}", projects::update);
             route.delete("/projects/{project}", projects::destroy);
             route.put("/projects/{project}/account", project_accounts::update);
+            route.put("/projects/{project}/people", project_people::update);
             route.post("/projects/{project}/restoration", project_restorations::store);
             route.delete(
                 "/project-suggestions/{project_suggestion}",

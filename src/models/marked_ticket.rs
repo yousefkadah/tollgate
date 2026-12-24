@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::models::organization::access;
+use crate::models::organization::access_in;
 use crate::models::{AgentRun, Project, Provider, Role, User};
 
 /// A project whose marked tickets start by themselves. Someone who may start runs switched
@@ -41,7 +41,7 @@ impl TicketWatchPolicy {
     /// Anyone who may start runs in the project may stop it from starting them.
     pub async fn stop(user: &User, watch: &TicketWatch) -> laravel::Result<Access> {
         let project = Project::find_or_fail(watch.project_id).await?;
-        access(user, project.organization_id, Role::starts_runs).await
+        access_in(user, &project, Role::starts_runs).await
     }
 }
 

@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::models::organization::access;
+use crate::models::organization::access_in;
 use crate::models::{Project, Role, User};
 
 /// Something worth knowing about a project, which an agent left at the end of its run or a
@@ -74,6 +74,6 @@ impl LessonPolicy {
     /// What every agent on a project is told is for the people who approve its changes.
     pub async fn decide(user: &User, lesson: &Lesson) -> laravel::Result<Access> {
         let project = Project::find_or_fail(lesson.project_id).await?;
-        access(user, project.organization_id, Role::approves_changes).await
+        access_in(user, &project, Role::approves_changes).await
     }
 }

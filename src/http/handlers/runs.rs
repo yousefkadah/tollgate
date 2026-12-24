@@ -73,12 +73,7 @@ pub struct StartRun {
 
 pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
     let choice = Choice::of(&request, &user).await?;
-    let organizations: Vec<u64> = Membership::of(&user).await?.iter().map(|m| m.organization_id).collect();
-    let projects = Project::query()
-        .filter(Project::organization_id.is_in(organizations))
-        .order_by(Project::name.asc())
-        .get()
-        .await?;
+    let projects = Project::all_of(&user).await?;
     let project_ids: Vec<u64> = choice
         .id()
         .map_or_else(|| projects.iter().map(|p| p.id).collect(), |id| vec![id]);
@@ -500,6 +495,9 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
         // A guide says nothing about a project linked after it was written.
         let writer = guides::writer(&agent_run).await?;
         for (other, link) in project_uses::users_of(project.id).await? {
+            if !user.can(ProjectPolicy::view, &other).await? {
+                continue;
+            }
             let asked = writer
                 .as_ref()
                 .is_some_and(|writer| link.created_at <= writer.created_at);
@@ -546,7 +544,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             // Not `guide`: every page gets the setup guide by that name.
             changeGuide => guide,
             usedBy => used_by,
-            changeSet => change_sets::of(&agent_run).await?,
+            changeSet => change_sets::of(&agent_run, &user).await?,
             mayLetGo => may_let_go,
             steps,
             team => teams::shown(&agent_run, &user).await?,

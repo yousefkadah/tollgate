@@ -304,7 +304,7 @@ async fn a_run_names_an_agent_tollgate_can_run_with_a_route_it_can_call(app: App
     let mut scratch = Scratch::new();
     let organization = Organization::factory().create().await?;
     let engineer = member(&organization, Role::Engineer).await?;
-    let (_, token) = tokens::issue(&engineer, "ci", vec![Scope::SubmitRuns]).await?;
+    let (_, token) = tokens::issue(&engineer, "ci", vec![Scope::SubmitRuns], 30).await?;
     active_rules(&organization, org_rules()).await?;
     let repo = demo_repo(&mut scratch);
     let project = project(&organization, &repo, &["true"]).await?;

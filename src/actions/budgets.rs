@@ -10,7 +10,7 @@ use tollgate_core::routing::{self, Allowed, Challenge, Decision, Need, Payer, Us
 use tollgate_core::rules::DataClass;
 
 use crate::actions::rules::Rules;
-use crate::actions::{journal, plans};
+use crate::actions::{journal, model_routes, plans};
 use crate::config::tollgate::Tollgate;
 use crate::models::{
     AgentRun, Budget, GatewayRequest, ModelRoute, Organization, Project, ReviewerRun, RouteConsidered,
@@ -66,8 +66,7 @@ pub async fn route_and_reserve(
     provider: Option<&str>,
 ) -> laravel::Result<Option<Reservation>> {
     let data_class = allowed_class(project, rules)?;
-    let routes = ModelRoute::query()
-        .filter(ModelRoute::organization_id.eq(project.organization_id))
+    let routes = model_routes::in_force(project.organization_id)
         .order_by(ModelRoute::name.asc())
         .get()
         .await?;
@@ -203,8 +202,7 @@ pub async fn challenger_route(
     sandbox: Option<&str>,
 ) -> laravel::Result<Result<ChallengerRoute, String>> {
     let data_class = DataClass::parse(&project.data_class).unwrap_or(DataClass::Restricted);
-    let routes = ModelRoute::query()
-        .filter(ModelRoute::organization_id.eq(project.organization_id))
+    let routes = model_routes::in_force(project.organization_id)
         .order_by(ModelRoute::name.asc())
         .get()
         .await?;

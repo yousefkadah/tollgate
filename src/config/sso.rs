@@ -25,9 +25,22 @@ pub struct Sso {
     /// The first pair whose group the person is in decides their role.
     #[env("TOLLGATE_SSO_ROLES")]
     pub roles: Option<String>,
+    /// How many hours a sign-in through the identity provider holds. Then the person is sent
+    /// there again, so someone removed there is out within that time.
+    #[env("TOLLGATE_SSO_HOURS", default = 12)]
+    pub hours: u64,
+    /// Whether accounts that never came through the identity provider may still sign in with
+    /// their password while single sign-on is on.
+    #[env("TOLLGATE_PASSWORD_SIGN_IN", default = true)]
+    pub passwords: bool,
 }
 
 impl Sso {
+    /// Whether people join the organization with this slug through single sign-on.
+    pub fn speaks_for(&self, slug: &str) -> bool {
+        self.enabled() && self.organization.as_deref().map(str::trim) == Some(slug)
+    }
+
     pub fn enabled(&self) -> bool {
         [
             &self.authorize_url,

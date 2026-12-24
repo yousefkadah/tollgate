@@ -7,7 +7,7 @@ use laravel::workflow::RunId;
 use serde::{Deserialize, Serialize};
 
 use crate::integrations::{DeliveryRecord, Review, TicketSource};
-use crate::models::organization::access;
+use crate::models::organization::access_in;
 use crate::models::{Project, Role, RouteConsidered, User};
 use crate::support::artifacts::{StoredChange, StoredReport};
 
@@ -347,18 +347,13 @@ pub struct AgentRunPolicy;
 #[policy]
 impl AgentRunPolicy {
     pub async fn view(user: &User, run: &AgentRun) -> laravel::Result<Access> {
-        access(
-            user,
-            Project::find_or_fail(run.project_id).await?.organization_id,
-            |_| true,
-        )
-        .await
+        access_in(user, &Project::find_or_fail(run.project_id).await?, |_| true).await
     }
 
     pub async fn approve(user: &User, run: &AgentRun) -> laravel::Result<Access> {
-        access(
+        access_in(
             user,
-            Project::find_or_fail(run.project_id).await?.organization_id,
+            &Project::find_or_fail(run.project_id).await?,
             Role::approves_changes,
         )
         .await
@@ -375,12 +370,7 @@ impl AgentRunPolicy {
     /// Whoever started a run says how a team splits it, and so may anyone else who starts
     /// runs in its project. A plan never allows more than the rules do.
     pub async fn plan(user: &User, run: &AgentRun) -> laravel::Result<Access> {
-        access(
-            user,
-            Project::find_or_fail(run.project_id).await?.organization_id,
-            Role::starts_runs,
-        )
-        .await
+        access_in(user, &Project::find_or_fail(run.project_id).await?, Role::starts_runs).await
     }
 }
 

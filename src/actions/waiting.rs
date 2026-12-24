@@ -10,9 +10,9 @@ use serde::Serialize;
 
 use crate::actions::{lessons, own_computer, runs};
 use crate::models::{
-    AgentRun, AgentRunPolicy, Improvement, ImprovementPolicy, ImprovementState, Lesson, LessonPolicy, MarkedTicket,
-    MarkedTicketState, Project, ProjectPolicy, RuleLevel, RuleSet, RuleStatus, RuleVersion, RuleVersionPolicy,
-    RunStatus, User,
+    AgentRun, AgentRunPolicy, Improvement, ImprovementPolicy, ImprovementState, Invitation, InvitationPolicy,
+    InvitationState, Lesson, LessonPolicy, MarkedTicket, MarkedTicketState, ModelRoute, ModelRoutePolicy, Project,
+    ProjectPolicy, RuleLevel, RuleSet, RuleStatus, RuleVersion, RuleVersionPolicy, RunStatus, User,
 };
 
 /// About how many entries of each kind are looked at. What a person has to do is a short
@@ -32,7 +32,7 @@ pub struct Waiting {
 #[derive(Debug, Serialize)]
 pub struct Item {
     pub kind: Kind,
-    /// The run, rule version or proposal.
+    /// The run, rule version, invitation, model route or proposal.
     pub id: u64,
     pub title: String,
     /// The project it is about, or the rules' organization.
@@ -55,6 +55,12 @@ pub enum Kind {
     OwnComputer,
     /// A rule version another admin proposed.
     Rules,
+    /// Someone who joins, or gets a role with more of a say, once a second person agrees.
+    Person,
+    /// Someone new a second person agreed to, whose link nobody made yet.
+    Link,
+    /// Where a model route sends code, once a second person agrees.
+    Route,
     /// An improvement to start or dismiss.
     Proposal,
     /// A marked ticket that waits for a person to read it before it starts.
@@ -163,6 +169,61 @@ pub async fn of(user: &User, projects: &[Project], organizations: &BTreeMap<u64,
             tier: None,
             since: version.created_at,
         });
+    }
+
+    let invited = Invitation::query()
+        .filter(
+            Invitation::organization_id.is_in(organizations.keys().copied().collect::<Vec<_>>())
+                & Invitation::state.is_in([InvitationState::Asked, InvitationState::Open])
+                & Invitation::expires_at.gt(laravel::now().timestamp()),
+        )
+        .latest(Invitation::id)
+        .get()
+        .await?;
+    for invitation in invited {
+        let kind = if invitation.state == InvitationState::Asked {
+            user.can(InvitationPolicy::approve, &invitation)
+                .await?
+                .then_some(Kind::Person)
+        } else {
+            (invitation.wants_link() && user.can(InvitationPolicy::share, &invitation).await?).then_some(Kind::Link)
+        };
+        if let Some(kind) = kind {
+            for_you.push(Item {
+                kind,
+                id: invitation.id,
+                title: invitation.email,
+                place: organizations
+                    .get(&invitation.organization_id)
+                    .cloned()
+                    .unwrap_or_default(),
+                project: None,
+                tier: None,
+                since: invitation.updated_at,
+            });
+        }
+    }
+
+    let routes = ModelRoute::query()
+        .filter(
+            ModelRoute::organization_id.is_in(organizations.keys().copied().collect::<Vec<_>>())
+                & ModelRoute::asked.is_not_null(),
+        )
+        .latest(ModelRoute::id)
+        .get()
+        .await?;
+    for route in routes {
+        if user.can(ModelRoutePolicy::approve, &route).await? {
+            for_you.push(Item {
+                kind: Kind::Route,
+                id: route.id,
+                title: route.name,
+                place: organizations.get(&route.organization_id).cloned().unwrap_or_default(),
+                project: None,
+                tier: None,
+                since: route.updated_at,
+            });
+        }
     }
 
     let proposals = |of: Vec<u64>| {

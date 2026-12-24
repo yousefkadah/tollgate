@@ -1,7 +1,11 @@
 use laravel::auth::{Authenticatable, RememberToken};
+use laravel::crypt::Encrypted;
+use laravel::db::Json;
 use laravel::hash::PasswordHash;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
+
+use crate::config::sso::Sso;
 
 #[model]
 #[derive(Authenticatable)]
@@ -19,8 +23,30 @@ pub struct User {
     pub provider: Option<String>,
     #[serde(skip)]
     pub provider_id: Option<String>,
+    #[serde(skip)]
+    pub signed_in_at: Option<Timestamp>,
+    /// What the person's authenticator app makes its codes from.
+    #[serde(skip)]
+    pub second_step_key: Option<Encrypted<String>>,
+    /// Since when a code is asked for after the password. None until the app proved it
+    /// makes the right ones.
+    #[serde(skip)]
+    pub second_step_at: Option<Timestamp>,
+    /// The last moment whose code opened.
+    #[serde(skip)]
+    pub second_step_used: Option<i64>,
+    /// The hashes of the codes they put away.
+    #[serde(skip)]
+    pub spare_codes: Option<Json<Vec<String>>>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+impl User {
+    /// Whether they come in through the identity provider while that is on.
+    pub fn vouched_for(&self) -> bool {
+        self.provider.is_some() && laravel::config().section::<Sso>().enabled()
+    }
 }
 
 #[factory(User)]

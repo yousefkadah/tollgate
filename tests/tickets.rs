@@ -151,7 +151,7 @@ async fn the_api_refuses_text_no_person_has_seen(app: Application) -> laravel::R
     let mut scratch = Scratch::new();
     let tracker = tracker(&mut scratch, HIDDEN).await?;
     let _workflows = workflow::fake();
-    let (_, token) = tokens::issue(&tracker.engineer, "ci", vec![Scope::SubmitRuns]).await?;
+    let (_, token) = tokens::issue(&tracker.engineer, "ci", vec![Scope::SubmitRuns], 30).await?;
 
     app.post("/api/runs")
         .token(&token)

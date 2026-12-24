@@ -1,7 +1,9 @@
 use laravel::model::update;
 use laravel::prelude::*;
+use serde_json::json;
 
 use crate::actions::budgets::current_month;
+use crate::actions::{journal, people};
 use crate::models::{Budget, ModelRoutePolicy, Organization, User};
 
 #[laravel::input]
@@ -23,6 +25,7 @@ pub async fn update(
         Some(dollars) if dollars.is_finite() && dollars >= 0.0 => Some((dollars * 100.0).round() as i64),
         Some(_) => laravel::validation::invalid!(monthly_dollars => "Use a number of dollars, zero or more."),
     };
+    let before = organization.monthly_budget_cents;
     update!(organization {
         monthly_budget_cents: cents
     })
@@ -31,5 +34,13 @@ pub async fn update(
         limit_cents: cents,
     })
     .await?;
+    if before != cents {
+        journal::record_organization(
+            organization.id,
+            "budget.changed",
+            json!({ "from": before, "to": cents, "by": people::named(&user) }),
+        )
+        .await?;
+    }
     Ok(Redirect::back().with("status", "Monthly budget saved."))
 }

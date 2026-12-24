@@ -7,14 +7,14 @@ import { hostNames } from '../map/LoopScene';
 import { Text } from './Text';
 
 export interface ChangeInSet {
-    /** Its latest attempt. */
-    id: number;
+    /** Its latest attempt. `null` in a project this person doesn't see. */
+    id: number | null;
     /** When it merges, one after the change it follows. */
     step: number;
     follows: number | null;
     project: string;
     code_host: Project['code_host'];
-    title: string;
+    title: string | null;
     status: RunStatus;
     standing: 'merged' | 'open' | 'stopped';
     url: string | null;
@@ -53,7 +53,7 @@ export default function ChangeSet({
     const steps = [...new Set(changes.map((change) => change.step))];
     const merged = changes.filter((change) => change.standing === 'merged').length;
     const here = changes.find((change) => change.here);
-    const followed = changes.find((change) => change.id === here?.follows);
+    const followed = changes.find((change) => change.id !== null && change.id === here?.follows);
     return (
         <section
             aria-labelledby="set-title"
@@ -86,8 +86,8 @@ export default function ChangeSet({
                                 {done ? <Icon name="check" className="size-4" /> : step}
                             </span>
                             <ul className="grid min-w-0 flex-1 gap-2 md:grid-cols-2">
-                                {at.map((change) => (
-                                    <Change key={change.id} change={change} />
+                                {at.map((change, place) => (
+                                    <Change key={change.id ?? `hidden-${place}`} change={change} />
                                 ))}
                             </ul>
                         </li>
@@ -135,15 +135,17 @@ function Change({ change }: { change: ChangeInSet }) {
                 </span>
             </div>
             <p className="line-clamp-2 break-words text-muted">
-                <Text text={change.title} />
+                {change.title === null ? 'Ask a chief engineer if you need to see it.' : <Text text={change.title} />}
             </p>
             <p className="mt-auto flex flex-wrap gap-x-4 gap-y-1 text-xs">
                 {change.here ? (
                     <span className="text-muted">This change</span>
                 ) : (
-                    <Link href={`/runs/${change.id}`} className="text-sign hover:underline">
-                        Run #{change.id}
-                    </Link>
+                    change.id !== null && (
+                        <Link href={`/runs/${change.id}`} className="text-sign hover:underline">
+                            Run #{change.id}
+                        </Link>
+                    )
                 )}
                 {change.url && (
                     <a href={change.url} target="_blank" rel="noreferrer" className="text-sign hover:underline">

@@ -5,11 +5,12 @@ use laravel::console::{Console, command};
 use laravel::model::create;
 use laravel::prelude::*;
 
+use crate::actions::people::admit;
 use crate::actions::runs::{self, NewRun};
 use crate::config::tollgate::Tollgate;
 use crate::models::{
-    AgentRun, CheckSpec, CodeHost, Membership, Organization, Project, Role, RuleDocument, RuleLevel, RuleSet,
-    RuleStatus, RuleVersion, RunMode, RunStatus, User,
+    AgentRun, CheckSpec, CodeHost, Organization, Project, Role, RuleDocument, RuleLevel, RuleSet, RuleStatus,
+    RuleVersion, RunMode, RunStatus, User,
 };
 
 /// Agents and checks run in this image, pinned like every project's.
@@ -195,12 +196,7 @@ async fn organization() -> laravel::Result<(Organization, User)> {
             Some(user) => user,
             None => create!(User::factory() { name: name, email: email }).await?,
         };
-        create!(Membership {
-            organization_id: organization.id,
-            user_id: user.id,
-            role,
-        })
-        .await?;
+        admit(&organization, &user, role).await?;
         people.push(user);
     }
 

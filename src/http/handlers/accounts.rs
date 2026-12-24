@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use tollgate_core::own_computer::{PlanUse, Window};
 use tollgate_core::plan::{Standing, WEEK_DAYS};
 
-use crate::actions::{own_computer, plans, rules};
+use crate::actions::{model_routes, own_computer, plans, rules};
 use crate::http::handlers::chatgpt_sign_ins;
 use crate::integrations::chatgpt;
 use crate::models::{
@@ -26,8 +26,8 @@ pub async fn index(Authenticated(user): Authenticated<User>, session: Session) -
     let mut places = Vec::new();
     for membership in Membership::of(&user).await? {
         let organization = Organization::find_or_fail(membership.organization_id).await?;
-        let routes = ModelRoute::query()
-            .filter(ModelRoute::organization_id.eq(organization.id) & ModelRoute::credential.eq(ModelRoute::OWN_PLAN))
+        let routes = model_routes::in_force(organization.id)
+            .filter(ModelRoute::credential.eq(ModelRoute::OWN_PLAN))
             .order_by(ModelRoute::name.asc())
             .get()
             .await?;
@@ -81,10 +81,8 @@ pub async fn index(Authenticated(user): Authenticated<User>, session: Session) -
 /// Whether some project's rules let people run Claude Code on their own computer, and the
 /// organization's own rules, where a person who may propose them can allow it.
 async fn own_computer_rule(organization: &Organization, user: &User) -> laravel::Result<Value> {
-    let projects = Project::kept()
-        .filter(Project::organization_id.eq(organization.id))
-        .get()
-        .await?;
+    let mut projects = Project::kept_of(user).await?;
+    projects.retain(|project| project.organization_id == organization.id);
     let mut allowed = false;
     for project in &projects {
         let levels = rules::in_force(project).await?;

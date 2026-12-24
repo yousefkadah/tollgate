@@ -16,6 +16,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use laravel::model::{create, update};
+use laravel::prelude::*;
 use laravel::task;
 use serde_json::{Value, json};
 use tollgate_core::guide::{Guide, Place, Step, WRITER, guide_task};
@@ -25,7 +26,7 @@ use tollgate_core::tree::remove_tree;
 use crate::actions::agents::Agent;
 use crate::actions::runs::{self, RunDirs};
 use crate::actions::{journal, own_computer, project_uses, reviewers, rules};
-use crate::models::{AgentRun, ReviewerRun, RunStatus, User};
+use crate::models::{AgentRun, ProjectPolicy, ReviewerRun, RunStatus, User};
 
 /// The longest Claude Code may take.
 const PATIENCE: Duration = Duration::from_secs(600);
@@ -206,16 +207,23 @@ pub async fn shown(run: &AgentRun, user: &User) -> laravel::Result<Option<Value>
         return Ok(None);
     }
     let read = writer.as_ref().map(reviewers::guide_of);
+    // It may name a project that isn't for this person to see.
+    let mut seen = Vec::new();
+    for (other, _) in project_uses::users_of(run.project_id).await? {
+        if user.can(ProjectPolicy::view, &other).await? {
+            seen.push(other.name);
+        }
+    }
     Ok(Some(json!({
         "by": writer.as_ref().map(|writer| &writer.agent),
         "at": writer.as_ref().map(|writer| writer.finished_at),
-        "guide": read.as_ref().and_then(|read| read.as_ref().ok()).map(told),
+        "guide": read.as_ref().and_then(|read| read.as_ref().ok()).map(|guide| told(guide, &seen)),
         "why_not": read.as_ref().and_then(|read| read.as_ref().err()),
         "command": command,
     })))
 }
 
-fn told(guide: &Guide) -> Value {
+fn told(guide: &Guide, seen: &[String]) -> Value {
     let place = |place: &Option<Place>| json!(place.as_ref().map(|at| json!({ "path": at.path, "line": at.line })));
     let steps = |steps: &[Step]| -> Vec<Value> {
         steps
@@ -241,7 +249,7 @@ fn told(guide: &Guide) -> Value {
         "summary": guide.summary,
         "before": steps(&guide.before),
         "after": steps(&guide.after),
-        "affects": guide.affects.as_ref().map(|affects| affects.iter().map(|one| json!({ "project": one.project, "text": one.text })).collect::<Vec<_>>()),
+        "affects": guide.affects.as_ref().map(|affects| affects.iter().filter(|one| seen.contains(&one.project)).map(|one| json!({ "project": one.project, "text": one.text })).collect::<Vec<_>>()),
         "speed": {
             "effect": guide.speed.effect.as_str(),
             "summary": guide.speed.summary,

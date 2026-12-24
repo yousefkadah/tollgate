@@ -7,6 +7,7 @@ use tollgate_core::solo::{ApprovedBy, People, Refusal, Source, approve_rules, ma
 const ALONE: People = People {
     members: 1,
     single_sign_on: false,
+    shared: false,
 };
 
 fn people(members: u64) -> People {
@@ -21,6 +22,7 @@ fn a_second_person_may_always_approve() {
         People {
             members: 2,
             single_sign_on: true,
+            shared: false,
         },
     ] {
         assert_eq!(approve_rules("user:1", "user:2", people), Ok(ApprovedBy::SecondPerson));
@@ -42,12 +44,22 @@ fn only_someone_alone_approves_what_they_proposed() {
     // Single sign-on drops a membership when someone leaves a group, and adds one when
     // they join, so one member left there doesn't mean one person.
     let left = People {
-        members: 1,
         single_sign_on: true,
+        ..ALONE
     };
     assert_eq!(
         approve_rules("user:1", "user:1", left),
         Err(Refusal::SecondPersonNeeded)
+    );
+    // Nor does removing everybody else.
+    let last = People { shared: true, ..ALONE };
+    assert_eq!(
+        approve_rules("user:1", "user:1", last),
+        Err(Refusal::SecondPersonNeeded)
+    );
+    assert_eq!(
+        may_add_project(last, Source::CodeHost, 1),
+        Err(Refusal::ProjectsNeedTheCommand)
     );
 }
 

@@ -18,12 +18,7 @@ use crate::models::{
 pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
     let choice = Choice::of(&request, &user).await?;
     let organizations: Vec<u64> = Membership::of(&user).await?.iter().map(|m| m.organization_id).collect();
-    let owned = Project::kept()
-        .filter(Project::organization_id.is_in(organizations.clone()))
-        .order_by(Project::name.asc())
-        .get()
-        .await?;
-    let owned = choice.among(owned);
+    let owned = choice.among(Project::kept_of(&user).await?);
     let ids: Vec<u64> = owned.iter().map(|project| project.id).collect();
     let trackers = trackers(&organizations).await?;
     let changeable = changeable_rules(&user, &organizations).await?;

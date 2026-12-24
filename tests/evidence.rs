@@ -101,8 +101,8 @@ async fn a_delivered_change_gets_a_signed_statement_that_says_what_happened(app:
         .await
         .assert_ok()
         .assert_header_contains("content-disposition", "intoto.json");
-    let (_, reader) = tokens::issue(&fixture.engineer, "ci", vec![Scope::ReadRuns]).await?;
-    let (_, submitter) = tokens::issue(&fixture.engineer, "ci", vec![Scope::SubmitRuns]).await?;
+    let (_, reader) = tokens::issue(&fixture.engineer, "ci", vec![Scope::ReadRuns], 30).await?;
+    let (_, submitter) = tokens::issue(&fixture.engineer, "ci", vec![Scope::SubmitRuns], 30).await?;
     app.get(format!("/api/runs/{}/evidence", run.id))
         .token(&reader)
         .await

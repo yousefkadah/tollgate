@@ -1,16 +1,17 @@
 //! What the model is told: what the helper is for, which forms there are, and how this
 //! Tollgate is set up. Never a token, a person's address, a run's task or source code.
 
+use laravel::prelude::*;
 use serde_json::{Value, json};
 use tollgate_core::helper::{PAGES, without_secrets};
 use tollgate_core::plan::Standing;
 
 use super::Question;
 use crate::actions::guide::{self, State};
-use crate::actions::{plans, rules};
+use crate::actions::{model_routes, plans, rules};
 use crate::models::{
-    CodeHost, Integration, ModelRoute, NotificationChannel, Organization, Project, RuleSet, RuleStatus, RuleVersion,
-    User,
+    CodeHost, Integration, ModelRoute, NotificationChannel, Organization, Project, RuleSet, RuleSetPolicy, RuleStatus,
+    RuleVersion, User,
 };
 
 /// The most of anything the model is told of, so a large organization still fits.
@@ -57,14 +58,15 @@ The person sees the form's values and a button that opens it, instead of the blo
 "page" only opens a page. Field: page, one of the paths below."#;
 
 const PAGE_NOTES: &str = r#"/accounts is "Your accounts": connect their own ChatGPT plan with "Connect ChatGPT", then "Let Codex use my plan"; set how much of a week Tollgate may use; and see their Claude plan, which works only through Claude Code on their own computer, where the rules allow it.
-/dashboard is the first page: what waits for them, what is under way, what was delivered lately and what is used. /integrations connects services. /routes is "Models": routes with an API key and the monthly budget. /rule-sets is "Rules"; their part on tests says where tests are, which only a separate test writer may change then, and can ask for one in every run. /runs lists runs, where changes are read and approved. /improvements is "Proposals", from errors and incidents. /lessons is "Lessons": what agents learned on a project, which every later agent there is told once a person kept it; the person keeps, rewords, dismisses and retires them there, and the rules can turn them off. /notifications, /metrics and /exports are what they are called.
-With several projects, the switcher at the top of the menu narrows the dashboard, /runs, /improvements, /lessons, /structure, /autopilot, /rule-sets and /metrics to one, and "All projects" shows them all again. When the setup names a project they chose, take their question to be about that one unless they say otherwise."#;
+/people is "People": who works here, which role each has and what that role may do; whoever is in charge asks someone in with a link, changes roles and removes people there. Once several people work here, a role with a say in changes, rules or people takes a second person who approves rules. A project's own settings say who sees it. /you is "Your sign-in": their password, a second step with an authenticator app, and API tokens, each with an end. /activity is "Activity": who did what, for chief engineers, rule approvers and auditors.
+/dashboard is the first page: what waits for them, what is under way, what was delivered lately and what is used. /integrations connects services. /routes is "Models": routes with an API key and the monthly budget; a new address or key takes a second person where several work. /rule-sets is "Rules"; their part on tests says where tests are, which only a separate test writer may change then, and can ask for one in every run. /runs lists runs, where changes are read and approved. /improvements is "Proposals", from errors and incidents. /lessons is "Lessons": what agents learned on a project, which every later agent there is told once a person kept it; the person keeps, rewords, dismisses and retires them there, and the rules can turn them off. /notifications, /metrics and /exports are what they are called.
+With several projects, the switcher at the top of the menu narrows the dashboard, /runs, /improvements, /lessons, /structure, /autopilot, /rule-sets, /metrics and /activity to one, and "All projects" shows them all again. When the setup names a project they chose, take their question to be about that one unless they say otherwise."#;
 
 pub async fn write(organization: &Organization, user: &User, question: &Question) -> laravel::Result<String> {
     let mut setup = setup(organization, user).await?;
     setup["page_they_are_on"] = json!(question.page);
     setup["errors_on_its_form"] = json!(question.errors);
-    setup["project_they_chose"] = json!(chosen(organization, &question.page).await?);
+    setup["project_they_chose"] = json!(chosen(organization, user, &question.page).await?);
     Ok(format!(
         "{ROLE}\n\n{FORMS}\n\nThe pages ({}):\n{PAGE_NOTES}\n\nThe setup now, as JSON:\n{}",
         PAGES.join(", "),
@@ -73,7 +75,7 @@ pub async fn write(organization: &Organization, user: &User, question: &Question
 }
 
 /// The name of the project the address of a page narrows it to, if it is one of `organization`.
-async fn chosen(organization: &Organization, page: &str) -> laravel::Result<Option<String>> {
+async fn chosen(organization: &Organization, user: &User, page: &str) -> laravel::Result<Option<String>> {
     let id = page.split_once('?').and_then(|(_, asked)| {
         asked
             .split('&')
@@ -83,11 +85,11 @@ async fn chosen(organization: &Organization, page: &str) -> laravel::Result<Opti
     let Some(id) = id else {
         return Ok(None);
     };
-    let project = Project::kept()
-        .filter(Project::id.eq(id) & Project::organization_id.eq(organization.id))
-        .first()
-        .await?;
-    Ok(project.map(|project| project.name))
+    let projects = Project::kept_in(organization.id, user).await?;
+    Ok(projects
+        .into_iter()
+        .find(|project| project.id == id)
+        .map(|project| project.name))
 }
 
 /// How this Tollgate is set up, before anything like a secret is taken out of it.
@@ -123,9 +125,9 @@ pub async fn setup(organization: &Organization, user: &User) -> laravel::Result<
         "steps": steps,
         "their_chatgpt_plan": plan,
         "services": services(organization).await?,
-        "projects": projects(organization).await?,
+        "projects": projects(organization, user).await?,
         "models": models(organization).await?,
-        "rule_sets": rule_sets(organization).await?,
+        "rule_sets": rule_sets(organization, user).await?,
         "shared_channels": channels(organization).await?,
     }))
 }
@@ -149,15 +151,11 @@ async fn services(organization: &Organization) -> laravel::Result<Vec<Value>> {
         .collect())
 }
 
-async fn projects(organization: &Organization) -> laravel::Result<Vec<Value>> {
-    let projects = Project::kept()
-        .filter(Project::organization_id.eq(organization.id))
-        .order_by(Project::id.asc())
-        .limit(LISTED)
-        .get()
-        .await?;
+async fn projects(organization: &Organization, user: &User) -> laravel::Result<Vec<Value>> {
+    let projects = Project::kept_in(organization.id, user).await?;
     Ok(projects
         .iter()
+        .take(LISTED as usize)
         .map(|project| {
             json!({
                 "name": project.name,
@@ -174,8 +172,7 @@ async fn projects(organization: &Organization) -> laravel::Result<Vec<Value>> {
 }
 
 async fn models(organization: &Organization) -> laravel::Result<Vec<Value>> {
-    let routes = ModelRoute::query()
-        .filter(ModelRoute::organization_id.eq(organization.id))
+    let routes = model_routes::in_force(organization.id)
         .order_by(ModelRoute::name.asc())
         .limit(LISTED)
         .get()
@@ -195,7 +192,7 @@ async fn models(organization: &Organization) -> laravel::Result<Vec<Value>> {
         .collect())
 }
 
-async fn rule_sets(organization: &Organization) -> laravel::Result<Vec<Value>> {
+async fn rule_sets(organization: &Organization, user: &User) -> laravel::Result<Vec<Value>> {
     let sets = RuleSet::query()
         .filter(RuleSet::organization_id.eq(organization.id))
         .order_by(RuleSet::level.asc())
@@ -206,6 +203,9 @@ async fn rule_sets(organization: &Organization) -> laravel::Result<Vec<Value>> {
     let mut told = Vec::new();
     let mut length = 0;
     for set in &sets {
+        if !user.can(RuleSetPolicy::view, set).await? {
+            continue;
+        }
         let waiting: Vec<u64> = RuleVersion::query()
             .filter(RuleVersion::rule_set_id.eq(set.id) & RuleVersion::status.eq(RuleStatus::Pending))
             .get()

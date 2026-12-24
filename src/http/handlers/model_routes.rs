@@ -1,5 +1,4 @@
 use laravel::inertia::{self, Page, props};
-use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde::Serialize;
@@ -9,6 +8,7 @@ use tollgate_core::plan;
 use tollgate_core::rules::DataClass;
 
 use crate::actions::budgets::current_month;
+use crate::actions::model_routes::{self, RouteValues};
 use crate::models::{
     Budget, Membership, ModelProvider, ModelRoute, ModelRoutePolicy, Organization, User, key_in, model_keys,
 };
@@ -46,22 +46,39 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     let month = current_month();
     for membership in Membership::of(&user).await? {
         let organization = Organization::find_or_fail(membership.organization_id).await?;
-        if !user.can(ModelRoutePolicy::manage, &organization).await? {
+        if !user.can(ModelRoutePolicy::view, &organization).await? {
             continue;
         }
-        routes.extend(
-            ModelRoute::query()
-                .filter(ModelRoute::organization_id.eq(organization.id))
-                .order_by(ModelRoute::name.asc())
-                .get()
-                .await?
-                .into_iter()
-                .map(|route| {
-                    let configured = route.on_own_plan() || route.api_key().is_ok();
-                    let refused = route.key_refused().map(|why| why.to_string());
-                    json!({ "route": route, "credential_set": configured, "key_refused": refused })
-                }),
-        );
+        let may_manage = user.can(ModelRoutePolicy::manage, &organization).await?;
+        let of_theirs = ModelRoute::query()
+            .filter(ModelRoute::organization_id.eq(organization.id))
+            .order_by(ModelRoute::name.asc())
+            .get()
+            .await?;
+        for route in of_theirs {
+            let configured = route.on_own_plan() || route.api_key().is_ok();
+            let refused = route.key_refused().map(|why| why.to_string());
+            // What someone asked to change, until a second person agrees.
+            let asked = match (&route.asked, route.asked_by_id) {
+                (Some(asked), by) => Some(json!({
+                    "values": asked,
+                    "by": match by {
+                        Some(id) => User::find(id).await?.map(|user| user.name),
+                        None => None,
+                    },
+                    "yours": by == Some(user.id),
+                    "may_approve": user.can(ModelRoutePolicy::approve, &route).await?,
+                })),
+                _ => None,
+            };
+            routes.push(json!({
+                "route": route,
+                "credential_set": configured,
+                "key_refused": refused,
+                "asked": asked,
+                "may_manage": may_manage,
+            }));
+        }
         let budget =
             Budget::first_where(Budget::organization_id.eq(organization.id) & Budget::month.eq(&month)).await?;
         budgets.push(json!({
@@ -71,7 +88,10 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             "reserved_cents": budget.as_ref().map_or(0, |b| b.reserved_cents),
             "spent_cents": budget.as_ref().map_or(0, |b| b.spent_cents),
         }));
-        organizations.push(organization);
+        let alone = organization.people().await?.alone();
+        organizations.push(
+            json!({ "id": organization.id, "name": organization.name, "may_manage": may_manage, "alone": alone }),
+        );
     }
     let keys = if organizations.is_empty() { Vec::new() } else { keys() };
     Ok(inertia::render(
@@ -150,46 +170,31 @@ pub async fn store(
         invalid!(input_dollars => "Prices are dollars per million tokens, zero or more.");
     };
 
-    let existing =
-        ModelRoute::first_where(ModelRoute::organization_id.eq(organization.id) & ModelRoute::name.eq(&form.name))
-            .await?;
-    match existing {
-        Some(mut route) => {
-            update!(route {
-                provider: form.provider,
-                model: &form.model,
-                base_url: &base_url,
-                input_price,
-                output_price,
-                max_data_class: &form.max_data_class,
-                credential: &form.credential,
-                run_token_limit,
-            })
-            .await?;
-        }
-        None => {
-            create!(ModelRoute {
-                organization_id: organization.id,
-                name: &form.name,
-                provider: form.provider,
-                model: &form.model,
-                base_url: &base_url,
-                input_price,
-                output_price,
-                max_data_class: &form.max_data_class,
-                credential: &form.credential,
-                run_token_limit,
-            })
-            .await?;
-        }
-    }
-    Ok(Redirect::back().with("status", "Route saved."))
+    let values = RouteValues {
+        provider: form.provider,
+        model: form.model.clone(),
+        base_url,
+        input_price,
+        output_price,
+        max_data_class: form.max_data_class.clone(),
+        credential: form.credential.clone(),
+        run_token_limit,
+    };
+    let waits = model_routes::save(&organization, &form.name, values, &user).await?;
+    Ok(Redirect::back().with(
+        "status",
+        if waits {
+            "Asked. Someone else who approves rules has to agree, and until then nothing changes."
+        } else {
+            "Route saved."
+        },
+    ))
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, model_route: ModelRoute) -> laravel::Result<Redirect> {
     let organization = Organization::find_or_fail(model_route.organization_id).await?;
     user.authorize(ModelRoutePolicy::manage, &organization).await?;
-    model_route.delete().await?;
+    model_routes::remove(model_route, &user).await?;
     Ok(Redirect::back().with(
         "status",
         "Route removed. Runs already routed to it can't reach a model.",

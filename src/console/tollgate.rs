@@ -15,6 +15,7 @@ use crate::models::{
     AgentRun, CodeHost, Organization, Project, ProjectPolicy, RunMode, RunStatus, Scope, User, Worker, WorkerLocation,
 };
 use crate::workers::{coordinator, runner};
+use tollgate_core::people::LONGEST_TOKEN_DAYS;
 use tollgate_core::rules::DataClass;
 
 /// Start an agent run on a project, as the given user.
@@ -211,6 +212,9 @@ pub async fn token(
     /// runs:submit or runs:read. Repeat for both; both by default.
     #[arg(long = "scope")]
     scopes: Vec<String>,
+    /// How many days it works, at most 365.
+    #[arg(long, default_value_t = tokens::USUAL_DAYS)]
+    days: u64,
     console: &mut Console,
 ) -> laravel::Result<u8> {
     let Some(user) = User::first_where(User::email.eq(email.to_lowercase())).await? else {
@@ -231,8 +235,13 @@ pub async fn token(
         granted = vec![Scope::SubmitRuns, Scope::ReadRuns];
     }
 
-    let (_, plain) = tokens::issue(&user, &name, granted).await?;
-    console.success("Token created. It is shown only now:");
+    if days == 0 || days > LONGEST_TOKEN_DAYS {
+        console.error(format!("A token works between 1 and {LONGEST_TOKEN_DAYS} days."));
+        return Ok(2);
+    }
+
+    let (_, plain) = tokens::issue_by(None, &user, &name, granted, days).await?;
+    console.success(format!("Token created, for {days} days. It is shown only now:"));
     console.line(plain);
     Ok(0)
 }

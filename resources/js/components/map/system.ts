@@ -41,7 +41,17 @@ export interface SystemMapData {
 
 /** What waits for the person reading the page, by what it is. */
 export interface WaitingRef {
-    kind: 'change' | 'plan' | 'own_computer' | 'rules' | 'proposal' | 'ticket' | 'lessons';
+    kind:
+        | 'change'
+        | 'plan'
+        | 'own_computer'
+        | 'rules'
+        | 'proposal'
+        | 'ticket'
+        | 'lessons'
+        | 'person'
+        | 'link'
+        | 'route';
     id: number;
 }
 

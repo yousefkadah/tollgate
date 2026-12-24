@@ -4,9 +4,10 @@ use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
+use tollgate_core::people;
 use tollgate_core::solo::Source;
 
-use crate::models::organization::access;
+use crate::models::organization::{access, access_in};
 use crate::models::{Membership, Organization, Role, User};
 
 /// A repository Tollgate runs agents on.
@@ -44,6 +45,9 @@ pub struct Project {
     /// When someone removed it. Nothing starts in it from then on, but its runs, rules and
     /// journal stay, and it can be brought back.
     pub removed_at: Option<Timestamp>,
+    /// Whether only the people it names see it, besides those whose role sees every project.
+    #[default]
+    pub limited: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -57,20 +61,64 @@ impl Project {
         Project::query().filter(Project::removed_at.is_null())
     }
 
+    /// Every project `user` may see, removed ones too, by name.
+    pub async fn all_of(user: &User) -> laravel::Result<Vec<Project>> {
+        Project::those_of(user, Project::query()).await
+    }
+
+    /// Every project `user` may see that nobody removed, by name.
+    pub async fn kept_of(user: &User) -> laravel::Result<Vec<Project>> {
+        Project::those_of(user, Project::kept()).await
+    }
+
+    async fn those_of(user: &User, projects: Builder<Project>) -> laravel::Result<Vec<Project>> {
+        let memberships = Membership::of(user).await?;
+        let organizations: Vec<u64> = memberships.iter().map(|m| m.organization_id).collect();
+        if organizations.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut projects = projects
+            .filter(Project::organization_id.is_in(organizations))
+            .order_by(Project::name.asc())
+            .get()
+            .await?;
+        let named = ProjectPerson::projects_of(user.id).await?;
+        projects.retain(|project| {
+            memberships
+                .iter()
+                .find(|membership| membership.organization_id == project.organization_id)
+                .is_some_and(|membership| {
+                    let named = named.contains(&project.id);
+                    people::sees_project(membership.role.sees_every_project(), project.limited, named)
+                })
+        });
+        Ok(projects)
+    }
+
+    /// Those of `organization_id` that `user` may see and nobody removed, by name.
+    pub async fn kept_in(organization_id: u64, user: &User) -> laravel::Result<Vec<Project>> {
+        let mut projects = Project::kept_of(user).await?;
+        projects.retain(|project| project.organization_id == organization_id);
+        Ok(projects)
+    }
+
+    /// Whether `user`, who has `role` in its organization, sees this project.
+    pub async fn seen_by(&self, user: &User, role: Role) -> laravel::Result<bool> {
+        let named = self.limited && ProjectPerson::projects_of(user.id).await?.contains(&self.id);
+        Ok(people::sees_project(role.sees_every_project(), self.limited, named))
+    }
+
     /// Every project `user` may start runs on, by organization and name.
     pub async fn startable_by(user: &User) -> laravel::Result<Vec<Project>> {
-        let mut projects = Vec::new();
-        for membership in Membership::of(user).await? {
-            if !membership.role.starts_runs() {
-                continue;
-            }
-            let owned = Project::kept()
-                .filter(Project::organization_id.eq(membership.organization_id))
-                .order_by(Project::name.asc())
-                .get()
-                .await?;
-            projects.extend(owned);
-        }
+        let starting: Vec<u64> = Membership::of(user)
+            .await?
+            .iter()
+            .filter(|membership| membership.role.starts_runs())
+            .map(|membership| membership.organization_id)
+            .collect();
+        let mut projects = Project::kept_of(user).await?;
+        projects.retain(|project| starting.contains(&project.organization_id));
+        projects.sort_by_key(|project| project.organization_id);
         Ok(projects)
     }
 
@@ -87,6 +135,34 @@ impl Project {
     }
 }
 
+/// Someone a limited project names.
+#[model]
+pub struct ProjectPerson {
+    pub id: u64,
+    pub project_id: u64,
+    pub user_id: u64,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+impl ProjectPerson {
+    /// The projects that name `user_id`.
+    pub async fn projects_of(user_id: u64) -> laravel::Result<Vec<u64>> {
+        ProjectPerson::query()
+            .filter(ProjectPerson::user_id.eq(user_id))
+            .pluck(ProjectPerson::project_id)
+            .await
+    }
+
+    /// The people `project_id` names.
+    pub async fn of(project_id: u64) -> laravel::Result<Vec<u64>> {
+        ProjectPerson::query()
+            .filter(ProjectPerson::project_id.eq(project_id))
+            .pluck(ProjectPerson::user_id)
+            .await
+    }
+}
+
 /// Why nothing starts in a project someone removed.
 pub const REMOVED: &str = "This project was removed. Bring it back on the Projects page first.";
 
@@ -94,11 +170,20 @@ pub struct ProjectPolicy;
 
 #[policy]
 impl ProjectPolicy {
+    pub async fn view(user: &User, project: &Project) -> laravel::Result<Access> {
+        access_in(user, project, |_| true).await
+    }
+
+    /// Who sees it is for whoever manages people.
+    pub async fn limit(user: &User, project: &Project) -> laravel::Result<Access> {
+        access(user, project.organization_id, Role::manages_people).await
+    }
+
     pub async fn start_run(user: &User, project: &Project) -> laravel::Result<Access> {
         if project.removed_at.is_some() {
             return Ok(Access::deny(REMOVED));
         }
-        access(user, project.organization_id, Role::starts_runs).await
+        access_in(user, project, Role::starts_runs).await
     }
 
     /// What every agent on the project is told is for the people who approve its changes.
@@ -106,7 +191,7 @@ impl ProjectPolicy {
         if project.removed_at.is_some() {
             return Ok(Access::deny(REMOVED));
         }
-        access(user, project.organization_id, Role::approves_changes).await
+        access_in(user, project, Role::approves_changes).await
     }
 
     /// Whether `user` may change what the project runs in and where its runs start: for

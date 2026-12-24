@@ -413,7 +413,7 @@ async fn a_project_cant_take_its_services_from_the_repository(app: Application) 
     );
 
     let scopes = vec![app::models::Scope::SubmitRuns, app::models::Scope::ReadRuns];
-    let (_, token) = app::actions::tokens::issue(&chief, "ci", scopes).await?;
+    let (_, token) = app::actions::tokens::issue(&chief, "ci", scopes, 30).await?;
     let document = serde_json::to_string(&with_services(check(NEEDS_POSTGRES), vec![postgres()])).unwrap();
     let status = app
         .post(format!("/rule-sets/{}/versions", set.id))
