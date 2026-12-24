@@ -20,6 +20,8 @@
 //! - [`candidate`]: binds an approval to the exact sealed source, diff, checks and rules.
 //! - [`review`]: how many people must approve a change and who, with its risk score and
 //!   the reason for every point.
+//! - [`security`]: lists of what keeps a login, a payment or a campaign safe: which ones a task
+//!   or a change touches, and what a second agent says of each point.
 //! - [`audit`]: what became of a merged change on its branch: kept, reworked or reverted.
 //! - [`improvement`]: the task Tollgate proposes from a production signal, and the narrower
 //!   writable paths such a run gets.
@@ -94,6 +96,7 @@ pub mod sandbox;
 pub mod scope;
 pub mod seal;
 pub mod second_step;
+pub mod security;
 pub mod solo;
 pub mod structure;
 pub mod team;
