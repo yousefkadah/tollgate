@@ -32,6 +32,7 @@ pub mod project_suggestions;
 pub mod project_uses;
 pub mod projects;
 pub mod request_follow_ups;
+pub mod restorations;
 pub mod reviewers;
 pub mod rule_packs;
 pub mod rules;

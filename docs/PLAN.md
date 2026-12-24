@@ -710,6 +710,7 @@ Acceptance tests:
 - [x] `tollgate:server-settings` writes the settings, with new keys
 - [x] A backup every day in one file, shown on the Exports page, and a warning when they stop (0102)
 - [x] `tollgate:restore` puts one back into an empty Tollgate, and says what that brings back
+- [x] It waits then, until a chief engineer lets it go on from the dashboard
 - [x] A guide: [SERVER.md](SERVER.md)
 - [ ] Tried on a real server on the internet, with workers on other machines
 
@@ -718,6 +719,7 @@ Acceptance tests:
 - [x] The release starts the Compose file with the image it is about to publish, makes an account over `https`, backs it up and puts it back into an empty one (`deploy/try.sh`)
 - [x] Everything comes back, on SQLite and Postgres: people, runs, journals, delivered changes (`tests/backups.rs`)
 - [x] A backup that is damaged, changed, of another kind of database, of a newer version or with another key is refused and changes nothing (`tests/backups.rs`)
+- [x] What was put back starts nothing, sends nothing and renews nothing until then, and gives no run a number that was used since (`tests/backups.rs`, `tests/connect_services.rs`, `tests/chatgpt_plans.rs`)
 - [x] Only known names are answered and only named proxies are believed, and agents reach the gateway in production (`tests/server.rs`)
 
 ### V33 What 1.0 promises

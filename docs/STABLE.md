@@ -34,7 +34,7 @@ A run has `id`, `project_id`, `mode`, `status`, `agent`, `base_commit`, `seal_ha
 
 New fields and new statuses may come. Ignore the ones you don't know.
 
-What is refused has a `message`: `401` without a working token, `403` for what the token or its person may not do, `404` for what isn't there or isn't theirs to see, and `422` for something missing or wrong.
+What is refused has a `message`: `400` for a body that isn't JSON, `401` without a working token, `403` for what the token or its person may not do, `404` for what isn't there or isn't theirs to see, and `422` for something missing or wrong.
 
 ## The evidence
 

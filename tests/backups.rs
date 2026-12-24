@@ -9,9 +9,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use app::actions::backups::{self, Problem, Restored};
-use app::actions::{journal, runs};
-use app::models::{AgentRun, Approval, Organization, Project, Role, RunStatus, User};
-use laravel::model::create;
+use app::actions::{journal, restorations, runs};
+use app::models::{
+    AgentRun, Approval, Organization, OrganizationEvent, Project, Provider, Restoration, Role, RunEvent, RunStatus,
+    TicketWatch, User,
+};
+use laravel::db;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 
@@ -40,6 +44,16 @@ async fn at_work(scratch: &mut Scratch) -> laravel::Result<(AgentRun, AgentRun)>
     .await?;
     assert!(runs::deliver(delivered.run.id, approval.id).await?);
     let project = Project::find_or_fail(delivered.run.project_id).await?;
+    create!(TicketWatch {
+        project_id: project.id,
+        started_by_id: colleague.id,
+        provider: Provider::Github,
+        place: "acme/demo",
+        agent: "claude-code",
+        checked_at: None,
+        problem: None,
+    })
+    .await?;
     let waiting = awaiting_approval_in(delivered.organization, project, org_rules()).await?;
     Ok((delivered.run, waiting.run))
 }
@@ -54,7 +68,7 @@ async fn everything_comes_back_in_an_empty_tollgate() -> laravel::Result<()> {
             laravel::db::migrate().await?;
             let mut scratch = Scratch::new();
             let (delivered, waiting) = at_work(&mut scratch).await?;
-            let file = backups::make(&backups, 14)
+            let file = backups::make(&backups)
                 .await
                 .map_err(|why| laravel::Error::msg(format!("{why:?}")))?;
             // Whatever happens after it isn't in it.
@@ -77,6 +91,7 @@ async fn everything_comes_back_in_an_empty_tollgate() -> laravel::Result<()> {
     let restored = new.app.scope(async || backups::restore(&file).await).await.unwrap();
     assert_eq!((restored.people, restored.projects, restored.runs), (people, 1, 2));
     assert_eq!((restored.ended, restored.broken), (1, Vec::<String>::new()));
+    assert_eq!(restored.unwatched, 1, "what started since then would start again");
 
     new.again()
         .scope(async || {
@@ -95,6 +110,11 @@ async fn everything_comes_back_in_an_empty_tollgate() -> laravel::Result<()> {
             journal::verify_organization(organization.id).await?;
             let last = User::query().latest(User::id).first().await?.unwrap();
             assert!(member(&organization, Role::Viewer).await?.id > last.id);
+            // A run after the backup may have had the next number, and its branch is still there.
+            let project = Project::find_or_fail(back.project_id).await?;
+            let next = awaiting_approval_in(organization, project, org_rules()).await?;
+            assert!(next.run.id > waiting.id + 5_000);
+            assert_eq!(TicketWatch::query().count().await?, 0);
             Ok::<_, laravel::Error>(())
         })
         .await?;
@@ -116,7 +136,7 @@ async fn what_doesnt_fit_is_refused_and_changes_nothing() -> laravel::Result<()>
         .scope(async || {
             laravel::db::migrate().await?;
             Organization::factory().create().await?;
-            backups::make(&backups, 14)
+            backups::make(&backups)
                 .await
                 .map_err(|why| laravel::Error::msg(format!("{why:?}")))
         })
@@ -186,6 +206,145 @@ async fn what_doesnt_fit_is_refused_and_changes_nothing() -> laravel::Result<()>
     Ok(())
 }
 
+// Someone may only try a backup, with the real Tollgate at work beside it.
+#[laravel::test]
+async fn it_waits_until_someone_in_charge_lets_it_go_on() -> laravel::Result<()> {
+    let old = Place::new(KEY);
+    let backups = old.work.join("backups");
+    let file = old
+        .app
+        .scope(async || {
+            db::migrate().await?;
+            let organization = Organization::factory().create().await?;
+            member(&organization, Role::ChiefEngineer).await?;
+            member(&organization, Role::Engineer).await?;
+            assert!(restorations::acts().await?);
+            backups::make(&backups)
+                .await
+                .map_err(|why| laravel::Error::msg(format!("{why:?}")))
+        })
+        .await?;
+    let new = Place::new(KEY);
+    new.app.scope(async || backups::restore(&file).await).await.unwrap();
+
+    let app = new.again();
+    let (chief, engineer) = app
+        .scope(async || {
+            assert!(!restorations::acts().await?);
+            Ok::<_, laravel::Error>((User::find_or_fail(1).await?, User::find_or_fail(2).await?))
+        })
+        .await?;
+    app.get("/dashboard")
+        .acting_as(&engineer)
+        .await
+        .assert_inertia()
+        .equals("putBack.can_go_on", false);
+    app.get("/dashboard")
+        .acting_as(&chief)
+        .await
+        .assert_inertia()
+        .equals("putBack.can_go_on", true)
+        .equals("putBack.version", env!("CARGO_PKG_VERSION"));
+    app.patch("/restorations/1")
+        .acting_as(&engineer)
+        .await
+        .assert_forbidden();
+    app.patch("/restorations/1").acting_as(&chief).await.assert_redirect();
+    app.get("/dashboard")
+        .acting_as(&chief)
+        .await
+        .assert_inertia()
+        .equals("putBack", serde_json::Value::Null);
+    app.scope(async || {
+        assert!(restorations::acts().await?);
+        assert_eq!(Restoration::find_or_fail(1).await?.went_on_by_id, Some(chief.id));
+        let said = OrganizationEvent::query()
+            .order_by(OrganizationEvent::seq.asc())
+            .pluck(OrganizationEvent::kind)
+            .await?;
+        assert!(
+            said.ends_with(&["backup.restored".to_string(), "backup.went_on".to_string()]),
+            "{said:?}"
+        );
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+    drop(app);
+    old.gone();
+    new.gone();
+    Ok(())
+}
+
+// A journal that was changed can't be added to. Its run is over all the same.
+#[laravel::test]
+async fn a_journal_that_was_changed_doesnt_leave_it_half_done() -> laravel::Result<()> {
+    let old = Place::new(KEY);
+    let backups = old.work.join("backups");
+    let (file, waiting, _scratch) = old
+        .app
+        .scope(async || {
+            db::migrate().await?;
+            let mut scratch = Scratch::new();
+            let (_, waiting) = at_work(&mut scratch).await?;
+            update!(RunEvent::query().filter(RunEvent::agent_run_id.eq(waiting.id) & RunEvent::seq.eq(1)) {
+                payload: "{}",
+            })
+            .await?;
+            let file = backups::make(&backups)
+                .await
+                .map_err(|why| laravel::Error::msg(format!("{why:?}")))?;
+            Ok::<_, laravel::Error>((file, waiting, scratch))
+        })
+        .await?;
+    let new = Place::new(KEY);
+    let restored = new.app.scope(async || backups::restore(&file).await).await.unwrap();
+    assert_eq!(
+        (restored.ended, restored.broken),
+        (1, vec![format!("run {}", waiting.id)])
+    );
+    new.again()
+        .scope(async || {
+            assert_eq!(AgentRun::find_or_fail(waiting.id).await?.status, RunStatus::Stopped);
+            let unfinished = db::table("workflow_runs").filter(db::col("finished_at").is_null());
+            assert!(!unfinished.exists().await?);
+            Ok::<_, laravel::Error>(())
+        })
+        .await?;
+    old.gone();
+    new.gone();
+    Ok(())
+}
+
+// It would go on writing into the middle of the new one.
+#[laravel::test]
+async fn a_database_file_someone_else_has_open_is_left_alone() -> laravel::Result<()> {
+    let old = Place::new(KEY);
+    let backups = old.work.join("backups");
+    let file = old
+        .app
+        .scope(async || {
+            db::migrate().await?;
+            Organization::factory().create().await?;
+            backups::make(&backups)
+                .await
+                .map_err(|why| laravel::Error::msg(format!("{why:?}")))
+        })
+        .await?;
+    let new = Place::new(KEY);
+    if new.url.starts_with("sqlite") {
+        let serving = new.again();
+        serving.scope(async || db::migrate().await).await?;
+        let tried = new.app.scope(async || backups::restore(&file).await).await;
+        assert!(refusal(tried).contains("Stop `tollgate serve` first"));
+        assert_eq!(serving.scope(async || Organization::query().count().await).await?, 0);
+        drop(serving);
+        new.app.scope(async || backups::restore(&file).await).await.unwrap();
+    }
+    old.gone();
+    new.gone();
+    Ok(())
+}
+
 fn tar(args: &[&str], dir: &Path) {
     did(Command::new("tar")
         .args(args)
@@ -222,9 +381,29 @@ async fn one_is_made_a_day_and_the_oldest_go() -> laravel::Result<()> {
     assert_eq!(number(), 2);
     assert!(!dir.join(first).exists());
     assert!(dir.join("tollgate-notes.tar.gz").exists());
-    assert!(!app.scope(async || backups::is_late()).await);
+    assert!(!app.scope(async || backups::is_late().await).await?);
     app.travel(49.hours());
-    assert!(app.scope(async || backups::is_late()).await);
+    assert!(app.scope(async || backups::is_late().await).await?);
+
+    // What a person makes takes nothing away, wherever they put it.
+    let archive = place.work.join("archive");
+    fs::create_dir_all(&archive)?;
+    for hour in 0..4 {
+        fs::write(archive.join(format!("tollgate-2020-01-01-0{hour}0000.tar.gz")), "old")?;
+    }
+    app.command(&format!("tollgate:backup --to {}", archive.display()))
+        .await
+        .assert_successful();
+    assert_eq!(backups::kept(&archive).len(), 5);
+    // And several on one day don't push out the days before it.
+    for _ in 0..3 {
+        app.travel(1.minute());
+        app.command("tollgate:backup").await.assert_successful();
+    }
+    let before = number();
+    app.travel(24.hours());
+    app.command("tollgate:backup --when-due").await.assert_successful();
+    assert_eq!(number(), 4, "{before} before");
     drop(app);
     place.gone();
     Ok(())
@@ -247,6 +426,8 @@ async fn whoever_is_in_charge_hears_when_they_stop(app: Application) -> laravel:
     let engineer = member(&organization, Role::Engineer).await?;
     let auditor = member(&organization, Role::Auditor).await?;
     let stopped = "No backup in two days";
+    app.get("/dashboard").acting_as(&chief).await.assert_dont_see(stopped);
+    app.travel(3.days());
     app.get("/dashboard").acting_as(&chief).await.assert_see(stopped);
     app.get("/dashboard")
         .acting_as(&engineer)

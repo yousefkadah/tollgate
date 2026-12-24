@@ -263,7 +263,7 @@ impl Asking<'_> {
         Ok(plans::access_token(self.user.id).await?.map_err(|none| match none {
             NoToken::NotConnected => plan_problem(Standing::NotConnected).to_string(),
             NoToken::SignInAgain => plan_problem(Standing::SignInExpired).to_string(),
-            NoToken::NotNow => none.to_string(),
+            NoToken::NotNow | NoToken::Waits => none.to_string(),
         }))
     }
 }

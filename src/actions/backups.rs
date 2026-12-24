@@ -8,16 +8,17 @@ use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
 use laravel::config::database::Source;
-use laravel::db::{self, Driver};
+use laravel::db::{self, Driver, col};
 use laravel::prelude::*;
 use laravel::process::Process;
 use laravel::time::{Timestamp, civil, tz};
+use laravel::workflow::{self, RunId};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tollgate_core::hash::{FieldHasher, Sha256};
 
-use crate::actions::{journal, runs};
-use crate::models::{AgentRun, Organization, Project, User};
+use crate::actions::{journal, marked_tickets, restorations, runs};
+use crate::models::{AgentRun, Organization, Project, TicketWatch, User};
 use crate::support::postgres;
 
 /// How its files are laid out. A Tollgate that knows only an older layout refuses it.
@@ -32,6 +33,9 @@ const UNFINISHED: &str = ".tollgate-backup-";
 const EVERY_HOURS: i64 = 24;
 /// How old the newest may be before someone should look why there is no newer one.
 const LATE_HOURS: i64 = 48;
+/// How many run numbers are left out after a restore. Runs that aren't in the backup had some
+/// of them, and their branches and signed evidence are still out there.
+const LEFT_OUT: i64 = 10_000;
 /// What Tollgate writes for itself before anyone has used it.
 const HOUSEKEEPING: [&str; 7] = [
     "migrations",
@@ -77,6 +81,8 @@ pub struct Restored {
     pub runs: u64,
     /// The runs that were under way when it was made. What they worked on isn't in it.
     pub ended: usize,
+    /// How many projects no longer start their marked tickets.
+    pub unwatched: usize,
     /// The journals that no longer add up.
     pub broken: Vec<String>,
 }
@@ -144,23 +150,49 @@ pub fn is_due(dir: &Path) -> bool {
 }
 
 /// Whether they are made by themselves, and stopped being made.
-pub fn is_late() -> bool {
-    dir().is_some_and(|dir| older_than(&dir, LATE_HOURS))
+pub async fn is_late() -> laravel::Result<bool> {
+    Ok(late_since().await?.is_some())
 }
 
-/// Since when there should be a newer one, if they stopped being made.
-pub fn late_since() -> Option<Timestamp> {
-    let newest = kept(&dir().filter(|_| is_late())?).first().map(|newest| newest.made_at);
-    Some(newest.unwrap_or_else(|| laravel::now().timestamp()))
+/// Since when there is no newer one, if they stopped being made. Before the first, it counts
+/// from when Tollgate got its first person.
+pub async fn late_since() -> laravel::Result<Option<Timestamp>> {
+    let Some(dir) = dir() else {
+        return Ok(None);
+    };
+    let newest = match kept(&dir).first() {
+        Some(newest) => Some(newest.made_at),
+        None => User::query()
+            .order_by(User::created_at.asc())
+            .first()
+            .await?
+            .map(|first| first.created_at),
+    };
+    Ok(newest.filter(|at| *at <= ago(LATE_HOURS)))
 }
 
 fn older_than(dir: &Path, hours: i64) -> bool {
-    let since = laravel::now().timestamp() - hours.hours();
-    kept(dir).first().is_none_or(|newest| newest.made_at <= since)
+    kept(dir).first().is_none_or(|newest| newest.made_at <= ago(hours))
 }
 
-/// Makes a backup in `dir`, and removes the oldest of its own beyond `keep`.
-pub async fn make(dir: &Path, keep: usize) -> Result<PathBuf, Problem> {
+fn ago(hours: i64) -> Timestamp {
+    laravel::now().timestamp() - hours.hours()
+}
+
+/// Removes the backups in `dir` that are neither among the newest `keep` nor from the last
+/// `keep` days, so that some made on one day don't push out all the days before it.
+pub fn prune(dir: &Path, keep: usize) -> std::io::Result<()> {
+    let keep = keep.max(1);
+    // A hundred years at most, so that a day that far back still exists.
+    let since = ago(keep.min(36_500) as i64 * 24);
+    for old in kept(dir).iter().skip(keep).filter(|backup| backup.made_at < since) {
+        fs::remove_file(dir.join(&old.name))?;
+    }
+    Ok(())
+}
+
+/// Makes a backup in `dir`.
+pub async fn make(dir: &Path) -> Result<PathBuf, Problem> {
     fs::create_dir_all(dir)?;
     let now = laravel::now().timestamp();
     let name = now.strftime(NAME).to_string();
@@ -219,9 +251,6 @@ pub async fn make(dir: &Path, keep: usize) -> Result<PathBuf, Problem> {
     fs::set_permissions(&packed, fs::Permissions::from_mode(0o600))?;
     fs::File::open(&packed)?.sync_all()?;
     fs::rename(&packed, &file)?;
-    for old in kept(dir).iter().skip(keep.max(1)) {
-        fs::remove_file(dir.join(&old.name))?;
-    }
     Ok(file)
 }
 
@@ -278,7 +307,8 @@ pub async fn restore(file: &Path) -> Result<Restored, Problem> {
     if let Some(table) = first_with_rows(&connection).await? {
         return refused(format!(
             "This Tollgate isn't empty: there is something in its table {table}. A backup only goes into an empty \
-             one, so nothing is lost. Set DATABASE_URL to a new database."
+             one, so nothing is lost. How to put this one aside first: \
+             https://github.com/yousefkadah/tollgate/blob/main/docs/SERVER.md#putting-one-back"
         ));
     }
     db::migrate().await?;
@@ -329,6 +359,7 @@ async fn put_back(connection: &db::Connection, about: &About, unpacked: &Path) -
         let Some(place) = row.filter(|file| !file.is_empty()).map(PathBuf::from) else {
             return refused("DATABASE_URL names a database that is in memory only.");
         };
+        alone(connection).await?;
         connection.close().await;
         for beside in ["-wal", "-shm"] {
             let mut beside_it = place.clone().into_os_string();
@@ -366,14 +397,42 @@ async fn put_back(connection: &db::Connection, about: &About, unpacked: &Path) -
     Ok(())
 }
 
+/// Refuses a database file that something else has open, such as `tollgate serve`: that would go
+/// on writing into the middle of the new one.
+async fn alone(connection: &db::Connection) -> Result<(), Problem> {
+    connection.close().await;
+    connection.disconnect();
+    // SQLite lets go of its journal only where nobody else has the file open.
+    let journal = db::query!("PRAGMA journal_mode = DELETE").scalar::<String>().await;
+    if !matches!(journal, Ok(Some(mode)) if mode == "delete") {
+        return refused("Something else has this Tollgate's database open. Stop `tollgate serve` first.");
+    }
+    Ok(())
+}
+
 /// Leaves behind what was true only then: who was signed in, what was queued, and the runs that
-/// were under way, whose sources aren't in a backup.
+/// were under way, whose sources aren't in a backup. Then Tollgate waits until someone says that
+/// it is the one in use.
 async fn settle(about: About) -> Result<Restored, Problem> {
     for table in ["sessions", "jobs", "cache", "cache_locks"] {
         db::table(table).delete().await?;
     }
     let why = "Tollgate was put back from a backup made while this run was under way. Start it again.";
     let ended = runs::end_unfinished(why).await?;
+    // Also those of runs that had just ended, which would find nothing to go on with.
+    let unfinished = db::table("workflow_runs").filter(col("finished_at").is_null());
+    for workflow_run in unfinished.pluck::<RunId>("id").await? {
+        workflow::cancel(workflow_run).reason(why).await?;
+    }
+    leave_numbers_out().await?;
+    let mut unwatched = 0;
+    for watch in TicketWatch::query().get().await? {
+        // It is off even where its organization's journal can't say so, which is told below.
+        if let Err(error) = marked_tickets::switch_off(watch, None).await {
+            tracing::warn!(%error, "marked tickets no longer start, and the journal can't say so");
+        }
+        unwatched += 1;
+    }
     let mut broken = Vec::new();
     for run in AgentRun::query().pluck(AgentRun::id).await? {
         if journal::verify(run).await.is_err() {
@@ -388,14 +447,42 @@ async fn settle(about: About) -> Result<Restored, Problem> {
         let made = json!({ "version": about.version, "made_at": about.made_at, "runs_ended": ended });
         journal::record_organization(organization.id, "backup.restored", made).await?;
     }
+    restorations::wait(&about.version, about.made_at).await?;
     Ok(Restored {
         people: User::query().count().await?,
         projects: Project::query().count().await?,
         runs: AgentRun::query().count().await?,
         about,
         ended,
+        unwatched,
         broken,
     })
+}
+
+/// Has the next runs start at a number that no run after the backup had.
+async fn leave_numbers_out() -> laravel::Result<()> {
+    match db::default_connection()?.driver() {
+        Driver::Postgres => {
+            db::query!(
+                "SELECT setval(pg_get_serial_sequence('agent_runs', 'id'), \
+                 (SELECT COALESCE(MAX(id), 0) FROM agent_runs) + {LEFT_OUT})"
+            )
+            .select()
+            .await?;
+        }
+        _ => {
+            db::query!("DELETE FROM sqlite_sequence WHERE name = 'agent_runs'")
+                .statement()
+                .await?;
+            db::query!(
+                "INSERT INTO sqlite_sequence (name, seq) \
+                 SELECT 'agent_runs', COALESCE(MAX(id), 0) + {LEFT_OUT} FROM agent_runs"
+            )
+            .statement()
+            .await?;
+        }
+    }
+    Ok(())
 }
 
 /// A delivered change in `deliveries` that isn't one of the backup's.

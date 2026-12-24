@@ -10,7 +10,10 @@ use crate::actions::{people, second_step, setup};
 use crate::config::sso::Sso;
 use crate::http::handlers::{dashboard, session_codes};
 use crate::models::User;
-use crate::support::program_here;
+use crate::support::program;
+
+/// How often one account's password may be tried in an hour, from wherever.
+const TRIES_AN_HOUR: u32 = 400;
 
 #[laravel::input]
 #[validate(anyone)]
@@ -29,16 +32,25 @@ pub async fn create() -> laravel::Result<Page> {
     let passwords = password_opens(false, sso, config.passwords);
     let fresh = setup::fresh().await?;
     // Anyone can see this page, so it never says where Tollgate is installed.
-    let program = program_here().map_or("tollgate".into(), |program| program.display().to_string());
-    Ok(inertia::render("auth/Login", props! { sso, passwords, fresh, program }))
+    Ok(inertia::render(
+        "auth/Login",
+        props! { sso, passwords, fresh, program => program() },
+    ))
 }
 
 /// Signs someone in by their password. Whoever comes in through the identity provider can't,
 /// and whoever turned the second step on still owes a code.
 pub async fn store(auth: Auth<User>, session: Session, form: ValidRequest<Login>) -> laravel::Result<Redirect> {
     let tries = format!("login:{}|{}", form.email, form.request().ip());
-    if let Err(limited) = rate_limit::attempt(&tries, Limit::per_minute(5)).await? {
-        invalid!(email => too_many(&limited));
+    // The second holds whoever tries from many addresses. One address alone never gets there,
+    // so nobody can lock someone else out with it.
+    for (tries, limit) in [
+        (&tries, Limit::per_minute(5)),
+        (&format!("login:{}", form.email), Limit::per_hour(TRIES_AN_HOUR)),
+    ] {
+        if let Err(limited) = rate_limit::attempt(tries, limit).await? {
+            invalid!(email => too_many(&limited));
+        }
     }
     let Some(user) = auth.validate(&form.email, &form.password).await? else {
         invalid!(email => "These credentials do not match our records.");

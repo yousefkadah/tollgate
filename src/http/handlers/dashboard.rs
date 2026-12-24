@@ -9,11 +9,11 @@ use tollgate_core::own_computer::{PlanUse, Window};
 use crate::actions::budgets::current_month;
 use crate::actions::project_choice::Choice;
 use crate::actions::waiting::Waiting;
-use crate::actions::{lessons, live_map, own_computer, plans, progress, project_uses, rules, waiting};
+use crate::actions::{lessons, live_map, own_computer, plans, progress, project_uses, restorations, rules, waiting};
 use crate::http::handlers::runs;
 use crate::models::{
     AgentRun, Budget, CodeHost, Membership, ModelRoutePolicy, Organization, OrganizationPolicy, Project, ProjectUse,
-    RunStatus, User,
+    RestorationPolicy, RunStatus, User,
 };
 
 /// The days the history covers, today included, and one more: the browser's today may
@@ -69,6 +69,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
     Ok(inertia::render(
         "Dashboard",
         props! {
+            putBack => put_back(&user).await?,
             waiting,
             overview,
             home,
@@ -82,6 +83,20 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
             canStart => can_start && !kept.is_empty(),
         },
     ))
+}
+
+/// The backup this Tollgate was put back from, while it waits for someone in charge to let it
+/// go on.
+async fn put_back(user: &User) -> laravel::Result<Option<Value>> {
+    let Some(waiting) = restorations::waiting().await? else {
+        return Ok(None);
+    };
+    Ok(Some(json!({
+        "id": waiting.id,
+        "version": waiting.version,
+        "made_at": waiting.made_at,
+        "can_go_on": user.can(RestorationPolicy::go_on, &waiting).await?,
+    })))
 }
 
 /// A card for each project: what waits in it for this person, what is under way and what

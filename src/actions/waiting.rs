@@ -232,7 +232,7 @@ pub async fn of(user: &User, projects: &[Project], organizations: &BTreeMap<u64,
         }
     }
 
-    if let Some(since) = backups::late_since() {
+    if let Some(since) = backups::late_since().await? {
         for (id, name) in organizations {
             if Membership::role_of(*id, user.id).await? == Some(Role::ChiefEngineer) {
                 for_you.push(Item {

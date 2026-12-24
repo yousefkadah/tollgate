@@ -8,11 +8,19 @@ use std::path::{Path, PathBuf};
 
 use laravel::prelude::*;
 
+use crate::actions::runs;
+
 /// This program as someone types it in the folder it runs from, such as `./tollgate`, or
 /// `None` if it is somewhere else.
 pub fn program_here() -> Option<PathBuf> {
     let (here, program) = (std::env::current_dir().ok()?, std::env::current_exe().ok()?);
     Some(Path::new(".").join(program.strip_prefix(here).ok()?))
+}
+
+/// What someone types to start this program, before the name of a command.
+pub fn program() -> String {
+    let set = runs::settings().command.clone().filter(|set| !set.trim().is_empty());
+    set.unwrap_or_else(|| program_here().map_or("tollgate".into(), |program| program.display().to_string()))
 }
 
 /// `name` in plain lowercase words joined by hyphens, for a command line or an image, or

@@ -81,7 +81,8 @@ export function Backups({ backups }: { backups: BackupsState }) {
                     </p>
                     <p className="mt-3 text-xs text-muted">
                         One file holds everyone, every project, rule, run, journal and delivered change. The last {keep}{' '}
-                        stay. The keys in <code>.env</code> are never in it: keep <code>APP_KEY</code> somewhere else.
+                        days stay. The keys in <code>.env</code> are never in it: keep <code>APP_KEY</code> somewhere
+                        else.
                     </p>
                 </div>
                 <div className="min-w-0 space-y-3 text-sm">
@@ -103,8 +104,8 @@ export function Backups({ backups }: { backups: BackupsState }) {
                         </p>
                     )}
                     <p className="text-xs text-muted">
-                        Copy them to another computer. <code>tollgate:restore</code> puts one back into an empty
-                        Tollgate.
+                        Copy them to another computer, in case this one is lost. <code>tollgate:restore</code> puts one
+                        back into an empty Tollgate, which waits until you let it go on.
                     </p>
                 </div>
             </div>

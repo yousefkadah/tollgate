@@ -1487,10 +1487,12 @@ See THREAT-MODEL.md, T58.
 
 **Decided:** December 2026.
 
-- **`tollgate:backup` writes one file while Tollgate runs**: the database in one consistent state (`VACUUM INTO`, or `pg_dump`), and the delivered changes. With `TOLLGATE_BACKUP_DIR` set, one is made every day and the last 14 stay. The Exports page shows them. If the newest is two days old, whoever is in charge sees it on their dashboard: a backup that stopped is otherwise noticed on the day it is needed.
+- **`tollgate:backup` writes one file while Tollgate runs**: the database in one consistent state (`VACUUM INTO`, or `pg_dump`), and the delivered changes. With `TOLLGATE_BACKUP_DIR` set, one is made every day and those of the last 14 days stay. One a person makes removes nothing. The Exports page shows them. If the newest is two days old, whoever is in charge sees it on their dashboard: a backup that stopped is otherwise noticed on the day it is needed.
 - **The keys stay out.** `APP_KEY` encrypts the tokens in the database, so one file with both would open everything. The backup says which key it needs without telling it.
-- **`tollgate:restore` never writes over anything.** It takes only a database with nobody in it and a work folder without another Tollgate's changes. It checks every file's hash first, and refuses a backup from a newer version or with another key.
-- **It says what going back means.** Runs that were under way are stopped, since their sources aren't in the file. Everyone signs in again. People removed since are back, and so are tokens cancelled since, and the command says to look at them first. The journals are checked, and each organization's says that it was put back.
+- **`tollgate:restore` never writes over anything.** It takes only a database with nobody in it, that nothing else has open, and a work folder without another Tollgate's changes. It checks every file's hash first, and refuses a backup from a newer version or with another key.
+- **What was put back waits.** Someone may only be trying a backup, with the real Tollgate at work. Two of them would start the same tickets, send the same records and use up each other's sign-ins, because most services renew one only once. So it does nothing by itself until a chief engineer says that it is the one in use. We considered a flag on the command and decided against it, because the one who forgets it is the one who needs it.
+- **It never gives a run a number that was used after the backup.** The branches and the signed evidence of those runs are still out there.
+- **It says what going back means.** Runs that were under way are stopped, since their sources aren't in the file. Marked tickets are switched off, since those that started after the backup would start again. Everyone signs in again. People removed since are back, and so are tokens cancelled since, and the command says to look at them first. The journals are checked, and each organization's says that it was put back.
 
 The hashes find damage, not a person who changes a backup on purpose. Whoever can write it could as well write the database.
 

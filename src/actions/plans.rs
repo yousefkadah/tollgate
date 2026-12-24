@@ -17,7 +17,7 @@ use serde_json::json;
 use tollgate_core::plan::{self, Allowance, SignIn, Standing};
 use tollgate_core::routing::Usage;
 
-use crate::actions::journal;
+use crate::actions::{journal, restorations};
 use crate::integrations::chatgpt::{self, Renewal, Tokens};
 use crate::models::{AgentRun, ChatgptAccount, GatewayRequest, HelperCall, ReviewerRun, User};
 
@@ -380,6 +380,9 @@ pub async fn access_token(user_id: u64) -> laravel::Result<Result<String, NoToke
             if let Some(token) = fresh(&account) {
                 return Ok(Ok(token));
             }
+            if !restorations::acts().await? {
+                return Ok(Err(NoToken::Waits));
+            }
             let Some(refresh) = account.refresh_token.as_ref().map(|token| token.to_string()) else {
                 return Ok(Err(NoToken::SignInAgain));
             };
@@ -411,6 +414,8 @@ pub enum NoToken {
     SignInAgain,
     /// OpenAI couldn't be asked, so it may work in a while.
     NotNow,
+    /// Tollgate was put back from a backup, and may not be the one in use.
+    Waits,
 }
 
 impl fmt::Display for NoToken {
@@ -419,6 +424,7 @@ impl fmt::Display for NoToken {
             NoToken::NotConnected => "Whoever started this run has disconnected their ChatGPT plan.",
             NoToken::SignInAgain => "Whoever started this run must sign in to ChatGPT again.",
             NoToken::NotNow => "OpenAI could not renew the ChatGPT sign-in just now.",
+            NoToken::Waits => restorations::WAITS,
         })
     }
 }

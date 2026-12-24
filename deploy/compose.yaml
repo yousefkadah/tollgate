@@ -15,6 +15,8 @@ x-tollgate: &tollgate
         DATABASE_URL: postgres://tollgate:${POSTGRES_PASSWORD:?}@database:5432/tollgate
         # Only Caddy is believed about who is asking.
         TOLLGATE_TRUSTED_PROXIES: 172.30.57.2
+        # What the pages tell people to type before a command of Tollgate.
+        TOLLGATE_COMMAND: docker compose run --rm server
     volumes:
         - storage:/app/storage
         - backups:/backups
@@ -35,6 +37,8 @@ services:
         # Workers and the agents on them reach the server here, without https. Only this
         # computer does unless you name an address on your own network. Never a public one.
         ports: ['${TOLLGATE_PRIVATE_ADDRESS:-127.0.0.1}:8000:8000']
+        # So that an agent hears the end of an answer it is in the middle of.
+        stop_grace_period: 30s
 
     # Takes the runs through their steps, so a restart of the server interrupts none.
     queue:

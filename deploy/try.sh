@@ -59,13 +59,16 @@ case "$landed" in *"/login"* | *"$link"*) exit 1 ;; "200 "*) ;; *) exit 1 ;; esa
 
 say 'A backup'
 compose run --rm --no-TTY server tollgate:backup
-compose cp server:/backups "$dir/backups"
+compose cp server:/backups/. "$dir/backups"
 backup=$(ls "$dir"/backups/tollgate-*.tar.gz)
 
 say 'Put back into an empty one'
-compose down --volumes --timeout 5
+compose down --timeout 5
+docker volume rm tollgate-try_database tollgate-try_storage
 compose up --detach --wait database
 compose run --rm --no-TTY server tollgate:restore - < "$backup" 2>&1 | tee "$dir/restored"
 grep --quiet '1 person' "$dir/restored"
+grep --quiet 'It waits now' "$dir/restored"
 compose up --detach --wait server queue web
+compose exec --no-TTY server ls /backups | grep --quiet "$(basename "$backup")"
 echo 'It works.'

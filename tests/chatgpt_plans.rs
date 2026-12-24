@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use app::actions::runs::{self, NewRun};
-use app::actions::{budgets, plans};
+use app::actions::{budgets, plans, restorations};
 use app::models::{
     AgentRun, Budget, ChallengerDocument, ChatgptAccount, GatewayRequest, ModelProvider, ModelRoute, Organization,
     Project, Role, RuleDocument, RunEvent, RunMode, RunStatus, User,
@@ -860,6 +860,12 @@ async fn a_sign_in_is_renewed_once_and_asks_for_a_new_one_when_it_ends(app: Appl
         .with("api.openai.com/v1/responses", |_: &Request| answered(10, 1))
         .prevent_stray_requests();
     let send = || app.post("/api/gateway/v1/responses").token(TOKEN).json(call());
+
+    // A Tollgate put back from a backup may not be the only one that holds the sign-in.
+    let put_back = restorations::wait("1.0.0", laravel::now().timestamp()).await?;
+    send().await.assert_status(503).assert_see("put back from a backup");
+    fake.assert_sent_count(0);
+    restorations::go_on(&put_back, &owner).await?;
 
     // A refresh token works once, so calls at the same moment share one renewal.
     let (first, second, third) = tokio::join!(

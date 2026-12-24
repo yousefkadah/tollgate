@@ -6,7 +6,7 @@ use laravel::process::{OutputKind, Process};
 use laravel::{Application, cache, inertia, model, task};
 use tollgate_core::sandbox::GATEWAY_HOST;
 
-use crate::actions::marked_tickets;
+use crate::actions::{marked_tickets, restorations};
 use crate::config::sso::Sso;
 use crate::config::tollgate::{Tollgate, host_of};
 use crate::http::middleware::HandleInertiaRequests;
@@ -69,6 +69,9 @@ pub fn configure() -> ApplicationBuilder {
 }
 
 async fn start_marked_tickets() -> laravel::Result<()> {
+    if !restorations::acts().await? {
+        return Ok(());
+    }
     let checked = marked_tickets::check_all().await?;
     for failure in &checked.failed {
         tracing::warn!(%failure, "marked tickets could not be read");

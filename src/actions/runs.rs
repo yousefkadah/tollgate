@@ -2680,12 +2680,18 @@ pub(crate) async fn end_unfinished(why: &str) -> laravel::Result<usize> {
     let mut ended = 0;
     for mut run in runs {
         coordinator::call_off(&run).await?;
-        if close(&mut run, RunStatus::Stopped, why).await? {
-            ended += 1;
-        }
-        if let Some(workflow_run) = run.workflow_run_id {
-            workflow::cancel(workflow_run).reason(why).await?;
-        }
+        let closed = match close(&mut run, RunStatus::Stopped, why).await {
+            Ok(closed) => closed,
+            // Nothing can be added to a journal that was changed. The run is over all the same.
+            Err(error) => {
+                tracing::warn!(%error, run = run.id, "a run ended, and its journal can't say so");
+                budgets::settle(&run).await?;
+                budgets::settle_reviewers(&run).await?;
+                cleanup(run.id);
+                true
+            }
+        };
+        ended += usize::from(closed);
     }
     Ok(ended)
 }

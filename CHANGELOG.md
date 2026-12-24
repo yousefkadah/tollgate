@@ -26,8 +26,8 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 **On a server**
 
 - **An image and a Compose file.** Three commands bring up Tollgate with `https` on your domain, Postgres and a backup every day. Agents and checks run on other machines. For a few people, one Linux machine with a service is enough. [docs/SERVER.md](docs/SERVER.md) has both.
-- **Backups.** `tollgate:backup` puts everything in one file while Tollgate runs. Set `TOLLGATE_BACKUP_DIR` and there is one a day, with the last 14 kept. The Exports page shows them, and your dashboard says when they stop.
-- **`tollgate:restore`** puts one back into an empty Tollgate. It checks the file first and never writes over anything.
+- **Backups.** `tollgate:backup` puts everything in one file while Tollgate runs. Set `TOLLGATE_BACKUP_DIR` and there is one a day, and those of the last 14 days stay. The Exports page shows them, and your dashboard says when they stop.
+- **`tollgate:restore`** puts one back into an empty Tollgate. It checks the file first and never writes over anything. Then it waits: nothing starts or leaves by itself until a chief engineer presses **Go on from here** on the dashboard, so you can try a backup while the real Tollgate is at work.
 - **Agents reach their model with `APP_ENV=production`.** Before, the server didn't answer to the name they call it by.
 
 **What stays the same from now on**

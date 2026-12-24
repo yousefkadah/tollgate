@@ -51,6 +51,7 @@ pub mod project_restorations;
 pub mod project_suggestions;
 pub mod project_uses;
 pub mod projects;
+pub mod restorations;
 pub mod rule_draft_proposals;
 pub mod rule_drafts;
 pub mod rule_sets;

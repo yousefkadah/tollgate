@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 
 import Layout from '../components/Layout';
 import GuideCard from '../components/guide';
+import { PutBack, type PutBackState } from '../components/exports/PutBack';
 import { Icon, type IconName } from '../components/icons';
 import { Logo, agentLogos } from '../components/logos';
 import { SystemMap } from '../components/map/SystemMap';
@@ -82,6 +83,8 @@ interface Usage {
 }
 
 interface Props {
+    /** The backup this Tollgate was put back from, while it waits to go on. */
+    putBack: PutBackState | null;
     waiting: { for_you: Waiting[]; for_others: number; more: number[] };
     /** Every project, while none is chosen. */
     overview: OverviewCard[];
@@ -116,7 +119,8 @@ function greeting() {
 }
 
 export default function Dashboard(props: Props) {
-    const { waiting, overview, home, counts, map, running, delivered, history, usage, addProject, canStart } = props;
+    const { putBack, waiting, overview, home, counts, map, running, delivered, history, usage } = props;
+    const { addProject, canStart } = props;
     const { auth, guide, helper } = usePage<SharedProps>().props;
     const live = counts.in_progress > 0;
     const { start, stop } = usePoll(
@@ -202,6 +206,7 @@ export default function Dashboard(props: Props) {
                     </div>
                 </div>
 
+                {putBack && <PutBack state={putBack} />}
                 <Elsewhere />
 
                 {guide && <GuideCard guide={guide} helper={helper !== null} />}

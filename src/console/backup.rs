@@ -9,20 +9,30 @@ use crate::actions::runs;
 /// journals, evidence and delivered changes.
 #[command("tollgate:backup")]
 pub async fn backup(
-    /// The folder it goes into. Otherwise TOLLGATE_BACKUP_DIR, or storage/backups.
+    /// The folder it goes into. Otherwise TOLLGATE_BACKUP_DIR, or storage/backups. Nothing is
+    /// removed from it.
     #[arg(long)]
     to: Option<PathBuf>,
-    /// Only if TOLLGATE_BACKUP_DIR is set and the newest there is a day old.
+    /// Only if TOLLGATE_BACKUP_DIR is set and the newest there is a day old. Old ones go then.
     #[arg(long)]
     when_due: bool,
     console: &mut Console,
 ) -> laravel::Result<u8> {
-    let set = backups::dir();
-    if when_due && !set.as_deref().is_some_and(backups::is_due) {
+    if when_due {
+        if let Some(dir) = backups::dir().filter(|dir| backups::is_due(dir)) {
+            match backups::make(&dir).await {
+                Ok(_) => backups::prune(&dir, runs::settings().backup_keep)?,
+                // Nobody reads what a scheduled command prints.
+                Err(Problem::Refused(why)) => {
+                    tracing::error!(%why, "the daily backup wasn't made");
+                    return Ok(1);
+                }
+                Err(Problem::Failed(error)) => return Err(error),
+            }
+        }
         return Ok(0);
     }
-    let dir = to.unwrap_or_else(backups::folder);
-    let file = match backups::make(&dir, runs::settings().backup_keep).await {
+    let file = match backups::make(&to.unwrap_or_else(backups::folder)).await {
         Ok(file) => file,
         Err(Problem::Refused(why)) => {
             console.error(why);
@@ -30,9 +40,6 @@ pub async fn backup(
         }
         Err(Problem::Failed(error)) => return Err(error),
     };
-    if when_due {
-        return Ok(0);
-    }
     console.success(format!("Everything is in {}", file.display()));
     console.line(
         "Keep a copy of it on another computer. The keys in .env aren't in it: keep APP_KEY and \
@@ -75,6 +82,17 @@ pub async fn restore(
             counted(restored.ended as u64, "run", "runs"),
         ));
     }
+    if restored.unwatched > 0 {
+        console.line(format!(
+            "Marked tickets no longer start in {}, because those that did since the backup would start again. Switch \
+             them on again on the Autopilot page.",
+            counted(restored.unwatched as u64, "project", "projects"),
+        ));
+    }
+    console.line(
+        "It waits now: nothing starts, leaves or signs in again by itself until a chief engineer presses \"Go on from \
+         here\" on the dashboard. To only try a backup, look around and don't press it.",
+    );
     console.warn(
         "Whatever changed since then is undone. Whoever was removed since is back, and so are tokens cancelled \
          since: look at the People page first. Everyone signs in again.",

@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tollgate_core::hash::sha256;
 
+use crate::actions::restorations;
 use crate::config::tollgate::Tollgate;
 use crate::models::{Integration, Provider};
 
@@ -326,6 +327,9 @@ pub async fn access(integration: &Integration) -> laravel::Result<String> {
             };
             if is_fresh(&tokens) {
                 return Ok(tokens.access);
+            }
+            if !restorations::acts().await? {
+                return Err(laravel::abort_with(409, restorations::WAITS));
             }
             match renew(&integration, &tokens).await {
                 Renewal::Renewed(renewed) => {

@@ -13,9 +13,14 @@ pub struct Tollgate {
     #[env("TOLLGATE_BACKUP_DIR")]
     pub backup_dir: Option<String>,
 
-    /// How many backups stay in a folder. The oldest go first.
+    /// How many days of backups stay in that folder, and at least as many backups.
     #[env("TOLLGATE_BACKUP_KEEP", default = 14)]
     pub backup_keep: usize,
+
+    /// What someone types before a command of Tollgate, such as `docker compose run --rm
+    /// server`, where the pages can't tell.
+    #[env("TOLLGATE_COMMAND")]
+    pub command: Option<String>,
 
     /// `docker`, `gvisor` or `kata`, which run agents in Docker under runc, gVisor or
     /// Kata Containers, or `e2b`, which runs them in E2B's cloud and so only where the

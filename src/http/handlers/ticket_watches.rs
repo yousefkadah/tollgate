@@ -65,7 +65,7 @@ pub async fn store(
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, ticket_watch: TicketWatch) -> laravel::Result<Redirect> {
     user.authorize(TicketWatchPolicy::stop, &ticket_watch).await?;
-    marked_tickets::switch_off(ticket_watch, &user).await?;
+    marked_tickets::switch_off(ticket_watch, Some(&user)).await?;
     Ok(Redirect::to("/autopilot").with(
         "status",
         "Switched off. No more tickets start by themselves; runs that started go on.",

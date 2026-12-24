@@ -132,6 +132,13 @@ export function says(entry: Entry): Said {
                 text: `lets marked tickets in ${service(word(detail, 'provider'))} start runs`,
                 href: '/autopilot',
             };
+        case 'backup.went_on':
+            return {
+                icon: 'exports',
+                text: 'let Tollgate go on after it was put back from a backup',
+                tone: 'yes',
+                href: '/dashboard',
+            };
         case 'marked_tickets.off':
             return { icon: 'ticket', text: 'stopped marked tickets from starting runs', href: '/autopilot' };
         case 'lesson.kept':

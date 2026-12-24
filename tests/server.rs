@@ -2,6 +2,7 @@
 //! no other name is answered, and only a named proxy is believed about who is asking.
 
 use app::models::User;
+use laravel::rate_limit::{self, Limit};
 use laravel::testing::prelude::*;
 use serde_json::json;
 
@@ -79,6 +80,19 @@ async fn only_a_named_proxy_says_who_is_asking(app: Application) -> laravel::Res
     let (one, other) = (User::factory().create().await?, User::factory().create().await?);
     assert_eq!(heard(&app, &one.email, [10, 0, 0, 7], 8).await, 8);
     assert_eq!(heard(&app, &other.email, [198, 51, 100, 7], 8).await, 5);
+    Ok(())
+}
+
+#[laravel::test(app = behind_a_proxy)]
+async fn one_account_is_tried_so_often_an_hour_from_wherever(app: Application) -> laravel::Result<()> {
+    let (one, other) = (User::factory().create().await?, User::factory().create().await?);
+    for _ in 0..397 {
+        rate_limit::attempt(&format!("login:{}", one.email), Limit::per_hour(400))
+            .await?
+            .unwrap();
+    }
+    assert_eq!(heard(&app, &one.email, [10, 0, 0, 7], 8).await, 3);
+    assert_eq!(heard(&app, &other.email, [10, 0, 0, 7], 8).await, 8);
     Ok(())
 }
 
