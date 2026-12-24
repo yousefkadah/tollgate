@@ -126,7 +126,7 @@ dependencies = [
 
 [[package]]
 name = "tollgate-core"
-version = "1.0.0-beta.4"
+version = "1.0.0"
 
 [[package]]
 name = "tollgate-core-fuzz"

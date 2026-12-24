@@ -726,7 +726,7 @@ Acceptance tests:
 
 - [x] [STABLE.md](STABLE.md) says what stays the same in every 1.x (0103)
 - [x] `GET /api/version` answers with Tollgate's version
-- [ ] A release: v1.0.0
+- [x] A release with V31 to V33: [v1.0.0](https://github.com/yousefkadah/tollgate/releases/tag/v1.0.0)
 - [ ] An outside review of the threat model
 
 Acceptance tests:

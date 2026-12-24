@@ -33,10 +33,10 @@ See [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) for the threats Tollgate is des
 Each release archive and its `SHA256SUMS` file carry a SLSA build provenance attestation, signed through Sigstore by the workflow that built them. Check one before running it:
 
 ```sh
-gh attestation verify tollgate-v1.0.0-beta.4-x86_64-unknown-linux-gnu.tar.gz --repo yousefkadah/tollgate
+gh attestation verify tollgate-v1.0.0-x86_64-unknown-linux-gnu.tar.gz --repo yousefkadah/tollgate
 ```
 
-The agent images a release publishes carry the same attestation. Check one by its digest, as given in the release notes:
+The images a release publishes, for the server and the agents, carry the same attestation. Check one by its digest, as given in the release notes:
 
 ```sh
 gh attestation verify oci://ghcr.io/yousefkadah/tollgate/agent-codex@sha256:… --repo yousefkadah/tollgate
@@ -46,4 +46,4 @@ The evidence Tollgate issues for each delivered change is described in [docs/EVI
 
 ## Supported versions
 
-Tollgate is in beta. Security fixes land on `main` and go out in the next beta; older betas and v0.1.0 don't get them. After 1.0, the latest minor release gets security fixes.
+The latest 1.x release gets security fixes, and any 1.x updates to it ([docs/STABLE.md](docs/STABLE.md)). The betas and v0.1.0 don't get them.
