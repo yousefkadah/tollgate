@@ -274,7 +274,7 @@ async fn a_team_makes_one_change_with_one_approval(app: Application) -> laravel:
         .await
         .assert_redirect()
         .assert_valid(&["code"]);
-    let run = reloaded(&run).await?;
+    let run = common::after_delivery(&run).await?;
     assert_eq!(run.status, RunStatus::Delivered, "{:?}", run.failure);
     assert!(RunDirs::delivered_patch(run.id).exists());
     for id in parts.iter().map(|part| part.id).chain([run.id]) {

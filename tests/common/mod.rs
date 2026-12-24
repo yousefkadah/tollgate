@@ -30,6 +30,7 @@ use laravel::model::{create, update};
 use laravel::task;
 use laravel::testing::TestRun;
 use laravel::testing::prelude::*;
+use laravel::workflow::{self, RunInfo, Status};
 use serde_json::json;
 use tollgate_core::sandbox::Exit;
 use tollgate_core::verify::{CheckResult, Report};
@@ -285,6 +286,39 @@ pub async fn waiting_workflow(app: &Application, run: &AgentRun, candidate: &str
     .with_step("verify", true)
     .with_step("candidate", candidate.to_string())
     .await
+}
+
+/// Goes on with the `workflow` of an approved run to its end. Approving answers while the change is
+/// delivered beside it, and nothing goes on with a workflow twice at once, so that is waited for.
+pub async fn to_its_end(workflow: &TestRun) -> &TestRun {
+    let started = Instant::now();
+    while !workflow.advance().await.info().is_some_and(|info| is_over(&info)) {
+        assert!(started.elapsed() < Duration::from_secs(60), "the workflow never ended");
+        task::sleep(Duration::from_millis(20)).await;
+    }
+    workflow
+}
+
+/// The approved `run`, once its own workflow has delivered it.
+pub async fn after_delivery(run: &AgentRun) -> laravel::Result<AgentRun> {
+    let started = Instant::now();
+    loop {
+        let run = AgentRun::find_or_fail(run.id).await?;
+        let workflow = workflow::find(run.workflow_run_id.expect("a workflow")).await?;
+        if workflow.is_some_and(|info| is_over(&info)) {
+            return Ok(run);
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "run {} was never delivered",
+            run.id
+        );
+        task::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn is_over(info: &RunInfo) -> bool {
+    matches!(info.status(), Status::Completed | Status::Failed | Status::Cancelled)
 }
 
 /// The newest run, once its workflow was started. A page answers before that, and the `sync` queue

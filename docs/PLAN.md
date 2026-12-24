@@ -735,6 +735,21 @@ Acceptance tests:
 - [x] The API's fields, the modes and statuses, and what a rule document hashes to stay as they are (`tests/promise.rs`)
 - [x] Every command and setting the guides name exists (`tests/promise.rs`)
 
+### V34 Big repositories
+
+- [x] The page of a waiting change goes by the list made when its source was sealed (0104)
+- [x] Approving answers while the change is delivered
+- [x] The core reads files on several threads
+- [ ] A release with V34
+
+Acceptance tests:
+
+- [x] The page leaves the sealed files unread, and approving reads them and refuses a changed one (`tests/approvals.rs`)
+- [x] A damaged or missing list changes nothing the page shows, and a changed patch gets no code (`tests/approvals.rs`)
+- [x] A source changed after the approval is not delivered (`tests/approvals.rs`)
+- [x] Approving answers while the change is still being delivered (`tests/closed_pages.rs`)
+- [x] A kept list is the sealed tree or is refused, whatever bytes it has, and many files are read whole (`crates/tollgate-core/tests/seal.rs`, `crates/tollgate-core/tests/random_inputs.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

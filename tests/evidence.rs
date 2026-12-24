@@ -52,7 +52,10 @@ async fn deliver(
         .form([("code", fixture.code.as_str())])
         .await
         .assert_redirect();
-    workflow.advance().await.assert_step_ran("deliver").assert_completed();
+    common::to_its_end(&workflow)
+        .await
+        .assert_step_ran("deliver")
+        .assert_completed();
     let run = AgentRun::find_or_fail(fixture.run.id).await?;
     assert_eq!(run.status, RunStatus::Delivered, "{:?}", run.failure);
     Ok((run, fixture))

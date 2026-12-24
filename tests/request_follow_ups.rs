@@ -122,7 +122,10 @@ async fn approve(app: &Application, person: &User, run: AgentRun) -> laravel::Re
         .form([("code", code.as_str())])
         .await
         .assert_redirect();
-    workflow.advance().await.assert_step_ran("deliver").assert_completed();
+    common::to_its_end(&workflow)
+        .await
+        .assert_step_ran("deliver")
+        .assert_completed();
     AgentRun::find_or_fail(run.id).await
 }
 

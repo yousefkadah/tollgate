@@ -244,7 +244,38 @@ fn the_scanner_reports_exactly_what_is_there_and_never_follows_links() {
                     assert_eq!(&entry.kind, kind, "seed {seed}, tree {tree}: {path}");
                     assert_eq!(entry.digest, sha256(bytes), "seed {seed}, tree {tree}: {path}");
                 }
+                a_kept_list_is_the_tree_or_nothing(&mut rng, &manifest, &format!("seed {seed}, tree {tree}"));
             }
+        }
+    }
+}
+
+/// Changes random bytes of the list kept of `manifest`: it is refused, or still says the same.
+fn a_kept_list_is_the_tree_or_nothing(rng: &mut Rng, manifest: &Manifest, about: &str) {
+    let list = manifest.to_list();
+    let hash = manifest.tree_hash();
+    assert_eq!(&Manifest::from_list(&list, hash).unwrap(), manifest, "{about}");
+    for _ in 0..20 {
+        let mut hostile = list.clone();
+        for _ in 0..1 + rng.below(3) {
+            if hostile.is_empty() {
+                break;
+            }
+            let at = rng.below(hostile.len());
+            match rng.below(3) {
+                0 => hostile[at] = u8::try_from(rng.below(256)).unwrap(),
+                1 => hostile.truncate(at),
+                _ => hostile.insert(at, u8::try_from(rng.below(256)).unwrap()),
+            }
+        }
+        if let Ok(read) = Manifest::from_list(&hostile, hash) {
+            let said = |manifest: &Manifest| -> Vec<_> {
+                manifest
+                    .iter()
+                    .map(|(path, entry)| (path.to_string(), entry.kind, entry.digest))
+                    .collect()
+            };
+            assert_eq!(said(&read), said(manifest), "{about}: {hostile:?}");
         }
     }
 }

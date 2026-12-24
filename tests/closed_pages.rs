@@ -5,7 +5,8 @@ mod common;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 use app::actions::runs::{self, NewRun, RunDirs};
 use app::actions::tokens;
@@ -20,8 +21,8 @@ use laravel::testing::prelude::*;
 use serde_json::json;
 
 use common::{
-    IMAGE, Scratch, active_rules, awaiting_approval, demo_repo, docker_ready, launched, member, org_rules, unique_dir,
-    waiting_workflow,
+    IMAGE, Scratch, active_rules, after_delivery, awaiting_approval, demo_repo, docker_ready, launched, member,
+    org_rules, unique_dir, waiting_workflow,
 };
 
 const FIX: &str = "echo 'pub fn add(a: i32, b: i32) -> i32 { a + b }' > src/lib.rs";
@@ -66,6 +67,20 @@ impl Held {
 async fn approved(run: &AgentRun) {
     while AgentRun::find_or_fail(run.id).await.unwrap().status != RunStatus::Approved {
         task::sleep(Duration::from_millis(1)).await;
+    }
+}
+
+fn fix_add() -> NewRun {
+    NewRun {
+        ticket: "Fix add".into(),
+        mode: RunMode::Build,
+        agent: "command".into(),
+        base_ref: None,
+        ticket_source: None,
+        improvement: None,
+        by_itself: None,
+        team: None,
+        tests_first: false,
     }
 }
 
@@ -229,6 +244,37 @@ async fn studying_projects_answers_while_the_agent_reads(app: Application) -> la
     Ok(())
 }
 
+// A big repository takes longer to deliver than a page may wait. Writing the patch into a pipe
+// that nobody reads yet stands in for that.
+#[laravel::test(app = common::app)]
+async fn approving_answers_while_the_change_is_delivered(app: Application) -> laravel::Result<()> {
+    if !docker_ready() {
+        return Ok(());
+    }
+    let mut scratch = Scratch::new();
+    let place = place(&mut scratch, org_rules(), FIX).await?;
+    let run = runs::submit(&place.project, &place.engineer, fix_add()).await?;
+    let run = AgentRun::find_or_fail(run.id).await?;
+    let code = runs::confirmation_code(&run).await?;
+    let pipe = RunDirs::delivered_patch(run.id);
+    fs::create_dir_all(pipe.parent().unwrap())?;
+    assert!(Command::new("mkfifo").arg(&pipe).status()?.success());
+
+    let answer = app
+        .post(format!("/runs/{}/approval", run.id))
+        .acting_as(&place.engineer)
+        .form([("code", code.as_str())]);
+    let answer = task::timeout(Duration::from_secs(15), answer).await;
+    let meanwhile = AgentRun::find_or_fail(run.id).await?.status;
+    let delivered = task::spawn_blocking(move || fs::read(pipe)).await??;
+
+    answer.expect("the page waited for the delivery").assert_redirect();
+    assert_eq!(meanwhile, RunStatus::Approved);
+    assert_eq!(Some(delivered), run.patch);
+    assert_eq!(after_delivery(&run).await?.status, RunStatus::Delivered);
+    Ok(())
+}
+
 // The approval counts, so what it lets through is delivered whether or not anyone still looks.
 #[laravel::test(app = common::app)]
 async fn an_approved_change_is_delivered_although_its_page_was_closed(app: Application) -> laravel::Result<()> {
@@ -237,18 +283,7 @@ async fn an_approved_change_is_delivered_although_its_page_was_closed(app: Appli
     }
     let mut scratch = Scratch::new();
     let place = place(&mut scratch, org_rules(), FIX).await?;
-    let new = NewRun {
-        ticket: "Fix add".into(),
-        mode: RunMode::Build,
-        agent: "command".into(),
-        base_ref: None,
-        ticket_source: None,
-        improvement: None,
-        by_itself: None,
-        team: None,
-        tests_first: false,
-    };
-    let run = runs::submit(&place.project, &place.engineer, new).await?;
+    let run = runs::submit(&place.project, &place.engineer, fix_add()).await?;
     let run = AgentRun::find_or_fail(run.id).await?;
     let code = runs::confirmation_code(&run).await?;
 
@@ -264,12 +299,7 @@ async fn an_approved_change_is_delivered_although_its_page_was_closed(app: Appli
         () = approved(&run) => {}
     }
 
-    let started = Instant::now();
-    while AgentRun::find_or_fail(run.id).await?.status == RunStatus::Approved {
-        assert!(started.elapsed() < Duration::from_secs(20), "nobody delivers it");
-        task::sleep(Duration::from_millis(20)).await;
-    }
-    assert_eq!(AgentRun::find_or_fail(run.id).await?.status, RunStatus::Delivered);
+    assert_eq!(after_delivery(&run).await?.status, RunStatus::Delivered);
     assert!(Path::new(&RunDirs::delivered_patch(run.id)).exists());
     Ok(())
 }

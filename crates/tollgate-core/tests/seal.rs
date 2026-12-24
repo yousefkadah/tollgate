@@ -7,7 +7,9 @@ use std::fs;
 
 use common::{TempDir, commit_all, demo_repo, git, read, write};
 use tollgate_core::Error;
+use tollgate_core::hash::sha256;
 use tollgate_core::seal::Seal;
+use tollgate_core::tree::Manifest;
 
 // Acceptance (M2): the sealed tree hash is identical across two seals of the same commit.
 #[test]
@@ -199,4 +201,66 @@ fn bad_bases_and_existing_destinations_are_refused() {
         "mine\n",
         "an existing destination is never touched"
     );
+}
+
+// The list of a sealed tree is kept beside it, so a page needn't read the tree again. Whoever can
+// write to the one can write to the other, so the list is only as good as its tree hash.
+#[test]
+fn a_kept_list_stands_for_the_sealed_tree_only_while_it_hashes_the_same() {
+    let (repo, commit) = demo_repo();
+    let out = TempDir::new("seals");
+    let seal = Seal::create(repo.path(), &commit, &[], &out.path().join("seal")).unwrap();
+    let list = seal.manifest.to_list();
+
+    assert_eq!(Manifest::from_list(&list, seal.tree_hash()).unwrap(), seal.manifest);
+    assert_eq!(list, Manifest::scan(&seal.dir).unwrap().to_list());
+
+    write(&seal.dir, "src/lib.rs", "changed\n");
+    let changed = Manifest::scan(&seal.dir).unwrap();
+    assert!(matches!(
+        Manifest::from_list(&changed.to_list(), seal.tree_hash()),
+        Err(Error::TreeMismatch { what: "kept list", .. })
+    ));
+    for cut in [0, 1, list.len() / 2, list.len() - 1] {
+        assert!(Manifest::from_list(&list[..cut], seal.tree_hash()).is_err(), "{cut}");
+    }
+}
+
+#[test]
+fn a_tree_with_many_files_is_listed_whole() {
+    let tree = TempDir::new("many");
+    let mut expected = Vec::new();
+    for number in 0..700 {
+        let path = format!("d{}/e{}/f{number}.txt", number % 7, number % 3);
+        // One is larger than what is read at once.
+        let content = format!("{number}\n").repeat(if number == 350 { 50_000 } else { number });
+        write(tree.path(), &path, &content);
+        expected.push((path, sha256(content.as_bytes()), content.len() as u64));
+    }
+    expected.sort();
+
+    let manifest = Manifest::scan(tree.path()).unwrap();
+    let found: Vec<_> = manifest
+        .iter()
+        .map(|(path, entry)| (path.to_string(), entry.digest, entry.size))
+        .collect();
+    assert_eq!(found, expected);
+}
+
+#[cfg(unix)]
+#[test]
+fn one_file_that_cannot_be_read_fails_the_whole_list() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tree = TempDir::new("unreadable");
+    for number in 0..300 {
+        write(tree.path(), &format!("f{number}"), "text");
+    }
+    let hidden = tree.path().join("f200");
+    fs::set_permissions(&hidden, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(&hidden).is_ok() {
+        return; // The superuser reads everything.
+    }
+    let error = Manifest::scan(tree.path()).unwrap_err().to_string();
+    assert!(error.contains("f200"), "{error}");
 }

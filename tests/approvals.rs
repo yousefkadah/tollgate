@@ -54,7 +54,10 @@ async fn a_wrong_confirmation_code_is_rejected_and_a_correct_one_resumes_the_wor
         .assert_redirect()
         .assert_valid(&["code"]);
 
-    workflow.advance().await.assert_step_ran("deliver").assert_completed();
+    common::to_its_end(&workflow)
+        .await
+        .assert_step_ran("deliver")
+        .assert_completed();
 
     let run = AgentRun::find_or_fail(fixture.run.id).await?;
     assert_eq!(run.status, RunStatus::Delivered);
@@ -92,6 +95,90 @@ async fn delivery_rebuilds_the_candidate_and_refuses_a_patch_changed_after_appro
     .await?;
 
     common::tamper_with_patch(&fixture.run).await?;
+    assert!(!runs::deliver(fixture.run.id, approval.id).await?);
+
+    let run = AgentRun::find_or_fail(fixture.run.id).await?;
+    assert_eq!(run.status, RunStatus::Blocked);
+    assert!(!runs::RunDirs::delivered_patch(run.id).exists());
+    Ok(())
+}
+
+// A big repository's source takes seconds to read, and the page asks again every few of them. It
+// goes by the list made when the source was sealed; approving still reads every file.
+#[laravel::test(app = common::app)]
+async fn the_page_of_a_waiting_change_leaves_its_source_unread_and_approving_does_not(
+    app: Application,
+) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let fixture = awaiting_approval(&mut scratch).await?;
+    let _waits = common::waiting_workflow(&app, &fixture.run, &fixture.candidate).await;
+    std::fs::write(common::sealed_dir(&fixture.run).join("src/lib.rs"), "changed on disk")?;
+
+    app.get(format!("/runs/{}", fixture.run.id))
+        .acting_as(&fixture.engineer)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("code", fixture.code.as_str());
+
+    app.post(format!("/runs/{}/approval", fixture.run.id))
+        .acting_as(&fixture.engineer)
+        .form([("code", fixture.code.as_str())])
+        .await
+        .assert_status(409);
+    assert_eq!(Approval::query().count().await?, 0);
+    let run = AgentRun::find_or_fail(fixture.run.id).await?;
+    assert_eq!(run.status, RunStatus::AwaitingApproval);
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn the_page_gives_a_code_only_for_the_change_and_the_source_that_were_checked(
+    app: Application,
+) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let fixture = awaiting_approval(&mut scratch).await?;
+    let page = async || {
+        app.get(format!("/runs/{}", fixture.run.id))
+            .acting_as(&fixture.engineer)
+            .await
+    };
+    let shows_the_code = async || {
+        page()
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .equals("code", fixture.code.as_str());
+    };
+
+    // Another list than the sealed source's counts for nothing, nor does a missing one: a run
+    // sealed by an earlier Tollgate has none.
+    let list = runs::RunDirs::of(fixture.run.id).manifest;
+    let written = std::fs::read(&list)?;
+    std::fs::write(&list, &written[..written.len() / 2])?;
+    shows_the_code().await;
+    std::fs::remove_file(&list)?;
+    shows_the_code().await;
+    std::fs::write(&list, &written)?;
+    shows_the_code().await;
+
+    common::tamper_with_patch(&fixture.run).await?;
+    assert!(!page().await.status().is_success(), "a changed patch got a code");
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn a_source_changed_after_the_approval_is_not_delivered(_app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let fixture = awaiting_approval(&mut scratch).await?;
+    let approval = laravel::model::create!(Approval {
+        agent_run_id: fixture.run.id,
+        approver_id: fixture.engineer.id,
+        candidate_hash: fixture.candidate.as_str(),
+        created_at: laravel::now(),
+    })
+    .await?;
+    std::fs::write(common::sealed_dir(&fixture.run).join("README.md"), "changed on disk")?;
     assert!(!runs::deliver(fixture.run.id, approval.id).await?);
 
     let run = AgentRun::find_or_fail(fixture.run.id).await?;

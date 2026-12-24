@@ -114,7 +114,10 @@ async fn a_change_that_needs_two_approvals_waits_for_the_second(app: Application
     assert_eq!(Approval::query().count().await?, 1);
 
     approve(&app, &fixture, &second).await.assert_redirect();
-    workflow.advance().await.assert_step_ran("deliver").assert_completed();
+    common::to_its_end(&workflow)
+        .await
+        .assert_step_ran("deliver")
+        .assert_completed();
     let run = AgentRun::find_or_fail(fixture.run.id).await?;
     assert_eq!(run.status, RunStatus::Delivered, "{:?}", run.failure);
 
@@ -174,7 +177,10 @@ async fn a_change_to_a_path_that_needs_a_chief_engineer_waits_for_one(app: Appli
         });
 
     approve(&app, &fixture, &chief).await.assert_redirect();
-    workflow.advance().await.assert_step_ran("deliver").assert_completed();
+    common::to_its_end(&workflow)
+        .await
+        .assert_step_ran("deliver")
+        .assert_completed();
     assert_eq!(status(&fixture).await?, RunStatus::Delivered);
     Ok(())
 }
@@ -218,7 +224,10 @@ async fn a_high_risk_change_needs_the_rules_extra_approvals(app: Application) ->
     )
     .await
     .assert_redirect();
-    workflow.advance().await.assert_step_ran("deliver").assert_completed();
+    common::to_its_end(&workflow)
+        .await
+        .assert_step_ran("deliver")
+        .assert_completed();
     assert_eq!(status(&sensitive).await?, RunStatus::Delivered);
 
     let plain = awaiting_approval_under(
@@ -231,7 +240,10 @@ async fn a_high_risk_change_needs_the_rules_extra_approvals(app: Application) ->
     .await?;
     let workflow = waiting!(app, plain);
     approve(&app, &plain, &plain.engineer).await.assert_redirect();
-    workflow.advance().await.assert_step_ran("deliver").assert_completed();
+    common::to_its_end(&workflow)
+        .await
+        .assert_step_ran("deliver")
+        .assert_completed();
     assert_eq!(status(&plain).await?, RunStatus::Delivered);
     Ok(())
 }

@@ -317,7 +317,10 @@ async fn an_approved_change_is_delivered_with_the_projects_own_account(app: Appl
         .form([("code", fixture.code.as_str())])
         .await
         .assert_redirect();
-    workflow.advance().await.assert_step_ran("deliver").assert_completed();
+    common::to_its_end(&workflow)
+        .await
+        .assert_step_ran("deliver")
+        .assert_completed();
     http.assert_sent(|request| request.url().ends_with(&format!("/statuses/{DELIVERED}")));
     http.assert_not_sent(|request| request.has_header("authorization", "Bearer not-this-one"));
     Ok(())

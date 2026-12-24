@@ -332,7 +332,7 @@ async fn the_change_is_checked_in_the_sandbox_and_approved_like_any_other(app: A
         .form([("code", code.as_str())])
         .await
         .assert_redirect();
-    let run = reloaded(&run).await?;
+    let run = common::after_delivery(&run).await?;
     assert_eq!(run.status, RunStatus::Delivered, "{:?}", run.failure);
     let statement = run.evidence.as_ref().unwrap().statement().unwrap();
     let agent = &statement["predicate"]["agent"];
@@ -1627,7 +1627,7 @@ async fn the_persons_claude_code_explains_the_change_and_changes_nothing(app: Ap
         .form([("code", code.as_str())])
         .await
         .assert_redirect();
-    assert_eq!(reloaded(&run).await?.status, RunStatus::Delivered);
+    assert_eq!(common::after_delivery(&run).await?.status, RunStatus::Delivered);
     app.command(&format!("tollgate:guide {}", run.id))
         .await
         .assert_failed()

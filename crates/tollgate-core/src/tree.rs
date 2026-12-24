@@ -10,7 +10,9 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read};
+use std::panic;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -37,6 +39,16 @@ impl EntryKind {
             EntryKind::File { executable: true } => "exec",
             EntryKind::Symlink => "link",
         }
+    }
+
+    fn from_tag(tag: &str) -> Option<EntryKind> {
+        [
+            EntryKind::File { executable: false },
+            EntryKind::File { executable: true },
+            EntryKind::Symlink,
+        ]
+        .into_iter()
+        .find(|kind| kind.tag() == tag)
     }
 }
 
@@ -91,8 +103,11 @@ impl Manifest {
     ///
     /// Fails on file names that are not UTF-8 and on special files (sockets, devices,
     /// FIFOs), so nothing in the tree escapes the comparison.
+    ///
+    /// Files are read on several threads at once: a repository can hold tens of thousands.
     pub fn scan(root: &Path) -> Result<Manifest> {
         let mut manifest = Manifest::new();
+        let mut files = Vec::new();
         let mut pending = vec![root.to_path_buf()];
 
         while let Some(dir) = pending.pop() {
@@ -110,33 +125,78 @@ impl Manifest {
                 }
 
                 let relative = relative_path(root, &path)?;
-                let entry = if file_type.is_symlink() {
+                if file_type.is_symlink() {
                     let target = fs::read_link(&path).map_err(|e| Error::io(&shown, e))?;
                     let target = target.to_str().ok_or_else(|| Error::InvalidPath {
                         path: relative.clone(),
                         reason: "symlink target is not valid UTF-8",
                     })?;
-                    Entry {
+                    let entry = Entry {
                         kind: EntryKind::Symlink,
                         digest: sha256(target.as_bytes()),
                         size: target.len() as u64,
-                    }
+                    };
+                    manifest.entries.insert(relative, entry);
                 } else if file_type.is_file() {
-                    Entry {
-                        kind: EntryKind::File {
-                            executable: is_executable(&metadata),
-                        },
-                        digest: hash_file(&path)?,
+                    files.push(Found {
+                        path,
+                        relative,
+                        executable: is_executable(&metadata),
                         size: metadata.len(),
-                    }
+                    });
                 } else {
                     return Err(Error::InvalidPath {
                         path: relative,
                         reason: "special files (sockets, devices, FIFOs) are not allowed",
                     });
-                };
-                manifest.entries.insert(relative, entry);
+                }
             }
+        }
+        let digests = hash_files(&files)?;
+        manifest
+            .entries
+            .extend(files.into_iter().zip(digests).map(|(file, digest)| {
+                let kind = EntryKind::File {
+                    executable: file.executable,
+                };
+                let size = file.size;
+                (file.relative, Entry { kind, digest, size })
+            }));
+        Ok(manifest)
+    }
+
+    /// The manifest as bytes to keep beside its tree, for [`Manifest::from_list`].
+    pub fn to_list(&self) -> Vec<u8> {
+        let mut list = Vec::new();
+        for (path, entry) in &self.entries {
+            let line = format!("{} {} {} {path}\0", entry.kind.tag(), entry.digest, entry.size);
+            list.extend_from_slice(line.as_bytes());
+        }
+        list
+    }
+
+    /// Reads a list made by [`Manifest::to_list`], accepted only if it hashes to `tree`, the
+    /// tree hash recorded when the tree was sealed.
+    ///
+    /// It says what was sealed, not what is on disk now, so it is for showing a change. What
+    /// is approved, built or delivered comes from a tree read again with [`Manifest::scan`].
+    /// The tree hash leaves sizes out, so nothing is decided by those of a kept list.
+    pub fn from_list(list: &[u8], tree: Digest) -> Result<Manifest> {
+        let mut manifest = Manifest::new();
+        for line in list.split_inclusive(|byte| *byte == 0) {
+            let (path, entry) = read_line(line).ok_or_else(|| Error::InvalidPath {
+                path: String::from_utf8_lossy(line).into_owned(),
+                reason: "a kept list has a line that can't be read",
+            })?;
+            manifest.entries.insert(path, entry);
+        }
+        let actual = manifest.tree_hash();
+        if actual != tree {
+            return Err(Error::TreeMismatch {
+                what: "kept list",
+                expected: tree.to_hex(),
+                actual: actual.to_hex(),
+            });
         }
         Ok(manifest)
     }
@@ -387,6 +447,62 @@ fn relative_path(root: &Path, path: &Path) -> Result<String> {
         parts.push(part);
     }
     normalize_path(&parts.join("/"))
+}
+
+/// One line of a kept list.
+fn read_line(line: &[u8]) -> Option<(String, Entry)> {
+    let line = std::str::from_utf8(line).ok()?.strip_suffix('\0')?;
+    let mut parts = line.splitn(4, ' ');
+    let entry = Entry {
+        kind: EntryKind::from_tag(parts.next()?)?,
+        digest: Digest::from_hex(parts.next()?)?,
+        size: parts.next()?.parse().ok()?,
+    };
+    Some((parts.next()?.to_string(), entry))
+}
+
+/// A regular file found in a tree, before its content is read.
+struct Found {
+    path: PathBuf,
+    relative: String,
+    executable: bool,
+    size: u64,
+}
+
+/// How many files are worth a thread of their own.
+const FILES_PER_THREAD: usize = 32;
+/// Beyond this, threads wait for the disk rather than for each other's work.
+const MAX_THREADS: usize = 8;
+
+/// The digest of every file in `files`, in their order, or the first error in that order.
+fn hash_files(files: &[Found]) -> Result<Vec<Digest>> {
+    let threads = thread::available_parallelism()
+        .map_or(1, |threads| threads.get())
+        .min(MAX_THREADS)
+        .min(files.len().div_ceil(FILES_PER_THREAD));
+    if threads <= 1 {
+        return files.iter().map(|file| hash_file(&file.path)).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let read = || {
+        let mut done = Vec::new();
+        loop {
+            let at = next.fetch_add(1, Ordering::Relaxed);
+            let Some(file) = files.get(at) else {
+                return done;
+            };
+            done.push((at, hash_file(&file.path)));
+        }
+    };
+    let mut digests: Vec<(usize, Result<Digest>)> = thread::scope(|scope| {
+        let threads: Vec<_> = (0..threads).map(|_| scope.spawn(read)).collect();
+        threads
+            .into_iter()
+            .flat_map(|thread| thread.join().unwrap_or_else(|panicked| panic::resume_unwind(panicked)))
+            .collect()
+    });
+    digests.sort_by_key(|(at, _)| *at);
+    digests.into_iter().map(|(_, digest)| digest).collect()
 }
 
 fn hash_file(path: &Path) -> Result<Digest> {

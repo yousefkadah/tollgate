@@ -763,7 +763,7 @@ async fn a_review_job_goes_to_another_worker_and_counts_only_against_the_change(
         style.failure.as_deref(),
         Some("the worker ran it in another sandbox than it said it had")
     );
-    let (_, assessment) = runs::assess(&run).await?;
+    let assessment = runs::assess(&run).await?.assessment;
     let reasons: Vec<&str> = assessment.requirements.iter().map(|r| r.reason.as_str()).collect();
     assert_eq!(
         reasons,
