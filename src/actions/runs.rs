@@ -141,6 +141,9 @@ pub fn approval_token(run_id: u64, candidate: &str) -> Token<Decision> {
     Token::new(format!("agent-runs.{run_id}.approval.{candidate}"))
 }
 
+/// The most characters a task may have, on the New run page as well.
+pub const LONGEST_TASK: usize = 20_000;
+
 pub struct NewRun {
     /// What the agent reads. For an imported ticket, its visible text only.
     pub ticket: String,

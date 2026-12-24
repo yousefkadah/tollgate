@@ -192,18 +192,7 @@ pub async fn create(
     Authenticated(user): Authenticated<User>,
     Query(preview): Query<TicketPreview>,
 ) -> laravel::Result<Page> {
-    let mut projects = Vec::new();
-    for membership in Membership::of(&user).await? {
-        if !membership.role.starts_runs() {
-            continue;
-        }
-        let owned = Project::kept()
-            .filter(Project::organization_id.eq(membership.organization_id))
-            .order_by(Project::name.asc())
-            .get()
-            .await?;
-        projects.extend(owned);
-    }
+    let projects = Project::startable_by(&user).await?;
 
     let mut ticket: Option<TicketSource> = None;
     let mut agent_text: Option<String> = None;

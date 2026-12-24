@@ -1,3 +1,4 @@
+use std::ops::ControlFlow::{self, Break, Continue};
 use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
@@ -6,7 +7,7 @@ use laravel::task;
 use tollgate_core::sandbox::Exit;
 use tollgate_core::tree::ChangeKind;
 
-use super::{claude_team, guide};
+use super::{claude_start, claude_team, guide};
 use crate::actions::own_computer::{self, Made, Next, Session};
 use crate::actions::runs;
 use crate::models::{AgentRun, ByItself, RunStatus, User};
@@ -14,28 +15,38 @@ use crate::models::{AgentRun, ByItself, RunStatus, User};
 /// How often a session reads what Claude Code reported.
 pub(super) const PULSE: Duration = Duration::from_millis(250);
 
-/// Run Claude Code on this computer, signed in as yourself, for a run that waits for you.
-/// When you leave it, Tollgate takes the change and checks it like any other.
+/// Run Claude Code on this computer, signed in as yourself, for a run that waits for you. If
+/// none does, it asks what to do and starts one. When you leave Claude Code, Tollgate takes
+/// the change and checks it like any other.
 #[command("tollgate:claude")]
 pub async fn claude(
     /// The run's ID. Without one, the run that waits for you, or a choice if several do.
     run: Option<u64>,
+    /// Your email address, if several people have an account on this Tollgate.
+    #[arg(long = "as", conflicts_with = "run")]
+    person: Option<String>,
     console: &mut Console,
 ) -> laravel::Result<u8> {
     own_computer::tidy().await?;
+    let person = match person {
+        None => None,
+        Some(email) => match User::first_where(User::email.eq(email.to_lowercase())).await? {
+            None => {
+                console.error(format!("No user has the email address `{email}`."));
+                return Ok(2);
+            }
+            person => person,
+        },
+    };
     let mut id = match run {
         Some(id) => id,
-        None => match choose(console).await? {
-            Some(id) => id,
-            None => return Ok(0),
+        None => match choose(console, person).await? {
+            Continue(id) => id,
+            Break(code) => return Ok(code),
         },
     };
     let Some(version) = own_computer::version() else {
-        console.error(format!(
-            "`{}` doesn't start here. Install Claude Code from https://claude.com/claude-code and sign in, or set TOLLGATE_CLAUDE to where it is.",
-            runs::settings().claude
-        ));
-        return Ok(1);
+        return Ok(not_here(console));
     };
 
     // Ctrl+C is for Claude Code, which shares this terminal.
@@ -140,15 +151,26 @@ pub(super) async fn take_on(console: &mut Console, id: u64, version: &str) -> la
     }
 }
 
-/// The run to open when none was named.
-async fn choose(console: &mut Console) -> laravel::Result<Option<u64>> {
-    let waiting = own_computer::waiting().await?;
-    if waiting.len() < 2 {
-        if waiting.is_empty() {
-            console
-                .info("No run is waiting for you. Start one and choose “Claude Code on your computer” as its agent.");
-        }
-        return Ok(waiting.first().map(|run| run.id));
+/// Says that this computer has no Claude Code.
+pub(super) fn not_here(console: &mut Console) -> u8 {
+    console.error(format!(
+        "`{}` doesn't start here. Install Claude Code from https://claude.com/claude-code and sign in, or set TOLLGATE_CLAUDE to where it is.",
+        runs::settings().claude
+    ));
+    1
+}
+
+/// The run to open when none was named: one that waits, for `person` if they said who they
+/// are, or else a new one. Breaks with the exit code if there is none.
+async fn choose(console: &mut Console, person: Option<User>) -> laravel::Result<ControlFlow<u8, u64>> {
+    let mut waiting = own_computer::waiting().await?;
+    if let Some(person) = &person {
+        waiting.retain(|run| run.requested_by_id == person.id);
+    }
+    match &waiting[..] {
+        [] => return claude_start::start(console, person).await,
+        [only] => return Ok(Continue(only.id)),
+        _ => {}
     }
     let choices: Vec<Choice<u64>> = waiting
         .iter()
@@ -158,7 +180,7 @@ async fn choose(console: &mut Console) -> laravel::Result<Option<u64>> {
         })
         .collect();
     let first = waiting[0].id;
-    Ok(Some(console.choice("Which run?", choices).default(first).await?))
+    Ok(Continue(console.choice("Which run?", choices).default(first).await?))
 }
 
 /// Starts Claude Code and stays beside it until the person leaves it.

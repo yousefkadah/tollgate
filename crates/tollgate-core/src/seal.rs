@@ -161,7 +161,14 @@ fn resolve_commit(repo: &Path, base: &str) -> Result<String> {
     let output = run_git(
         repo,
         &["rev-parse", "--verify", "--quiet", &format!("{base}^{{commit}}")],
-    )?;
+    )
+    .map_err(|error| match error {
+        // Asked to be quiet, Git says nothing about a name it doesn't know.
+        Error::Command { message, .. } if message.starts_with("exit status") => {
+            invalid("is no branch, tag or commit there")
+        }
+        error => error,
+    })?;
     let id = String::from_utf8_lossy(&output).trim().to_string();
     if !is_object_id(&id) {
         return Err(invalid("did not resolve to a commit id"));

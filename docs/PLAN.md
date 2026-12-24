@@ -665,6 +665,22 @@ Acceptance tests:
 - [x] An app doesn't take the place of a token that carries more (`tests/connect_github.rs`)
 - [x] Trackers and signals are still connected once (`tests/several_accounts.rs`)
 
+### V30 Start in the terminal
+
+- [x] With no run waiting, `tollgate:claude` asks for the project and the task, starts the run and opens Claude Code (0094)
+- [x] A task is typed or pasted, also one of many lines
+- [x] The page Your accounts gives the command to copy
+
+Acceptance tests:
+
+- [x] The run it starts is its person's, passes the same gate, and nothing is approved (`tests/own_computer.rs`)
+- [x] It offers only projects that person may start runs on and whose rules allow it (`tests/own_computer.rs`)
+- [x] Where several people have an account it never guesses who is there, and opens nobody else's run (`tests/own_computer.rs`)
+- [x] Hidden text is shown before the run starts, and Claude Code doesn't get it (`tests/own_computer.rs`)
+- [x] What the rules refuse, or code that can't be read, is said there (`tests/own_computer.rs`, `crates/tollgate-core/tests/seal.rs`)
+- [x] With nobody to ask, or without Claude Code, it starts nothing (`tests/own_computer.rs`)
+- [x] A paste arrives whole however the terminal cuts it, and steers nothing (`src/console/task_box.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

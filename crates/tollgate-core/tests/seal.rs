@@ -181,6 +181,15 @@ fn bad_bases_and_existing_destinations_are_refused() {
         assert!(Seal::create(repo.path(), base, &[], &dest).is_err(), "{base:?}");
         assert!(!dest.exists());
     }
+    let unknown = Seal::create(repo.path(), "no-such-branch", &[], &dest).unwrap_err();
+    assert!(
+        unknown
+            .to_string()
+            .contains("\"no-such-branch\" is no branch, tag or commit"),
+        "{unknown}"
+    );
+    let missing = Seal::create(&out.path().join("nowhere"), "main", &[], &dest).unwrap_err();
+    assert!(missing.to_string().contains("nowhere"), "{missing}");
 
     fs::create_dir(&dest).unwrap();
     write(&dest, "keep.txt", "mine\n");

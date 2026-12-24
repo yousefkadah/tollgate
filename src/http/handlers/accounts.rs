@@ -67,9 +67,14 @@ pub async fn index(Authenticated(user): Authenticated<User>, session: Session) -
             }),
         })
     });
+    // Where the rules allow it, a run can be started without the browser.
+    let terminal = match places.iter().any(|place| place["own_computer"]["allowed"] == true) {
+        true => Some(own_computer::typed_by(&user).await?),
+        false => None,
+    };
     Ok(inertia::render(
         "Accounts/Index",
-        props! { chatgpt, claude, sign_in, days, models, organizations => places },
+        props! { chatgpt, claude, terminal, sign_in, days, models, organizations => places },
     ))
 }
 

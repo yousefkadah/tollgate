@@ -239,6 +239,19 @@ async fn open_job(run: &AgentRun) -> laravel::Result<Option<WorkerJob>> {
     Ok(None)
 }
 
+/// The ones of `projects` whose rules in force let people run Claude Code themselves.
+pub async fn allowed_in(projects: Vec<Project>) -> laravel::Result<Vec<Project>> {
+    let mut allowed = Vec::new();
+    for project in projects {
+        let levels = rules::in_force(&project).await?;
+        // Rules that contradict each other start nothing, as the New run page says.
+        if rules::combine(&levels).is_ok_and(|rules| rules.own_computer && rules.allows_agent(Agent::OWN_COMPUTER)) {
+            allowed.push(project);
+        }
+    }
+    Ok(allowed)
+}
+
 /// The version of the person's Claude Code, or `None` if this computer has none.
 pub fn version() -> Option<String> {
     let output = Command::new(runs::settings().claude).arg("--version").output().ok()?;
@@ -619,6 +632,16 @@ pub fn typed(command: &str, run: &AgentRun) -> laravel::Result<String> {
 /// The same, for whatever has the ID `id`.
 pub fn typed_for(command: &str, id: u64) -> laravel::Result<String> {
     Ok(format!("{} {command} {id}", program_line()?))
+}
+
+/// What `user` types to open the run that waits for them, or to start one if none does.
+/// Where others have an account too, it says who they are.
+pub async fn typed_by(user: &User) -> laravel::Result<String> {
+    let command = format!("{} tollgate:claude", program_line()?);
+    Ok(match User::query().count().await? {
+        1 => command,
+        _ => format!("{command} --as {}", word(Path::new(&user.email))),
+    })
 }
 
 /// What starts this Tollgate in a terminal, from the folder it runs in.
@@ -1060,7 +1083,7 @@ fn put(path: &Path, content: Option<&str>) -> laravel::Result<()> {
 /// `path` as one word for a person to read in a command, quoted only if it needs it.
 pub fn word(path: &Path) -> String {
     let plain = path.display().to_string();
-    if plain.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+".contains(c)) {
+    if plain.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+@".contains(c)) {
         plain
     } else {
         quoted(path)
