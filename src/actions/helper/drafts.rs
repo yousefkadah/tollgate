@@ -2,6 +2,7 @@
 //! which fields it may fill in and which values must come from the person; what is left
 //! here is finding what a suggestion names and writing it the way the form takes it.
 
+use laravel::prelude::*;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -13,8 +14,9 @@ use tollgate_core::solo::Source;
 use crate::actions::{projects, rules};
 use crate::integrations::accounts;
 use crate::models::{
-    AgentRun, ChannelKind, CheckSpec, CodeHost, Membership, ModelProvider, ModelRoute, NotificationEvent, Organization,
-    Project, Provider, ReviewDocument, RuleDocument, RuleSet, RunMode, RunStatus,
+    AgentRun, AgentRunPolicy, ChannelKind, CheckSpec, CodeHost, Membership, ModelProvider, ModelRoute,
+    NotificationEvent, Organization, Project, Provider, ReviewDocument, RuleDocument, RuleSet, RuleSetPolicy, RunMode,
+    RunStatus, User,
 };
 
 /// How the block that holds a form starts.
@@ -91,6 +93,7 @@ pub fn split(raw: &str) -> (String, Option<Result<Suggestion, String>>) {
 /// the model. `written` is what the person wrote in this conversation.
 pub async fn draft(
     organization: &Organization,
+    user: &User,
     suggestion: &Suggestion,
     written: &[&str],
 ) -> laravel::Result<Result<Draft, String>> {
@@ -114,14 +117,24 @@ pub async fn draft(
         Form::Route => and_then(fields(suggestion), async |fields| route(organization, fields).await).await,
         Form::Rules => {
             and_then(fields(suggestion), async |fields| {
-                rule_version(organization, fields).await
+                rule_version(organization, user, fields).await
             })
             .await
         }
         Form::Channel => Ok(fields(suggestion).map(|fields| channel(organization, fields))),
-        Form::Run => and_then(fields(suggestion), async |fields| run(organization, fields).await).await,
-        Form::SendBack => and_then(fields(suggestion), async |fields| send_back(organization, fields).await).await,
-        Form::Lesson => and_then(fields(suggestion), async |fields| lesson(organization, fields).await).await,
+        Form::Run => and_then(fields(suggestion), async |fields| run(organization, user, fields).await).await,
+        Form::SendBack => {
+            and_then(fields(suggestion), async |fields| {
+                send_back(organization, user, fields).await
+            })
+            .await
+        }
+        Form::Lesson => {
+            and_then(fields(suggestion), async |fields| {
+                lesson(organization, user, fields).await
+            })
+            .await
+        }
     }
 }
 
@@ -368,11 +381,19 @@ struct NewCheck {
 
 /// The rules in force with what was asked for added. Nothing in them is taken away, and
 /// the trust core refuses a limit looser than the one there is.
-async fn rule_version(organization: &Organization, fields: RulesFields) -> laravel::Result<Result<Draft, String>> {
+async fn rule_version(
+    organization: &Organization,
+    user: &User,
+    fields: RulesFields,
+) -> laravel::Result<Result<Draft, String>> {
     let set = RuleSet::find(fields.rule_set)
         .await?
         .filter(|set| set.organization_id == organization.id);
-    let Some(set) = set else {
+    let seen = match &set {
+        Some(set) => user.can(RuleSetPolicy::view, set).await?,
+        None => false,
+    };
+    let Some(set) = set.filter(|_| seen) else {
         return Ok(Err("There is no such rule set. Use an id from the setup.".into()));
     };
     let version = rules::active(&set).await?;
@@ -499,19 +520,19 @@ struct RunFields {
     tests_first: Option<bool>,
 }
 
-/// The project of `organization` called `name`, or that there is none.
-async fn named(organization: &Organization, name: &str) -> laravel::Result<Result<Project, String>> {
-    let project = Project::kept()
-        .filter(Project::organization_id.eq(organization.id) & Project::name.eq(name.trim()))
-        .first()
-        .await?;
+/// The project of `organization` called `name`, or that there is none `user` sees.
+async fn named(organization: &Organization, user: &User, name: &str) -> laravel::Result<Result<Project, String>> {
+    let project = Project::kept_in(organization.id, user)
+        .await?
+        .into_iter()
+        .find(|project| project.name == name.trim());
     Ok(project.ok_or_else(|| {
         format!("There is no project named {name:?}. Use a name from the setup, or add the project first.")
     }))
 }
 
-async fn run(organization: &Organization, fields: RunFields) -> laravel::Result<Result<Draft, String>> {
-    let project = match named(organization, &fields.project).await? {
+async fn run(organization: &Organization, user: &User, fields: RunFields) -> laravel::Result<Result<Draft, String>> {
+    let project = match named(organization, user, &fields.project).await? {
         Ok(project) => project,
         Err(why) => return Ok(Err(why)),
     };
@@ -541,14 +562,18 @@ struct SendBackFields {
 }
 
 /// The notes a change would be sent back with, while it waits for that decision.
-async fn send_back(organization: &Organization, fields: SendBackFields) -> laravel::Result<Result<Draft, String>> {
+async fn send_back(
+    organization: &Organization,
+    user: &User,
+    fields: SendBackFields,
+) -> laravel::Result<Result<Draft, String>> {
     let id = fields.run;
     let run = match AgentRun::find(id).await? {
-        Some(run) => Project::find(run.project_id)
+        Some(run) if user.can(AgentRunPolicy::view, &run).await? => Project::find(run.project_id)
             .await?
             .filter(|project| project.organization_id == organization.id)
             .map(|_| run),
-        None => None,
+        _ => None,
     };
     let Some(run) = run else {
         return Ok(Err(format!("There is no run {id}.")));
@@ -587,8 +612,12 @@ struct LessonFields {
 }
 
 /// A lesson in words the trust core would take, for a person to read and keep.
-async fn lesson(organization: &Organization, fields: LessonFields) -> laravel::Result<Result<Draft, String>> {
-    let project = match named(organization, &fields.project).await? {
+async fn lesson(
+    organization: &Organization,
+    user: &User,
+    fields: LessonFields,
+) -> laravel::Result<Result<Draft, String>> {
+    let project = match named(organization, user, &fields.project).await? {
         Ok(project) => project,
         Err(why) => return Ok(Err(why)),
     };

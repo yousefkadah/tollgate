@@ -7,8 +7,9 @@ import DraftNote from '../../components/helper/DraftNote';
 import { draftSent, useDraft } from '../../components/helper/store';
 import { Icon } from '../../components/icons';
 import { Logo } from '../../components/logos';
+import { Asked, type AskedValues } from '../../components/routes/Asked';
 import { OWN_PLAN, tokens } from '../../components/tokens';
-import type { ModelRoute, Organization } from '../../types';
+import type { ModelRoute } from '../../types';
 
 interface Budget {
     organization_id: number;
@@ -18,8 +19,16 @@ interface Budget {
     spent_cents: number;
 }
 
+interface Group {
+    id: number;
+    name: string;
+    may_manage: boolean;
+    /** Whether one person works here, whose word is enough. */
+    alone: boolean;
+}
+
 interface Props {
-    organizations: Organization[];
+    organizations: Group[];
     routes: Listed[];
     budgets: Budget[];
     keys: Key[];
@@ -30,6 +39,9 @@ interface Listed {
     credential_set: boolean;
     /** Why the route's calls may not carry the key it names, and what to do about it. */
     key_refused: string | null;
+    /** What waits for a second person. */
+    asked: AskedValues | null;
+    may_manage: boolean;
 }
 
 /** A key routes may use, named by whoever runs Tollgate. */
@@ -128,7 +140,7 @@ const usualKeys: Record<string, string> = {
 };
 
 /** A model route: its model, prices, the most sensitive code it may see, and how its key stands. */
-function RouteCard({ route, credential_set: credentialSet, key_refused: refused }: Listed) {
+function RouteCard({ route, credential_set: credentialSet, key_refused: refused, asked, may_manage: manages }: Listed) {
     const reach = classes.indexOf(route.max_data_class);
     const ownPlan = route.credential === OWN_PLAN;
     return (
@@ -202,12 +214,15 @@ function RouteCard({ route, credential_set: credentialSet, key_refused: refused 
                         {refused && <p className="mt-1 break-words text-ink">{refused}</p>}
                     </div>
                 )}
-                <Form action={`/routes/${route.id}`} method="delete">
-                    <button type="submit" className="text-xs text-stop hover:underline">
-                        Remove
-                    </button>
-                </Form>
+                {manages && (
+                    <Form action={`/routes/${route.id}`} method="delete">
+                        <button type="submit" className="text-xs text-stop hover:underline">
+                            Remove
+                        </button>
+                    </Form>
+                )}
             </div>
+            {asked && <Asked route={route} asked={asked} />}
         </li>
     );
 }
@@ -348,7 +363,7 @@ export default function Index({ organizations, routes, budgets, keys }: Props) {
         return (
             <Layout title="Models">
                 <p className="rounded border border-dashed border-rule bg-white p-8 text-center text-muted">
-                    Only chief engineers manage model routes and budgets.
+                    Chief engineers manage model routes and budgets, and rule approvers agree to them.
                 </p>
             </Layout>
         );
@@ -373,42 +388,44 @@ export default function Index({ organizations, routes, budgets, keys }: Props) {
                         <Section title={`${organization.name} · ${budget?.month ?? ''}`}>
                             <div className="grid gap-6 rounded-xl border border-rule bg-white p-5 text-sm shadow-sm lg:grid-cols-[1fr_auto] lg:items-end">
                                 <BudgetMeter budget={budget} />
-                                <Form
-                                    action={`/organizations/${organization.id}/budget`}
-                                    method="put"
-                                    className="flex items-end gap-2"
-                                >
-                                    {({ errors }) => (
-                                        <>
-                                            <div>
-                                                <label
-                                                    htmlFor={`budget-${organization.id}`}
-                                                    className="mb-1 block text-xs text-muted"
+                                {organization.may_manage && (
+                                    <Form
+                                        action={`/organizations/${organization.id}/budget`}
+                                        method="put"
+                                        className="flex items-end gap-2"
+                                    >
+                                        {({ errors }) => (
+                                            <>
+                                                <div>
+                                                    <label
+                                                        htmlFor={`budget-${organization.id}`}
+                                                        className="mb-1 block text-xs text-muted"
+                                                    >
+                                                        Monthly limit in dollars (empty for none)
+                                                    </label>
+                                                    <input
+                                                        id={`budget-${organization.id}`}
+                                                        name="monthly_dollars"
+                                                        inputMode="decimal"
+                                                        defaultValue={
+                                                            budget?.limit_cents == null ? '' : budget.limit_cents / 100
+                                                        }
+                                                        className="w-36 rounded border border-rule px-3 py-1.5"
+                                                    />
+                                                    {errors.monthly_dollars && (
+                                                        <p className="text-xs text-stop">{errors.monthly_dollars}</p>
+                                                    )}
+                                                </div>
+                                                <button
+                                                    type="submit"
+                                                    className="rounded border border-rule px-3 py-1.5 hover:bg-paper"
                                                 >
-                                                    Monthly limit in dollars (empty for none)
-                                                </label>
-                                                <input
-                                                    id={`budget-${organization.id}`}
-                                                    name="monthly_dollars"
-                                                    inputMode="decimal"
-                                                    defaultValue={
-                                                        budget?.limit_cents == null ? '' : budget.limit_cents / 100
-                                                    }
-                                                    className="w-36 rounded border border-rule px-3 py-1.5"
-                                                />
-                                                {errors.monthly_dollars && (
-                                                    <p className="text-xs text-stop">{errors.monthly_dollars}</p>
-                                                )}
-                                            </div>
-                                            <button
-                                                type="submit"
-                                                className="rounded border border-rule px-3 py-1.5 hover:bg-paper"
-                                            >
-                                                Save
-                                            </button>
-                                        </>
-                                    )}
-                                </Form>
+                                                    Save
+                                                </button>
+                                            </>
+                                        )}
+                                    </Form>
+                                )}
                             </div>
                         </Section>
 
@@ -418,7 +435,7 @@ export default function Index({ organizations, routes, budgets, keys }: Props) {
                                     No routes, so agents run with no network at all.
                                 </p>
                             ) : (
-                                <ul className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+                                <ul className="grid items-start gap-3 md:grid-cols-2 lg:grid-cols-3">
                                     {[...own]
                                         .sort(
                                             (a, b) =>
@@ -433,7 +450,7 @@ export default function Index({ organizations, routes, budgets, keys }: Props) {
                             )}
                         </Section>
 
-                        {!own.some(({ route }) => route.credential === OWN_PLAN) && (
+                        {organization.may_manage && !own.some(({ route }) => route.credential === OWN_PLAN) && (
                             <div className="mb-8 flex flex-wrap items-center gap-4 rounded-xl border border-good bg-tint/60 p-4 text-sm">
                                 <Logo service="openai" name="OpenAI" />
                                 <p className="min-w-0 flex-1 basis-64">
@@ -455,80 +472,94 @@ export default function Index({ organizations, routes, budgets, keys }: Props) {
                             <Keys keys={keys} />
                         </Section>
 
-                        <Section title="Add or change a route with an API key">
-                            {drafted && (
-                                <DraftNote next="Add the prices from the provider's page, then press Save route. The key is read from the server, never typed here." />
-                            )}
-                            <Form
-                                key={drafted ? 'drafted' : 'empty'}
-                                action="/routes"
-                                method="post"
-                                onSuccess={draftSent}
-                                className="grid gap-3 rounded-lg border border-rule bg-white p-4 text-sm md:grid-cols-3"
-                            >
-                                {({ errors, processing }) => (
-                                    <>
-                                        <input type="hidden" name="organization_id" value={organization.id} />
-                                        <Field
-                                            id={organization.id}
-                                            name="name"
-                                            label="Name"
-                                            placeholder="claude-eu"
-                                            value={drafted?.name}
-                                            error={errors.name}
-                                        />
-                                        <Field
-                                            id={organization.id}
-                                            name="model"
-                                            label="Model"
-                                            value={drafted?.model}
-                                            error={errors.model}
-                                        />
-                                        <Upstream id={organization.id} keys={keys} drafted={drafted} errors={errors} />
-                                        <Field
-                                            id={organization.id}
-                                            name="input_dollars"
-                                            label="Dollars per million input tokens"
-                                            error={errors.input_dollars}
-                                        />
-                                        <Field
-                                            id={organization.id}
-                                            name="output_dollars"
-                                            label="Dollars per million output tokens"
-                                            error={errors.output_dollars}
-                                        />
-                                        <div>
-                                            <label
-                                                htmlFor={`class-${organization.id}`}
-                                                className="mb-1 block text-xs text-muted"
-                                            >
-                                                Most sensitive code it may see
-                                            </label>
-                                            <select
-                                                id={`class-${organization.id}`}
-                                                name="max_data_class"
-                                                defaultValue={drafted?.max_data_class ?? 'internal'}
-                                                className="w-full rounded border border-rule px-3 py-1.5"
-                                            >
-                                                <option value="public">public</option>
-                                                <option value="internal">internal</option>
-                                                <option value="confidential">confidential</option>
-                                                <option value="restricted">restricted</option>
-                                            </select>
-                                        </div>
-                                        <div className="flex items-end">
-                                            <button
-                                                type="submit"
-                                                disabled={processing}
-                                                className="rounded bg-sign px-4 py-1.5 font-medium text-white hover:bg-sign-deep disabled:opacity-60"
-                                            >
-                                                Save route
-                                            </button>
-                                        </div>
-                                    </>
+                        {organization.may_manage && (
+                            <Section title="Add or change a route with an API key">
+                                {!organization.alone && (
+                                    <p className="mb-3 flex items-start gap-2 text-sm text-muted">
+                                        <Icon name="people" className="mt-0.5 size-4 shrink-0 text-sign" />
+                                        A new route, another server or key, or more sensitive code waits until someone
+                                        else who approves rules agrees. Prices and the model&apos;s name change at once.
+                                    </p>
                                 )}
-                            </Form>
-                        </Section>
+                                {drafted && (
+                                    <DraftNote next="Add the prices from the provider's page, then press Save route. The key is read from the server, never typed here." />
+                                )}
+                                <Form
+                                    key={drafted ? 'drafted' : 'empty'}
+                                    action="/routes"
+                                    method="post"
+                                    onSuccess={draftSent}
+                                    className="grid gap-3 rounded-lg border border-rule bg-white p-4 text-sm md:grid-cols-3"
+                                >
+                                    {({ errors, processing }) => (
+                                        <>
+                                            <input type="hidden" name="organization_id" value={organization.id} />
+                                            <Field
+                                                id={organization.id}
+                                                name="name"
+                                                label="Name"
+                                                placeholder="claude-eu"
+                                                value={drafted?.name}
+                                                error={errors.name}
+                                            />
+                                            <Field
+                                                id={organization.id}
+                                                name="model"
+                                                label="Model"
+                                                value={drafted?.model}
+                                                error={errors.model}
+                                            />
+                                            <Upstream
+                                                id={organization.id}
+                                                keys={keys}
+                                                drafted={drafted}
+                                                errors={errors}
+                                            />
+                                            <Field
+                                                id={organization.id}
+                                                name="input_dollars"
+                                                label="Dollars per million input tokens"
+                                                error={errors.input_dollars}
+                                            />
+                                            <Field
+                                                id={organization.id}
+                                                name="output_dollars"
+                                                label="Dollars per million output tokens"
+                                                error={errors.output_dollars}
+                                            />
+                                            <div>
+                                                <label
+                                                    htmlFor={`class-${organization.id}`}
+                                                    className="mb-1 block text-xs text-muted"
+                                                >
+                                                    Most sensitive code it may see
+                                                </label>
+                                                <select
+                                                    id={`class-${organization.id}`}
+                                                    name="max_data_class"
+                                                    defaultValue={drafted?.max_data_class ?? 'internal'}
+                                                    className="w-full rounded border border-rule px-3 py-1.5"
+                                                >
+                                                    <option value="public">public</option>
+                                                    <option value="internal">internal</option>
+                                                    <option value="confidential">confidential</option>
+                                                    <option value="restricted">restricted</option>
+                                                </select>
+                                            </div>
+                                            <div className="flex items-end">
+                                                <button
+                                                    type="submit"
+                                                    disabled={processing}
+                                                    className="rounded bg-sign px-4 py-1.5 font-medium text-white hover:bg-sign-deep disabled:opacity-60"
+                                                >
+                                                    Save route
+                                                </button>
+                                            </div>
+                                        </>
+                                    )}
+                                </Form>
+                            </Section>
+                        )}
                     </div>
                 );
             })}

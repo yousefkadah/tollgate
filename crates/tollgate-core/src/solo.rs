@@ -5,7 +5,8 @@
 //! nobody to ask, and with that rule could never change anything. So they may approve what
 //! they proposed ([`approve_rules`]), but only while no one else belongs to the
 //! organization, and the caller records that it was their own approval. As soon as someone
-//! joins, two people are needed again, also for a change proposed before.
+//! joins, two people are needed again, also for a change proposed before, and also once they
+//! are gone.
 //!
 //! The same holds for adding or changing a project from the console ([`may_add_project`]). A project
 //! names the image its checks run in, and an image whose test command always succeeds
@@ -23,12 +24,16 @@ pub struct People {
     /// who belongs, and one member left is not one person: others lose their membership
     /// and get it back as their groups change.
     pub single_sign_on: bool,
+    /// Whether someone else belonged to it before. Then removing everybody else doesn't make
+    /// one person alone, or whoever is in charge could get past the second person that way.
+    /// Whoever runs Tollgate says on its command line when it is one person's own again.
+    pub shared: bool,
 }
 
 impl People {
     /// Whether one person is the whole organization.
     pub fn alone(self) -> bool {
-        self.members == 1 && !self.single_sign_on
+        self.members == 1 && !self.single_sign_on && !self.shared
     }
 }
 

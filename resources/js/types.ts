@@ -503,6 +503,8 @@ export interface ModelRoute {
     credential: string;
     /** The most tokens one run may use of a person's own plan, on a route their plans pay for. */
     run_token_limit: number | null;
+    /** `false` while a new one waits for a second person: nothing uses it. */
+    in_force: boolean;
 }
 
 export interface Project {

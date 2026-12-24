@@ -4,9 +4,11 @@ use laravel::foundation::ApplicationBuilder;
 use laravel::prelude::*;
 use laravel::process::{OutputKind, Process};
 use laravel::{Application, cache, inertia, model, task};
+use tollgate_core::sandbox::GATEWAY_HOST;
 
-use crate::actions::marked_tickets;
+use crate::actions::{marked_tickets, restorations};
 use crate::config::sso::Sso;
+use crate::config::tollgate::{Tollgate, host_of};
 use crate::http::middleware::HandleInertiaRequests;
 use crate::models::User;
 use crate::routes;
@@ -48,7 +50,18 @@ pub fn configure() -> ApplicationBuilder {
                 .name("timed-jobs")
                 .when(|host| host.is_server());
         })
-        .with_middleware(|middleware, _| {
+        .with_middleware(|middleware, config| {
+            // In production only the host in `APP_URL` is answered. Agents ask the model gateway
+            // by the name it has on their own network, which the relay passes on as it is.
+            let host = host_of(&config.app.url);
+            let tollgate = config.section::<Tollgate>();
+            let mut hosts = tollgate.other_hosts();
+            hosts.extend([format!("*.{host}"), host, GATEWAY_HOST.to_string()]);
+            middleware.trust_hosts(hosts);
+            let proxies = tollgate.trusted_proxies();
+            if !proxies.is_empty() {
+                middleware.trust_proxies(proxies);
+            }
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests));
             });
@@ -56,6 +69,9 @@ pub fn configure() -> ApplicationBuilder {
 }
 
 async fn start_marked_tickets() -> laravel::Result<()> {
+    if !restorations::acts().await? {
+        return Ok(());
+    }
     let checked = marked_tickets::check_all().await?;
     for failure in &checked.failed {
         tracing::warn!(%failure, "marked tickets could not be read");

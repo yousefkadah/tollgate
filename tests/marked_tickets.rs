@@ -405,7 +405,8 @@ async fn only_a_person_in_the_browser_may_switch_it_on_with_an_agent_the_rules_a
         .await
         .assert_invalid(&["place"]);
 
-    let (_, token) = app::actions::tokens::issue(&watched.engineer, "ci", vec![app::models::Scope::SubmitRuns]).await?;
+    let (_, token) =
+        app::actions::tokens::issue(&watched.engineer, "ci", vec![app::models::Scope::SubmitRuns], 30).await?;
     let refused = app
         .post("/ticket-watches")
         .header("authorization", format!("Bearer {token}"))

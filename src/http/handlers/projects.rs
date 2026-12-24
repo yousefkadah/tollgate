@@ -10,8 +10,8 @@ use crate::actions::{claude_code, project_suggestions};
 use crate::integrations::code_host::browse::{self, Repository};
 use crate::integrations::{Connection, accounts};
 use crate::models::{
-    CodeHost, Integration, IntegrationPolicy, Membership, Organization, OrganizationPolicy, Project, ProjectPolicy,
-    ProjectUse, User,
+    CodeHost, Integration, IntegrationPolicy, Membership, Organization, OrganizationPolicy, Project, ProjectPerson,
+    ProjectPolicy, ProjectUse, User,
 };
 
 /// What to read on the page that adds a project.
@@ -66,15 +66,12 @@ pub struct ChangeProject {
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let mut organizations = Vec::new();
     let mut prepares = false;
+    let mut all = Project::all_of(&user).await?;
     for membership in Membership::of(&user).await? {
         let organization = Organization::find_or_fail(membership.organization_id).await?;
-        let projects = Project::query()
-            .filter(Project::organization_id.eq(organization.id))
-            .order_by(Project::name.asc())
-            .get()
-            .await?;
-        let (projects, removed): (Vec<Project>, Vec<Project>) =
-            projects.into_iter().partition(|project| project.removed_at.is_none());
+        let (projects, removed): (Vec<Project>, Vec<Project>) = all
+            .extract_if(.., |project| project.organization_id == organization.id)
+            .partition(|project| project.removed_at.is_none());
         let ids: Vec<u64> = projects.iter().map(|project| project.id).collect();
         let uses = ProjectUse::query()
             .filter(ProjectUse::project_id.is_in(ids.clone()) & ProjectUse::used_project_id.is_in(ids))
@@ -376,15 +373,42 @@ pub async fn edit(user: Authenticated<User>, project: Project) -> laravel::Resul
     Ok(inertia::render(
         "Projects/Edit",
         props! {
-            project,
+            project => &project,
             // The accounts on its code host, one of which its code goes through.
             accounts => of_code_hosts(&there),
             mayChooseAccount => may_choose,
             // Why it takes the command line, where it does.
             refusal => refusal.map(|refusal| refusal.to_string()),
             build,
+            sees => who_sees(&user, &project).await?,
         },
     ))
+}
+
+/// Everyone in its organization, and whether each sees the project.
+async fn who_sees(user: &User, project: &Project) -> laravel::Result<Value> {
+    let named = ProjectPerson::of(project.id).await?;
+    let mut people = Vec::new();
+    for membership in Membership::query()
+        .filter(Membership::organization_id.eq(project.organization_id))
+        .order_by(Membership::id.asc())
+        .get()
+        .await?
+    {
+        let person = User::find_or_fail(membership.user_id).await?;
+        people.push(json!({
+            "id": person.id,
+            "name": person.name,
+            "role": membership.role,
+            "always": membership.role.sees_every_project(),
+            "named": named.contains(&person.id),
+        }));
+    }
+    Ok(json!({
+        "limited": project.limited,
+        "may_limit": user.can(ProjectPolicy::limit, project).await?,
+        "people": people,
+    }))
 }
 
 pub async fn update(

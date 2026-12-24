@@ -8,6 +8,7 @@ import { hostNames } from '../../components/map/LoopScene';
 import BringBack from '../../components/projects/BringBack';
 import { type Build, Field, ImageField, input } from '../../components/projects/fields';
 import ThroughAccount from '../../components/projects/ThroughAccount';
+import WhoSees, { type Sees } from '../../components/projects/WhoSees';
 import type { Project } from '../../types';
 
 interface Props {
@@ -18,9 +19,10 @@ interface Props {
     /** Why only whoever runs Tollgate changes it, where that is so. */
     refusal: string | null;
     build: Build | null;
+    sees: Sees;
 }
 
-export default function Edit({ project, accounts, mayChooseAccount, refusal, build }: Props) {
+export default function Edit({ project, accounts, mayChooseAccount, refusal, build, sees }: Props) {
     const removed = project.removed_at !== null;
     return (
         <Layout title={project.name}>
@@ -70,6 +72,10 @@ export default function Edit({ project, accounts, mayChooseAccount, refusal, bui
                             )}
                         </section>
                         <ThroughAccount project={project} accounts={accounts} mayChoose={mayChooseAccount} />
+                        {/* With one person there is nobody to keep it from. */}
+                        {(sees.people.length > 1 || sees.limited) && (
+                            <WhoSees key={JSON.stringify(sees)} project={project} sees={sees} />
+                        )}
                         <section className="rounded-xl border border-rule bg-white p-5 shadow-sm">
                             <h2 className="font-semibold">Remove this project</h2>
                             <p className="mt-1 mb-4 text-sm text-muted">

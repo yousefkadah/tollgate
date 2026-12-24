@@ -14,10 +14,11 @@ const FOLLOWING = [
     '/autopilot',
     '/rule-sets',
     '/metrics',
+    '/activity',
 ];
 
 /** The pages that are the same whichever project is chosen. */
-const SHARED = ['/projects', '/routes', '/integrations', '/notifications', '/exports', '/accounts'];
+const SHARED = ['/projects', '/people', '/routes', '/integrations', '/notifications', '/exports', '/accounts', '/you'];
 
 const pathOf = (url: string) => url.split(/[?#]/)[0];
 
@@ -42,7 +43,7 @@ export function landing(url: string): string {
     if (path === '/runs/create' || follows(url) || isShared(url)) {
         // The rest of a list's own address, such as which runs it shows, holds for the next project too.
         const asked = new URLSearchParams(url.split('?')[1]);
-        const kept = ['show', 'days'].flatMap((key) => (asked.has(key) ? [[key, asked.get(key)!]] : []));
+        const kept = ['show', 'days', 'about'].flatMap((key) => (asked.has(key) ? [[key, asked.get(key)!]] : []));
         const query = new URLSearchParams(kept).toString();
         return query ? `${path}?${query}` : path;
     }

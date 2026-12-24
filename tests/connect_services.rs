@@ -11,6 +11,7 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
+use app::actions::restorations;
 use app::integrations::Connection;
 use app::models::{CodeHost, Integration, Organization, PolicyRepository, Project, Provider, Role, TicketWatch, User};
 use laravel::http::client::{self, FakeResponse, HttpFake, Request};
@@ -996,6 +997,17 @@ async fn a_sign_in_is_renewed_before_it_ends(app: Application) -> laravel::Resul
         two?;
         assert_eq!(*services.renewals.lock().unwrap(), renewed);
     }
+
+    // A Tollgate put back from a backup may not be the only one that holds it, and whichever
+    // renews it first ends it for the other.
+    app.travel(3.hours());
+    let put_back = restorations::wait("1.0.0", laravel::now().timestamp()).await?;
+    let waits = connect().await.err().unwrap().to_string();
+    assert_eq!(waits, restorations::WAITS);
+    assert_eq!(*services.renewals.lock().unwrap(), 2);
+    restorations::go_on(&put_back, &person).await?;
+    connect().await?;
+    assert_eq!(*services.renewals.lock().unwrap(), 3);
 
     // Someone took Tollgate's access away there.
     *services.renewals.lock().unwrap() = 9;

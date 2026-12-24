@@ -5,7 +5,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::models::organization::access;
+use crate::models::organization::access_in;
 use crate::models::{Project, Role, User};
 
 /// One reading of how an organization's projects are built, by the Claude Code of the
@@ -90,6 +90,6 @@ impl SuggestionPolicy {
     /// Starting one or turning it down is for people who start runs.
     pub async fn decide(user: &User, suggestion: &Suggestion) -> laravel::Result<Access> {
         let project = Project::find_or_fail(suggestion.project_id).await?;
-        access(user, project.organization_id, Role::starts_runs).await
+        access_in(user, &project, Role::starts_runs).await
     }
 }

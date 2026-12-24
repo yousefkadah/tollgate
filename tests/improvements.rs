@@ -310,7 +310,7 @@ async fn a_person_reads_a_proposal_and_starts_it_once_through_the_same_gate(app:
     start(&app, &viewer, first, &first.digest, true)
         .await
         .assert_forbidden();
-    let (_, token) = tokens::issue(&watched.engineer, "ci", vec![Scope::SubmitRuns]).await?;
+    let (_, token) = tokens::issue(&watched.engineer, "ci", vec![Scope::SubmitRuns], 30).await?;
     app.post(format!("/improvements/{}/run", first.id))
         .token(&token)
         .form([

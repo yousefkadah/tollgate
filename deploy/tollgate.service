@@ -1,0 +1,24 @@
+# Tollgate on one Linux machine that also runs the agents, in its own Docker. Unpack a release
+# into /opt/tollgate, make a user for it that may use Docker, and put this file into
+# /etc/systemd/system. docs/SERVER.md has the whole story.
+[Unit]
+Description=Tollgate
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+User=tollgate
+SupplementaryGroups=docker
+WorkingDirectory=/opt/tollgate
+ExecStartPre=/opt/tollgate/tollgate migrate --force
+ExecStart=/opt/tollgate/tollgate serve
+Restart=on-failure
+# A run a page started goes on inside it.
+TimeoutStopSec=120
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/tollgate/storage
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

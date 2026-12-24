@@ -6,7 +6,7 @@ use serde::Serialize;
 use tollgate_core::plan::Standing;
 use tollgate_core::solo::Source;
 
-use crate::actions::{plans, rules};
+use crate::actions::{model_routes, plans, rules};
 use crate::models::{AgentRun, Approval, Integration, Membership, ModelRoute, Organization, Project, RunStatus, User};
 
 /// Where a step stands.
@@ -132,10 +132,7 @@ fn waiting_unless(done: bool) -> State {
 /// An AI for the agents, and for the setup helper. Someone who runs their own Claude Code
 /// needs no other one, except to ask the helper.
 async fn ai(organization: &Organization, user: &User) -> laravel::Result<Step> {
-    let routes = ModelRoute::query()
-        .filter(ModelRoute::organization_id.eq(organization.id))
-        .get()
-        .await?;
+    let routes = model_routes::in_force(organization.id).get().await?;
     let plan_route = routes.iter().any(ModelRoute::on_own_plan);
     let signed_in = plans::standing(user.id).await?;
     let connected = matches!(signed_in, Standing::Ready | Standing::WeekUsed);

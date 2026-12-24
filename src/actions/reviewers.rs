@@ -334,7 +334,9 @@ async fn open_gateway(
     route_name: &str,
 ) -> laravel::Result<GatewayGrant> {
     let route = ModelRoute::first_where(
-        ModelRoute::organization_id.eq(project.organization_id) & ModelRoute::name.eq(route_name),
+        ModelRoute::organization_id.eq(project.organization_id)
+            & ModelRoute::name.eq(route_name)
+            & ModelRoute::in_force.eq(true),
     )
     .await?
     .ok_or_else(|| laravel::Error::msg(format!("the model route {route_name:?} no longer exists")))?;

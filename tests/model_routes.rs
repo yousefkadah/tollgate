@@ -194,7 +194,7 @@ async fn a_run_is_refused_before_it_starts_when_no_route_or_budget_allows_it(app
     let mut scratch = Scratch::new();
     let organization = Organization::factory().create().await?;
     let engineer = member(&organization, Role::Engineer).await?;
-    let (_, token) = tokens::issue(&engineer, "ci", vec![Scope::SubmitRuns]).await?;
+    let (_, token) = tokens::issue(&engineer, "ci", vec![Scope::SubmitRuns], 30).await?;
     active_rules(
         &organization,
         RuleDocument {
@@ -256,7 +256,7 @@ async fn a_run_is_refused_before_it_starts_when_no_route_or_budget_allows_it(app
     // Code more sensitive than the rules allow is refused even with no routes at all.
     let other = Organization::factory().create().await?;
     let engineer = member(&other, Role::Engineer).await?;
-    let (_, token) = tokens::issue(&engineer, "ci", vec![Scope::SubmitRuns]).await?;
+    let (_, token) = tokens::issue(&engineer, "ci", vec![Scope::SubmitRuns], 30).await?;
     active_rules(
         &other,
         RuleDocument {
@@ -361,7 +361,7 @@ async fn the_gateway_forwards_only_the_runs_model_with_the_real_key_and_meters_i
     )
     .await?;
     let run = running(&project, &engineer, TOKEN, 100).await?;
-    let (_, api_token) = tokens::issue(&engineer, "ci", vec![Scope::SubmitRuns, Scope::ReadRuns]).await?;
+    let (_, api_token) = tokens::issue(&engineer, "ci", vec![Scope::SubmitRuns, Scope::ReadRuns], 30).await?;
     // 200,000 tokens in and 10,000 out: 75¢ a call.
     let fake = client::fake()
         .with("models.test/v1/messages", |_: &Request| {
@@ -690,7 +690,7 @@ async fn only_chief_engineers_manage_routes_and_budgets_and_keys_are_never_store
     let organization = Organization::factory().create().await?;
     let chief = member(&organization, Role::ChiefEngineer).await?;
     let engineer = member(&organization, Role::Engineer).await?;
-    let (_, api_token) = tokens::issue(&chief, "ci", vec![Scope::SubmitRuns, Scope::ReadRuns]).await?;
+    let (_, api_token) = tokens::issue(&chief, "ci", vec![Scope::SubmitRuns, Scope::ReadRuns], 30).await?;
     let id = organization.id.to_string();
     let form = |credential: &'static str, base_url: &'static str| {
         [
@@ -1020,5 +1020,171 @@ async fn a_call_in_flight_does_not_block_another_but_a_lost_answer_stops_the_run
     // Usage that was never read is charged in full.
     budgets::settle(&run).await?;
     assert_eq!(budget(&organization).await?.spent_cents, 1000);
+    Ok(())
+}
+
+fn form<'a>(organization: &'a str, address: &'a str) -> [(&'a str, &'a str); 9] {
+    [
+        ("organization_id", organization),
+        ("name", "claude"),
+        ("provider", "anthropic"),
+        ("model", "claude-sonnet"),
+        ("base_url", address),
+        ("input_dollars", "3"),
+        ("output_dollars", "15"),
+        ("max_data_class", "internal"),
+        ("credential", "env:HOME"),
+    ]
+}
+
+fn app_with_two_addresses() -> Application {
+    app::testing::configure()
+        .with_env("TOLLGATE_WORK_DIR", common::unique_dir("work").display().to_string())
+        .with_env("TOLLGATE_MODEL_KEY_HOSTS", "HOME=models.test,HOME=elsewhere.test")
+        .create()
+}
+
+async fn saved(organization: &Organization) -> laravel::Result<Option<ModelRoute>> {
+    ModelRoute::first_where(ModelRoute::organization_id.eq(organization.id)).await
+}
+
+/// What the page sends with an approval: which values it showed.
+async fn shown(organization: &Organization) -> laravel::Result<String> {
+    let route = saved(organization).await?.expect("there is one");
+    route.asked.expect("something waits").stamp()
+}
+
+#[laravel::test(app = app_with_two_addresses)]
+async fn code_goes_to_a_new_address_only_once_a_second_person_agrees(app: Application) -> laravel::Result<()> {
+    let organization = Organization::factory().create().await?;
+    let chief = member(&organization, Role::ChiefEngineer).await?;
+    let approver = member(&organization, Role::RuleApprover).await?;
+    let engineer = member(&organization, Role::Engineer).await?;
+    let id = organization.id.to_string();
+
+    app.post("/routes")
+        .acting_as(&chief)
+        .form(form(&id, "https://models.test"))
+        .await
+        .assert_redirect();
+    let route = saved(&organization).await?.expect("it waits");
+    assert!(!route.in_force);
+    let approval = format!("/routes/{}/approval", route.id);
+    for refused in [&chief, &engineer] {
+        app.post(&approval)
+            .acting_as(refused)
+            .form([("stamp", shown(&organization).await?.as_str())])
+            .await
+            .assert_forbidden();
+    }
+    app.get("/routes")
+        .acting_as(&approver)
+        .await
+        .assert_inertia()
+        .equals("routes.0.asked.may_approve", true)
+        .equals("routes.0.asked.by", chief.name.clone());
+    app.get("/dashboard")
+        .acting_as(&approver)
+        .await
+        .assert_inertia()
+        .equals("waiting.for_you.0.kind", "route");
+    let read = shown(&organization).await?;
+    // Asked for again with another address after they opened the page: that isn't what they read.
+    app.post("/routes")
+        .acting_as(&chief)
+        .form(form(&id, "https://elsewhere.test"))
+        .await;
+    app.post(&approval)
+        .acting_as(&approver)
+        .form([("stamp", read.as_str())])
+        .await
+        .assert_session_present("problem");
+    assert!(!saved(&organization).await?.unwrap().in_force);
+    app.post("/routes")
+        .acting_as(&chief)
+        .form(form(&id, "https://models.test"))
+        .await;
+    app.post(&approval)
+        .acting_as(&approver)
+        .form([("stamp", read.as_str())])
+        .await
+        .assert_session_present("status");
+    assert!(saved(&organization).await?.unwrap().in_force);
+
+    // Another address waits too, and the old one holds meanwhile.
+    app.post("/routes")
+        .acting_as(&chief)
+        .form(form(&id, "https://elsewhere.test"))
+        .await;
+    let route = saved(&organization).await?.unwrap();
+    assert!(route.in_force);
+    assert_eq!(route.base_url, "https://models.test");
+    app.delete(&approval).acting_as(&approver).await.assert_redirect();
+    let route = saved(&organization).await?.unwrap();
+    assert!(route.asked.is_none());
+    assert_eq!(route.base_url, "https://models.test");
+
+    // Another price is one person's to change.
+    let mut dearer = form(&id, "https://models.test");
+    dearer[5].1 = "4";
+    app.post("/routes").acting_as(&chief).form(dearer).await;
+    let route = saved(&organization).await?.unwrap();
+    assert_eq!(route.input_price, 4_000_000);
+    assert!(route.asked.is_none());
+
+    let kinds: Vec<String> = app::models::OrganizationEvent::query()
+        .order_by(app::models::OrganizationEvent::seq.asc())
+        .pluck(app::models::OrganizationEvent::kind)
+        .await?;
+    assert_eq!(
+        kinds,
+        [
+            "model_route.asked",
+            "model_route.asked",
+            "model_route.asked",
+            "model_route.saved",
+            "model_route.asked",
+            "model_route.declined",
+            "model_route.saved"
+        ]
+    );
+    Ok(())
+}
+
+#[laravel::test(app = app_with_two_addresses)]
+async fn someone_alone_saves_a_route_at_once(app: Application) -> laravel::Result<()> {
+    let organization = Organization::factory().create().await?;
+    let chief = member(&organization, Role::ChiefEngineer).await?;
+    app.post("/routes")
+        .acting_as(&chief)
+        .form(form(&organization.id.to_string(), "https://models.test"))
+        .await
+        .assert_redirect();
+    assert!(saved(&organization).await?.unwrap().in_force);
+    Ok(())
+}
+
+#[laravel::test(app = app_with_two_addresses)]
+async fn a_route_nobody_agreed_to_carries_nothing(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let organization = Organization::factory().create().await?;
+    let engineer = member(&organization, Role::Engineer).await?;
+    let project = project(&organization, &demo_repo(&mut scratch), &["true"]).await?;
+    let mut waiting = route(
+        &organization,
+        "claude",
+        ModelProvider::Anthropic,
+        "claude-sonnet",
+        (3.0, 15.0),
+        "internal",
+    )
+    .await?;
+    update!(waiting { in_force: false }).await?;
+    running(&project, &engineer, TOKEN, 100).await?;
+    app.post("/api/gateway/v1/messages")
+        .header("x-api-key", TOKEN)
+        .json(json!({ "model": "claude-sonnet", "messages": [] }))
+        .await
+        .assert_status(503);
     Ok(())
 }

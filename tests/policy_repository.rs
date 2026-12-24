@@ -163,7 +163,7 @@ async fn drafts_of(set: &RuleSet) -> laravel::Result<Vec<RuleDraft>> {
 async fn a_merged_commit_drafts_rules_that_two_admins_still_put_in_force(app: Application) -> laravel::Result<()> {
     let mut scratch = Scratch::new();
     let policy = Policy::new(&mut scratch).await?;
-    let (_, token) = tokens::issue(&policy.chief, "ci", vec![Scope::SubmitRuns, Scope::ReadRuns]).await?;
+    let (_, token) = tokens::issue(&policy.chief, "ci", vec![Scope::SubmitRuns, Scope::ReadRuns], 30).await?;
     let form = [
         ("code_host", "github"),
         ("repo", "acme/policy"),

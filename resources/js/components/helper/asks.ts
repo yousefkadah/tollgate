@@ -78,6 +78,18 @@ const pages: Record<string, (props: Record<string, unknown>) => Ask[]> = {
     ],
     'Projects/Create': () => [{ says: 'What makes a good check?' }, { says: 'What should no agent touch?' }],
     'Projects/Edit': () => [{ says: 'What happens to runs when I change this?' }],
+    'People/Index': () => [
+        { says: 'Which role should someone get?', typed: 'Which role should I give someone who joins?' },
+        { says: 'When does it take two people?', typed: 'What takes a second person’s word here, and why?' },
+    ],
+    'You/Index': () => [
+        { says: 'What is a second step?', typed: 'What does a second step protect me from?' },
+        { says: 'What may an API token do?' },
+    ],
+    'Activity/Index': () => [
+        { says: 'What stands out here?', typed: 'What stands out in the activity of the last days?', reads: true },
+        { says: 'Can anyone change this record?' },
+    ],
     'RuleSets/Index': () => rules,
     'RuleSets/Show': () => rules,
     'RuleVersions/Create': () => [{ says: 'Which rules am I missing?' }, { says: 'What do most people limit?' }],

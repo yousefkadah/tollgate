@@ -6,8 +6,9 @@ use laravel::time::Timestamp;
 use laravel::workflow::RunId;
 use serde::{Deserialize, Serialize};
 
+use crate::actions::studies;
 use crate::integrations::{DeliveryRecord, Review, TicketSource};
-use crate::models::organization::access;
+use crate::models::organization::access_in;
 use crate::models::{Project, Role, RouteConsidered, User};
 use crate::support::artifacts::{StoredChange, StoredReport};
 
@@ -346,19 +347,22 @@ pub struct AgentRunPolicy;
 
 #[policy]
 impl AgentRunPolicy {
+    /// A study is a run of one project that says something about each it read, so it takes
+    /// someone who sees them all.
     pub async fn view(user: &User, run: &AgentRun) -> laravel::Result<Access> {
-        access(
-            user,
-            Project::find_or_fail(run.project_id).await?.organization_id,
-            |_| true,
-        )
-        .await
+        if let Some(study) = studies::done_by(run).await? {
+            let seen = Project::ids_seen_by(user).await?;
+            if !study.projects.iter().all(|project| seen.contains(&project.id)) {
+                return Ok(Access::deny_as_not_found());
+            }
+        }
+        access_in(user, &Project::find_or_fail(run.project_id).await?, |_| true).await
     }
 
     pub async fn approve(user: &User, run: &AgentRun) -> laravel::Result<Access> {
-        access(
+        access_in(
             user,
-            Project::find_or_fail(run.project_id).await?.organization_id,
+            &Project::find_or_fail(run.project_id).await?,
             Role::approves_changes,
         )
         .await
@@ -375,12 +379,7 @@ impl AgentRunPolicy {
     /// Whoever started a run says how a team splits it, and so may anyone else who starts
     /// runs in its project. A plan never allows more than the rules do.
     pub async fn plan(user: &User, run: &AgentRun) -> laravel::Result<Access> {
-        access(
-            user,
-            Project::find_or_fail(run.project_id).await?.organization_id,
-            Role::starts_runs,
-        )
-        .await
+        access_in(user, &Project::find_or_fail(run.project_id).await?, Role::starts_runs).await
     }
 }
 

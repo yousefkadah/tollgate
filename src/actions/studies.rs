@@ -101,12 +101,19 @@ pub async fn start(organization: &Organization, person: &User, projects: &[Proje
         ));
     };
     refuse_second(organization.id, person).await?;
-    let names: Vec<&str> = projects.iter().map(|project| project.name.as_str()).collect();
+    // Its title is in lists the run itself isn't shown in, so a project that is only for some
+    // people isn't named there.
+    let title = if projects.iter().any(|project| project.limited) && projects.len() > 1 {
+        format!("Study the structure of {} projects", projects.len())
+    } else {
+        let names: Vec<&str> = projects.iter().map(|project| project.name.as_str()).collect();
+        format!("Study the structure of {}", names.join(", "))
+    };
     let (run, on_workers) = runs::record_study(
         project,
         person,
         NewRun {
-            ticket: format!("Study the structure of {}", names.join(", ")),
+            ticket: title,
             mode: RunMode::Analyze,
             agent: named.agent,
             base_ref: None,
@@ -645,14 +652,15 @@ pub async fn turn_down(mut suggestion: Suggestion, reason: Option<String>, perso
     Ok(())
 }
 
-/// The latest study of `organization` that can be read, as its page draws it.
-pub async fn latest(organization: &Organization) -> laravel::Result<Option<Value>> {
+/// The latest study of `organization` that can be read, as its page draws it. One that read
+/// a project beyond those in `seen` says something about it, so it isn't shown.
+pub async fn latest(organization: &Organization, seen: &[u64]) -> laravel::Result<Option<Value>> {
     let study = Study::query()
         .filter(Study::organization_id.eq(organization.id) & Study::answer.is_not_null())
         .latest(Study::id)
         .first()
         .await?;
-    let Some(study) = study else {
+    let Some(study) = study.filter(|study| study.projects.iter().all(|one| seen.contains(&one.id))) else {
         return Ok(None);
     };
     let folders: Vec<&str> = study.projects.iter().map(|one| one.folder.as_str()).collect();

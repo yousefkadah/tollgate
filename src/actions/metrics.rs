@@ -512,18 +512,30 @@ pub struct ShadowReport {
     pub examples: Vec<(u64, Vec<String>)>,
 }
 
-pub async fn shadow_report(version: &RuleVersion) -> laravel::Result<ShadowReport> {
+/// `version` on the runs of the projects in `seen`: which files a change touched is for those
+/// who see the project.
+pub async fn shadow_report(version: &RuleVersion, seen: &[u64]) -> laravel::Result<ShadowReport> {
     let events = RunEvent::query()
         .filter(RunEvent::kind.eq("shadow.checked"))
         .order_by(RunEvent::id.desc())
         .limit(5000)
         .get()
         .await?;
-    let mine: Vec<(u64, Value)> = events
+    let mut mine: Vec<(u64, Value)> = events
         .iter()
         .map(|event| (event.agent_run_id, payload(event)))
         .filter(|(_, payload)| payload["rule_version"].as_u64() == Some(version.id))
         .collect();
+    let theirs: BTreeSet<u64> = AgentRun::query()
+        .filter(
+            AgentRun::id.is_in(mine.iter().map(|(run, _)| *run).collect::<Vec<_>>())
+                & AgentRun::project_id.is_in(seen.to_vec()),
+        )
+        .pluck(AgentRun::id)
+        .await?
+        .into_iter()
+        .collect();
+    mine.retain(|(run, _)| theirs.contains(run));
     let blocked: Vec<&(u64, Value)> = mine.iter().filter(|(_, payload)| payload["passed"] == false).collect();
     Ok(ShadowReport {
         checked: mine.len(),

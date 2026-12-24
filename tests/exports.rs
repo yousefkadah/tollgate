@@ -116,7 +116,7 @@ async fn a_runs_journal_its_evidence_and_rule_approvals_reach_the_siem_in_order_
     let chief = member(&organization, Role::ChiefEngineer).await?;
     let approver = member(&organization, Role::RuleApprover).await?;
     let auditor = member(&organization, Role::Auditor).await?;
-    let (_, token) = tokens::issue(&chief, "ci", vec![Scope::SubmitRuns, Scope::ReadRuns]).await?;
+    let (_, token) = tokens::issue(&chief, "ci", vec![Scope::SubmitRuns, Scope::ReadRuns], 30).await?;
 
     // Only a chief engineer, in a browser, adds a destination.
     let url = format!("/organizations/{}/exports", organization.id);
@@ -301,8 +301,8 @@ async fn a_runs_journal_its_evidence_and_rule_approvals_reach_the_siem_in_order_
     let key = SigningKey::parse(key())?;
     assert!(evidence::open(&envelope, key.public_key()).is_ok());
 
-    // So do the organization's own events, as a chain of their own: adding the
-    // destination, and the rule version proposed and put in force.
+    // So do the organization's own events, as a chain of their own: the token that started
+    // the run, adding the destination, and the rule version proposed and put in force.
     let organization_records: Vec<&Value> = records
         .iter()
         .filter(|record| record["type"] == "organization_event")
@@ -313,10 +313,15 @@ async fn a_runs_journal_its_evidence_and_rule_approvals_reach_the_siem_in_order_
         .collect();
     assert_eq!(
         kinds,
-        ["export.added", "rule_version.proposed", "rule_version.approved"]
+        [
+            "token.created",
+            "export.added",
+            "rule_version.proposed",
+            "rule_version.approved"
+        ]
     );
     tollgate_core::journal::verify(&chain(organization_records.iter().copied())).expect("the organization's chain");
-    let approved: Value = serde_json::from_str(organization_records[2]["payload"].as_str().unwrap())?;
+    let approved: Value = serde_json::from_str(organization_records[3]["payload"].as_str().unwrap())?;
     assert_eq!(approved["version"]["fingerprint"], version.fingerprint);
     assert_eq!(approved["version"]["status"], "active");
     assert_eq!(approved["by"]["id"], approver.id);
@@ -325,7 +330,7 @@ async fn a_runs_journal_its_evidence_and_rule_approvals_reach_the_siem_in_order_
             .filter(OrganizationEvent::organization_id.eq(organization.id))
             .count()
             .await?,
-        3
+        4
     );
 
     // Nothing new, nothing sent.
@@ -386,7 +391,7 @@ async fn objects_in_a_bucket_are_signed_and_locked_for_the_retention_period(app:
     let organization = Organization::factory().create().await?;
     let chief = member(&organization, Role::ChiefEngineer).await?;
     let engineer = member(&organization, Role::Engineer).await?;
-    let (_, token) = tokens::issue(&chief, "ci", vec![Scope::SubmitRuns, Scope::ReadRuns]).await?;
+    let (_, token) = tokens::issue(&chief, "ci", vec![Scope::SubmitRuns, Scope::ReadRuns], 30).await?;
     let url = format!("/organizations/{}/exports", organization.id);
     let form = [
         ("kind", "s3"),

@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use tollgate_core::hash::FieldHasher;
 use tollgate_core::solo::{self, ApprovedBy, Refusal};
 
-use crate::models::organization::access;
-use crate::models::{ImprovementKind, Membership, Organization, Role, User};
+use crate::models::organization::{access, access_in};
+use crate::models::{ImprovementKind, Membership, Organization, Project, Role, User};
 
 /// Rules declared at one level: the whole organization, a team, or one repository.
 #[model]
@@ -41,8 +41,12 @@ pub struct RuleSetPolicy;
 
 #[policy]
 impl RuleSetPolicy {
+    /// The rules of a project only some people see are theirs alone too.
     pub async fn view(user: &User, set: &RuleSet) -> laravel::Result<Access> {
-        access(user, set.organization_id, |_| true).await
+        match set.project_id {
+            Some(id) => access_in(user, &Project::find_or_fail(id).await?, |_| true).await,
+            None => access(user, set.organization_id, |_| true).await,
+        }
     }
 
     pub async fn propose(user: &User, set: &RuleSet) -> laravel::Result<Access> {
@@ -112,8 +116,7 @@ pub struct RuleVersionPolicy;
 #[policy]
 impl RuleVersionPolicy {
     pub async fn view(user: &User, version: &RuleVersion) -> laravel::Result<Access> {
-        let set = RuleSet::find_or_fail(version.rule_set_id).await?;
-        access(user, set.organization_id, |_| true).await
+        RuleSetPolicy::view(user, &RuleSet::find_or_fail(version.rule_set_id).await?).await
     }
 
     /// Someone holding a rule-approving role: not the proposer, unless the trust core
@@ -184,8 +187,7 @@ pub struct RuleDraftPolicy;
 #[policy]
 impl RuleDraftPolicy {
     pub async fn view(user: &User, draft: &RuleDraft) -> laravel::Result<Access> {
-        let set = RuleSet::find_or_fail(draft.rule_set_id).await?;
-        access(user, set.organization_id, |_| true).await
+        RuleSetPolicy::view(user, &RuleSet::find_or_fail(draft.rule_set_id).await?).await
     }
 
     pub async fn propose(user: &User, draft: &RuleDraft) -> laravel::Result<Access> {

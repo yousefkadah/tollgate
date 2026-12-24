@@ -11,7 +11,6 @@ use crate::http::handlers::{
 use crate::http::middleware::authenticate_worker;
 
 pub fn routes(route: &mut Router) {
-    route.get("/version", async || Json(json!({ "laravel": laravel::VERSION })));
     route.get("/evidence/key", evidence_key::show);
 
     // Agents reach models only here, with their run's token: never an API token.
@@ -34,5 +33,8 @@ pub fn routes(route: &mut Router) {
         route.post("/runs", api::runs::store);
         route.get("/runs/{agent_run}", api::runs::show);
         route.get("/runs/{agent_run}/evidence", api::runs::evidence);
+        route.get("/version", async || {
+            Json(json!({ "version": env!("CARGO_PKG_VERSION") }))
+        });
     });
 }

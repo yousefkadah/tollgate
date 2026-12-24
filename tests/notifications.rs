@@ -618,7 +618,7 @@ async fn people_choose_their_own_events_and_only_chief_engineers_manage_shared_c
     let chief = member(&organization, Role::ChiefEngineer).await?;
     let engineer = member(&organization, Role::Engineer).await?;
     let viewer = member(&organization, Role::Viewer).await?;
-    let (_, token) = app::actions::tokens::issue(&chief, "ci", vec![app::models::Scope::ReadRuns]).await?;
+    let (_, token) = app::actions::tokens::issue(&chief, "ci", vec![app::models::Scope::ReadRuns], 30).await?;
 
     // Anyone can choose what reaches them, with their own Slack and Teams addresses.
     app.get("/notifications")

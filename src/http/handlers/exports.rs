@@ -2,8 +2,9 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
-use crate::actions::{exports, journal};
+use crate::actions::{backups, exports, journal, runs};
 use crate::models::{ExportDestination, ExportDestinationPolicy, Membership, Organization, OrganizationEvent, User};
+use crate::support::program;
 
 /// Where each organization's record goes and how far behind each destination is, for
 /// those who answer for it. Credentials are never shown.
@@ -53,7 +54,18 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             "journal": { "events": events, "verified": head.is_some(), "head": head },
         }));
     }
-    Ok(inertia::render("Exports/Index", props! { organizations }))
+    let in_charge = organizations.iter().any(|entry| entry["canManage"] == true);
+    let late = backups::is_late().await?;
+    let backups = in_charge.then(|| {
+        json!({
+            "daily": backups::dir().is_some(),
+            "late": late,
+            "keep": runs::settings().backup_keep,
+            "kept": backups::kept(&backups::folder()),
+            "command": format!("{} tollgate:backup", program()),
+        })
+    });
+    Ok(inertia::render("Exports/Index", props! { organizations, backups }))
 }
 
 /// Stops sending the organization's record to a destination. Its removal is recorded in

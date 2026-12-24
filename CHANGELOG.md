@@ -2,6 +2,54 @@
 
 What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](docs/DECISIONS.md) says why.
 
+## Not released yet
+
+**People**
+
+- **Invite people in the browser.** A new page, **People**, shows who belongs, what each may do, and who has a second step at sign-in. Invite someone, change their role or remove them there. A picture beside each role shows what it may do.
+- **Someone with a say takes two people.** Once you aren't alone, making someone an engineer, a rule approver or a chief engineer needs another person's OK. You send the link, they give the code, and the new person needs both. Viewers and auditors take one person.
+- **Whoever is removed is out at once,** with their tokens and the invitations they made.
+- **Choose who sees a project.** On a project's page, limit it to the people you pick. For anyone else it isn't there: not in a list, a number, a notification or the API.
+- At the terminal, `tollgate:invite` lets someone in and `tollgate:reset-password` helps whoever is locked out.
+
+**Signing in**
+
+- **A second step after the password,** with an authenticator app and eight codes to put away. Turn it on under **Your sign-in**.
+- **API tokens end,** after 90 days unless you say otherwise, and a year at most. **Your sign-in** lists yours, with a button to cancel each.
+- **Single sign-on is asked again every 12 hours** (`TOLLGATE_SSO_HOURS`). Whoever signs in through it no longer uses a password, and `TOLLGATE_PASSWORD_SIGN_IN=false` turns passwords off for everyone.
+- **A new address, another key or more sensitive code on a model route** needs a second person who approves rules. Runs keep the old values until then.
+
+**Who did what**
+
+- **A new page, Activity,** tells it in plain words: who approved a change, who changed a rule and what it was before, who let whom in. Narrow it to a person, a project or a time. It reads the journals, and says so if one was changed.
+
+**On a server**
+
+- **An image and a Compose file.** Three commands bring up Tollgate with `https` on your domain, Postgres and a backup every day. Agents and checks run on other machines. For a few people, one Linux machine with a service is enough. [docs/SERVER.md](docs/SERVER.md) has both.
+- **Backups.** `tollgate:backup` puts everything in one file while Tollgate runs. Set `TOLLGATE_BACKUP_DIR` and there is one a day, and those of the last 14 days stay. The Exports page shows them, and your dashboard says when they stop.
+- **`tollgate:restore`** puts one back into an empty Tollgate. It checks the file first and never writes over anything. Then it waits: nothing starts or leaves by itself until a chief engineer presses **Go on from here** on the dashboard, so you can try a backup while the real Tollgate is at work.
+- **Agents reach their model with `APP_ENV=production`.** Before, the server didn't answer to the name they call it by.
+
+**What stays the same from now on**
+
+- **[docs/STABLE.md](docs/STABLE.md) says what you can build on** in every 1.x: the API, the evidence, the rules, the settings and commands, and updates.
+- `GET /api/version` answers with Tollgate's version, and needs a token.
+
+**Tried for real, and not yet**
+
+- The server's image and Compose file were started, used, backed up and restored on one computer, not yet on a server on the internet or with workers on other machines.
+- Nobody has used the People page with a real team yet, or single sign-on with these rules against a real identity provider.
+- What the betas hadn't tried is still so: several accounts on one code host, an agent that writes the tests first and lessons for the next run with a real model, an agent that reaches its model on a Linux computer, connecting GitLab, Linear, Azure DevOps and Sentry by going there, pull requests followed up anywhere but GitHub, Codex on a ChatGPT plan, the setup helper's chat, E2B, Kata Containers and the model providers' own APIs.
+- Nobody outside the project has reviewed the threat model yet.
+
+**Upgrading from 1.0.0-beta.4**
+
+Stop Tollgate and back up your database. Unpack the new release beside the old one, copy your `.env` into it, and replace its empty `storage` folder with yours. Then run `./tollgate migrate`, and `./tollgate serve`. A database can't go back to beta.4 afterwards.
+
+- API tokens you have made end 90 days after the update. Make new ones before that.
+- With `APP_ENV=production`, Tollgate answers only the host in `APP_URL`. Name any others in `TOLLGATE_HOSTS`. Behind a web server or a load balancer, name its address in `TOLLGATE_TRUSTED_PROXIES`.
+- With single sign-on, people who have come through it can't use a password anymore.
+
 ## 1.0.0-beta.4 (December 2026)
 
 The fourth beta. One command in your terminal asks what to do, starts the run and opens your own Claude Code. Your own GitHub account and your company's can be connected side by side, and each project uses the right one. A person still approves every change.

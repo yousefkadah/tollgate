@@ -426,7 +426,8 @@ async fn a_worker_takes_only_jobs_it_may(app: Application) -> laravel::Result<()
         DataClass::Public,
     )
     .await?;
-    let (_, person) = app::actions::tokens::issue(&fleet.engineer, "cli", vec![app::models::Scope::SubmitRuns]).await?;
+    let (_, person) =
+        app::actions::tokens::issue(&fleet.engineer, "cli", vec![app::models::Scope::SubmitRuns], 30).await?;
     let run = start(&fleet).await?;
 
     for token in [None, Some(person.as_str()), Some("tgk_made-up")] {

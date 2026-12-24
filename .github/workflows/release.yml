@@ -4,7 +4,8 @@ name: Release
 # Sigstore-signed statement, and opens a draft release. A maintainer reviews the draft
 # and publishes it. The agent images are built and tested on each architecture, and
 # those that may be redistributed are pushed to GitHub's container registry and attested
-# the same way. A new package can start private, so check each one's visibility before
+# the same way. So is the server's image, once its Compose file came up with it, made a
+# backup and put it back. A new package can start private, so check each one's visibility before
 # publishing the draft. Actions are pinned to commits because these jobs can write
 # releases and packages.
 
@@ -55,8 +56,11 @@ jobs:
                   mkdir -p "dist/$name/storage/app" "dist/$name/storage/logs" "dist/$name/resources"
                   cp target/release/tollgate "dist/$name/"
                   cp -R resources/views "dist/$name/resources/"
-                  cp -R public .env.example CHANGELOG.md LICENSE LICENSES NOTICE README.md "dist/$name/"
-                  tar -C dist -czf "dist/$name.tar.gz" "$name"
+                  cp -R public deploy .env.example CHANGELOG.md LICENSE LICENSES NOTICE README.md "dist/$name/"
+                  # As nobody's in particular: whoever unpacks it as root would otherwise hand the
+                  # program to whichever account has this computer's user number on theirs.
+                  if tar --version | grep --quiet GNU; then owner=(--owner=0 --group=0); else owner=(--uid 0 --gid 0); fi
+                  tar -C dist "${owner[@]}" -czf "dist/$name.tar.gz" "$name"
 
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
@@ -174,9 +178,87 @@ jobs:
                   path: refs/*.md
                   if-no-files-found: error
 
+    server:
+        name: Try the server image (${{ matrix.arch }})
+        needs: build
+        runs-on: ${{ matrix.os }}
+        strategy:
+            matrix:
+                include:
+                    - { os: ubuntu-24.04, arch: amd64, target: x86_64-unknown-linux-gnu }
+                    - { os: ubuntu-24.04-arm, arch: arm64, target: aarch64-unknown-linux-gnu }
+        permissions:
+            contents: read
+            packages: write
+        steps:
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  name: binaries-${{ matrix.target }}
+
+            - name: Build
+              env:
+                  TARGET: ${{ matrix.target }}
+              run: |
+                  tar -xzf "tollgate-$GITHUB_REF_NAME-$TARGET.tar.gz"
+                  mv "tollgate-$GITHUB_REF_NAME-$TARGET" tollgate
+                  docker build --tag "tollgate/server:${GITHUB_REF_NAME#v}" --file tollgate/deploy/Dockerfile tollgate
+
+            - name: Try it as the Compose file runs it
+              run: tollgate/deploy/try.sh tollgate/server "${GITHUB_REF_NAME#v}"
+
+            - name: Push the tried image
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  ARCH: ${{ matrix.arch }}
+              run: |
+                  echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+                  target="ghcr.io/${GITHUB_REPOSITORY,,}/server:$GITHUB_REF_NAME-$ARCH"
+                  docker tag "tollgate/server:${GITHUB_REF_NAME#v}" "$target"
+                  docker push --quiet "$target"
+
+    server-image:
+        name: Publish the server image
+        needs: server
+        runs-on: ubuntu-24.04
+        permissions:
+            contents: read
+            packages: write
+            id-token: write
+            attestations: write
+            artifact-metadata: write
+        steps:
+            - name: Join the architectures
+              id: index
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+                  image="ghcr.io/${GITHUB_REPOSITORY,,}/server"
+                  version="${GITHUB_REF_NAME#v}"
+                  docker buildx imagetools create --tag "$image:$version" \
+                      "$image:$GITHUB_REF_NAME-amd64" "$image:$GITHUB_REF_NAME-arm64"
+                  digest=$(docker buildx imagetools inspect "$image:$version" --format '{{json .Manifest}}' | jq -r .digest)
+                  case "$digest" in sha256:*) ;; *) echo "no digest for $image: $digest" >&2; exit 1;; esac
+                  echo "image=$image" >> "$GITHUB_OUTPUT"
+                  echo "digest=$digest" >> "$GITHUB_OUTPUT"
+                  mkdir refs
+                  echo "- \`$image:$version@$digest\`" > refs/server.txt
+
+            - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+              with:
+                  subject-name: ${{ steps.index.outputs.image }}
+                  subject-digest: ${{ steps.index.outputs.digest }}
+                  push-to-registry: true
+
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: image-server
+                  path: refs/*.txt
+                  if-no-files-found: error
+
     release:
         name: Draft the release
-        needs: [build, image]
+        needs: [build, image, server-image]
         runs-on: ubuntu-24.04
         permissions:
             contents: write
@@ -218,6 +300,10 @@ jobs:
                       cat images/*.md
                       echo
                       echo "Claude Code isn't published; build its image with \`images/build.sh claude-code\`."
+                      echo
+                      echo "The server's image, for \`deploy/compose.yaml\` (docs/SERVER.md):"
+                      echo
+                      cat images/server.txt
                   } > notes.md
                   # A tag such as v1.0.0-beta.1 is a pre-release.
                   case "$GITHUB_REF_NAME" in *-*) prerelease=true;; *) prerelease=false;; esac

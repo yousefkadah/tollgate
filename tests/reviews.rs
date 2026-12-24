@@ -5,8 +5,8 @@ mod common;
 
 use app::actions::runs::{self, approval_token};
 use app::models::{
-    AgentRun, Approval, HighRiskReview, Membership, PathReview, ReviewDocument, Role, RuleDocument, RunMode, RunStatus,
-    User,
+    AgentRun, Approval, HighRiskReview, Membership, PathReview, Project, ProjectPerson, ReviewDocument, Role,
+    RuleDocument, RunMode, RunStatus, User,
 };
 use app::workflows::RunAgent;
 use laravel::model::{create, update};
@@ -271,6 +271,21 @@ async fn delivery_counts_the_approvals_again(_app: Application) -> laravel::Resu
     assert!(!runs::deliver(demoted.run.id, last.id).await?);
     assert_eq!(status(&demoted).await?, RunStatus::Blocked);
     assert!(!runs::RunDirs::delivered_patch(demoted.run.id).exists());
+
+    // Nor does the approval of someone who doesn't see the project anymore.
+    let unseen = awaiting_approval_under(&mut scratch, two()).await?;
+    let colleague = member(&unseen.organization, Role::Engineer).await?;
+    recorded(&unseen, &colleague).await?;
+    let last = recorded(&unseen, &unseen.engineer).await?;
+    let project = Project::query().filter(Project::id.eq(unseen.run.project_id));
+    update!(project { limited: true }).await?;
+    create!(ProjectPerson {
+        project_id: unseen.run.project_id,
+        user_id: unseen.engineer.id,
+    })
+    .await?;
+    assert!(!runs::deliver(unseen.run.id, last.id).await?);
+    assert_eq!(status(&unseen).await?, RunStatus::Blocked);
 
     // The rules don't let the requester approve, so their approval counts for nothing.
     let separate = awaiting_approval_under(

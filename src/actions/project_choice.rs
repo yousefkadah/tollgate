@@ -2,13 +2,13 @@
 //! session remembers it for pages opened without one. It only picks among the projects
 //! they may see: no policy, rule or approval reads it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::actions::{progress, waiting};
-use crate::models::{CodeHost, Membership, Organization, Project, User};
+use crate::models::{CodeHost, Organization, Project, ProjectPolicy, User};
 
 /// Where the session keeps the project's ID.
 const REMEMBERED: &str = "project";
@@ -95,13 +95,12 @@ impl Choice {
     }
 }
 
-/// The project `id`, if it is still there and in one of the organizations of `user`.
+/// The project `id`, if it is still there and `user` may see it.
 async fn seen(id: u64, user: &User) -> laravel::Result<Option<Project>> {
-    let organizations: Vec<u64> = Membership::of(user).await?.iter().map(|m| m.organization_id).collect();
-    Project::kept()
-        .filter(Project::id.eq(id) & Project::organization_id.is_in(organizations))
-        .first()
-        .await
+    let Some(project) = Project::kept().filter(Project::id.eq(id)).first().await? else {
+        return Ok(None);
+    };
+    Ok(user.can(ProjectPolicy::view, &project).await?.then_some(project))
 }
 
 /// One project in the switcher.
@@ -125,22 +124,19 @@ pub struct Listed {
 
 /// Every project of `user`, in the order they were added, which their marks go by.
 pub async fn listed(user: &User) -> laravel::Result<Vec<Listed>> {
-    let organizations: Vec<u64> = Membership::of(user).await?.iter().map(|m| m.organization_id).collect();
-    if organizations.is_empty() {
+    let mut projects = Project::all_of(user).await?;
+    if projects.is_empty() {
         return Ok(Vec::new());
     }
+    projects.sort_by_key(|project| project.id);
+    let organizations: BTreeSet<u64> = projects.iter().map(|project| project.organization_id).collect();
     let names: BTreeMap<u64, String> = Organization::query()
-        .filter(Organization::id.is_in(organizations.clone()))
+        .filter(Organization::id.is_in(organizations))
         .get()
         .await?
         .into_iter()
         .map(|organization| (organization.id, organization.name))
         .collect();
-    let projects = Project::query()
-        .filter(Project::organization_id.is_in(organizations))
-        .order_by(Project::id.asc())
-        .get()
-        .await?;
     let ids: Vec<u64> = projects.iter().map(|project| project.id).collect();
     let kept: Vec<Project> = projects
         .iter()

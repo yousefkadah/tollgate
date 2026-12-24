@@ -37,6 +37,10 @@ pub struct Notice {
     pub organization: String,
     /// The team whose shared channels also hear about it.
     pub team: Option<String>,
+    /// Whether it is about a project only some people see. Then only channels for its team
+    /// hear about it.
+    #[serde(default)]
+    pub limited: bool,
     pub subject: Subject,
     /// Visible text only: see [`tollgate_core::ticket::headline`].
     pub title: String,

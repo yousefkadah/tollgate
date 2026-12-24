@@ -1,0 +1,107 @@
+# Tollgate on a server, for a team: https on your own domain, Postgres and daily backups.
+#
+#   docker run --rm ghcr.io/yousefkadah/tollgate/server:<version> \
+#       tollgate:server-settings tollgate.example.com > .env
+#   docker compose up --detach
+#   docker compose run --rm server tollgate:setup
+#
+# Agents and checks run on other machines, the workers. docs/SERVER.md has the whole story.
+name: tollgate
+
+x-tollgate: &tollgate
+    image: ${TOLLGATE_IMAGE:-ghcr.io/yousefkadah/tollgate/server}:${TOLLGATE_VERSION:?make .env first, as the comment on top says}
+    env_file: .env
+    environment:
+        DATABASE_URL: postgres://tollgate:${POSTGRES_PASSWORD:?}@database:5432/tollgate
+        # Only Caddy is believed about who is asking.
+        TOLLGATE_TRUSTED_PROXIES: 172.30.57.2
+        # What the pages tell people to type before a command of Tollgate.
+        TOLLGATE_COMMAND: docker compose run --rm server
+    volumes:
+        - storage:/app/storage
+        - backups:/backups
+    networks: [front, back]
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs: /tmp
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+
+services:
+    server:
+        <<: *tollgate
+        command: serve
+        depends_on: &prepared
+            prepare: { condition: service_completed_successfully }
+        # Workers and the agents on them reach the server here, without https. Only this
+        # computer does unless you name an address on your own network. Never a public one.
+        ports: ['${TOLLGATE_PRIVATE_ADDRESS:-127.0.0.1}:8000:8000']
+        # So that an agent hears the end of an answer it is in the middle of.
+        stop_grace_period: 30s
+
+    # Takes the runs through their steps, so a restart of the server interrupts none.
+    queue:
+        <<: *tollgate
+        command: queue:work
+        depends_on: *prepared
+        # It answers nobody, so all there is to ask is whether it reaches its jobs.
+        healthcheck: { test: [CMD, pg_isready, --quiet, --host, database], interval: 10s }
+        stop_grace_period: 1m
+
+    # Brings the database up to date, then ends.
+    prepare:
+        <<: *tollgate
+        command: migrate --force
+        depends_on:
+            database: { condition: service_healthy }
+        healthcheck: { disable: true }
+        restart: 'no'
+
+    database:
+        image: postgres:17-alpine
+        environment:
+            POSTGRES_USER: tollgate
+            POSTGRES_DB: tollgate
+            POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+        volumes: ['database:/var/lib/postgresql/data']
+        networks: [back]
+        restart: unless-stopped
+        healthcheck:
+            test: [CMD, pg_isready, --username, tollgate, --dbname, tollgate]
+            interval: 5s
+            retries: 20
+
+    # Gets and renews the certificate of your domain by itself.
+    web:
+        image: caddy:2-alpine
+        depends_on: [server]
+        ports: ['80:80', '443:443', '443:443/udp']
+        configs:
+            - source: caddy
+              target: /etc/caddy/Caddyfile
+        volumes: ['caddy:/data']
+        networks:
+            front: { ipv4_address: 172.30.57.2 }
+        restart: unless-stopped
+
+configs:
+    caddy:
+        content: |
+            ${TOLLGATE_DOMAIN:?} {
+                encode
+                reverse_proxy server:8000
+            }
+
+networks:
+    front:
+        # The others get their addresses from the upper half, so Caddy's is always free.
+        ipam: { config: [{ subnet: 172.30.57.0/24, ip_range: 172.30.57.128/25 }] }
+    # The database is on no network but this one, which leads nowhere else.
+    back: { internal: true }
+
+volumes:
+    storage:
+    backups:
+    database:
+    caddy:

@@ -1,12 +1,12 @@
 use laravel::auth::RequestGuard;
 use laravel::container::singleton;
-use laravel::model::update;
 use laravel::prelude::*;
 use tollgate_core::hash::sha256;
 
+use crate::actions::tokens;
 use crate::models::{ApiToken, TokenScopes, User};
 
-/// Authenticates API requests by bearer token. Only the token's hash is stored.
+/// Authenticates API requests by bearer token, while the token holds. Only its hash is stored.
 #[singleton]
 pub struct ApiTokens;
 
@@ -19,18 +19,19 @@ impl RequestGuard for ApiTokens {
         };
         let hash = sha256(token.as_bytes()).to_hex();
 
-        let Some(mut token) = ApiToken::first_where(ApiToken::token_hash.eq(hash)).await? else {
+        let Some(token) = ApiToken::first_where(ApiToken::token_hash.eq(hash)).await? else {
             return Ok(None);
         };
         let Some(user) = User::find(token.user_id).await? else {
             return Ok(None);
         };
 
+        if !tokens::holds(&token, &user) {
+            return Ok(None);
+        }
+
         let scopes = token.scopes.0.clone();
-        update!(token {
-            last_used_at: laravel::now()
-        })
-        .await?;
+        tokens::used(token).await?;
         request.extensions_mut().insert(TokenScopes(scopes));
 
         Ok(Some(user))

@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use app::actions::runs::{self, NewRun};
-use app::actions::{budgets, plans};
+use app::actions::{budgets, plans, restorations};
 use app::models::{
     AgentRun, Budget, ChallengerDocument, ChatgptAccount, GatewayRequest, ModelProvider, ModelRoute, Organization,
     Project, Role, RuleDocument, RunEvent, RunMode, RunStatus, User,
@@ -861,6 +861,12 @@ async fn a_sign_in_is_renewed_once_and_asks_for_a_new_one_when_it_ends(app: Appl
         .prevent_stray_requests();
     let send = || app.post("/api/gateway/v1/responses").token(TOKEN).json(call());
 
+    // A Tollgate put back from a backup may not be the only one that holds the sign-in.
+    let put_back = restorations::wait("1.0.0", laravel::now().timestamp()).await?;
+    send().await.assert_status(503).assert_see("put back from a backup");
+    fake.assert_sent_count(0);
+    restorations::go_on(&put_back, &owner).await?;
+
     // A refresh token works once, so calls at the same moment share one renewal.
     let (first, second, third) = tokio::join!(
         plans::access_token(owner.id),
@@ -1042,10 +1048,21 @@ async fn a_plan_route_is_added_in_one_step_and_only_for_openai(app: Application)
         .acting_as(&developer)
         .form(form("openai", "5"))
         .await
-        .assert_session_has("status", "Route saved.");
+        .assert_session_present("status");
+    // It sends code somewhere new, so a second person agrees first.
     let route = ModelRoute::first_where(ModelRoute::organization_id.eq(organization.id))
         .await?
         .unwrap();
+    assert!(!route.in_force);
+    let approver = member(&organization, Role::RuleApprover).await?;
+    let stamp = route.asked.as_ref().expect("it waits").stamp()?;
+    app.post(format!("/routes/{}/approval", route.id))
+        .acting_as(&approver)
+        .form([("stamp", stamp.as_str())])
+        .await
+        .assert_session_present("status");
+    let route = ModelRoute::find_or_fail(route.id).await?;
+    assert!(route.in_force);
     assert_eq!(route.base_url, "https://api.openai.com");
     assert_eq!(route.run_token_limit, Some(5_000_000));
     Ok(())

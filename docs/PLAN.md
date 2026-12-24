@@ -682,6 +682,59 @@ Acceptance tests:
 - [x] With nobody to ask, or without Claude Code, it starts nothing (`tests/own_computer.rs`)
 - [x] A paste arrives whole however the terminal cuts it, and steers nothing (`src/console/task_box.rs`)
 
+### V31 People, ways in and who did what
+
+- [x] A People page: invite someone, change what they may do, remove them, with a picture of what each role may do (0095)
+- [x] Giving someone a say takes a second person, who reaches them with a code of their own (0095)
+- [x] A project can be for the people it names, and isn't there for anyone else (0096)
+- [x] API tokens end, and can be seen and cancelled. A sign-in through the company ends after hours (0097)
+- [x] A second step after the password: an authenticator app, or codes to put away (0098)
+- [x] Where a model gets the code takes two people (0099)
+- [x] An Activity page: who did what, from the journals (0100)
+- [ ] Tried by a team of real people, with their own identity provider
+
+Acceptance tests:
+
+- [x] The core says which roles are a say, who agrees, and that someone stays in charge (`crates/tollgate-core/tests/people.rs`)
+- [x] The link and the code are with two people, a code ends after five wrong ones, and whoever is removed leaves no way in (`tests/people.rs`)
+- [x] Nothing of a limited project shows on any page, or through the API, to someone it doesn't name (`tests/project_people.rs`)
+- [x] A token ends on its date and when it is cancelled (`tests/api_tokens.rs`)
+- [x] The identity provider vouches for a day at most, and no password goes around it (`tests/single_sign_on.rs`)
+- [x] A password alone doesn't open an account with a second step, and a code opens once (`crates/tollgate-core/tests/second_step.rs`, `tests/two_steps.rs`)
+- [x] No code goes to a new address until a second person agrees to what they read (`tests/model_routes.rs`)
+- [x] The Activity page says who did what, only to those who may read the journal, and says when it was changed (`tests/activity.rs`)
+
+### V32 On a server
+
+- [x] An image for the server with every release, a Compose file with `https` and Postgres, and a service for one Linux machine (0101)
+- [x] `tollgate:server-settings` writes the settings, with new keys
+- [x] A backup every day in one file, shown on the Exports page, and a warning when they stop (0102)
+- [x] `tollgate:restore` puts one back into an empty Tollgate, and says what that brings back
+- [x] It waits then, until a chief engineer lets it go on from the dashboard
+- [x] A guide: [SERVER.md](SERVER.md)
+- [ ] Tried on a real server on the internet, with workers on other machines
+
+Acceptance tests:
+
+- [x] The release starts the Compose file with the image it is about to publish, makes an account over `https`, backs it up and puts it back into an empty one (`deploy/try.sh`)
+- [x] Everything comes back, on SQLite and Postgres: people, runs, journals, delivered changes (`tests/backups.rs`)
+- [x] A backup that is damaged, changed, of another kind of database, of a newer version or with another key is refused and changes nothing (`tests/backups.rs`)
+- [x] What was put back starts nothing, sends nothing and renews nothing until then, and gives no run a number that was used since (`tests/backups.rs`, `tests/connect_services.rs`, `tests/chatgpt_plans.rs`)
+- [x] Only known names are answered and only named proxies are believed, and agents reach the gateway in production (`tests/server.rs`)
+
+### V33 What 1.0 promises
+
+- [x] [STABLE.md](STABLE.md) says what stays the same in every 1.x (0103)
+- [x] `GET /api/version` answers with Tollgate's version
+- [ ] A release: v1.0.0
+- [ ] An outside review of the threat model
+
+Acceptance tests:
+
+- [x] A database of 1.0.0-beta.4 is updated and goes on, on SQLite and Postgres: people, rules, a delivered change with its evidence, a secret and a token (`tests/promise.rs`)
+- [x] The API's fields, the modes and statuses, and what a rule document hashes to stay as they are (`tests/promise.rs`)
+- [x] Every command and setting the guides name exists (`tests/promise.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

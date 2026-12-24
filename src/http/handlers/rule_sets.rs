@@ -20,7 +20,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
     let removed = Project::query()
         .filter(Project::removed_at.is_not_null())
         .select_column(Project::id);
-    let every = RuleSet::query()
+    let mut every = RuleSet::query()
         .filter(
             RuleSet::organization_id.is_in(organizations.clone())
                 & (RuleSet::project_id.is_null() | RuleSet::project_id.is_not_in(removed)),
@@ -29,6 +29,12 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
         .order_by(RuleSet::name.asc())
         .get()
         .await?;
+    let seen: Vec<u64> = Project::kept_of(&user)
+        .await?
+        .iter()
+        .map(|project| project.id)
+        .collect();
+    every.retain(|set| set.project_id.is_none_or(|id| seen.contains(&id)));
     // Each level that holds for the chosen project, the organization's too.
     let all = every.len();
     let rule_sets: Vec<RuleSet> = match &choice.project {
@@ -139,6 +145,15 @@ async fn policy_repository_of(
     } else {
         Vec::new()
     };
+    // Which files it has and what is wrong with them name rule sets, also those of projects
+    // that are only for some people.
+    let repository = repository.map(|mut repository| {
+        if !can_manage {
+            repository.files.0.clear();
+            repository.problems.0.clear();
+        }
+        repository
+    });
     Ok(json!({
         "organization": { "id": organization.id, "name": organization.name },
         "repository": repository,

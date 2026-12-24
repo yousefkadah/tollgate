@@ -124,7 +124,7 @@ async fn asking_for_a_run_over_the_api_answers_while_its_agent_works(app: Applic
     let mut scratch = Scratch::new();
     let held = Held::new(&mut scratch);
     let place = place(&mut scratch, org_rules(), &held.then(FIX)).await?;
-    let (_, token) = tokens::issue(&place.engineer, "ci", vec![Scope::SubmitRuns]).await?;
+    let (_, token) = tokens::issue(&place.engineer, "ci", vec![Scope::SubmitRuns], 30).await?;
 
     app.post("/api/runs")
         .token(&token)

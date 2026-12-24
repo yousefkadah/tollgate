@@ -9,8 +9,8 @@ use laravel::model::create;
 use laravel::time::ToSpan;
 use laravel::{cache, db};
 
-use crate::actions::rules;
-use crate::models::{Membership, Organization, Role, RuleDocument, RuleLevel, RuleSet, User};
+use crate::actions::{people, rules};
+use crate::models::{Organization, Role, RuleDocument, RuleLevel, RuleSet, User};
 use crate::support::slug_or;
 
 /// How long a setup link works.
@@ -52,12 +52,7 @@ pub async fn run(first: FirstPerson<'_>) -> laravel::Result<Option<(User, Organi
                     slug: slug_or(first.organization, "home"),
                 })
                 .await?;
-                create!(Membership {
-                    organization_id: organization.id,
-                    user_id: user.id,
-                    role: Role::ChiefEngineer,
-                })
-                .await?;
+                people::admit(&organization, &user, Role::ChiefEngineer).await?;
                 let set = create!(RuleSet {
                     organization_id: organization.id,
                     level: RuleLevel::Org,

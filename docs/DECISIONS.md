@@ -1369,3 +1369,144 @@ Someone who works with their own Claude Code typed `tollgate:claude` and read th
 - **The task has an input box of its own.** The console library's prompt reads one key at a time and gives the terminal back in between, where it keeps at most 1,024 bytes of a line. When we pasted a long paragraph the rest of it was lost without a word, and every character drew the whole text again. The box keeps the terminal until the task is sent, takes a paste in one piece, shows a long one as its number of lines, drops control characters, and puts the terminal back as it was. It uses the system's `stty`, and the library's prompt where there is no terminal, such as in tests.
 
 No dependency was added.
+
+## 0095 A role with a say takes two people
+
+**Decided:** December 2026. Adds to 0035 and 0066.
+
+People were added with the setup page, a console command or single sign-on. Nobody could be invited, given another role or removed in the browser. And as soon as they could be, one chief engineer could make up the second person that rules and changes need.
+
+- **Whoever is in charge does it on the People page:** invite someone, change a role, remove them. A picture beside each role shows what it may do.
+- **Giving someone a say takes two people**, once an organization isn't one person's own: someone else who approves rules has to agree. A say is approving changes, approving rules, or being in charge. The core decides it (`people::need_for`). Viewers and auditors take one person, and so does taking a say away, which has to be quick.
+- **A name can be made up, so agreeing to one isn't enough.** Whoever asked gets the link, whoever agreed gets a code, and neither can get both. The person needs the two, so the second person has to reach them. Raising the role of someone who belongs already takes the code as well.
+- **Five wrong codes end a code.** Whoever has the link could otherwise try them all.
+- **Somebody always stays in charge.** Removing people doesn't make one person alone again: `tollgate:work-alone` does, for whoever runs Tollgate.
+- **An invitation works for seven days, once, for one email address.** Links are shown to whoever invites, since many Tollgates send no email.
+- **With single sign-on, people are managed at the identity provider**, and the page says so.
+- **Whoever runs Tollgate needs nobody**, at its terminal: `tollgate:invite` and `tollgate:reset-password`. They could change the database as well.
+
+An invitation made while one person worked alone stays good until it ends, and can't be renewed without a second person afterwards.
+
+No dependency was added.
+
+**Trade-off:** letting in an engineer takes two people a minute each, and a message by phone or chat.
+
+See THREAT-MODEL.md, T54.
+
+## 0096 A project can be for the people it names
+
+**Decided:** December 2026. Adds to 0010.
+
+Everyone in an organization saw every project. That is right for a small team, and wrong once a company has one for salaries.
+
+- **A project is open to its organization until a chief engineer limits it** to the people they choose, on the project's page. Chief engineers, rule approvers and auditors always see it, since they answer for all of them. The page lists who that is.
+- **Not seeing it means it isn't there.** Its runs, proposals, lessons, numbers and notifications are missing everywhere, and its address answers like one that doesn't exist. The core decides it (`people::sees_project`), and every list asks the same query.
+- **What is made of several projects follows the strictest.** A study that read a limited project is only for those who see all it read. Trying out rules counts only the runs the person sees, and says that it does.
+- **An approval counts only while its person sees the project.** It is asked again at delivery, like the role.
+
+No dependency was added.
+
+See THREAT-MODEL.md, T55.
+
+## 0097 A way in ends by itself
+
+**Decided:** December 2026. Changes 0004 and 0016.
+
+- **Every API token ends**, after 90 days unless its person says otherwise, and after a year at most. The page **Your sign-in** lists a person's own tokens and cancels them. Whoever is in charge can cancel anyone's. Tokens from before end 90 days after the update.
+- **Signing in through the company lasts 12 hours** (`TOLLGATE_SSO_HOURS`), however busy the session is. Then the provider is asked again, so whoever was removed there is out within that time.
+- **Their API tokens stop 30 days after their last sign-in**, since nobody has vouched for them since.
+- **A password doesn't go around the provider.** Once someone has come through it, their password opens nothing. Accounts that never did keep theirs, for the day the provider is down, until `TOLLGATE_PASSWORD_SIGN_IN=false`.
+- **Someone the provider signs in can't join another organization by invitation.** It speaks for one.
+
+The core decides all of it (`people::session_holds`, `token_holds`, `password_opens`).
+
+No dependency was added.
+
+**Trade-off:** a pipeline's token has to be renewed at least once a year.
+
+See THREAT-MODEL.md, T56.
+
+## 0098 A second step after the password
+
+**Decided:** December 2026.
+
+- **Anyone can turn on a second step**: a code from an authenticator app (RFC 6238), or one of eight codes to put away. A code opens once. The core decides which count (`second_step`), and the app computes the keyed hash.
+- **It takes the password to turn it on or off**, and to make new codes. Whoever runs Tollgate can turn it off for someone who is locked out, with `tollgate:reset-password`.
+- **The People page shows whoever is in charge who has it on.** It isn't forced. A company that wants to force it has an identity provider.
+- **We draw the QR code ourselves**, in about 240 lines with tests against known codes. A service would learn the key, and a package is one more to trust.
+
+No dependency was added.
+
+See THREAT-MODEL.md, T56.
+
+## 0099 Where a model gets code takes two people
+
+**Decided:** December 2026. Changes 0020 and 0084.
+
+A model route says which server gets the code, and on whose key. That is as much as any rule says, so it takes as many people.
+
+- **A new route, a new address, another key or more sensitive code** waits for someone else who approves rules, once an organization isn't one person's own (`people::need_for_route`). Prices, limits, a cheaper model or less sensitive code don't wait.
+- **Runs keep using the old values until then.** A new route takes no run before.
+- **What is approved is what was read.** The approval carries a hash of the values the page showed. If they changed meanwhile, it is refused and the page shows the new ones.
+- **The journal has who asked, who agreed, and both sets of values.**
+
+No dependency was added.
+
+See THREAT-MODEL.md, T57.
+
+## 0100 One page says who did what
+
+**Decided:** December 2026. Adds to 0045.
+
+The journals had it all, and only a program could read them. The Activity page puts the organization's journal and every run's into one list, in plain sentences, newest first: who did what, who agreed, and what it was before. It narrows to a person, a kind, a project or a time.
+
+- **It reads the journals and nothing else**, so it can't disagree with them, and it says whether the organization's is still the chain it was written as.
+- **It is for chief engineers, rule approvers and auditors**, who see every project.
+
+No dependency was added.
+
+## 0101 A server is one image, one Compose file and its workers
+
+**Decided:** December 2026. Adds to 0035 and 0036.
+
+Tollgate runs well from a folder on one computer. A team had to find out by itself how to put it on a server.
+
+- **The release has an image for the server**, made from the same signed Linux binaries, for x86-64 and Arm. Its base is pinned by digest. It runs as a user without rights, on a file system it can't write to, with no way to Docker, so it never runs an agent. The release tries it the way people run it before it is published (`deploy/try.sh`).
+- **`deploy/compose.yaml` has the rest**: Postgres on a network of its own, a queue, and Caddy, which gets the certificate. `tollgate:server-settings` writes the `.env` it needs, with new keys.
+- **Agents and checks run on workers**, which call the server. Giving the server's container the machine's Docker instead would make every hole in it a hole in the machine.
+- **For a few people one Linux machine is enough**, with `deploy/tollgate.service`.
+- **Only known names are answered.** In production that is the host in `APP_URL`, `TOLLGATE_HOSTS`, the address E2B uses, and the name agents call the gateway by. Until now that last one was missing, so agents couldn't reach their model with `APP_ENV=production`.
+- **Only named proxies are believed** about who is asking (`TOLLGATE_TRUSTED_PROXIES`). Without one, sign-in limits count the address that connects.
+- **Kubernetes files wait** until someone needs them. The image is the hard part.
+
+No dependency was added to Tollgate. The image has Debian's git, curl and Postgres client.
+
+See THREAT-MODEL.md, T58.
+
+## 0102 A backup is one file, and goes only into an empty Tollgate
+
+**Decided:** December 2026.
+
+- **`tollgate:backup` writes one file while Tollgate runs**: the database in one consistent state (`VACUUM INTO`, or `pg_dump`), and the delivered changes. With `TOLLGATE_BACKUP_DIR` set, one is made every day and those of the last 14 days stay. One a person makes removes nothing. The Exports page shows them. If the newest is two days old, whoever is in charge sees it on their dashboard: a backup that stopped is otherwise noticed on the day it is needed.
+- **The keys stay out.** `APP_KEY` encrypts the tokens in the database, so one file with both would open everything. The backup says which key it needs without telling it.
+- **`tollgate:restore` never writes over anything.** It takes only a database with nobody in it, that nothing else has open, and a work folder without another Tollgate's changes. It checks every file's hash first, and refuses a backup from a newer version or with another key.
+- **What was put back waits.** Someone may only be trying a backup, with the real Tollgate at work. Two of them would start the same tickets, send the same records and use up each other's sign-ins, because most services renew one only once. So it does nothing by itself until a chief engineer says that it is the one in use. We considered a flag on the command and decided against it, because the one who forgets it is the one who needs it.
+- **It never gives a run a number that was used after the backup.** The branches and the signed evidence of those runs are still out there.
+- **It says what going back means.** Runs that were under way are stopped, since their sources aren't in the file. Marked tickets are switched off, since those that started after the backup would start again. Everyone signs in again. People removed since are back, and so are tokens cancelled since, and the command says to look at them first. The journals are checked, and each organization's says that it was put back.
+
+The hashes find damage, not a person who changes a backup on purpose. Whoever can write it could as well write the database.
+
+No dependency was added. It uses the system's `tar`, and Postgres's own programs.
+
+See THREAT-MODEL.md, T59.
+
+## 0103 What 1.0 promises
+
+**Decided:** December 2026. Changes 0064.
+
+A 1.0 says that people can build on it. So we wrote down what they can build on, in [STABLE.md](STABLE.md), and tests hold it: the API, the evidence, the rules, the settings and commands the guides name, and updates from any 1.x to a later one.
+
+- **`GET /api/version` answers with Tollgate's version**, and needs a token now. It named the framework's before, to anyone.
+- **An update is tested with a database of the last beta** that has people, rules, a delivered change and its evidence in it (`tests/promise.rs`).
+- **The pages, the database's tables, the worker protocol and the crates aren't part of it.** They have to be able to change.
+- **1.0 says what hasn't been tried.** Nobody outside the project has reviewed the threat model yet. We considered waiting for a review and decided against it, because a review needs people who use it. The README and the release say so on top.

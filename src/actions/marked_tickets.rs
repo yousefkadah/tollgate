@@ -82,8 +82,9 @@ pub async fn switch_on(project: &Project, user: &User, choice: Choice) -> larave
 }
 
 /// Stops the project's marked tickets from starting. Runs that started go on. Callers
-/// authorize.
-pub async fn switch_off(watch: TicketWatch, user: &User) -> laravel::Result<()> {
+/// authorize. `by` is nobody where Tollgate does it itself, after it was put back from a
+/// backup: what started since then is still marked, and would start again.
+pub async fn switch_off(watch: TicketWatch, by: Option<&User>) -> laravel::Result<()> {
     let project = Project::find_or_fail(watch.project_id).await?;
     MarkedTicket::query()
         .filter(MarkedTicket::project_id.eq(project.id) & MarkedTicket::state.ne(MarkedTicketState::Started))
@@ -93,7 +94,10 @@ pub async fn switch_off(watch: TicketWatch, user: &User) -> laravel::Result<()> 
     journal::record_organization(
         project.organization_id,
         "marked_tickets.off",
-        json!({ "project": project.id, "by": { "id": user.id, "name": user.name } }),
+        json!({
+            "project": project.id,
+            "by": by.map(|user| json!({ "id": user.id, "name": user.name })),
+        }),
     )
     .await?;
     Ok(())

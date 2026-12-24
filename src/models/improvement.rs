@@ -6,7 +6,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use tollgate_core::improvement::Kind;
 
-use crate::models::organization::access;
+use crate::models::organization::access_in;
 use crate::models::{Project, Provider, Role, User};
 
 /// An improvement Tollgate proposes from a production signal: a regression test for an
@@ -107,12 +107,12 @@ impl ImprovementPolicy {
     /// Anyone in the project's organization may read a proposal.
     pub async fn view(user: &User, improvement: &Improvement) -> laravel::Result<Access> {
         let project = Project::find_or_fail(improvement.project_id).await?;
-        access(user, project.organization_id, |_| true).await
+        access_in(user, &project, |_| true).await
     }
 
     /// Starting or dismissing one is for people who start runs.
     pub async fn decide(user: &User, improvement: &Improvement) -> laravel::Result<Access> {
         let project = Project::find_or_fail(improvement.project_id).await?;
-        access(user, project.organization_id, Role::starts_runs).await
+        access_in(user, &project, Role::starts_runs).await
     }
 }

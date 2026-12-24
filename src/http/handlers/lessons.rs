@@ -5,7 +5,7 @@ use tollgate_core::lesson::{MAX_TEXT, MOST_KEPT};
 
 use crate::actions::lessons;
 use crate::actions::project_choice::Choice;
-use crate::models::{Lesson, LessonPolicy, LessonState, Membership, Project, ProjectPolicy, User};
+use crate::models::{Lesson, LessonPolicy, LessonState, Project, ProjectPolicy, User};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -20,13 +20,7 @@ pub struct WriteLesson {
 
 pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
     let choice = Choice::of(&request, &user).await?;
-    let organizations: Vec<u64> = Membership::of(&user).await?.iter().map(|m| m.organization_id).collect();
-    let projects = Project::kept()
-        .filter(Project::organization_id.is_in(organizations))
-        .order_by(Project::name.asc())
-        .get()
-        .await?;
-    let projects = choice.among(projects);
+    let projects = choice.among(Project::kept_of(&user).await?);
     Ok(inertia::render(
         "Lessons/Index",
         props! {

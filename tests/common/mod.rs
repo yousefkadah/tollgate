@@ -7,6 +7,7 @@ pub mod gateway;
 pub mod github;
 pub mod gitlab;
 pub mod pagerduty;
+pub mod place;
 pub mod sentry;
 pub mod signals;
 pub mod spans;

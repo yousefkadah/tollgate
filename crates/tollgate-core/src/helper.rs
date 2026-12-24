@@ -26,8 +26,9 @@ use crate::ticket::is_invisible;
 pub const TALK_TOKENS: u64 = 200_000;
 
 /// The console's pages the helper may point someone to.
-pub const PAGES: [&str; 11] = [
+pub const PAGES: [&str; 14] = [
     "/accounts",
+    "/activity",
     "/dashboard",
     "/exports",
     "/improvements",
@@ -35,9 +36,11 @@ pub const PAGES: [&str; 11] = [
     "/lessons",
     "/metrics",
     "/notifications",
+    "/people",
     "/routes",
     "/rule-sets",
     "/runs",
+    "/you",
 ];
 
 /// A form the helper may fill in.

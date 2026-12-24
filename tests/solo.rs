@@ -578,7 +578,7 @@ async fn only_someone_alone_adds_projects_from_the_console(app: Application) -> 
 async fn an_api_token_does_none_of_this(app: Application) -> laravel::Result<()> {
     let (organization, person) = alone(Role::ChiefEngineer).await?;
     let version = proposed(&organization, &person).await?;
-    let (_, token) = app::actions::tokens::issue(&person, "cli", vec![app::models::Scope::SubmitRuns]).await?;
+    let (_, token) = app::actions::tokens::issue(&person, "cli", vec![app::models::Scope::SubmitRuns], 30).await?;
     for path in [
         format!("/rule-versions/{}/approval", version.id),
         format!("/organizations/{}/projects", organization.id),

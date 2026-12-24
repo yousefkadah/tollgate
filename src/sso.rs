@@ -81,6 +81,8 @@ mod tests {
             organization: Some("acme".into()),
             groups_claim: "groups".into(),
             roles: Some(roles.into()),
+            hours: 12,
+            passwords: true,
         }
     }
 

@@ -16,7 +16,7 @@ use laravel::{cache, db, str};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::actions::{github_connection, policy_repository, projects};
+use crate::actions::{github_connection, journal, people, policy_repository, projects};
 use crate::integrations::accounts::{self, account_in, listed, together};
 use crate::integrations::reach::{self, About, Problem, Reach};
 use crate::integrations::sign_in::{self, Service, Tokens};
@@ -352,6 +352,16 @@ async fn store(
             .await?
         }
     };
+    journal::record_organization(
+        organization.id,
+        "integration.connected",
+        serde_json::json!({
+            "integration": told(&integration),
+            "before": old.map(told),
+            "by": people::named(by),
+        }),
+    )
+    .await?;
     if let Some(old) = old.filter(|old| old.named() != integration.named()) {
         // On record for each project, as when a person moves one.
         for mut project in projects::through(old).await? {
@@ -405,6 +415,11 @@ async fn adopt(
     Ok(took)
 }
 
+/// A connection as the journal names it, without its token.
+fn told(integration: &Integration) -> serde_json::Value {
+    serde_json::json!({ "id": integration.id, "provider": integration.provider, "name": integration.named() })
+}
+
 /// Forgets a connection and its token. What went through it goes through nothing until a
 /// person says what.
 pub async fn disconnect(integration: Integration, by: &User) -> laravel::Result<()> {
@@ -417,6 +432,12 @@ pub async fn disconnect(integration: Integration, by: &User) -> laravel::Result<
             policy_repository::go_through(&mut rules, None, Some(&integration), by).await?;
         }
         integration.clone().delete().await?;
+        journal::record_organization(
+            integration.organization_id,
+            "integration.disconnected",
+            serde_json::json!({ "integration": told(&integration), "by": people::named(by) }),
+        )
+        .await?;
         Ok(())
     })
     .await

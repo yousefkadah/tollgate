@@ -6,17 +6,11 @@ use crate::actions::project_choice::Choice;
 use crate::actions::{improvements, rules};
 use crate::http::handlers::autopilot::startable_agents;
 use crate::integrations::OutcomeState;
-use crate::models::{AgentRun, Improvement, ImprovementPolicy, ImprovementState, Membership, Project, User};
+use crate::models::{AgentRun, Improvement, ImprovementPolicy, ImprovementState, Project, User};
 
 pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
     let choice = Choice::of(&request, &user).await?;
-    let organizations: Vec<u64> = Membership::of(&user).await?.iter().map(|m| m.organization_id).collect();
-    let projects = Project::kept()
-        .filter(Project::organization_id.is_in(organizations))
-        .order_by(Project::name.asc())
-        .get()
-        .await?;
-    let projects = choice.among(projects);
+    let projects = choice.among(Project::kept_of(&user).await?);
     let improvements: Vec<_> = Improvement::query()
         .filter(Improvement::project_id.is_in(projects.iter().map(|p| p.id).collect::<Vec<_>>()))
         .latest(Improvement::created_at)

@@ -13,7 +13,8 @@ What it does today:
 - **Several projects, clearly apart.** One switcher narrows every page to a project, shows which ones need you, and each project has its own mark and its own dashboard.
 - **A team of agents on one task.** One agent plans, you start the plan, several work at once on their own parts, and you approve one change.
 - **Agents that learn your project.** What one agent finds out the hard way, the next one starts with, once you approved its change and kept the lesson.
-- **For a team of people.** Roles, single sign-on, rules that ask for more approvals as risk rises, AI reviewers, budgets and model routes, notifications, and rules from a Git repository.
+- **For a team of people.** Invite people in the browser and choose who sees which project. Roles, a second step at sign-in, single sign-on, rules that ask for more approvals as risk rises, AI reviewers, budgets and model routes, notifications, rules from a Git repository, and one page that says who did what.
+- **On a server of your own.** One Compose file with `https`, a database and a backup every day, and agents on machines you choose.
 - **Where it works.** GitHub, GitLab, Bitbucket and Azure DevOps for code, and tickets from GitHub, GitLab, Jira and Linear. Runs can go to your own workers, gVisor or E2B.
 - **Proof.** Signed evidence for each delivered change, a hash-chained journal you can export, audits of what became of each merged change, and scorecards for each agent.
 - **Autopilot.** Where your rules say so, tickets your team labelled start by themselves, a change whose checks failed goes back to its agent, told what failed, and so does one whose pull request got a failed check or a comment from your team. A person still approves every change.
@@ -210,6 +211,25 @@ Either way:
 - **What a ticket or an agent wrote is marked as such** before Claude Code reads it. In a try, a ticket told the AI to call the change safe and have it approved. Claude Code told the owner about that instead. Still, read the change yourself: an AI can miss things.
 
 [DECISIONS.md](docs/DECISIONS.md), 0061 and 0086, says what each is told and what it may fill in.
+
+## Run it for a team
+
+One Tollgate, on a server of yours, that everyone opens in the browser. [docs/SERVER.md](docs/SERVER.md) has the steps. In short:
+
+```sh
+docker run --rm ghcr.io/yousefkadah/tollgate/server:<version> tollgate:server-settings tollgate.example.com > .env
+docker compose up --detach
+docker compose run --rm server tollgate:setup
+```
+
+- **`deploy/compose.yaml`** is in every release. It brings Postgres, a certificate for your domain and a backup every day. Agents and checks run on other machines, the workers. For a few people, one Linux machine does it all.
+- **People.** On the **People** page, invite someone, change what they may do or remove them. A picture shows what each role may do. Once you aren't alone, someone who gets a say in approvals or rules needs a second person's OK. You send them the link, and the second person gives them a code, so nobody can make up a colleague. With single sign-on, your identity provider does all of this.
+- **Who sees which project.** A project is open to everyone in the organization, until you choose the people it is for. For anyone else it isn't there.
+- **Signing in.** Turn on a second step under **Your sign-in**. API tokens are there too: each ends on a date, and you can cancel it at any time.
+- **Who did what.** The **Activity** page tells it in plain words, from the journals: who approved, who changed a rule and what it was before, who let whom in.
+- **Backups.** One file a day, checked and shown on the **Exports** page. `tollgate:restore` puts one back into an empty Tollgate.
+
+What you build on Tollgate, such as the API, the evidence and your rules, stays the same in every 1.x: [docs/STABLE.md](docs/STABLE.md) says what exactly.
 
 ## Try the trust core
 

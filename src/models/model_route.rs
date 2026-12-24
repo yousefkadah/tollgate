@@ -1,4 +1,5 @@
 use laravel::auth::{Access, policy};
+use laravel::db::Json;
 use laravel::model::{BelongsTo, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
@@ -9,6 +10,7 @@ use tollgate_core::plan;
 use tollgate_core::routing::{Payer, Route};
 use tollgate_core::rules::DataClass;
 
+use crate::actions::model_routes::{self, RouteValues};
 use crate::config::tollgate::Tollgate;
 use crate::models::organization::access;
 use crate::models::{Organization, Role, User};
@@ -33,6 +35,12 @@ pub struct ModelRoute {
     pub credential: String,
     /// The most tokens one run may use, on a route people's own plans pay for.
     pub run_token_limit: Option<i64>,
+    /// Whether it carries calls. One that never got its second approval doesn't.
+    #[default]
+    pub in_force: bool,
+    /// What someone asked to change about it, until a second person agrees.
+    pub asked: Option<Json<RouteValues>>,
+    pub asked_by_id: Option<u64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -187,5 +195,26 @@ impl ModelRoutePolicy {
     /// Routes and budgets are managed by whoever manages integrations.
     pub async fn manage(user: &User, organization: &Organization) -> laravel::Result<Access> {
         access(user, organization.id, Role::manages_integrations).await
+    }
+
+    /// Whoever approves rules reads where code goes, since they are the second person for it.
+    pub async fn view(user: &User, organization: &Organization) -> laravel::Result<Access> {
+        access(user, organization.id, Role::approves_rules).await
+    }
+
+    /// Whoever could agree may say no, and so may whoever asked.
+    pub async fn decline(user: &User, route: &ModelRoute) -> laravel::Result<Access> {
+        access(user, route.organization_id, Role::approves_rules).await
+    }
+
+    pub async fn approve(user: &User, route: &ModelRoute) -> laravel::Result<Access> {
+        let allowed = access(user, route.organization_id, Role::approves_rules).await?;
+        if !allowed.allowed() || route.asked.is_none() {
+            return Ok(allowed);
+        }
+        Ok(match model_routes::may_approve(route, user).await? {
+            Ok(()) => Access::allow(),
+            Err(refusal) => Access::deny(refusal.to_string()),
+        })
     }
 }

@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use laravel::prelude::*;
 use serde_json::{Value, json};
 use tollgate_core::helper::{quoted, without_secrets};
 use tollgate_core::lesson::MOST_KEPT;
@@ -16,8 +17,8 @@ use crate::actions::runs::run_url;
 use crate::actions::waiting::{self, Kind};
 use crate::actions::{lessons, metrics, own_computer, progress, rules, studies, teams};
 use crate::models::{
-    AgentRun, Improvement, ImprovementState, LessonState, Organization, Project, RuleSet, RuleVersion, RunEvent,
-    RunStatus, User,
+    AgentRun, AgentRunPolicy, Improvement, ImprovementState, LessonState, Organization, OrganizationPolicy, Project,
+    RuleSet, RuleVersion, RuleVersionPolicy, RunEvent, RunStatus, User,
 };
 use crate::support::artifacts::StoredChangeKind;
 
@@ -78,21 +79,19 @@ impl Look {
 pub async fn at(what: Look, organization: &Organization, user: &User) -> laravel::Result<Result<String, String>> {
     match what {
         Look::Everything => everything(organization, user).await.map(Ok),
-        Look::Run(id) => run(organization, id).await,
-        Look::Rules(id) => rule_version(organization, id).await,
-        Look::Proposals => proposals(organization).await.map(Ok),
-        Look::Numbers => numbers(organization).await.map(Ok),
+        Look::Run(id) => run(organization, user, id).await,
+        Look::Rules(id) => rule_version(organization, user, id).await,
+        Look::Proposals => proposals(organization, user).await.map(Ok),
+        Look::Numbers => numbers(organization, user).await,
         Look::Lessons => learned(organization, user).await.map(Ok),
     }
 }
 
-/// The projects of `organization`, and which of them the person's Claude Code may read.
-async fn projects_of(organization: &Organization) -> laravel::Result<(Vec<Project>, BTreeSet<u64>)> {
-    let projects = Project::query()
-        .filter(Project::organization_id.eq(organization.id))
-        .order_by(Project::name.asc())
-        .get()
-        .await?;
+/// The projects of `organization` that `user` sees, and which of them their Claude Code may
+/// read.
+async fn projects_of(organization: &Organization, user: &User) -> laravel::Result<(Vec<Project>, BTreeSet<u64>)> {
+    let mut projects = Project::all_of(user).await?;
+    projects.retain(|project| project.organization_id == organization.id);
     let mut readable = BTreeSet::new();
     for project in &projects {
         if own_computer::may_read(project).await? {
@@ -113,7 +112,7 @@ fn title(text: &str, readable: bool) -> Option<String> {
 }
 
 async fn everything(organization: &Organization, user: &User) -> laravel::Result<String> {
-    let (projects, readable) = projects_of(organization).await?;
+    let (projects, readable) = projects_of(organization, user).await?;
     let names = BTreeMap::from([(organization.id, organization.name.clone())]);
     let waiting = waiting::of(user, &projects, &names).await?;
     let waits: Vec<Value> = waiting
@@ -123,16 +122,21 @@ async fn everything(organization: &Organization, user: &User) -> laravel::Result
             let page = match item.kind {
                 Kind::Change | Kind::Plan | Kind::OwnComputer => run_url(item.id),
                 Kind::Rules => format!("{}/rule-versions/{}", app_url(), item.id),
+                Kind::Person | Kind::Link | Kind::Code => format!("{}/people", app_url()),
+                Kind::Route => format!("{}/routes", app_url()),
                 Kind::Proposal => format!("{}/improvements/{}", app_url(), item.id),
                 Kind::Ticket => format!("{}/autopilot", app_url()),
                 Kind::Lessons => format!("{}/lessons", app_url()),
+                Kind::Backup => format!("{}/exports", app_url()),
             };
             json!({
                 "what": item.kind,
-                // The name of a rule set is a person's own word, not work of the project.
+                // The name of a rule set is a person's own word, not work of the project. An
+                // address says who someone is, so it isn't told.
                 "title": title(
                     &item.title,
-                    item.kind == Kind::Rules || item.project.is_none_or(|id| readable.contains(&id)),
+                    !matches!(item.kind, Kind::Person | Kind::Link)
+                        && (item.kind == Kind::Rules || item.project.is_none_or(|id| readable.contains(&id))),
                 ),
                 "place": item.place,
                 "risk": item.tier,
@@ -200,13 +204,13 @@ fn laid_out(facts: &Value, parts: Vec<Part>) -> laravel::Result<String> {
     Ok(out)
 }
 
-async fn run(organization: &Organization, id: u64) -> laravel::Result<Result<String, String>> {
+async fn run(organization: &Organization, user: &User, id: u64) -> laravel::Result<Result<String, String>> {
     let found = match AgentRun::find(id).await? {
-        Some(run) => Project::find(run.project_id)
+        Some(run) if user.can(AgentRunPolicy::view, &run).await? => Project::find(run.project_id)
             .await?
             .filter(|project| project.organization_id == organization.id)
             .map(|project| (run, project)),
-        None => None,
+        _ => None,
     };
     let Some((run, project)) = found else {
         return Ok(Err(format!("There is no run {id}.")));
@@ -358,13 +362,13 @@ async fn run(organization: &Organization, id: u64) -> laravel::Result<Result<Str
     laid_out(&facts, parts.into_iter().flatten().collect()).map(Ok)
 }
 
-async fn rule_version(organization: &Organization, id: u64) -> laravel::Result<Result<String, String>> {
+async fn rule_version(organization: &Organization, user: &User, id: u64) -> laravel::Result<Result<String, String>> {
     let found = match RuleVersion::find(id).await? {
-        Some(version) => RuleSet::find(version.rule_set_id)
+        Some(version) if user.can(RuleVersionPolicy::view, &version).await? => RuleSet::find(version.rule_set_id)
             .await?
             .filter(|set| set.organization_id == organization.id)
             .map(|set| (version, set)),
-        None => None,
+        _ => None,
     };
     let Some((version, set)) = found else {
         return Ok(Err(format!("There is no rule version {id}.")));
@@ -390,8 +394,8 @@ async fn rule_version(organization: &Organization, id: u64) -> laravel::Result<R
     )))
 }
 
-async fn proposals(organization: &Organization) -> laravel::Result<String> {
-    let (mut projects, readable) = projects_of(organization).await?;
+async fn proposals(organization: &Organization, user: &User) -> laravel::Result<String> {
+    let (mut projects, readable) = projects_of(organization, user).await?;
     projects.retain(|project| project.removed_at.is_none() && readable.contains(&project.id));
     let name = |id: u64| {
         projects
@@ -442,7 +446,7 @@ async fn proposals(organization: &Organization) -> laravel::Result<String> {
 }
 
 async fn learned(organization: &Organization, user: &User) -> laravel::Result<String> {
-    let (mut projects, readable) = projects_of(organization).await?;
+    let (mut projects, readable) = projects_of(organization, user).await?;
     projects.retain(|project| project.removed_at.is_none() && readable.contains(&project.id));
     let mut shown = lessons::shown(user, &projects).await?;
     shown.retain(|lesson| matches!(lesson.state, LessonState::Proposed | LessonState::Kept));
@@ -485,7 +489,10 @@ async fn learned(organization: &Organization, user: &User) -> laravel::Result<St
     laid_out(&facts, parts)
 }
 
-async fn numbers(organization: &Organization) -> laravel::Result<String> {
+async fn numbers(organization: &Organization, user: &User) -> laravel::Result<Result<String, String>> {
+    if !user.can(OrganizationPolicy::view_metrics, organization).await? {
+        return Ok(Err("Your role doesn't read the numbers.".into()));
+    }
     let mut facts = json!(metrics::for_organization(organization, 30, None).await?);
     // These two name changes and their files, which some projects' rules may keep back. A run
     // is read by itself, where its own rules are asked.
@@ -498,8 +505,8 @@ async fn numbers(organization: &Organization) -> laravel::Result<String> {
             .collect();
         facts[part][list] = json!(ids);
     }
-    Ok(format!(
+    Ok(Ok(format!(
         "What Tollgate counted in the last 30 days. `not_kept` and `came_back` list runs.\n\n{}",
         told(&facts)?
-    ))
+    )))
 }

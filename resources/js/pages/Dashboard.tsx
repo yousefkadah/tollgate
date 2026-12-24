@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 
 import Layout from '../components/Layout';
 import GuideCard from '../components/guide';
+import { PutBack, type PutBackState } from '../components/exports/PutBack';
 import { Icon, type IconName } from '../components/icons';
 import { Logo, agentLogos } from '../components/logos';
 import { SystemMap } from '../components/map/SystemMap';
@@ -18,7 +19,19 @@ import { UsageBar, tokens } from '../components/tokens';
 import type { Provider, Risk, RunStatus, RunStep, SharedProps } from '../types';
 
 interface Waiting {
-    kind: 'change' | 'plan' | 'own_computer' | 'rules' | 'proposal' | 'ticket' | 'lessons';
+    kind:
+        | 'change'
+        | 'plan'
+        | 'own_computer'
+        | 'rules'
+        | 'proposal'
+        | 'ticket'
+        | 'lessons'
+        | 'person'
+        | 'link'
+        | 'code'
+        | 'route'
+        | 'backup';
     id: number;
     title: string;
     /** The project it is about, or the organization whose rules they are. */
@@ -70,6 +83,8 @@ interface Usage {
 }
 
 interface Props {
+    /** The backup this Tollgate was put back from, while it waits to go on. */
+    putBack: PutBackState | null;
     waiting: { for_you: Waiting[]; for_others: number; more: number[] };
     /** Every project, while none is chosen. */
     overview: OverviewCard[];
@@ -104,7 +119,8 @@ function greeting() {
 }
 
 export default function Dashboard(props: Props) {
-    const { waiting, overview, home, counts, map, running, delivered, history, usage, addProject, canStart } = props;
+    const { putBack, waiting, overview, home, counts, map, running, delivered, history, usage } = props;
+    const { addProject, canStart } = props;
     const { auth, guide, helper } = usePage<SharedProps>().props;
     const live = counts.in_progress > 0;
     const { start, stop } = usePoll(
@@ -153,12 +169,18 @@ export default function Dashboard(props: Props) {
                             {guide && !begun ? (
                                 <>{many(guide.of - guide.done, 'step', 'steps')} to your first approved change.</>
                             ) : (
-                                <>
+                                <span>
                                     {yours > 0 && waiting.more.length > 0 && 'At least '}
-                                    {yours > 0 ? many(yours, 'thing waits', 'things wait') : 'Nothing waits'} for you
+                                    {yours > 0 ? (
+                                        <a href="#waiting" className="text-sign underline-offset-2 hover:underline">
+                                            {many(yours, 'thing waits', 'things wait')} for you
+                                        </a>
+                                    ) : (
+                                        'Nothing waits for you'
+                                    )}
                                     {home && ' here'}
                                     {live && `, and ${many(counts.in_progress, 'run is', 'runs are')} under way`}.
-                                </>
+                                </span>
                             )}
                         </p>
                     </div>
@@ -184,6 +206,7 @@ export default function Dashboard(props: Props) {
                     </div>
                 </div>
 
+                {putBack && <PutBack state={putBack} />}
                 <Elsewhere />
 
                 {guide && <GuideCard guide={guide} helper={helper !== null} />}
@@ -191,6 +214,7 @@ export default function Dashboard(props: Props) {
                 {(begun || !guide) && (
                     <>
                         {home && <ProjectHome home={home} />}
+                        {overview.length > 0 && <OfNoProject waiting={waiting.for_you} />}
                         <Overview cards={overview} />
                         <div className="mb-6 grid grid-cols-2 gap-3 @3xl:grid-cols-4">
                             {tiles.map((tile) => {
@@ -211,7 +235,9 @@ export default function Dashboard(props: Props) {
                         <SystemMap map={map} waiting={waiting.for_you} />
                         <div className="grid items-start gap-6 @3xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
                             <div className="grid gap-6">
-                                <ForYou waiting={waiting} />
+                                <div id="waiting" className="scroll-mt-24">
+                                    <ForYou waiting={waiting} />
+                                </div>
                                 <UnderWay running={running} total={counts.in_progress} canStart={canStart} />
                             </div>
                             <div className="grid gap-6">
@@ -266,7 +292,45 @@ const kinds: Record<Waiting['kind'], { icon: IconName; says: string; action: str
     proposal: { icon: 'proposals', says: 'Proposal', action: 'Decide', href: (id) => `/improvements/${id}` },
     ticket: { icon: 'ticket', says: 'Marked ticket', action: 'Read it', href: () => '/autopilot' },
     lessons: { icon: 'lessons', says: 'Learned on a run', action: 'Decide', href: () => '/lessons' },
+    person: { icon: 'people', says: 'Someone to let in or give a role', action: 'Decide', href: () => '/people' },
+    link: { icon: 'chain', says: 'Agreed to: send them their link', action: 'Make it', href: () => '/people' },
+    code: { icon: 'key', says: 'Your new role: enter the code', action: 'Enter it', href: () => '/people' },
+    route: { icon: 'models', says: 'A model’s new address or key', action: 'Decide', href: () => '/routes' },
+    backup: { icon: 'warning', says: 'Backups have stopped', action: 'Look', href: () => '/exports' },
 };
+
+/** What waits and is on no project's card, such as people, models and the organization's rules. */
+function OfNoProject({ waiting }: { waiting: Waiting[] }) {
+    const items = waiting.filter((item) => item.project === null);
+    if (items.length === 0) return null;
+    return (
+        <ul className="mb-3 grid gap-3 @lg:grid-cols-2 @4xl:grid-cols-3" aria-label="For the whole organization">
+            {items.map((item) => {
+                const kind = kinds[item.kind];
+                return (
+                    <li key={`${item.kind}-${item.id}`} className="min-w-0">
+                        <Link
+                            href={kind.href(item.id)}
+                            className="flex h-full items-center gap-3 rounded-2xl border border-amber bg-white p-4 shadow-sm transition hover:border-sign hover:shadow"
+                        >
+                            <span
+                                className="flex size-9 shrink-0 items-center justify-center rounded-full bg-amber/25"
+                                aria-hidden="true"
+                            >
+                                <Icon name={kind.icon} className="size-4.5" />
+                            </span>
+                            <span className="min-w-0 flex-1">
+                                <span className="line-clamp-2 text-sm font-medium break-words">{item.title}</span>
+                                <span className="mt-0.5 block text-xs text-muted">{kind.says}</span>
+                            </span>
+                            <Icon name="arrow" className="size-4 shrink-0 text-sign" />
+                        </Link>
+                    </li>
+                );
+            })}
+        </ul>
+    );
+}
 
 const tierStyles: Record<Risk['tier'], string> = {
     low: 'bg-sign/10 text-sign-deep',

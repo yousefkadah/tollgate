@@ -1360,7 +1360,9 @@ fn shortened(failure: &str) -> String {
 /// runs, and only for the run's route. The real provider key stays with the gateway.
 async fn open_gateway(run: &mut AgentRun, project: &Project, route_name: &str) -> laravel::Result<GatewayGrant> {
     let route = ModelRoute::first_where(
-        ModelRoute::organization_id.eq(project.organization_id) & ModelRoute::name.eq(route_name),
+        ModelRoute::organization_id.eq(project.organization_id)
+            & ModelRoute::name.eq(route_name)
+            & ModelRoute::in_force.eq(true),
     )
     .await?
     .ok_or_else(|| laravel::Error::msg(format!("the model route {route_name:?} no longer exists")))?;
@@ -2048,8 +2050,8 @@ async fn has_approved(run: &AgentRun, candidate: &str, user: &User) -> laravel::
 
 /// The approvals of `candidate` that count, oldest first, with who gave them. Someone
 /// who no longer approves changes in the organization, or whom the rules don't let
-/// approve this run, counts toward nothing. Roles are read as they are now, not as
-/// they were when the approval was given.
+/// approve this run, or who no longer sees its project, counts toward nothing. Roles are
+/// read as they are now, not as they were when the approval was given.
 async fn counted_approvals(
     run: &AgentRun,
     candidate: &str,
@@ -2064,10 +2066,12 @@ async fn counted_approvals(
     let (mut counted, mut approvers) = (Vec::new(), Vec::new());
     for approval in approvals {
         let identity = user_identity(approval.approver_id);
-        let roles = Membership::role_of(project.organization_id, approval.approver_id)
-            .await?
-            .map(Role::counts_as)
-            .unwrap_or_default();
+        let role = Membership::role_of(project.organization_id, approval.approver_id).await?;
+        let sees = match role {
+            Some(role) => project.is_seen_by(approval.approver_id, role).await?,
+            None => false,
+        };
+        let roles = role.filter(|_| sees).map(Role::counts_as).unwrap_or_default();
         let permitted = policy
             .permits(&identity, &requester_identity(run), &agent_identity(run))
             .is_ok();
@@ -2667,6 +2671,29 @@ pub async fn stop(run: &AgentRun, by: &User) -> laravel::Result<()> {
             .await?;
     }
     Ok(())
+}
+
+/// Ends every run that isn't over, because what they worked on is gone. Returns how many.
+pub(crate) async fn end_unfinished(why: &str) -> laravel::Result<usize> {
+    let open = AgentRun::query().filter(AgentRun::status.is_not_in(FINISHED));
+    let runs = open.order_by(AgentRun::id.asc()).get().await?;
+    let mut ended = 0;
+    for mut run in runs {
+        coordinator::call_off(&run).await?;
+        let closed = match close(&mut run, RunStatus::Stopped, why).await {
+            Ok(closed) => closed,
+            // Nothing can be added to a journal that was changed. The run is over all the same.
+            Err(error) => {
+                tracing::warn!(%error, run = run.id, "a run ended, and its journal can't say so");
+                budgets::settle(&run).await?;
+                budgets::settle_reviewers(&run).await?;
+                cleanup(run.id);
+                true
+            }
+        };
+        ended += usize::from(closed);
+    }
+    Ok(ended)
 }
 
 /// Gives `run` its last status before [`close`] ends it, unless it ended already. Returns
