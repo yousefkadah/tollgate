@@ -66,6 +66,8 @@ use crate::workflows::{RunAgent, RunTeam};
 pub struct RunDirs {
     pub root: PathBuf,
     pub sealed: PathBuf,
+    /// The list of the sealed files, for pages: reading a big repository takes seconds.
+    pub manifest: PathBuf,
     pub work: PathBuf,
     pub scratch: PathBuf,
     pub verify: PathBuf,
@@ -79,6 +81,7 @@ impl RunDirs {
         let root = settings().work_dir().join("runs").join(run_id.to_string());
         RunDirs {
             sealed: root.join("sealed"),
+            manifest: root.join("sealed.list"),
             work: root.join("work"),
             scratch: root.join("scratch"),
             verify: root.join("verify"),
@@ -683,19 +686,38 @@ pub(crate) async fn launch(mut run: AgentRun, on_workers: bool) -> laravel::Resu
     Ok(run)
 }
 
+/// Carries `work` to its end, and waits for that no longer than `patience`: the `sync` queue runs
+/// a workflow right where it is started or goes on, and a page gives up on its answer after 30
+/// seconds. Work that takes longer is finished beside whatever asked for it.
+async fn beside(
+    work: impl Future<Output = laravel::Result<()>> + Send + 'static,
+    patience: Duration,
+) -> laravel::Result<()> {
+    let mut work = task::spawn(work);
+    if let Ok(done) = task::timeout(patience, &mut work).await {
+        return done?;
+    }
+    // The server finishes it before it stops. One that is stopping already refuses more work;
+    // `workflow:recover` then goes on from what is done.
+    let _ = task::background(async move { work.await? });
+    Ok(())
+}
+
 /// Starts a recorded run from a page, a timer or inside another run's workflow. The `sync` queue
 /// runs a workflow right where it is started, and a run takes as long as its agent does, so
 /// there it starts beside whatever asked for it: a page that is closed takes its request along.
 /// One that waits for its person's own computer is ready as soon as its source is sealed, so that
-/// is waited for: the terminal that handed the last attempt over offers it next.
+/// is waited for a while: the terminal that handed the last attempt over offers it next.
 pub(crate) async fn launch_beside(run: AgentRun, on_workers: bool) -> laravel::Result<()> {
     if laravel::config().queue.default != "sync" {
         return launch(run, on_workers).await.map(drop);
     }
-    if run.on_own_computer() {
-        return task::spawn(async move { launch(run, on_workers).await.map(drop) }).await?;
+    let own_computer = run.on_own_computer();
+    let start = async move { launch(run, on_workers).await.map(drop) };
+    if own_computer {
+        return beside(start, Duration::from_secs(20)).await;
     }
-    task::background(async move { launch(run, on_workers).await.map(drop) })
+    task::background(start)
 }
 
 /// Seals the base commit: the exact source the agent and the checks will see.
@@ -730,6 +752,7 @@ pub async fn seal(run_id: u64) -> laravel::Result<()> {
         }
     };
 
+    fs::write(&dirs.manifest, seal.manifest.to_list())?;
     let seal_hash = seal.tree_hash().to_hex();
     let submodules = (!seal.submodules.is_empty()).then_some(seal.submodules);
     update!(run {
@@ -1831,7 +1854,9 @@ fn same_again(run: &AgentRun) -> NewRun {
 /// Builds the candidate a human will approve, and returns its hash.
 pub async fn propose_candidate(run_id: u64) -> laravel::Result<String> {
     let mut run = AgentRun::find_or_fail(run_id).await?;
-    let (candidate, assessment) = assess(&run).await?;
+    let Assessed {
+        candidate, assessment, ..
+    } = assess(&run).await?;
     let hash = candidate.hash().to_hex();
     let review = Review {
         risk: Some(StoredAssessment::from(&assessment)),
@@ -1925,15 +1950,34 @@ pub async fn complete(run_id: u64) -> laravel::Result<()> {
 /// Rebuilds the candidate from what is stored now: the sealed tree on disk, the patch
 /// bytes, the verification report and the rule versions the run recorded.
 pub async fn rebuild_candidate(run: &AgentRun) -> laravel::Result<Candidate> {
-    Ok(assess(run).await?.0)
+    Ok(assess(run).await?.candidate)
 }
 
-/// The candidate, as [`rebuild_candidate`] rebuilds it, and what its approval needs
-/// under the run's review rules. The trust core refuses a stored change list that isn't
-/// exactly the verified patch's, so the score can't be talked down by editing it, and
-/// the candidate binds the reviewers' verdicts, so an approval is for the findings it
-/// was shown.
-pub async fn assess(run: &AgentRun) -> laravel::Result<(Candidate, Assessment)> {
+/// A change as it is stored, rebuilt to be decided on.
+pub struct Assessed {
+    /// The candidate, as [`rebuild_candidate`] rebuilds it.
+    pub candidate: Candidate,
+    /// What its approval needs under the run's review rules.
+    pub assessment: Assessment,
+    seal: Seal,
+}
+
+/// Rebuilds the run's change from what is stored, every file of its sealed source included.
+/// The trust core refuses a stored change list that isn't exactly the verified patch's, so
+/// the score can't be talked down by editing it, and the candidate binds the reviewers'
+/// verdicts, so an approval is for the findings it was shown.
+pub async fn assess(run: &AgentRun) -> laravel::Result<Assessed> {
+    assess_on(run, load_seal).await
+}
+
+/// The same for a page, which only shows the change: it goes by the list made when the source
+/// was sealed, because reading a big repository again each time takes seconds. Nothing is
+/// approved or delivered by it.
+pub async fn assess_for_page(run: &AgentRun) -> laravel::Result<Assessed> {
+    assess_on(run, listed_seal).await
+}
+
+async fn assess_on(run: &AgentRun, seal: fn(&RunDirs, &Sealed) -> laravel::Result<Seal>) -> laravel::Result<Assessed> {
     let rules = rules::for_run(run).await?;
     let patch = stored_patch(run)?;
     let changes = rules::stored_changes(run)?;
@@ -1951,13 +1995,17 @@ pub async fn assess(run: &AgentRun) -> laravel::Result<(Candidate, Assessment)> 
     let requested_by = requester_identity(run);
     let attempt = attempt_of(run).await?;
 
-    task::spawn_blocking(move || -> laravel::Result<(Candidate, Assessment)> {
-        let seal = load_seal(&dirs, &sealed)?;
+    task::spawn_blocking(move || -> laravel::Result<Assessed> {
+        let seal = seal(&dirs, &sealed)?;
         let candidate = Candidate::assemble(&seal, &patch, &report, rules.fingerprint, &agent, &requested_by)?;
         let assessment = rules
             .review
             .assess(&seal.manifest, &changes, &patch, rules.checks.len(), &verdicts)?;
-        Ok((candidate.reviewed(assessment.verdicts()).attempted(attempt), assessment))
+        Ok(Assessed {
+            candidate: candidate.reviewed(assessment.verdicts()).attempted(attempt),
+            assessment,
+            seal,
+        })
     })
     .await?
 }
@@ -2117,6 +2165,8 @@ pub fn describe(shortfalls: &[Shortfall]) -> String {
     parts.join("; ")
 }
 
+const NOT_WHAT_WAS_CHECKED: &str = "The stored change no longer matches the one that was verified.";
+
 /// Records a human approval of the exact candidate. Once the approvals meet every
 /// requirement of the run's review rules, the run is approved and resumed. Returns what
 /// is still needed. Callers authorize; this checks the typed code and who may approve.
@@ -2124,13 +2174,17 @@ pub async fn approve(run: &AgentRun, approver: &User, typed_code: &str) -> larav
     if run.status != RunStatus::AwaitingApproval {
         return Err(laravel::abort_with(409, "This run is not waiting for approval."));
     }
-    let (candidate, assessment) = assess(run).await?;
+    let Assessed {
+        candidate, assessment, ..
+    } = assess(run)
+        .await
+        .map_err(|error| match error.downcast_ref::<tollgate_core::Error>() {
+            Some(refused) => laravel::abort_with(409, format!("{NOT_WHAT_WAS_CHECKED} {refused}")),
+            None => error,
+        })?;
     let hash = candidate.hash().to_hex();
     if run.candidate_hash.as_deref() != Some(hash.as_str()) {
-        return Err(laravel::abort_with(
-            409,
-            "The stored change no longer matches the one that was verified.",
-        ));
+        return Err(laravel::abort_with(409, NOT_WHAT_WAS_CHECKED));
     }
     let token = approval_token(run.id, &hash);
     if workflow::waiting_for(&token).await?.is_none() {
@@ -2190,20 +2244,18 @@ pub async fn approve(run: &AgentRun, approver: &User, typed_code: &str) -> larav
     .await?;
 
     if moved {
-        workflow::resume(
-            token,
-            Decision {
-                approval_id: Some(approval.id),
-            },
-        )
-        .await?;
+        let decision = Decision {
+            approval_id: Some(approval.id),
+        };
+        let deliver = async move { workflow::resume(token, decision).await.map(drop) };
+        beside(deliver, Duration::from_secs(1)).await?;
     }
 
     Ok(still_needed)
 }
 
 /// Carries what a person decided to its end, also when the page they decided on is closed
-/// meanwhile. The `sync` queue delivers an approved change before that page gets its answer.
+/// meanwhile.
 pub async fn carry_out<T: Send + 'static>(
     decision: impl Future<Output = laravel::Result<T>> + Send + 'static,
 ) -> laravel::Result<T> {
@@ -2340,14 +2392,13 @@ pub async fn deliver(run_id: u64, approval_id: u64) -> laravel::Result<bool> {
         approved_at: 0,
     };
 
-    let checked = match Box::pin(assess(&run)).await {
-        Ok((current, assessment)) => match grant.check(&current) {
-            Ok(()) => Box::pin(approvals_to_deliver(&run, &current, &assessment)).await,
-            Err(error) => Err(error.into()),
-        },
-        Err(error) => Err(error),
+    let checked = async {
+        let change = Box::pin(assess(&run)).await?;
+        grant.check(&change.candidate)?;
+        let approvals = Box::pin(approvals_to_deliver(&run, &change)).await?;
+        Ok::<_, laravel::Error>((change, approvals))
     };
-    let (approvals, assessment) = match checked {
+    let (change, approvals) = match checked.await {
         Ok(checked) => checked,
         Err(error) => {
             let reason = error.to_string();
@@ -2366,13 +2417,13 @@ pub async fn deliver(run_id: u64, approval_id: u64) -> laravel::Result<bool> {
     let patch = stored_patch(&run)?;
     let dirs = RunDirs::of(run_id);
     let patched = dirs.delivery.clone();
-    let sealed = sealed(&run)?;
     let published = RunDirs::delivered_patch(run_id);
     let target = published.clone();
-    let commit_base = sealed.base_commit.clone();
+    let Assessed { assessment, seal, .. } = change;
+    let commit_base = seal.base_commit.clone();
     task::spawn_blocking(move || -> laravel::Result<()> {
-        let seal = load_seal(&dirs, &sealed)?;
         remove(&dirs.delivery)?;
+        // Refused unless the copy it is applied to is the sealed source, byte for byte.
         patch.apply(&seal, &dirs.delivery)?;
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
@@ -2466,12 +2517,8 @@ async fn replace(run: &AgentRun, earlier: u64, delivered: &DeliveryRecord) -> la
 
 /// Every approval of the current candidate, checked again by the core, once together
 /// they still meet the review rules: delivery doesn't take the approval step's word.
-async fn approvals_to_deliver(
-    run: &AgentRun,
-    current: &Candidate,
-    assessment: &Assessment,
-) -> laravel::Result<(Vec<Approval>, Assessment)> {
-    let hash = current.hash().to_hex();
+async fn approvals_to_deliver(run: &AgentRun, change: &Assessed) -> laravel::Result<Vec<Approval>> {
+    let hash = change.candidate.hash().to_hex();
     let (approvals, approvers) = counted_approvals(run, &hash, approval_policy(run).await?).await?;
     for approval in &approvals {
         let grant = Grant {
@@ -2479,16 +2526,16 @@ async fn approvals_to_deliver(
             approver: user_identity(approval.approver_id),
             approved_at: 0,
         };
-        grant.check(current)?;
+        grant.check(&change.candidate)?;
     }
-    let short = assessment.shortfalls(&approvers);
+    let short = change.assessment.shortfalls(&approvers);
     if !short.is_empty() {
         return Err(laravel::Error::msg(format!(
             "The approvals no longer meet the review rules. Still needed: {}.",
             describe(&short)
         )));
     }
-    Ok((approvals, assessment.clone()))
+    Ok(approvals)
 }
 
 /// Whether the change's request opens ready for review, as the trust core decides.
@@ -2842,6 +2889,18 @@ pub(crate) fn sealed(run: &AgentRun) -> laravel::Result<Sealed> {
     }
 }
 
+impl Sealed {
+    fn seal(&self, dirs: &RunDirs, manifest: Manifest) -> Seal {
+        Seal {
+            base_commit: self.base_commit.clone(),
+            included: Vec::new(),
+            manifest,
+            submodules: self.submodules.clone(),
+            dir: dirs.sealed.clone(),
+        }
+    }
+}
+
 /// The seal on disk, refused if it no longer has the tree hash recorded when sealing.
 pub(crate) fn load_seal(dirs: &RunDirs, sealed: &Sealed) -> laravel::Result<Seal> {
     let manifest = Manifest::scan(&dirs.sealed)?;
@@ -2853,13 +2912,19 @@ pub(crate) fn load_seal(dirs: &RunDirs, sealed: &Sealed) -> laravel::Result<Seal
         }
         .into());
     }
-    Ok(Seal {
-        base_commit: sealed.base_commit.clone(),
-        included: Vec::new(),
-        manifest,
-        submodules: sealed.submodules.clone(),
-        dir: dirs.sealed.clone(),
-    })
+    Ok(sealed.seal(dirs, manifest))
+}
+
+/// The seal by the list made with it, if that still has the recorded tree hash, and otherwise
+/// the seal on disk: a run sealed by an earlier Tollgate has no list.
+fn listed_seal(dirs: &RunDirs, sealed: &Sealed) -> laravel::Result<Seal> {
+    let listed = fs::read(&dirs.manifest)
+        .ok()
+        .and_then(|list| Manifest::from_list(&list, Digest::from_hex(&sealed.hash)?).ok());
+    match listed {
+        Some(manifest) => Ok(sealed.seal(dirs, manifest)),
+        None => load_seal(dirs, sealed),
+    }
 }
 
 /// The sandbox this deployment is set up with, which ends what it runs once `stop` is

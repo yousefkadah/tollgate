@@ -62,7 +62,10 @@ async fn a_bitbucket_run_delivers_a_draft_pull_request_with_the_approved_bytes(
 
     let workflow = start_waiting(&app, &fixture).await;
     approve(&app, &fixture).await;
-    workflow.advance().await.assert_step_ran("deliver").assert_completed();
+    common::to_its_end(&workflow)
+        .await
+        .assert_step_ran("deliver")
+        .assert_completed();
 
     let run = AgentRun::find_or_fail(fixture.run.id).await?;
     assert_eq!(run.status, RunStatus::Delivered, "{:?}", run.failure);
@@ -130,7 +133,7 @@ async fn a_bitbucket_commit_that_fails_the_check_is_removed(app: Application) ->
         let fixture = awaiting_approval_in(organization, project, org_rules()).await?;
         let workflow = start_waiting(&app, &fixture).await;
         approve(&app, &fixture).await;
-        workflow.advance().await.assert_step_ran("deliver");
+        common::to_its_end(&workflow).await.assert_step_ran("deliver");
 
         let run = AgentRun::find_or_fail(fixture.run.id).await?;
         assert_eq!(run.status, RunStatus::Failed);

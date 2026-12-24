@@ -41,7 +41,7 @@ async fn an_honest_run_is_verified_approved_and_delivered(app: Application) -> l
         .assert_redirect()
         .assert_valid(&["code"]);
 
-    let run = AgentRun::find_or_fail(run.id).await?;
+    let run = common::after_delivery(&run).await?;
     assert_eq!(run.status, RunStatus::Delivered, "{:?}", run.failure);
     assert!(RunDirs::delivered_patch(run.id).exists());
     assert!(!RunDirs::of(run.id).root.exists());

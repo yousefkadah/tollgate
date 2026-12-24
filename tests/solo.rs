@@ -655,7 +655,7 @@ async fn one_person_goes_from_nothing_to_a_delivered_change(app: Application) ->
         .form([("code", code.as_str())])
         .await
         .assert_redirect();
-    let run = AgentRun::find_or_fail(run.id).await?;
+    let run = common::after_delivery(&run).await?;
     assert_eq!(run.status, RunStatus::Delivered, "{:?}", run.failure);
     assert!(own_computer::waiting().await?.is_empty());
 

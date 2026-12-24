@@ -2,6 +2,15 @@
 
 What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](docs/DECISIONS.md) says why.
 
+## Not released yet
+
+**Big repositories**
+
+- **A run's page opens at once.** While a change waited for approval, every look at its page read the whole repository again. With 33,000 files that took 5 to 9 seconds. Now it takes about a tenth of a second.
+- **Approving answers while the change is delivered.** The page used to wait for the delivery. When that took more than 30 seconds it said "the request took longer than 30s to handle", although the approval counted and the change was delivered. Now the page shows the delivery as it happens.
+- **Reading a repository is three to four times as fast**, which also shortens getting a run's code ready and delivering its change.
+- An approval checks what it did before: every file, when you approve and again before the change is delivered. If the source was changed on disk meanwhile, approving says so.
+
 ## 1.0.0 (December 2026)
 
 The first stable release. A whole team can use Tollgate now: invite people in the browser, choose who sees which project, and read who did what on one page. It runs on a server of your own with one Compose file and a backup every day. What you build on it goes on working in every 1.x. A person still approves every change.

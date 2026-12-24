@@ -416,13 +416,13 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
 
     let awaiting = agent_run.status == RunStatus::AwaitingApproval;
     let (code, still_needed) = if awaiting {
-        let (candidate, assessment) = stages::assess(&agent_run).await?;
-        let still_needed: Vec<StoredRequirement> = stages::still_needed(&agent_run, &assessment)
+        let change = stages::assess_for_page(&agent_run).await?;
+        let still_needed: Vec<StoredRequirement> = stages::still_needed(&agent_run, &change.assessment)
             .await?
             .iter()
             .map(StoredRequirement::from)
             .collect();
-        (Some(candidate.confirmation_code()), still_needed)
+        (Some(change.candidate.confirmation_code()), still_needed)
     } else {
         (None, Vec::new())
     };

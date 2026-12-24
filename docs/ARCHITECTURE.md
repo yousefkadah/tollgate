@@ -172,7 +172,7 @@ Approval is bound to a single hash over:
 - the AI reviewers' verdicts, where the rules name reviewers
 - for a change sent back, the attempt's number, its notes and the candidate it answers
 
-See `crates/tollgate-core/src/candidate.rs`. Delivery rebuilds the candidate from stored artifacts and refuses to deliver if the hash changed.
+See `crates/tollgate-core/src/candidate.rs`. Approval and delivery rebuild the candidate from stored artifacts, every sealed file included, and refuse if the hash changed. The run's page rebuilds it from the list of the sealed files, which counts only while it has the recorded tree hash (0104).
 
 How many people must approve, and who, is not in the hash: it is worked out by `crates/tollgate-core/src/review.rs` from the run's rule versions and the verified change, at approval and again at delivery ([DECISIONS.md](DECISIONS.md), 0038). The reviewers' verdicts are in it, so an answer changed after anyone saw it blocks the run (0039).
 

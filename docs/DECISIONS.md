@@ -1510,3 +1510,19 @@ A 1.0 says that people can build on it. So we wrote down what they can build on,
 - **An update is tested with a database of the last beta** that has people, rules, a delivered change and its evidence in it (`tests/promise.rs`).
 - **The pages, the database's tables, the worker protocol and the crates aren't part of it.** They have to be able to change.
 - **1.0 says what hasn't been tried.** Nobody outside the project has reviewed the threat model yet. We considered waiting for a review and decided against it, because a review needs people who use it. The README and the release say so on top.
+
+## 0104 A page never waits for a big repository
+
+**Decided:** December 2026.
+
+The first run in a company's repository, with 33,000 files, took 9 seconds to open while its change waited for approval, and approving ended in an error after 30, although it had worked. The page rebuilt the candidate from every sealed file each time. So did approving, and then the `sync` queue delivered the change before the page got its answer.
+
+- **The page goes by a list of the sealed files**, written beside them when they are sealed. The core takes the list only if it hashes to the tree hash recorded in the database, so changing the file can't change which files it names or what is in them. The patch, the report, the change list and the verdicts are still checked against it, and a change that doesn't fit gets no code. A run without a list, sealed by an earlier version, has its files read as before.
+- **Approving and delivering still read every file.** The list says what was sealed, not what is on disk now. So the page can show a code for a source that was changed on disk since, and approving then refuses it.
+- **Delivering reads the source once less.** It read it a second time right before copying it. The copy is hashed too, and refused unless it is the sealed source, so the second time told nothing new.
+- **Files are read on up to eight threads.** What comes out is the same as with one, errors included.
+- **Approving waits a second for the delivery, then answers.** A small change is delivered by then, and the page of a big one follows it. The server finishes what is under way before it stops, and `workflow:recover` goes on after a crash. A page that starts a run on someone's own computer waits 20 seconds for its source, for the same reason.
+
+We considered showing the code the change was proposed with, without checking anything. We decided against it: the code would stand beside a change nobody had compared it with.
+
+No dependency was added.

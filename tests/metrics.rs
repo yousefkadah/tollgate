@@ -45,7 +45,7 @@ async fn metrics_count_what_the_gate_did_and_name_what_they_cannot_measure(app: 
         .form([("code", fixture.code.as_str())])
         .await
         .assert_redirect();
-    workflow.advance().await.assert_completed();
+    common::to_its_end(&workflow).await.assert_completed();
     let mut delivered = AgentRun::find_or_fail(fixture.run.id).await?;
     update!(delivered {
         budget_spent_cents: 120_i64

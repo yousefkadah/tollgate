@@ -173,7 +173,10 @@ async fn a_reviewer_reads_the_verified_change_and_its_findings_add_to_what_it_ne
         RunStatus::AwaitingApproval
     );
     approve(&app, &fixture, &chief).await.assert_redirect();
-    workflow.advance().await.assert_step_ran("deliver").assert_completed();
+    common::to_its_end(&workflow)
+        .await
+        .assert_step_ran("deliver")
+        .assert_completed();
     let run = AgentRun::find_or_fail(fixture.run.id).await?;
     assert_eq!(run.status, RunStatus::Delivered, "{:?}", run.failure);
     let delivered = std::fs::read(RunDirs::delivered_patch(run.id)).unwrap();
@@ -227,7 +230,7 @@ async fn a_reviewer_that_fails_or_strays_from_the_format_counts_against_the_chan
     assert_eq!(reviewer_run(&fixture.run, "chatty").await?.failure, None);
     assert_eq!(reviewer_run(&fixture.run, "quiet").await?.failure, None);
 
-    let (_, assessment) = runs::assess(&fixture.run).await?;
+    let assessment = runs::assess(&fixture.run).await?.assessment;
     let reasons: Vec<&str> = assessment.factors.iter().map(|f| f.reason.as_str()).collect();
     assert_eq!(
         reasons,
@@ -553,11 +556,11 @@ echo '{"guide": {"summary": "Adding adds now.", "before": [], "after": [{"text":
         ("echo '{\"findings\": []}'", Value::Null),
     ] {
         let verified = verified_under(&mut scratch, guided(script)).await?;
-        let (_, before) = runs::assess(&verified.run).await?;
+        let before = runs::assess(&verified.run).await?.assessment;
         assert!(reviewers::needed(verified.run.id).await?);
         assert!(reviewers::review(verified.run.id).await?);
         let fixture = verified.propose().await?;
-        let (_, after) = runs::assess(&fixture.run).await?;
+        let after = runs::assess(&fixture.run).await?.assessment;
         assert_eq!((before.score, before.verdicts()), (after.score, after.verdicts()));
 
         let page = app
