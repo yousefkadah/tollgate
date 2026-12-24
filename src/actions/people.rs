@@ -3,19 +3,21 @@
 //! organization's journal says who did what.
 //!
 //! An invitation is a link that carries a secret. Only the secret's hash is stored, and the
-//! link is shown once, so whoever reads the database can't join with it.
+//! link is shown once, so whoever reads the database can't join with it. The code of a
+//! second person who agreed is kept the same way.
 
 use laravel::hash::Password;
 use laravel::model::{create, update};
 use laravel::time::ToSpan;
 use laravel::{cache, db, str};
 use serde_json::{Value, json};
-use tollgate_core::hash::sha256;
-use tollgate_core::people::{self, INVITATION_DAYS, Need, Refusal, Say};
+use tollgate_core::hash::{Digest, sha256};
+use tollgate_core::people::{self, INVITATION_DAYS, Need, Refusal, Say, Tried};
 
 use crate::actions::notifications::app_url;
 use crate::actions::{journal, tokens};
 use crate::models::{Invitation, InvitationState, Membership, Organization, Project, ProjectPerson, Role, User};
+use crate::support::artifacts::digest;
 
 /// What came of asking for a role for someone.
 pub enum Asked {
@@ -36,13 +38,14 @@ pub async fn invite(
     role: Role,
     by: Who<'_>,
 ) -> laravel::Result<Result<Asked, Refusal>> {
-    let people = organization.people().await?;
-    let need = match people::need_for(Say::default(), role.say(), people) {
-        Ok(_) if by.runs_tollgate() => Need::OnePerson,
-        Ok(need) => need,
-        Err(refusal) => return Ok(Err(refusal)),
-    };
     one_at_a_time(organization.id, async || {
+        // Someone may have joined since the page was opened, so this is asked in here.
+        let people = Organization::people_of(organization.id).await?;
+        let need = match people::need_for(Say::default(), role.say(), people) {
+            Ok(_) if by.runs_tollgate() => Need::OnePerson,
+            Ok(need) => need,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
         replace(
             organization.id,
             Invitation::email.eq(email) & Invitation::user_id.is_null(),
@@ -57,13 +60,14 @@ pub async fn invite(
                 Need::SecondPerson => InvitationState::Asked,
             },
             asked_by_id: by.id(),
+            wrong_codes: 0,
             expires_at: laravel::now() + days().days(),
         })
         .await?;
-        record(organization.id, "person.invited", &invitation, by).await?;
+        record(organization.id, "person.invited", &invitation, by.named()).await?;
         Ok(match need {
             Need::OnePerson => {
-                let (invitation, link) = link_for(invitation).await?;
+                let (invitation, link) = link_for(invitation, by.id()).await?;
                 Ok(Asked::Link(invitation, link))
             }
             Need::SecondPerson => Ok(Asked::Waits(invitation)),
@@ -103,10 +107,11 @@ pub async fn change_role(membership: &Membership, role: Role, by: &User) -> lara
                 role,
                 state: InvitationState::Asked,
                 asked_by_id: by.id,
+                wrong_codes: 0,
                 expires_at: laravel::now() + days().days(),
             })
             .await?;
-            record(organization.id, "person.role_asked", &asked, Who::Person(by)).await?;
+            record(organization.id, "person.role_asked", &asked, named(by)).await?;
             return Ok(Ok(Asked::Waits(asked)));
         }
         set_role(membership, role, by, None).await?;
@@ -115,9 +120,10 @@ pub async fn change_role(membership: &Membership, role: Role, by: &User) -> lara
     .await
 }
 
-/// `by` agrees to what someone else asked for. Someone new still needs their link, which
-/// whoever is in charge makes; a member has their role at once.
-pub async fn approve(invitation: &Invitation, by: &User) -> laravel::Result<Result<(), String>> {
+/// `by` agrees to what someone else asked for, and gets the code that makes it hold. It is
+/// shown only now, for them to tell the person themselves. Someone new needs a link too,
+/// which someone else in charge makes.
+pub async fn approve(invitation: &Invitation, by: &User) -> laravel::Result<Result<String, String>> {
     one_at_a_time(invitation.organization_id, async || {
         let Some(mut invitation) = Invitation::find(invitation.id).await? else {
             return Ok(Err(GONE.to_string()));
@@ -128,42 +134,82 @@ pub async fn approve(invitation: &Invitation, by: &User) -> laravel::Result<Resu
         if let Err(refusal) = invitation.approval_by(by).await? {
             return Ok(Err(refusal.to_string()));
         }
-        let Some(user_id) = invitation.user_id else {
-            update!(invitation {
-                state: InvitationState::Open,
-                approved_by_id: Some(by.id),
-                expires_at: laravel::now() + days().days(),
-            })
-            .await?;
-            record(
-                invitation.organization_id,
-                "person.approved",
-                &invitation,
-                Who::Person(by),
-            )
-            .await?;
-            return Ok(Ok(()));
+        update!(invitation {
+            state: InvitationState::Open,
+            approved_by_id: Some(by.id),
+            expires_at: laravel::now() + days().days(),
+        })
+        .await?;
+        record(invitation.organization_id, "person.approved", &invitation, named(by)).await?;
+        code_for(invitation).await.map(Ok)
+    })
+    .await
+}
+
+/// Another code for whoever agreed, when the first got lost or was guessed at. The one
+/// before it stops working. Callers check it is them.
+pub async fn new_code(invitation: &Invitation, by: &User) -> laravel::Result<Option<String>> {
+    one_at_a_time(invitation.organization_id, async || {
+        let Some(invitation) = Invitation::find(invitation.id).await? else {
+            return Ok(None);
         };
-        let member = Membership::organization_id.eq(invitation.organization_id) & Membership::user_id.eq(user_id);
+        if invitation.state != InvitationState::Open || invitation.expired() || invitation.approved_by_id != Some(by.id)
+        {
+            return Ok(None);
+        }
+        record(invitation.organization_id, "person.code_made", &invitation, named(by)).await?;
+        code_for(invitation).await.map(Some)
+    })
+    .await
+}
+
+/// What came of using a link or a code.
+pub enum Entered<T> {
+    In(T),
+    /// It isn't open anymore, or isn't for this person.
+    Gone,
+    /// The code is wrong, as this says to whoever gave it.
+    WrongCode(String),
+}
+
+/// A member takes the role someone asked for and a second person agreed to, with the code
+/// that person told them.
+pub async fn accept(invitation: &Invitation, user: &User, code: &str) -> laravel::Result<Entered<Role>> {
+    one_at_a_time(invitation.organization_id, async || {
+        let Some(mut invitation) = Invitation::find(invitation.id).await? else {
+            return Ok(Entered::Gone);
+        };
+        if !invitation.wants_code_of(user) {
+            return Ok(Entered::Gone);
+        }
+        let member = Membership::organization_id.eq(invitation.organization_id) & Membership::user_id.eq(user.id);
         let Some(membership) = Membership::first_where(member).await? else {
-            return Ok(Err("They don't belong to this organization anymore.".to_string()));
+            return Ok(Entered::Gone);
         };
+        if let Err(wrong) = check_code(&mut invitation, code).await? {
+            return Ok(Entered::WrongCode(wrong));
+        }
+        let role = invitation.role;
         let taken = people::may_take_away(
             membership.role.say(),
-            Some(invitation.role.say()),
+            Some(role.say()),
             others_in_charge(&membership).await?,
         );
         if let Err(refusal) = taken {
-            return Ok(Err(refusal.to_string()));
+            return Ok(Entered::WrongCode(refusal.to_string()));
         }
         update!(invitation {
             state: InvitationState::Accepted,
-            approved_by_id: Some(by.id),
+            code_hash: None::<String>,
         })
         .await?;
         let asker = User::find_or_fail(invitation.asked_by_id).await?;
-        set_role(membership, invitation.role, &asker, Some(by)).await?;
-        Ok(Ok(()))
+        let approver = match invitation.approved_by_id {
+            Some(id) => User::find(id).await?,
+            None => None,
+        };
+        set_role(membership, role, &asker, approver.as_ref()).await?;
+        Ok(Entered::In(role))
     })
     .await
 }
@@ -186,13 +232,15 @@ pub async fn withdraw(invitation: &Invitation, by: &User) -> laravel::Result<()>
             "person.withdrawn"
         };
         replace(invitation.organization_id, Invitation::id.eq(invitation.id)).await?;
-        record(invitation.organization_id, kind, &invitation, Who::Person(by)).await
+        record(invitation.organization_id, kind, &invitation, named(by)).await
     })
     .await
 }
 
-/// A new link for an open invitation. The one before it stops working.
-pub async fn new_link(invitation: &Invitation, by: &User) -> laravel::Result<Option<String>> {
+/// A new link for an open invitation, or `None` if it isn't open. The one before it stops
+/// working. An invitation nobody had to agree to, because its maker still worked alone,
+/// works until it ends, but isn't renewed that way once others are here.
+pub async fn new_link(invitation: &Invitation, by: &User) -> laravel::Result<Option<Asked>> {
     one_at_a_time(invitation.organization_id, async || {
         let Some(mut invitation) = Invitation::find(invitation.id).await? else {
             return Ok(None);
@@ -200,19 +248,30 @@ pub async fn new_link(invitation: &Invitation, by: &User) -> laravel::Result<Opt
         if invitation.state != InvitationState::Open || invitation.user_id.is_some() {
             return Ok(None);
         }
+        let people = Organization::people_of(invitation.organization_id).await?;
+        let agreed = invitation.approved_by_id.is_some();
+        match people::need_for(Say::default(), invitation.role.say(), people) {
+            Err(_) => return Ok(None),
+            Ok(Need::SecondPerson) if !agreed => {
+                update!(invitation {
+                    state: InvitationState::Asked,
+                    asked_by_id: by.id,
+                    link_hash: None::<String>,
+                    expires_at: laravel::now() + days().days(),
+                })
+                .await?;
+                record(invitation.organization_id, "person.invited", &invitation, named(by)).await?;
+                return Ok(Some(Asked::Waits(invitation)));
+            }
+            Ok(_) => {}
+        }
         update!(invitation {
             expires_at: laravel::now() + days().days(),
         })
         .await?;
-        let (invitation, link) = link_for(invitation).await?;
-        record(
-            invitation.organization_id,
-            "person.link_made",
-            &invitation,
-            Who::Person(by),
-        )
-        .await?;
-        Ok(Some(link))
+        let (invitation, link) = link_for(invitation, by.id).await?;
+        record(invitation.organization_id, "person.link_made", &invitation, named(by)).await?;
+        Ok(Some(Asked::Link(invitation, link)))
     })
     .await
 }
@@ -232,25 +291,40 @@ pub enum Joins<'a> {
     New { name: &'a str, password: &'a Password },
 }
 
-/// Lets the holder of `secret` in. `None` if the link doesn't work anymore, isn't for this
-/// person, or its address got an account meanwhile.
-pub async fn join(secret: &str, who: Joins<'_>) -> laravel::Result<Option<(User, Organization)>> {
+/// Lets the holder of `secret` in, with the `code` of whoever agreed where someone had to.
+/// The link is gone if it ended, isn't for this person, or its address got an account
+/// meanwhile.
+pub async fn join(secret: &str, who: Joins<'_>, code: &str) -> laravel::Result<Entered<(User, Organization)>> {
     let Some(invitation) = invited(secret).await? else {
-        return Ok(None);
+        return Ok(Entered::Gone);
     };
     one_at_a_time(invitation.organization_id, async || {
         let Some(mut invitation) = invited(secret).await? else {
-            return Ok(None);
+            return Ok(Entered::Gone);
         };
         let organization = Organization::find_or_fail(invitation.organization_id).await?;
         // Switched on since: people come in there now.
         if organization.people().await?.single_sign_on {
-            return Ok(None);
+            return Ok(Entered::Gone);
         }
         let known = User::first_where(User::email.eq(&invitation.email)).await?;
-        let user = match (who, known) {
-            (Joins::Has(user), _) if user.email == invitation.email => user.clone(),
-            (Joins::New { name, password }, None) => {
+        let theirs = match (&who, &known) {
+            // An identity provider speaks for one organization. Whoever it signs in would
+            // bring it into this one as well.
+            (Joins::Has(user), _) => user.email == invitation.email && !user.vouched_for(),
+            (Joins::New { .. }, known) => known.is_none(),
+        };
+        if !theirs {
+            return Ok(Entered::Gone);
+        }
+        if invitation.approved_by_id.is_some()
+            && let Err(wrong) = check_code(&mut invitation, code).await?
+        {
+            return Ok(Entered::WrongCode(wrong));
+        }
+        let user = match who {
+            Joins::Has(user) => user.clone(),
+            Joins::New { name, password } => {
                 create!(User {
                     name,
                     email: &invitation.email,
@@ -258,11 +332,11 @@ pub async fn join(secret: &str, who: Joins<'_>) -> laravel::Result<Option<(User,
                 })
                 .await?
             }
-            _ => return Ok(None),
         };
         update!(invitation {
             state: InvitationState::Accepted,
             link_hash: None::<String>,
+            code_hash: None::<String>,
         })
         .await?;
         if Membership::role_of(organization.id, user.id).await?.is_none() {
@@ -279,7 +353,7 @@ pub async fn join(secret: &str, who: Joins<'_>) -> laravel::Result<Option<(User,
             )
             .await?;
         }
-        Ok(Some((user, organization)))
+        Ok(Entered::In((user, organization)))
     })
     .await
 }
@@ -297,12 +371,13 @@ pub async fn admit(organization: &Organization, user: &User, role: Role) -> lara
     Ok(membership)
 }
 
-/// Ends a membership, with the projects that name the person. Their tokens end too once
-/// they belong nowhere. Callers record it.
+/// Ends a membership, with the projects that name the person and the invitations they had a
+/// hand in. Their tokens end too once they belong nowhere. Callers record it.
 pub async fn end(membership: Membership) -> laravel::Result<()> {
     let (organization_id, user_id) = (membership.organization_id, membership.user_id);
     remember_others(organization_id).await?;
     replace(organization_id, Invitation::user_id.eq(user_id)).await?;
+    withdraw_all_of(organization_id, user_id).await?;
     let projects = Project::query()
         .filter(Project::organization_id.eq(organization_id))
         .pluck(Project::id)
@@ -401,6 +476,41 @@ pub async fn others_in_charge(membership: &Membership) -> laravel::Result<u64> {
     Ok(roles.into_iter().filter(|role| role.manages_people()).count() as u64)
 }
 
+/// Withdraws every invitation `user_id` asked for, agreed to or made the link of. Someone who
+/// no longer has a say in who comes in leaves none of them behind, least of all one for
+/// themselves.
+async fn withdraw_all_of(organization_id: u64, user_id: u64) -> laravel::Result<()> {
+    let theirs = || {
+        Invitation::asked_by_id.eq(user_id)
+            | Invitation::approved_by_id.eq(user_id)
+            | Invitation::link_made_by_id.eq(user_id)
+    };
+    let waiting = Invitation::query()
+        .filter(
+            Invitation::organization_id.eq(organization_id)
+                & theirs()
+                & Invitation::state.is_in([InvitationState::Asked, InvitationState::Open]),
+        )
+        .get()
+        .await?;
+    replace(organization_id, theirs()).await?;
+    for invitation in waiting {
+        record(organization_id, "person.withdrawn", &invitation, Value::Null).await?;
+    }
+    Ok(())
+}
+
+/// Gives `membership` another role. Invitations go with a say they came from. Callers
+/// record it.
+pub async fn put_in_role(membership: &mut Membership, role: Role) -> laravel::Result<()> {
+    let (before, after) = (membership.role.say(), role.say());
+    update!(membership { role }).await?;
+    if (before.charge && !after.charge) || (before.rules && !after.rules) {
+        withdraw_all_of(membership.organization_id, membership.user_id).await?;
+    }
+    Ok(())
+}
+
 async fn set_role(
     mut membership: Membership,
     role: Role,
@@ -408,7 +518,7 @@ async fn set_role(
     approved_by: Option<&User>,
 ) -> laravel::Result<()> {
     let before = membership.role;
-    update!(membership { role }).await?;
+    put_in_role(&mut membership, role).await?;
     let person = User::find_or_fail(membership.user_id).await?;
     journal::record_organization(
         membership.organization_id,
@@ -425,7 +535,8 @@ async fn set_role(
     Ok(())
 }
 
-async fn record(organization_id: u64, kind: &str, invitation: &Invitation, by: Who<'_>) -> laravel::Result<()> {
+/// Writes down what happened to an invitation. `by` is null where Tollgate did it.
+async fn record(organization_id: u64, kind: &str, invitation: &Invitation, by: Value) -> laravel::Result<()> {
     let person = match invitation.user_id {
         Some(id) => named(&User::find_or_fail(id).await?),
         None => json!({ "email": invitation.email }),
@@ -433,20 +544,69 @@ async fn record(organization_id: u64, kind: &str, invitation: &Invitation, by: W
     journal::record_organization(
         organization_id,
         kind,
-        json!({ "person": person, "role": invitation.role, "invitation": invitation.id, "by": by.named() }),
+        json!({ "person": person, "role": invitation.role, "invitation": invitation.id, "by": by }),
     )
     .await?;
     Ok(())
 }
 
-async fn link_for(mut invitation: Invitation) -> laravel::Result<(Invitation, String)> {
+async fn link_for(mut invitation: Invitation, maker: u64) -> laravel::Result<(Invitation, String)> {
     let secret = str::random(48);
     update!(invitation {
         link_hash: Some(sha256(secret.as_bytes()).to_hex()),
+        link_made_by_id: Some(maker),
     })
     .await?;
     let link = format!("{}/join/{secret}", app_url());
     Ok((invitation, link))
+}
+
+async fn code_for(mut invitation: Invitation) -> laravel::Result<String> {
+    let letters = str::random(10).to_lowercase();
+    let code = format!("{}-{}", &letters[..5], &letters[5..]);
+    update!(invitation {
+        code_hash: Some(hash_of(&code).to_hex()),
+        wrong_codes: 0,
+    })
+    .await?;
+    Ok(code)
+}
+
+/// A code as people type it: with or without the dash, in either case.
+fn hash_of(code: &str) -> Digest {
+    let plain: String = code.chars().filter(char::is_ascii_alphanumeric).collect();
+    sha256(plain.to_ascii_lowercase().as_bytes())
+}
+
+/// Whether `code` is the one whoever agreed got. A wrong one counts, and after a few the
+/// right one doesn't open it either.
+async fn check_code(invitation: &mut Invitation, code: &str) -> laravel::Result<Result<(), String>> {
+    if code.trim().is_empty() {
+        return Ok(Err("Enter the code from whoever agreed.".to_string()));
+    }
+    let kept = match &invitation.code_hash {
+        Some(hash) => Some(digest(hash, "code")?),
+        None => None,
+    };
+    let wrong = u32::try_from(invitation.wrong_codes).unwrap_or(u32::MAX);
+    let tried = people::try_code(kept.as_ref(), &hash_of(code), wrong);
+    if tried == Tried::Opens {
+        return Ok(Ok(()));
+    }
+    let left = match tried {
+        Tried::Wrong(left) => left,
+        _ => 0,
+    };
+    update!(invitation {
+        wrong_codes: i32::try_from(wrong.saturating_add(1)).unwrap_or(i32::MAX),
+        code_hash: invitation.code_hash.clone().filter(|_| left > 0),
+    })
+    .await?;
+    Ok(Err(match left {
+        0 => "That code doesn't open this anymore. Ask whoever agreed for a new one.".to_string(),
+        1 => "That code isn't right. 1 try is left.".to_string(),
+        left => format!("That code isn't right. {left} tries are left."),
+    }))
 }
 
 /// Withdraws what is asked for or open among `which`.
@@ -458,6 +618,7 @@ async fn replace(organization_id: u64, which: db::Condition) -> laravel::Result<
     ) {
         state: InvitationState::Withdrawn,
         link_hash: None::<String>,
+        code_hash: None::<String>,
     })
     .await?;
     Ok(())

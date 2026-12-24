@@ -1049,8 +1049,10 @@ async fn a_plan_route_is_added_in_one_step_and_only_for_openai(app: Application)
         .unwrap();
     assert!(!route.in_force);
     let approver = member(&organization, Role::RuleApprover).await?;
+    let stamp = route.asked.as_ref().expect("it waits").stamp()?;
     app.post(format!("/routes/{}/approval", route.id))
         .acting_as(&approver)
+        .form([("stamp", stamp.as_str())])
         .await
         .assert_session_present("status");
     let route = ModelRoute::find_or_fail(route.id).await?;

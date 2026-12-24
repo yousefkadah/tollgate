@@ -51,6 +51,7 @@ export interface WaitingRef {
         | 'lessons'
         | 'person'
         | 'link'
+        | 'code'
         | 'route';
     id: number;
 }

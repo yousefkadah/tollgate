@@ -101,12 +101,19 @@ pub async fn start(organization: &Organization, person: &User, projects: &[Proje
         ));
     };
     refuse_second(organization.id, person).await?;
-    let names: Vec<&str> = projects.iter().map(|project| project.name.as_str()).collect();
+    // Its title is in lists the run itself isn't shown in, so a project that is only for some
+    // people isn't named there.
+    let title = if projects.iter().any(|project| project.limited) && projects.len() > 1 {
+        format!("Study the structure of {} projects", projects.len())
+    } else {
+        let names: Vec<&str> = projects.iter().map(|project| project.name.as_str()).collect();
+        format!("Study the structure of {}", names.join(", "))
+    };
     let (run, on_workers) = runs::record_study(
         project,
         person,
         NewRun {
-            ticket: format!("Study the structure of {}", names.join(", ")),
+            ticket: title,
             mode: RunMode::Analyze,
             agent: named.agent,
             base_ref: None,

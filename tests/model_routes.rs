@@ -1048,6 +1048,12 @@ async fn saved(organization: &Organization) -> laravel::Result<Option<ModelRoute
     ModelRoute::first_where(ModelRoute::organization_id.eq(organization.id)).await
 }
 
+/// What the page sends with an approval: which values it showed.
+async fn shown(organization: &Organization) -> laravel::Result<String> {
+    let route = saved(organization).await?.expect("there is one");
+    route.asked.expect("something waits").stamp()
+}
+
 #[laravel::test(app = app_with_two_addresses)]
 async fn code_goes_to_a_new_address_only_once_a_second_person_agrees(app: Application) -> laravel::Result<()> {
     let organization = Organization::factory().create().await?;
@@ -1064,8 +1070,13 @@ async fn code_goes_to_a_new_address_only_once_a_second_person_agrees(app: Applic
     let route = saved(&organization).await?.expect("it waits");
     assert!(!route.in_force);
     let approval = format!("/routes/{}/approval", route.id);
-    app.post(&approval).acting_as(&chief).await.assert_forbidden();
-    app.post(&approval).acting_as(&engineer).await.assert_forbidden();
+    for refused in [&chief, &engineer] {
+        app.post(&approval)
+            .acting_as(refused)
+            .form([("stamp", shown(&organization).await?.as_str())])
+            .await
+            .assert_forbidden();
+    }
     app.get("/routes")
         .acting_as(&approver)
         .await
@@ -1077,7 +1088,27 @@ async fn code_goes_to_a_new_address_only_once_a_second_person_agrees(app: Applic
         .await
         .assert_inertia()
         .equals("waiting.for_you.0.kind", "route");
-    app.post(&approval).acting_as(&approver).await.assert_redirect();
+    let read = shown(&organization).await?;
+    // Asked for again with another address after they opened the page: that isn't what they read.
+    app.post("/routes")
+        .acting_as(&chief)
+        .form(form(&id, "https://elsewhere.test"))
+        .await;
+    app.post(&approval)
+        .acting_as(&approver)
+        .form([("stamp", read.as_str())])
+        .await
+        .assert_session_present("problem");
+    assert!(!saved(&organization).await?.unwrap().in_force);
+    app.post("/routes")
+        .acting_as(&chief)
+        .form(form(&id, "https://models.test"))
+        .await;
+    app.post(&approval)
+        .acting_as(&approver)
+        .form([("stamp", read.as_str())])
+        .await
+        .assert_session_present("status");
     assert!(saved(&organization).await?.unwrap().in_force);
 
     // Another address waits too, and the old one holds meanwhile.
@@ -1108,6 +1139,8 @@ async fn code_goes_to_a_new_address_only_once_a_second_person_agrees(app: Applic
     assert_eq!(
         kinds,
         [
+            "model_route.asked",
+            "model_route.asked",
             "model_route.asked",
             "model_route.saved",
             "model_route.asked",

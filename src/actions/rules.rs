@@ -664,11 +664,13 @@ pub struct Replay {
 }
 
 /// Replays `version` against the scope of every run in the last 30 days that it would
-/// apply to, alongside the other levels each run used.
-pub async fn replay(version: &RuleVersion) -> laravel::Result<Vec<Replay>> {
+/// apply to, alongside the other levels each run used. Only runs of the projects in `seen`:
+/// what they were for and which files they changed is for those who see them.
+pub async fn replay(version: &RuleVersion, seen: &[u64]) -> laravel::Result<Vec<Replay>> {
     let set = RuleSet::find_or_fail(version.rule_set_id).await?;
     let since = laravel::now() - 30.days();
     let runs = AgentRun::whole()
+        .filter(AgentRun::project_id.is_in(seen.to_vec()))
         .filter(AgentRun::created_at.ge(since))
         .filter(AgentRun::changes.is_not_null())
         .latest(AgentRun::created_at)

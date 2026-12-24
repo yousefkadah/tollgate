@@ -2050,8 +2050,8 @@ async fn has_approved(run: &AgentRun, candidate: &str, user: &User) -> laravel::
 
 /// The approvals of `candidate` that count, oldest first, with who gave them. Someone
 /// who no longer approves changes in the organization, or whom the rules don't let
-/// approve this run, counts toward nothing. Roles are read as they are now, not as
-/// they were when the approval was given.
+/// approve this run, or who no longer sees its project, counts toward nothing. Roles are
+/// read as they are now, not as they were when the approval was given.
 async fn counted_approvals(
     run: &AgentRun,
     candidate: &str,
@@ -2066,10 +2066,12 @@ async fn counted_approvals(
     let (mut counted, mut approvers) = (Vec::new(), Vec::new());
     for approval in approvals {
         let identity = user_identity(approval.approver_id);
-        let roles = Membership::role_of(project.organization_id, approval.approver_id)
-            .await?
-            .map(Role::counts_as)
-            .unwrap_or_default();
+        let role = Membership::role_of(project.organization_id, approval.approver_id).await?;
+        let sees = match role {
+            Some(role) => project.is_seen_by(approval.approver_id, role).await?,
+            None => false,
+        };
+        let roles = role.filter(|_| sees).map(Role::counts_as).unwrap_or_default();
         let permitted = policy
             .permits(&identity, &requester_identity(run), &agent_identity(run))
             .is_ok();

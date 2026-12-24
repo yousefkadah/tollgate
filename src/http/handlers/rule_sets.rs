@@ -145,6 +145,15 @@ async fn policy_repository_of(
     } else {
         Vec::new()
     };
+    // Which files it has and what is wrong with them name rule sets, also those of projects
+    // that are only for some people.
+    let repository = repository.map(|mut repository| {
+        if !can_manage {
+            repository.files.0.clear();
+            repository.problems.0.clear();
+        }
+        repository
+    });
     Ok(json!({
         "organization": { "id": organization.id, "name": organization.name },
         "repository": repository,

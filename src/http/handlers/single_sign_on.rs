@@ -66,7 +66,7 @@ pub async fn callback(auth: Auth<User>, session: Session) -> laravel::Result<Red
         (Some(role), Some(mut membership)) => {
             if membership.role != role {
                 let before = membership.role;
-                update!(membership { role }).await?;
+                people::put_in_role(&mut membership, role).await?;
                 tell(
                     &organization,
                     "person.role_changed",

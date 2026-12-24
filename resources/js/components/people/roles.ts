@@ -65,7 +65,7 @@ export function wayIn(role: Role, second: boolean): Stop[] {
                   key: 'second',
                   icon: 'rules',
                   title: 'A second person agrees',
-                  says: 'Someone else who approves rules, on their dashboard',
+                  says: 'Someone else who approves rules. They tell them a code',
                   waits: true,
               }
             : {
@@ -82,7 +82,12 @@ export function wayIn(role: Role, second: boolean): Stop[] {
             says: 'It works once, for 7 days',
             waits: false,
         },
-        { key: 'in', icon: 'connected', title: 'They are in', says: 'They choose their own password' },
+        {
+            key: 'in',
+            icon: 'connected',
+            title: 'They are in',
+            says: second ? 'With the link and the code' : 'They choose their own password',
+        },
     ];
 }
 

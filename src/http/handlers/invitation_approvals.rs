@@ -1,17 +1,16 @@
 use laravel::prelude::*;
 
 use crate::actions::people;
+use crate::http::handlers::invitations::with_code;
+use crate::http::handlers::people as page;
 use crate::models::{Invitation, InvitationPolicy, User};
 
-/// A second person agrees that someone joins, or gets a role with more of a say.
+/// A second person agrees that someone joins, or gets a role with more of a say. They get a
+/// code to tell that person, without which nothing changes.
 pub async fn store(Authenticated(user): Authenticated<User>, invitation: Invitation) -> laravel::Result<Redirect> {
     user.authorize(InvitationPolicy::approve, &invitation).await?;
-    let done = match invitation.user_id {
-        Some(_) => "Approved. They have their new role.",
-        None => "Approved. Whoever is in charge can make the link now.",
-    };
     Ok(match people::approve(&invitation, &user).await? {
-        Ok(()) => Redirect::back().with("status", done),
-        Err(problem) => Redirect::back().with("problem", problem),
+        Ok(code) => with_code(redirect!(page::index), &invitation, &code).await?,
+        Err(problem) => redirect!(page::index).with("problem", problem),
     })
 }

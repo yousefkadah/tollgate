@@ -10,6 +10,8 @@ interface Invitation {
     email: string;
     may: May;
     asked_by: string | null;
+    /** Whoever agreed that they join, and has a code for them. */
+    code_from: string | null;
     until: string;
     secret: string;
     /** Whether they make an account, log in to theirs, or may join at once. */
@@ -37,7 +39,7 @@ export default function Join({ invitation }: { invitation: Invitation | null }) 
             </Entrance>
         );
     }
-    const { organization, email, may, asked_by: askedBy, secret, account } = invitation;
+    const { organization, email, may, asked_by: askedBy, code_from: codeFrom, secret, account } = invitation;
     const action = `/join/${secret}`;
     return (
         <Entrance
@@ -74,6 +76,7 @@ export default function Join({ invitation }: { invitation: Invitation | null }) 
                                     error={errors.name}
                                 />
                                 <NewPassword error={errors.password} />
+                                {codeFrom && <Code from={codeFrom} error={errors.code} />}
                                 <button type="submit" disabled={processing} className={primary}>
                                     Join
                                     <Icon name="arrow" />
@@ -83,12 +86,15 @@ export default function Join({ invitation }: { invitation: Invitation | null }) 
                     </Form>
                 )}
                 {account === 'yours' && (
-                    <Form action={action} method="post">
-                        {({ processing }) => (
-                            <button type="submit" disabled={processing} className={primary}>
-                                Join
-                                <Icon name="arrow" />
-                            </button>
+                    <Form action={action} method="post" className="space-y-4">
+                        {({ errors, processing }) => (
+                            <>
+                                {codeFrom && <Code from={codeFrom} error={errors.code} />}
+                                <button type="submit" disabled={processing} className={primary}>
+                                    Join
+                                    <Icon name="arrow" />
+                                </button>
+                            </>
                         )}
                     </Form>
                 )}
@@ -114,5 +120,28 @@ export default function Join({ invitation }: { invitation: Invitation | null }) 
                 )}
             </div>
         </Entrance>
+    );
+}
+
+/** The second half of the way in, which the link alone doesn't give. */
+function Code({ from, error }: { from: string; error?: string }) {
+    return (
+        <div className="rounded-xl border border-amber bg-amber/10 p-4">
+            <p className="mb-3 flex items-start gap-2 text-sm">
+                <Icon name="key" className="mt-0.5 size-4 shrink-0" />
+                <span>
+                    {from} agreed that you join and has a code for you. If they didn&apos;t tell you, ask them for it.
+                </span>
+            </p>
+            <TextField
+                name="code"
+                label="Their code"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                placeholder="xxxxx-xxxxx"
+                error={error}
+            />
+        </div>
     );
 }

@@ -9,6 +9,12 @@
 //! without anyone in charge ([`may_take_away`]), and removing everybody else doesn't make
 //! one person alone again ([`People::shared`](crate::solo::People::shared)).
 //!
+//! Agreeing to a name isn't enough, because a name can be made up too. So what the second
+//! person agreed to takes effect with a code that only they get ([`try_code`]), and they tell
+//! it to the person themselves. Someone new needs a link as well, which the second person
+//! never makes ([`may_share_link`]): whoever asked has the link, whoever agreed has the
+//! code, and only the person both of them reached has the two.
+//!
 //! The same holds for where models get code ([`need_for_route`]): a new address, another key
 //! or more sensitive code takes two people.
 //!
@@ -20,6 +26,7 @@
 
 use std::fmt;
 
+use crate::hash::Digest;
 use crate::rules::DataClass;
 use crate::solo::{ApprovedBy, People};
 
@@ -27,6 +34,9 @@ const DAY: u64 = 24 * 60 * 60;
 
 /// How many days an invitation works.
 pub const INVITATION_DAYS: u64 = 7;
+
+/// How many wrong codes a second person's agreement takes. After that they make a new one.
+pub const CODE_TRIES: u32 = 5;
 
 /// The most days an API token works before a new one is needed.
 pub const LONGEST_TOKEN_DAYS: u64 = 365;
@@ -73,6 +83,8 @@ pub enum Refusal {
     Nameless,
     /// Whoever asked for it can't also be the second person.
     SecondPersonNeeded,
+    /// Whoever agreed to someone new has their code, so they don't get the link too.
+    HasTheCode,
 }
 
 impl fmt::Display for Refusal {
@@ -87,6 +99,9 @@ impl fmt::Display for Refusal {
             Refusal::Nameless => "An approval must name who asked for the change and who approves it.",
             Refusal::SecondPersonNeeded => {
                 "You asked for this yourself, so someone else who approves rules has to agree."
+            }
+            Refusal::HasTheCode => {
+                "You agreed to this person and have their code, so someone else in charge makes their link."
             }
         })
     }
@@ -149,6 +164,46 @@ pub fn approve(asker: &str, approver: &str, people: People) -> Result<ApprovedBy
         Ok(ApprovedBy::Proposer)
     } else {
         Err(Refusal::SecondPersonNeeded)
+    }
+}
+
+/// Whether `sharer` may make the link of someone new whom `approver` agreed to, `None` where
+/// nobody had to. Both are identities such as `user:7`. Whoever had both the link and the
+/// code could join as the person.
+pub fn may_share_link(approver: Option<&str>, sharer: &str) -> Result<(), Refusal> {
+    if sharer.trim().is_empty() {
+        return Err(Refusal::Nameless);
+    }
+    if approver.is_some_and(|approver| approver.trim() == sharer.trim()) {
+        return Err(Refusal::HasTheCode);
+    }
+    Ok(())
+}
+
+/// What a code someone gave does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tried {
+    /// It is the one the second person got.
+    Opens,
+    /// It isn't, and this many tries are left.
+    Wrong(u32),
+    /// No code opens it anymore, not even the right one, until there is a new one.
+    Ended,
+}
+
+/// Tries the code whose hash is `given` on an agreement whose code has the hash `kept`,
+/// after `wrong` wrong ones. Whoever asked has the link and could try every code, so only
+/// a few count.
+pub fn try_code(kept: Option<&Digest>, given: &Digest, wrong: u32) -> Tried {
+    let Some(kept) = kept.filter(|_| wrong < CODE_TRIES) else {
+        return Tried::Ended;
+    };
+    if kept == given {
+        return Tried::Opens;
+    }
+    match CODE_TRIES - wrong - 1 {
+        0 => Tried::Ended,
+        left => Tried::Wrong(left),
     }
 }
 

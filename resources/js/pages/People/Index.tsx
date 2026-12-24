@@ -3,7 +3,8 @@ import { type ReactNode, useState } from 'react';
 
 import CommandBox from '../../components/CommandBox';
 import Layout from '../../components/Layout';
-import { Icon } from '../../components/icons';
+import { Icon, type IconName } from '../../components/icons';
+import { CodeCard, Halves, type NewCode, type YourRole, YourNewRole } from '../../components/people/Codes';
 import { PersonMark } from '../../components/people/Person';
 import { Doors, RolePicker, WayIn } from '../../components/people/RoleCards';
 import { type May, type Role, aRole, roleNames, roleNotes } from '../../components/people/roles';
@@ -26,9 +27,11 @@ interface Member {
     joined: string;
     signed_in: string | null;
     single_sign_on: boolean;
-    two_steps: boolean;
+    /** Only for whoever is in charge, and one's own. */
+    two_steps: boolean | null;
     tokens: Token[];
-    limited_projects: number;
+    /** Only for those who see every project. */
+    limited_projects: number | null;
 }
 
 interface Waiting {
@@ -44,6 +47,9 @@ interface Waiting {
     asked_by: string;
     /** Someone agreed and nobody made the link yet. */
     wants_link: boolean;
+    /** Whoever agreed, who has the code the person needs. */
+    agreed_by: string | null;
+    may_make_code: boolean;
     yours: boolean;
     may_approve: boolean;
     may_share: boolean;
@@ -61,6 +67,7 @@ interface Organization {
     /** Which roles take a second person's word: for someone new, and for someone who has each role. */
     second_person: { new: Role[]; members: Record<Role, Role[]> };
     invitations: Waiting[];
+    your_role: YourRole | null;
 }
 
 interface NewLink {
@@ -68,6 +75,8 @@ interface NewLink {
     email: string;
     link: string;
     until: string;
+    /** Whether they also need the code of whoever agreed. */
+    code_from: boolean;
 }
 
 const day = (at: string) => new Date(at).toLocaleDateString([], { dateStyle: 'medium' });
@@ -76,10 +85,12 @@ export default function Index({
     organizations,
     roles,
     link,
+    code,
 }: {
     organizations: Organization[];
     roles: May[];
     link: NewLink | null;
+    code: NewCode | null;
 }) {
     return (
         <Layout title="People">
@@ -92,6 +103,7 @@ export default function Index({
             </div>
 
             {link && <LinkCard link={link} />}
+            {code && <CodeCard code={code} />}
 
             {organizations.map((organization) => (
                 <Group
@@ -109,7 +121,9 @@ export default function Index({
 function LinkCard({ link }: { link: NewLink }) {
     const subject = encodeURIComponent('Join me in Tollgate');
     const body = encodeURIComponent(
-        `This link lets you into our Tollgate, where we decide what AI coding agents may do. It works once, until ${day(link.until)}:\n\n${link.link}\n`,
+        `This link lets you into our Tollgate, where we decide what AI coding agents may do. It works once, until ${day(link.until)}:\n\n${link.link}\n${
+            link.code_from ? '\nIt asks for a code, which a second person here tells you themselves.\n' : ''
+        }`,
     );
     return (
         <section
@@ -128,6 +142,11 @@ function LinkCard({ link }: { link: NewLink }) {
                 </div>
             </div>
             <CommandBox command={link.link} />
+            {link.code_from && (
+                <div className="mt-4">
+                    <Halves you="link" person={link.email} />
+                </div>
+            )}
             <a
                 href={`mailto:${encodeURIComponent(link.email)}?subject=${subject}&body=${body}`}
                 className="mt-3 inline-flex min-h-10 items-center gap-2 rounded-lg border border-rule px-4 text-sm font-medium hover:border-sign hover:text-sign"
@@ -175,6 +194,13 @@ function Group({ organization, roles, named }: { organization: Organization; rol
                 </Note>
             )}
 
+            {organization.your_role && (
+                <YourNewRole
+                    offered={organization.your_role}
+                    may={roles.find((may) => may.role === organization.your_role!.role)!}
+                />
+            )}
+
             {inviting && <Invite organization={organization} roles={roles} close={() => setInviting(false)} />}
 
             {asks.length > 0 && (
@@ -185,7 +211,7 @@ function Group({ organization, roles, named }: { organization: Organization; rol
                 </Waits>
             )}
             {open.length > 0 && (
-                <Waits title="Asked in, not here yet">
+                <Waits title="On their way">
                     {open.map((one) => (
                         <OpenOne key={one.id} open={one} />
                     ))}
@@ -337,17 +363,41 @@ function OpenOne({ open }: { open: Waiting }) {
             </span>
             <div className="min-w-0 flex-1 basis-56">
                 <p className="font-medium break-words">
-                    {open.email} as {aRole(open.role)}
+                    {open.member ?? open.email} as {aRole(open.role)}
                 </p>
                 <p className="text-muted">
                     {open.expired
-                        ? 'The link has ended.'
-                        : open.wants_link
-                          ? 'Agreed to. Nobody made the link yet.'
-                          : `The link works until ${day(open.until)}.`}{' '}
-                    Asked in by {open.yours ? 'you' : open.asked_by}.
+                        ? 'It has ended.'
+                        : open.member
+                          ? 'Agreed to. They have the role once they enter the code.'
+                          : open.wants_link
+                            ? 'Agreed to. Nobody made the link yet.'
+                            : `The link works until ${day(open.until)}.`}{' '}
+                    Asked for by {open.yours ? 'you' : open.asked_by}.
                 </p>
+                {open.agreed_by && !open.expired && (
+                    <ul className="mt-2 flex flex-wrap gap-1.5 text-xs">
+                        {!open.member && (
+                            <Chip icon="chain" on={!open.wants_link}>
+                                {open.wants_link ? 'The link isn’t made yet' : 'Link sent by whoever is in charge'}
+                            </Chip>
+                        )}
+                        <Chip icon="key" on>
+                            {open.may_make_code ? 'You have their code' : `${open.agreed_by} has their code`}
+                        </Chip>
+                    </ul>
+                )}
             </div>
+            {open.may_make_code && !open.expired && (
+                <button
+                    type="button"
+                    onClick={() => router.post(`/invitations/${open.id}/code`)}
+                    className="flex min-h-9 items-center gap-1.5 rounded-lg border border-rule px-3.5 font-medium hover:border-sign hover:text-sign"
+                >
+                    <Icon name="key" />
+                    New code
+                </button>
+            )}
             {open.may_share && (
                 <button
                     type="button"
@@ -456,19 +506,21 @@ function MemberCard({ member, organization, roles }: { member: Member; organizat
             )}
 
             <ul className="mt-3 flex flex-wrap gap-1.5 text-xs">
-                <Chip icon="lock" on={member.two_steps || member.single_sign_on}>
-                    {member.single_sign_on
-                        ? 'Signs in at your provider'
-                        : member.two_steps
-                          ? 'Two-step sign-in'
-                          : 'Password only'}
-                </Chip>
+                {(member.single_sign_on || member.two_steps !== null) && (
+                    <Chip icon="lock" on={member.two_steps || member.single_sign_on}>
+                        {member.single_sign_on
+                            ? 'Signs in at your provider'
+                            : member.two_steps
+                              ? 'Two-step sign-in'
+                              : 'Password only'}
+                    </Chip>
+                )}
                 {manages && (
                     <Chip icon="clock" on>
                         {member.signed_in ? `Here ${ago(member.signed_in)}` : 'No sign-in on record'}
                     </Chip>
                 )}
-                {organization.limited > 0 && (
+                {organization.limited > 0 && member.limited_projects !== null && (
                     <Chip icon="folder" on={member.limited_projects > 0}>
                         {member.limited_projects === organization.limited
                             ? 'Sees every project'
@@ -527,7 +579,7 @@ function MemberCard({ member, organization, roles }: { member: Member; organizat
     );
 }
 
-function Chip({ icon, on, children }: { icon: 'lock' | 'clock' | 'folder'; on: boolean; children: ReactNode }) {
+function Chip({ icon, on, children }: { icon: IconName; on: boolean; children: ReactNode }) {
     return (
         <li
             className={`flex items-center gap-1 rounded-full px-2 py-0.5 ${on ? 'bg-tint text-ink' : 'border border-dashed border-rule text-muted'}`}

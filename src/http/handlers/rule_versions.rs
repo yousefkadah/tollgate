@@ -9,8 +9,8 @@ use crate::actions::agents::Agent;
 use crate::actions::{metrics, model_routes, outside_checks, rules};
 use crate::http::handlers::rule_versions;
 use crate::models::{
-    ModelRoute, Organization, Role, RuleDocument, RuleSet, RuleSetPolicy, RuleStatus, RuleVersion, RuleVersionPolicy,
-    User,
+    ModelRoute, Organization, Project, Role, RuleDocument, RuleSet, RuleSetPolicy, RuleStatus, RuleVersion,
+    RuleVersionPolicy, User,
 };
 use crate::support::diff;
 
@@ -127,7 +127,7 @@ pub async fn show(user: Authenticated<User>, rule_version: RuleVersion) -> larav
         None => None,
     };
     let shadow = match rule_version.status {
-        RuleStatus::Shadow => Some(metrics::shadow_report(&rule_version).await?),
+        RuleStatus::Shadow => Some(metrics::shadow_report(&rule_version, &Project::ids_seen_by(&user).await?).await?),
         _ => None,
     };
 

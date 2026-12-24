@@ -9,6 +9,7 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use tollgate_core::hash::sha256;
 use tollgate_core::people::{self, Need, Reach, Refusal};
 use tollgate_core::rules::DataClass;
 
@@ -41,6 +42,11 @@ impl RouteValues {
             credential: route.credential.clone(),
             run_token_limit: route.run_token_limit,
         }
+    }
+
+    /// Tells these values apart from any others, so an approval names what was read.
+    pub fn stamp(&self) -> laravel::Result<String> {
+        Ok(sha256(&serde_json::to_vec(self)?).to_hex())
     }
 
     fn reach(&self) -> Reach<'_> {
@@ -114,14 +120,18 @@ pub async fn save(organization: &Organization, name: &str, values: RouteValues, 
     .await
 }
 
-/// `by` agrees to what someone else asked for a route: from now on it holds.
-pub async fn approve(route: &ModelRoute, by: &User) -> laravel::Result<Result<(), String>> {
+/// `by` agrees to what someone else asked for a route: from now on it holds. `stamp` says
+/// which values they read, since whoever asked may have asked for others meanwhile.
+pub async fn approve(route: &ModelRoute, stamp: &str, by: &User) -> laravel::Result<Result<(), String>> {
     one_at_a_time(route.organization_id, async || {
         let Some((route, values, asker)) = asked(route.id).await? else {
             return Ok(Err(GONE.to_string()));
         };
         if let Err(refusal) = may_approve(&route, by).await? {
             return Ok(Err(refusal.to_string()));
+        }
+        if values.stamp()? != stamp {
+            return Ok(Err(CHANGED.to_string()));
         }
         let before = route.in_force.then(|| RouteValues::of(&route));
         let route = apply(route, values.clone()).await?;
@@ -139,6 +149,7 @@ pub async fn approve(route: &ModelRoute, by: &User) -> laravel::Result<Result<()
     .await
 }
 
+const CHANGED: &str = "This was asked for again with other values. Read them here before you agree.";
 const GONE: &str = "Nothing waits here anymore. Someone decided about it already.";
 
 /// Turns down what was asked for a route, or takes it back. One that never held is gone.

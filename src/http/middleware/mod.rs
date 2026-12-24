@@ -39,14 +39,13 @@ pub async fn still_vouched_for(
     let Some(user) = auth.user().await?.filter(User::vouched_for) else {
         return Ok(next.run(request).await);
     };
-    let hours = laravel::config().section::<Sso>().hours;
-    let vouched = session.get::<i64>(VOUCHED_AT).and_then(|at| u64::try_from(at).ok());
-    let now = u64::try_from(laravel::now().timestamp().as_second())?;
-    if session_holds(vouched, now, hours) {
+    if holds(&user, &session) {
         return Ok(next.run(request).await);
     }
     tracing::info!(user = user.id, "single sign-on has to vouch for this person again");
-    let page = (*request.method() == Method::GET).then(|| request.full_url());
+    // Logging in leads back to a page, not to what a page fetched meanwhile.
+    let is_page = request.acceptable_types().iter().any(|kind| kind == "text/html");
+    let page = (*request.method() == Method::GET && is_page).then(|| request.full_url());
     auth.logout().await?;
     if let Some(page) = page {
         session.put("url.intended", page);
@@ -57,6 +56,17 @@ pub async fn still_vouched_for(
             "Log in again, so your identity provider can say you still belong here.",
         )
         .into_response())
+}
+
+/// Whether the identity provider vouched for `user` recently enough for this session, where
+/// it does that at all.
+pub fn holds(user: &User, session: &Session) -> bool {
+    if !user.vouched_for() {
+        return true;
+    }
+    let vouched = session.get::<i64>(VOUCHED_AT).and_then(|at| u64::try_from(at).ok());
+    let now = u64::try_from(laravel::now().timestamp().as_second()).unwrap_or(u64::MAX);
+    session_holds(vouched, now, laravel::config().section::<Sso>().holds_for())
 }
 
 /// Lets in only a registered worker, by its own token. A person's API token is not one,

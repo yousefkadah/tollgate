@@ -71,6 +71,11 @@ impl Project {
         Project::those_of(user, Project::kept()).await
     }
 
+    /// The ids of every project `user` may see, removed ones too.
+    pub async fn ids_seen_by(user: &User) -> laravel::Result<Vec<u64>> {
+        Ok(Project::all_of(user).await?.iter().map(|project| project.id).collect())
+    }
+
     async fn those_of(user: &User, projects: Builder<Project>) -> laravel::Result<Vec<Project>> {
         let memberships = Membership::of(user).await?;
         let organizations: Vec<u64> = memberships.iter().map(|m| m.organization_id).collect();
@@ -104,7 +109,12 @@ impl Project {
 
     /// Whether `user`, who has `role` in its organization, sees this project.
     pub async fn seen_by(&self, user: &User, role: Role) -> laravel::Result<bool> {
-        let named = self.limited && ProjectPerson::projects_of(user.id).await?.contains(&self.id);
+        self.is_seen_by(user.id, role).await
+    }
+
+    /// [`seen_by`](Self::seen_by), for a person's id.
+    pub async fn is_seen_by(&self, user_id: u64, role: Role) -> laravel::Result<bool> {
+        let named = self.limited && ProjectPerson::projects_of(user_id).await?.contains(&self.id);
         Ok(people::sees_project(role.sees_every_project(), self.limited, named))
     }
 
@@ -166,6 +176,15 @@ impl ProjectPerson {
 /// Why nothing starts in a project someone removed.
 pub const REMOVED: &str = "This project was removed. Bring it back on the Projects page first.";
 
+/// `access`, unless somebody removed `project`. That it was removed is said only to whoever
+/// sees it.
+fn kept(project: &Project, access: Access) -> laravel::Result<Access> {
+    Ok(match access.allowed() && project.removed_at.is_some() {
+        true => Access::deny(REMOVED),
+        false => access,
+    })
+}
+
 pub struct ProjectPolicy;
 
 #[policy]
@@ -180,18 +199,12 @@ impl ProjectPolicy {
     }
 
     pub async fn start_run(user: &User, project: &Project) -> laravel::Result<Access> {
-        if project.removed_at.is_some() {
-            return Ok(Access::deny(REMOVED));
-        }
-        access_in(user, project, Role::starts_runs).await
+        kept(project, access_in(user, project, Role::starts_runs).await?)
     }
 
     /// What every agent on the project is told is for the people who approve its changes.
     pub async fn write_lessons(user: &User, project: &Project) -> laravel::Result<Access> {
-        if project.removed_at.is_some() {
-            return Ok(Access::deny(REMOVED));
-        }
-        access_in(user, project, Role::approves_changes).await
+        kept(project, access_in(user, project, Role::approves_changes).await?)
     }
 
     /// Whether `user` may change what the project runs in and where its runs start: for

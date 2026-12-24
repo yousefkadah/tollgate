@@ -33,7 +33,8 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             "id": organization.id,
             "name": organization.name,
             "canManage": can_manage,
-            "teams": teams_of(organization.id).await?,
+            // Only whoever makes a channel picks one, and a limited project's team says it is there.
+            "teams": if can_manage { teams_of(organization.id).await? } else { Vec::new() },
         }));
         let rows = NotificationChannel::query()
             .filter(NotificationChannel::organization_id.eq(organization.id))

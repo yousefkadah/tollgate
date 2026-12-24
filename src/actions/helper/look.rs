@@ -122,7 +122,7 @@ async fn everything(organization: &Organization, user: &User) -> laravel::Result
             let page = match item.kind {
                 Kind::Change | Kind::Plan | Kind::OwnComputer => run_url(item.id),
                 Kind::Rules => format!("{}/rule-versions/{}", app_url(), item.id),
-                Kind::Person | Kind::Link => format!("{}/people", app_url()),
+                Kind::Person | Kind::Link | Kind::Code => format!("{}/people", app_url()),
                 Kind::Route => format!("{}/routes", app_url()),
                 Kind::Proposal => format!("{}/improvements/{}", app_url(), item.id),
                 Kind::Ticket => format!("{}/autopilot", app_url()),
@@ -134,7 +134,7 @@ async fn everything(organization: &Organization, user: &User) -> laravel::Result
                 // address says who someone is, so it isn't told.
                 "title": title(
                     &item.title,
-                    item.kind != Kind::Person
+                    !matches!(item.kind, Kind::Person | Kind::Link)
                         && (item.kind == Kind::Rules || item.project.is_none_or(|id| readable.contains(&id))),
                 ),
                 "place": item.place,

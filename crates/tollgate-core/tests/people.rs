@@ -2,9 +2,10 @@
 //! approval needs, somebody always stays in charge, a limited project is seen only by those
 //! it names, and every way in ends by itself.
 
+use tollgate_core::hash::sha256;
 use tollgate_core::people::{
-    Need, Reach, Refusal, Say, Token, VOUCHED_DAYS, approve, may_take_away, need_for, need_for_route, password_opens,
-    sees_project, session_holds, token_holds,
+    CODE_TRIES, Need, Reach, Refusal, Say, Token, Tried, VOUCHED_DAYS, approve, may_share_link, may_take_away,
+    need_for, need_for_route, password_opens, sees_project, session_holds, token_holds, try_code,
 };
 use tollgate_core::rules::DataClass;
 use tollgate_core::solo::{ApprovedBy, People};
@@ -229,4 +230,26 @@ fn code_goes_nowhere_new_on_one_persons_word() {
         need_for_route(None, own, People { shared: true, ..one }),
         Need::SecondPerson
     );
+}
+
+#[test]
+fn whoever_has_the_code_never_gets_the_link() {
+    assert_eq!(may_share_link(Some("user:2"), "user:1"), Ok(()));
+    assert_eq!(may_share_link(Some("user:2"), " user:2 "), Err(Refusal::HasTheCode));
+    // Nobody had to agree, so there is no code.
+    assert_eq!(may_share_link(None, "user:2"), Ok(()));
+    assert_eq!(may_share_link(None, " "), Err(Refusal::Nameless));
+}
+
+#[test]
+fn a_code_is_not_found_by_trying() {
+    let (right, wrong) = (sha256(b"right"), sha256(b"wrong"));
+    assert_eq!(try_code(Some(&right), &right, 0), Tried::Opens);
+    assert_eq!(try_code(Some(&right), &right, CODE_TRIES - 1), Tried::Opens);
+    assert_eq!(try_code(Some(&right), &wrong, 0), Tried::Wrong(CODE_TRIES - 1));
+    assert_eq!(try_code(Some(&right), &wrong, CODE_TRIES - 1), Tried::Ended);
+    // The right one comes too late.
+    assert_eq!(try_code(Some(&right), &right, CODE_TRIES), Tried::Ended);
+    assert_eq!(try_code(Some(&right), &right, u32::MAX), Tried::Ended);
+    assert_eq!(try_code(None, &right, 0), Tried::Ended);
 }

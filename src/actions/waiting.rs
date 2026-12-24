@@ -59,6 +59,8 @@ pub enum Kind {
     Person,
     /// Someone new a second person agreed to, whose link nobody made yet.
     Link,
+    /// Their own new role, which holds once they enter the code of whoever agreed.
+    Code,
     /// Where a model route sends code, once a second person agrees.
     Route,
     /// An improvement to start or dismiss.
@@ -185,6 +187,8 @@ pub async fn of(user: &User, projects: &[Project], organizations: &BTreeMap<u64,
             user.can(InvitationPolicy::approve, &invitation)
                 .await?
                 .then_some(Kind::Person)
+        } else if invitation.wants_code_of(user) {
+            Some(Kind::Code)
         } else {
             (invitation.wants_link() && user.can(InvitationPolicy::share, &invitation).await?).then_some(Kind::Link)
         };

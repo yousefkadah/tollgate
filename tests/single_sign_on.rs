@@ -163,8 +163,22 @@ async fn the_identity_provider_vouches_for_a_day_at_most(app: Application) -> la
         last.assert_ok();
     }
     app.travel(1.hours());
-    let ended = app.get("/people").with_cookies_from(&last).await;
-    ended.assert_redirect_to("/login").assert_guest();
+    // A page guests may open shows them as one, too.
+    app.get("/join/nothing")
+        .with_cookies_from(&last)
+        .await
+        .assert_dont_see("ada@acme.test")
+        .assert_inertia()
+        .equals("auth.user", serde_json::Value::Null);
+    let ended = app
+        .get("/people")
+        .header("Accept", "text/html")
+        .with_cookies_from(&last)
+        .await;
+    ended
+        .assert_redirect_to("/login")
+        .assert_guest()
+        .assert_session_where("url.intended", |page: String| page.ends_with("/people"));
 
     // A session that doesn't say when it began doesn't hold either.
     let ada = User::first_where(User::email.eq("ada@acme.test")).await?.unwrap();
@@ -251,5 +265,32 @@ async fn nobody_here_lets_anyone_in_beside_the_identity_provider(app: Applicatio
         .await
         .assert_session_present("problem");
     assert_eq!(role_of(&organization, "ada@acme.test").await?, Some(Role::Engineer));
+    Ok(())
+}
+
+// Whoever a provider signs in would bring its word into an organization it doesn't speak for.
+#[laravel::test(app = app_with_sso)]
+async fn the_identity_provider_opens_no_other_organization(app: Application) -> laravel::Result<()> {
+    acme().await?;
+    let elsewhere = Organization::factory().create().await?;
+    let chief = member(&elsewhere, Role::ChiefEngineer).await?;
+    let _idp = social::fake().with("sso", person("idp-1", "ada@acme.test", &["eng"]));
+    let signed_in = app.get("/auth/sso/callback").await;
+    let asked = app::actions::people::invite(
+        &elsewhere,
+        "ada@acme.test",
+        Role::Viewer,
+        app::actions::people::Who::Person(&chief),
+    )
+    .await?;
+    let Ok(app::actions::people::Asked::Link(_, link)) = asked else {
+        panic!("a viewer needs nobody else");
+    };
+    let secret = link.rsplit('/').next().unwrap();
+    app.post(format!("/join/{secret}"))
+        .with_cookies_from(&signed_in)
+        .await
+        .assert_session_present("problem");
+    assert_eq!(role_of(&elsewhere, "ada@acme.test").await?, None);
     Ok(())
 }

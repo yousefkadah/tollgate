@@ -1,6 +1,6 @@
 //! Acceptance: whoever is in charge lets people in, gives them their role and removes them
-//! in the browser. In an organization of several people nobody gives anyone a say alone,
-//! and an invitation opens once, for the person it is for.
+//! in the browser. In an organization of several people nobody gives anyone a say alone, nor
+//! makes up the person who gets it, and an invitation opens once, for the person it is for.
 
 mod common;
 
@@ -46,6 +46,33 @@ fn secret(response: &TestResponse) -> String {
         true
     });
     link.into_inner().rsplit('/').next().unwrap().to_string()
+}
+
+/// The code whoever agreed is shown once, for them to tell the person.
+async fn agree(app: &Application, by: &User, invitation: u64) -> String {
+    let agreed = app
+        .post(format!("/invitations/{invitation}/approval"))
+        .acting_as(by)
+        .await;
+    agreed.assert_redirect_to("/people");
+    code(&agreed)
+}
+
+fn code(response: &TestResponse) -> String {
+    let code = std::cell::RefCell::new(String::new());
+    response.assert_session_where("invitation_code", |shown: Value| {
+        *code.borrow_mut() = shown["code"].as_str().unwrap_or_default().to_string();
+        true
+    });
+    code.into_inner()
+}
+
+async fn latest() -> laravel::Result<Invitation> {
+    Ok(Invitation::query()
+        .latest(Invitation::id)
+        .first()
+        .await?
+        .expect("there is one"))
 }
 
 fn account() -> [(&'static str, &'static str); 3] {
@@ -148,16 +175,27 @@ async fn in_a_team_a_say_takes_a_second_person(app: Application) -> laravel::Res
         InvitationState::Asked
     );
 
-    app.post(&approval).acting_as(&approver).await.assert_redirect();
+    let code = agree(&app, &approver, invitation.id).await;
+    let stored = Invitation::find_or_fail(invitation.id).await?.code_hash;
+    assert_ne!(stored.as_deref(), Some(code.as_str()), "only a hash is stored");
     let linked = app
         .post(format!("/invitations/{}/link", invitation.id))
         .acting_as(&chief)
         .await;
-    let secret = secret(&linked);
-    app.post(format!("/join/{secret}"))
-        .form(account())
+    let address = format!("/join/{}", secret(&linked));
+
+    // Whoever asked has the link, and can't come in as the person with it.
+    app.get(&address)
         .await
-        .assert_authenticated();
+        .assert_dont_see(&code)
+        .assert_inertia()
+        .equals("invitation.code_from", approver.name.clone());
+    app.post(&address).form(account()).await.assert_guest();
+    assert_eq!(User::query().count().await?, 3);
+
+    let mut with_code = account().to_vec();
+    with_code.push(("code", &code));
+    app.post(&address).form(with_code).await.assert_authenticated();
 
     let joined = Invitation::find_or_fail(invitation.id).await?;
     assert_eq!(joined.state, InvitationState::Accepted);
@@ -186,17 +224,48 @@ async fn raising_a_role_waits_and_lowering_it_does_not(app: Application) -> lara
     let asked = Invitation::query().first().await?.unwrap();
     assert_eq!(asked.user_id, Some(person.id));
 
-    app.post(format!("/invitations/{}/approval", asked.id))
-        .acting_as(&approver)
+    let code = agree(&app, &approver, asked.id).await;
+    assert_eq!(
+        role_of(&organization, &person).await?,
+        Some(Role::Viewer),
+        "whoever agreed didn't reach them yet"
+    );
+    app.get("/dashboard")
+        .acting_as(&person)
         .await
-        .assert_redirect();
+        .assert_inertia()
+        .equals("waiting.for_you.0.kind", "code");
+    app.get("/people")
+        .acting_as(&person)
+        .await
+        .assert_inertia()
+        .equals("organizations.0.your_role.role", "engineer")
+        .equals("organizations.0.your_role.agreed_by", approver.name.clone());
+    let take = format!("/invitations/{}/acceptance", asked.id);
+    // Nobody takes it for them, and the code is typed as people type.
+    app.post(&take)
+        .acting_as(&chief)
+        .form([("code", code.as_str())])
+        .await
+        .assert_not_found();
+    let typed = code.replace('-', " ").to_uppercase();
+    app.post(&take)
+        .acting_as(&person)
+        .form([("code", typed.as_str())])
+        .await
+        .assert_session_present("status");
     assert_eq!(role_of(&organization, &person).await?, Some(Role::Engineer));
 
     app.put(&address).acting_as(&chief).form([("role", "auditor")]).await;
     assert_eq!(role_of(&organization, &person).await?, Some(Role::Auditor), "at once");
     assert_eq!(
         kinds(&organization).await?,
-        ["person.role_asked", "person.role_changed", "person.role_changed"]
+        [
+            "person.role_asked",
+            "person.approved",
+            "person.role_changed",
+            "person.role_changed"
+        ]
     );
 
     // Only whoever is in charge.
@@ -388,6 +457,9 @@ async fn everyone_sees_who_belongs_and_only_who_is_in_charge_sees_more(app: Appl
         .assert_dont_see("new@example.com")
         .assert_inertia()
         .equals("organizations.0.may_manage", false)
+        .equals("organizations.0.members.0.two_steps", Value::Null)
+        .equals("organizations.0.members.1.two_steps", false)
+        .equals("organizations.0.members.0.limited_projects", Value::Null)
         .equals("organizations.0.members.0.name", chief.name.clone());
 
     let outsider = User::factory().create().await?;
@@ -445,10 +517,7 @@ async fn a_dashboard_says_what_waits_for_a_second_person(app: Application) -> la
 
     // Once they agree, whoever is in charge has a link to make, until it is made.
     let asked = Invitation::query().first().await?.unwrap();
-    app.post(format!("/invitations/{}/approval", asked.id))
-        .acting_as(&approver)
-        .await
-        .assert_redirect();
+    agree(&app, &approver, asked.id).await;
     app.get("/dashboard")
         .acting_as(&chief)
         .await
@@ -468,5 +537,138 @@ async fn a_dashboard_says_what_waits_for_a_second_person(app: Application) -> la
         .await
         .assert_inertia()
         .equals("waiting.for_you", json!([]));
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn whoever_agreed_never_gets_the_link(app: Application) -> laravel::Result<()> {
+    let organization = organization().await?;
+    let chief = member(&organization, Role::ChiefEngineer).await?;
+    let other = member(&organization, Role::ChiefEngineer).await?;
+    invite(&app, &chief, &organization, "new@example.com", "rule_approver").await;
+    let asked = latest().await?.id;
+    agree(&app, &other, asked).await;
+
+    let link = format!("/invitations/{asked}/link");
+    app.post(&link).acting_as(&other).await.assert_forbidden();
+    app.get("/dashboard")
+        .acting_as(&other)
+        .await
+        .assert_inertia()
+        .equals("waiting.for_you", json!([]));
+    // Nor does whoever has the link get a code.
+    let code = format!("/invitations/{asked}/code");
+    app.post(&code).acting_as(&chief).await.assert_forbidden();
+    app.post(&link)
+        .acting_as(&chief)
+        .await
+        .assert_session_present("invitation_link");
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn a_code_is_not_found_by_trying(app: Application) -> laravel::Result<()> {
+    let organization = organization().await?;
+    let chief = member(&organization, Role::ChiefEngineer).await?;
+    let approver = member(&organization, Role::RuleApprover).await?;
+    let person = member(&organization, Role::Viewer).await?;
+    app.put(format!("/memberships/{}", membership(&organization, &person).await?.id))
+        .acting_as(&chief)
+        .form([("role", "chief_engineer")])
+        .await;
+    let asked = latest().await?.id;
+    let first = agree(&app, &approver, asked).await;
+    let take = format!("/invitations/{asked}/acceptance");
+    for _ in 0..5 {
+        app.post(&take).acting_as(&person).form([("code", "aaaaa-aaaaa")]).await;
+    }
+    // Not even the right one opens it now.
+    app.post(&take)
+        .acting_as(&person)
+        .form([("code", first.as_str())])
+        .await;
+    assert_eq!(role_of(&organization, &person).await?, Some(Role::Viewer));
+
+    let again = code(
+        &app.post(format!("/invitations/{asked}/code"))
+            .acting_as(&approver)
+            .await,
+    );
+    assert_ne!(again, first);
+    app.post(&take)
+        .acting_as(&person)
+        .form([("code", again.as_str())])
+        .await;
+    assert_eq!(role_of(&organization, &person).await?, Some(Role::ChiefEngineer));
+    // It opens once.
+    app.post(&take)
+        .acting_as(&person)
+        .form([("code", again.as_str())])
+        .await
+        .assert_session_present("problem");
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn someone_removed_or_without_a_say_leaves_no_way_in(app: Application) -> laravel::Result<()> {
+    let organization = organization().await?;
+    let chief = member(&organization, Role::ChiefEngineer).await?;
+    let leaving = member(&organization, Role::ChiefEngineer).await?;
+    let lowered = member(&organization, Role::ChiefEngineer).await?;
+
+    // Links someone made for themselves, before they were removed or lost their say.
+    let kept = secret(&invite(&app, &leaving, &organization, "back@example.com", "auditor").await);
+    let also = secret(&invite(&app, &lowered, &organization, "again@example.com", "auditor").await);
+    let fine = secret(&invite(&app, &chief, &organization, "fine@example.com", "auditor").await);
+    app.delete(format!(
+        "/memberships/{}",
+        membership(&organization, &leaving).await?.id
+    ))
+    .acting_as(&chief)
+    .await
+    .assert_redirect();
+    app.put(format!(
+        "/memberships/{}",
+        membership(&organization, &lowered).await?.id
+    ))
+    .acting_as(&chief)
+    .form([("role", "viewer")])
+    .await
+    .assert_redirect();
+
+    for gone in [kept, also] {
+        app.post(format!("/join/{gone}")).form(account()).await.assert_guest();
+    }
+    app.post(format!("/join/{fine}"))
+        .form(account())
+        .await
+        .assert_authenticated();
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn an_invitation_from_when_one_worked_alone_is_not_renewed(app: Application) -> laravel::Result<()> {
+    let organization = organization().await?;
+    let chief = member(&organization, Role::ChiefEngineer).await?;
+    invite(&app, &chief, &organization, "later@example.com", "chief_engineer")
+        .await
+        .assert_session_present("invitation_link");
+    let invitation = latest().await?.id;
+    let approver = member(&organization, Role::RuleApprover).await?;
+
+    // Now that others are here, a new link takes one of them too.
+    app.post(format!("/invitations/{invitation}/link"))
+        .acting_as(&chief)
+        .await
+        .assert_session_missing("invitation_link");
+    assert_eq!(
+        Invitation::find_or_fail(invitation).await?.state,
+        InvitationState::Asked
+    );
+    app.get("/dashboard")
+        .acting_as(&approver)
+        .await
+        .assert_inertia()
+        .equals("waiting.for_you.0.kind", "person");
     Ok(())
 }

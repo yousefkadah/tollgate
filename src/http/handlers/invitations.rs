@@ -52,6 +52,25 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, invitation: Invit
 pub fn with_link(redirect: Redirect, invitation: &Invitation, link: &str) -> Redirect {
     redirect.with(
         "invitation_link",
-        json!({ "id": invitation.id, "email": invitation.email, "link": link, "until": invitation.expires_at }),
+        json!({
+            "id": invitation.id,
+            "email": invitation.email,
+            "link": link,
+            "until": invitation.expires_at,
+            // Without the code whoever agreed has, the link lets nobody in.
+            "code_from": invitation.approved_by_id.is_some(),
+        }),
     )
+}
+
+/// Shows the code of whoever agreed once, on the page after this request.
+pub async fn with_code(redirect: Redirect, invitation: &Invitation, code: &str) -> laravel::Result<Redirect> {
+    let member = match invitation.user_id {
+        Some(id) => User::find(id).await?.map(|person| person.name),
+        None => None,
+    };
+    Ok(redirect.with(
+        "invitation_code",
+        json!({ "id": invitation.id, "email": invitation.email, "member": member, "code": code }),
+    ))
 }

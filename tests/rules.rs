@@ -191,7 +191,7 @@ async fn rule_pages_show_the_diff_and_replay_recent_runs(app: Application) -> la
         })
         .await?;
     }
-    let replays = app::actions::rules::replay(&version).await?;
+    let replays = app::actions::rules::replay(&version, &[project.id]).await?;
     let blocked: Vec<&str> = replays
         .iter()
         .filter(|r| !r.passes_now)

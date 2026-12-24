@@ -98,6 +98,18 @@ pub struct Tollgate {
     #[env("TOLLGATE_AZURE_DEVOPS_APP_ID")]
     pub azure_devops_app_id: Option<String>,
 
+    /// The proxies in front of Tollgate, as IP addresses or networks separated by commas, or
+    /// `*` for whichever calls it. Only they are believed about who is asking and whether
+    /// it came over HTTPS. Empty where nothing stands in front.
+    #[env("TOLLGATE_TRUSTED_PROXIES")]
+    pub trusted_proxies: Option<String>,
+
+    /// Other names Tollgate is reached by, separated by commas, such as a private one its
+    /// workers use. In production no host is answered but these, the one in `APP_URL` and
+    /// its subdomains.
+    #[env("TOLLGATE_HOSTS")]
+    pub hosts: Option<String>,
+
     /// Where an agent's model traffic goes: this application's own address, as Docker
     /// containers reach it. The relay on each run's network forwards here and nowhere
     /// else.
@@ -153,6 +165,30 @@ impl Tollgate {
         }
     }
 
+    /// The hosts Tollgate answers beside the one in `APP_URL`: the names it was given, and the
+    /// one agents in E2B reach it by.
+    pub fn other_hosts(&self) -> Vec<String> {
+        let named = self.hosts.as_deref().unwrap_or_default().split(',');
+        let reached = self.e2b_gateway_url.as_deref().unwrap_or_default();
+        named
+            .chain([reached])
+            .map(|address| host_of(address.trim()))
+            .filter(|host| !host.is_empty())
+            .collect()
+    }
+
+    /// The proxies believed about who is asking. One that is no address or network stops
+    /// Tollgate from starting, rather than being skipped.
+    pub fn trusted_proxies(&self) -> Vec<String> {
+        let listed = self.trusted_proxies.as_deref().unwrap_or_default();
+        listed
+            .split(',')
+            .map(str::trim)
+            .filter(|proxy| !proxy.is_empty())
+            .map(String::from)
+            .collect()
+    }
+
     /// Which keys model routes may use, and where each may go.
     pub fn model_keys(&self) -> KeyHosts {
         KeyHosts::read(self.model_key_hosts.as_ref().map_or("", Hidden::expose))
@@ -191,5 +227,16 @@ impl std::str::FromStr for Hidden {
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         Ok(Hidden(value.to_string()))
+    }
+}
+
+/// The host in `url`, without its scheme, port or path.
+pub fn host_of(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    match authority.rsplit_once(':') {
+        // The colons of an IPv6 address stand inside its brackets.
+        Some((host, port)) if !port.contains(']') => host.to_string(),
+        _ => authority.to_string(),
     }
 }

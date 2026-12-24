@@ -22,13 +22,19 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
     }
     let roles: Vec<Value> = Role::ALL.into_iter().map(may).collect();
     // Made by the request before this one, and never shown again.
-    let link: Option<Value> = request.session()?.get("invitation_link");
-    Ok(inertia::render("People/Index", props! { organizations, roles, link }))
+    let session = request.session()?;
+    let link: Option<Value> = session.get("invitation_link");
+    let code: Option<Value> = session.get("invitation_code");
+    Ok(inertia::render(
+        "People/Index",
+        props! { organizations, roles, link, code },
+    ))
 }
 
 async fn shown(organization: &Organization, user: &User) -> laravel::Result<Value> {
     let may_manage = user.can(OrganizationPolicy::manage_people, organization).await?;
     let people = organization.people().await?;
+    let sees_every = organization.role_of(user).await?.is_some_and(Role::sees_every_project);
     let memberships = Membership::query()
         .filter(Membership::organization_id.eq(organization.id))
         .order_by(Membership::id.asc())
@@ -79,14 +85,18 @@ async fn shown(organization: &Organization, user: &User) -> laravel::Result<Valu
                 "joined": membership.created_at,
                 "signed_in": may_manage.then_some(person.signed_in_at).flatten(),
                 "single_sign_on": person.vouched_for(),
-                "two_steps": second_step::on(person),
+                // Whose account is easier to get into is nobody else's business.
+                "two_steps": (may_manage || person.id == user.id).then(|| second_step::on(person)),
                 "tokens": tokens.get(&person.id).cloned().unwrap_or_default(),
-                // How many of the projects that aren't for everyone this person sees.
-                "limited_projects": if membership.role.sees_every_project() {
-                    limited.len()
-                } else {
-                    named.get(&person.id).map_or(0, Vec::len)
-                },
+                // How many of the projects that aren't for everyone this person sees. That
+                // there are any is only for those who see them all.
+                "limited_projects": sees_every.then(|| {
+                    if membership.role.sees_every_project() {
+                        limited.len()
+                    } else {
+                        named.get(&person.id).map_or(0, Vec::len)
+                    }
+                }),
             }))
         })
         .collect();
@@ -97,9 +107,10 @@ async fn shown(organization: &Organization, user: &User) -> laravel::Result<Valu
         "single_sign_on": people.single_sign_on,
         "may_manage": may_manage,
         "members": members,
-        "limited": limited.len(),
+        "limited": if sees_every { limited.len() } else { 0 },
         "second_person": second_person(people),
         "invitations": invitations(organization, user).await?,
+        "your_role": your_role(organization, user).await?,
     }))
 }
 
@@ -156,13 +167,43 @@ async fn invitations(organization: &Organization, user: &User) -> laravel::Resul
             "expired": invitation.expired(),
             "until": invitation.expires_at,
             "wants_link": invitation.wants_link(),
+            // Whoever agreed, who has the code the person needs.
+            "agreed_by": match invitation.approved_by_id {
+                Some(id) => User::find(id).await?.map(|person| person.name),
+                None => None,
+            },
+            "may_make_code": !asked && user.can(InvitationPolicy::make_code, &invitation).await?,
             "asked_by": invitation.asked_by.name,
             "yours": invitation.asked_by_id == user.id,
             "may_approve": asked && !invitation.expired() && user.can(InvitationPolicy::approve, &invitation).await?,
-            "may_share": !asked && user.can(InvitationPolicy::share, &invitation).await?,
+            "may_share": !asked
+                && invitation.user_id.is_none()
+                && user.can(InvitationPolicy::share, &invitation).await?,
         }));
     }
     Ok(shown)
+}
+
+/// The role a second person agreed to for `user`, until they enter that person's code.
+async fn your_role(organization: &Organization, user: &User) -> laravel::Result<Option<Value>> {
+    let offered = Invitation::query()
+        .filter(Invitation::organization_id.eq(organization.id) & Invitation::user_id.eq(user.id))
+        .latest(Invitation::id)
+        .first()
+        .await?;
+    let Some(offered) = offered.filter(|offered| offered.wants_code_of(user)) else {
+        return Ok(None);
+    };
+    let agreed_by = match offered.approved_by_id {
+        Some(id) => User::find(id).await?.map(|person| person.name),
+        None => None,
+    };
+    Ok(Some(json!({
+        "id": offered.id,
+        "role": offered.role,
+        "agreed_by": agreed_by,
+        "until": offered.expires_at,
+    })))
 }
 
 /// What a role may do, as the checks behind every page ask it.

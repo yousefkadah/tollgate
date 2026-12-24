@@ -29,6 +29,13 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         })
         .await?;
 
+    // Tokens of whoever signs in through the identity provider end some time after they did,
+    // which nobody wrote down so far. It counts from now, or their tokens would stop at once.
+    let now = laravel::now().timestamp();
+    db::query!(tx, "UPDATE users SET signed_in_at = {now} WHERE provider IS NOT NULL")
+        .update()
+        .await?;
+
     tx.schema()
         .create("invitations", |table| {
             table.id();
@@ -44,6 +51,13 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
                 .references("users")
                 .null_on_delete();
             table.string("link_hash").length(64).nullable().unique();
+            table
+                .foreign_id("link_made_by_id")
+                .nullable()
+                .references("users")
+                .null_on_delete();
+            table.string("code_hash").length(64).nullable();
+            table.integer("wrong_codes").default(0);
             table.timestamp("expires_at");
             table.timestamps();
 

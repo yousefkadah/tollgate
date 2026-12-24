@@ -176,6 +176,8 @@ export function says(entry: Entry): Said {
             return { icon: 'blocked', text: `turned down ${person}${as}`, tone: 'no', ...people };
         case 'person.withdrawn':
             return { icon: 'reverted', text: `took back what was asked for ${person}`, ...people };
+        case 'person.code_made':
+            return { icon: 'key', text: `made a new code for ${person}`, ...people };
         case 'person.link_made':
             return { icon: 'chain', text: `made a new link for ${person}`, ...people };
         case 'person.joined':

@@ -28,6 +28,7 @@ interface Waiting {
         | 'lessons'
         | 'person'
         | 'link'
+        | 'code'
         | 'route';
     id: number;
     title: string;
@@ -286,6 +287,7 @@ const kinds: Record<Waiting['kind'], { icon: IconName; says: string; action: str
     lessons: { icon: 'lessons', says: 'Learned on a run', action: 'Decide', href: () => '/lessons' },
     person: { icon: 'people', says: 'Someone to let in or give a role', action: 'Decide', href: () => '/people' },
     link: { icon: 'chain', says: 'Agreed to: send them their link', action: 'Make it', href: () => '/people' },
+    code: { icon: 'key', says: 'Your new role: enter the code', action: 'Enter it', href: () => '/people' },
     route: { icon: 'models', says: 'A model’s new address or key', action: 'Decide', href: () => '/routes' },
 };
 

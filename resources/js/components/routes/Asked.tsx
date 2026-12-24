@@ -5,12 +5,21 @@ import { Icon } from '../icons';
 
 type Values = Pick<
     ModelRoute,
-    'provider' | 'model' | 'base_url' | 'input_price' | 'output_price' | 'max_data_class' | 'credential'
+    | 'provider'
+    | 'model'
+    | 'base_url'
+    | 'input_price'
+    | 'output_price'
+    | 'max_data_class'
+    | 'credential'
+    | 'run_token_limit'
 >;
 
 /** What someone asked to change about a route, until a second person agrees. */
 export interface AskedValues {
     values: Values;
+    /** Which values these are, so that agreeing means these and no later ones. */
+    stamp: string;
     /** `null` once whoever asked has no account anymore. */
     by: string | null;
     yours: boolean;
@@ -27,10 +36,13 @@ const lines: { key: keyof Values; label: string; reach?: true }[] = [
     { key: 'model', label: 'Model' },
     { key: 'input_price', label: 'Million tokens in' },
     { key: 'output_price', label: 'Million tokens out' },
+    { key: 'run_token_limit', label: 'Tokens a run' },
 ];
 
-const said = (values: Values, key: keyof Values) =>
-    key === 'input_price' || key === 'output_price' ? dollars(values[key]) : String(values[key]);
+const said = (values: Values, key: keyof Values) => {
+    if (key === 'input_price' || key === 'output_price') return dollars(values[key]);
+    return key === 'run_token_limit' && values[key] === null ? 'No limit' : String(values[key]);
+};
 
 /** Where code would go and on whose key, before and after, for whoever may agree to it. */
 export function Asked({ route, asked }: { route: ModelRoute; asked: AskedValues }) {
@@ -71,7 +83,13 @@ export function Asked({ route, asked }: { route: ModelRoute; asked: AskedValues 
                 {asked.may_approve && (
                     <button
                         type="button"
-                        onClick={() => router.post(`/routes/${route.id}/approval`, {}, { preserveScroll: true })}
+                        onClick={() =>
+                            router.post(
+                                `/routes/${route.id}/approval`,
+                                { stamp: asked.stamp },
+                                { preserveScroll: true },
+                            )
+                        }
                         className="flex min-h-9 items-center gap-1.5 rounded-lg bg-sign px-3 font-medium text-white hover:bg-sign-deep"
                     >
                         <Icon name="check" />

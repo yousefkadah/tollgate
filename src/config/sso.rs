@@ -36,6 +36,11 @@ pub struct Sso {
 }
 
 impl Sso {
+    /// How long a sign-in holds. At least an hour: with none, nobody would ever be in.
+    pub fn holds_for(&self) -> u64 {
+        self.hours.max(1)
+    }
+
     /// Whether people join the organization with this slug through single sign-on.
     pub fn speaks_for(&self, slug: &str) -> bool {
         self.enabled() && self.organization.as_deref().map(str::trim) == Some(slug)

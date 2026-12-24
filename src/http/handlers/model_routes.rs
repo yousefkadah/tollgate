@@ -62,6 +62,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             let asked = match (&route.asked, route.asked_by_id) {
                 (Some(asked), by) => Some(json!({
                     "values": asked,
+                    "stamp": asked.stamp()?,
                     "by": match by {
                         Some(id) => User::find(id).await?.map(|user| user.name),
                         None => None,

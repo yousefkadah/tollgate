@@ -24,6 +24,12 @@ pub struct Invitation {
     /// The hash of what the link carries. The link itself is shown once and never stored.
     #[serde(skip)]
     pub link_hash: Option<String>,
+    pub link_made_by_id: Option<u64>,
+    /// The hash of the code whoever agreed tells the person themselves. It was shown once
+    /// too. None where nobody had to agree, and after too many wrong ones.
+    #[serde(skip)]
+    pub code_hash: Option<String>,
+    pub wrong_codes: i32,
     pub expires_at: Timestamp,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -44,6 +50,11 @@ impl Invitation {
         self.state == InvitationState::Open && self.user_id.is_none() && self.link_hash.is_none() && !self.expired()
     }
 
+    /// Whether a member's new role waits only for the code they enter.
+    pub fn wants_code_of(&self, user: &User) -> bool {
+        self.state == InvitationState::Open && self.user_id == Some(user.id) && !self.expired()
+    }
+
     /// Whose approval `user`'s would be, as the trust core decides, or why they can't give it.
     pub async fn approval_by(&self, user: &User) -> laravel::Result<Result<ApprovedBy, Refusal>> {
         let people = Organization::people_of(self.organization_id).await?;
@@ -57,7 +68,7 @@ impl Invitation {
 pub enum InvitationState {
     /// Someone else who approves rules has to agree first.
     Asked,
-    /// Its link works until it ends.
+    /// Its link and its code, whichever it takes, work until it ends.
     Open,
     /// They joined, or have their new role.
     Accepted,
@@ -86,7 +97,34 @@ impl InvitationPolicy {
         access(user, invitation.organization_id, Role::approves_rules).await
     }
 
+    /// Whoever is in charge makes the link of someone new, unless they have the code.
     pub async fn share(user: &User, invitation: &Invitation) -> laravel::Result<Access> {
-        access(user, invitation.organization_id, Role::manages_people).await
+        let role = access(user, invitation.organization_id, Role::manages_people).await?;
+        let approver = invitation.approved_by_id.map(|id| format!("user:{id}"));
+        Ok(
+            match people::may_share_link(approver.as_deref(), &format!("user:{}", user.id)) {
+                Err(refusal) if role.allowed() => Access::deny(refusal.to_string()),
+                _ => role,
+            },
+        )
+    }
+
+    /// Whoever agreed, and nobody else, may have another code.
+    pub async fn make_code(user: &User, invitation: &Invitation) -> laravel::Result<Access> {
+        let role = access(user, invitation.organization_id, Role::approves_rules).await?;
+        Ok(if role.allowed() && invitation.approved_by_id != Some(user.id) {
+            Access::deny("Only whoever agreed makes a new code.")
+        } else {
+            role
+        })
+    }
+
+    /// A new role is accepted by the person it is for.
+    pub async fn accept(user: &User, invitation: &Invitation) -> laravel::Result<Access> {
+        Ok(if invitation.user_id == Some(user.id) {
+            access(user, invitation.organization_id, |_| true).await?
+        } else {
+            Access::deny_as_not_found()
+        })
     }
 }

@@ -6,6 +6,7 @@ use laravel::time::Timestamp;
 use laravel::workflow::RunId;
 use serde::{Deserialize, Serialize};
 
+use crate::actions::studies;
 use crate::integrations::{DeliveryRecord, Review, TicketSource};
 use crate::models::organization::access_in;
 use crate::models::{Project, Role, RouteConsidered, User};
@@ -346,7 +347,15 @@ pub struct AgentRunPolicy;
 
 #[policy]
 impl AgentRunPolicy {
+    /// A study is a run of one project that says something about each it read, so it takes
+    /// someone who sees them all.
     pub async fn view(user: &User, run: &AgentRun) -> laravel::Result<Access> {
+        if let Some(study) = studies::done_by(run).await? {
+            let seen = Project::ids_seen_by(user).await?;
+            if !study.projects.iter().all(|project| seen.contains(&project.id)) {
+                return Ok(Access::deny_as_not_found());
+            }
+        }
         access_in(user, &Project::find_or_fail(run.project_id).await?, |_| true).await
     }
 

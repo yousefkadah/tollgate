@@ -5,13 +5,19 @@ use serde_json::{Value, json};
 use crate::actions::claude_code;
 use crate::actions::guide::{self, Guide};
 use crate::actions::project_choice::{self, Choice};
+use crate::http::middleware::holds;
 use crate::models::User;
 
 pub struct HandleInertiaRequests;
 
 impl inertia::Middleware for HandleInertiaRequests {
     async fn share(&self, request: &Request) -> laravel::Result<Props> {
-        let user: Option<User> = request.user().await?;
+        // Pages a guest may open share these too, and nothing there ends a session that no
+        // longer holds. Whoever has one is a guest here.
+        let user: Option<User> = match (request.user().await?, request.session()) {
+            (Some(user), Ok(session)) => Some(user).filter(|user| holds(user, session)),
+            (user, _) => user,
+        };
         // On the heap: this future is part of every request, also of one that goes on to
         // deliver a change, and that comes close to the end of a thread's stack.
         let (steps, helper) = Box::pin(help_for(user.as_ref())).await?;
