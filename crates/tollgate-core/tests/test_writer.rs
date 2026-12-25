@@ -446,6 +446,19 @@ fn the_next_attempt_carries_each_side_on_by_itself() {
     assert!(!place.at("carrying").exists());
 }
 
+#[test]
+fn a_file_in_place_of_a_folder_is_carried_on() {
+    let place = Place::new();
+    let whole = place.patch("whole", &place.seal, &anywhere(), |tree| {
+        fs::remove_dir_all(tree.join("src")).unwrap();
+        write(tree, "src", "one file now\n");
+    });
+    let places = named(&["tests/**"]);
+    let scratch = place.at("carrying");
+    let code = carried(&place.seal, &whole, &place.seal, &places, Side::Code, &scratch).unwrap();
+    assert_eq!(code, whole);
+}
+
 fn report(exits: &[(&str, Exit)]) -> Report {
     Report {
         seal: sha256(b"seal"),

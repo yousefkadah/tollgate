@@ -339,6 +339,19 @@ fn joined_parts_are_exactly_what_each_part_changed() {
     assert_eq!(changed, ["README.md", "docs/guide.md", "src/lib.rs", "src/more/one.rs"]);
 }
 
+#[test]
+fn a_part_may_put_a_file_in_place_of_a_folder() {
+    let step = Step::new();
+    let plan = plan(vec![part("The code", &["src/**", "src"], 1)]).unwrap();
+    let patch = step.patch("one", &anywhere(), |tree| {
+        fs::remove_dir_all(tree.join("src")).unwrap();
+        write(tree, "src", "one file now\n");
+    });
+    let part = &plan.parts()[0];
+    let joined = step.join(&[Done { part, patch: &patch }]).unwrap();
+    assert_eq!(joined.tree_hash(), patch.tree());
+}
+
 // THREAT-MODEL.md, T50.
 #[test]
 fn a_part_that_changed_what_it_doesnt_own_is_never_joined() {

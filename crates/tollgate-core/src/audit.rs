@@ -15,7 +15,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::git;
-use crate::patch::Patch;
+use crate::patch::{Patch, files_of};
 use crate::{Error, Result};
 
 /// What became of a whole change.
@@ -103,7 +103,8 @@ impl Audit {
         if !is_object_id(commit) {
             return Err(refused(format!("{commit:?} is not a full commit ID")));
         }
-        let parts = files_of(patch.bytes())?;
+        let parts =
+            files_of(patch.bytes()).ok_or_else(|| refused("the patch is empty or doesn't start with a file".into()))?;
         let mut kind = git::bare(git_dir);
         kind.args(["cat-file", "-t", commit]);
         let kind = git::output(kind, "git cat-file", None)?;
@@ -185,24 +186,6 @@ impl Drop for Index {
 /// A SHA-1 or SHA-256 object ID in lowercase hex.
 fn is_object_id(id: &str) -> bool {
     matches!(id.len(), 40 | 64) && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-/// The patch split into one part per file, each starting at its `diff --git` line.
-fn files_of(patch: &[u8]) -> Result<Vec<&[u8]>> {
-    const HEADER: &[u8] = b"diff --git ";
-    if !patch.starts_with(HEADER) {
-        return Err(refused("the patch is empty or doesn't start with a file".into()));
-    }
-    let mut starts = vec![0];
-    starts.extend(
-        patch
-            .windows(HEADER.len() + 1)
-            .enumerate()
-            .filter(|(_, window)| window[0] == b'\n' && &window[1..] == HEADER)
-            .map(|(i, _)| i + 1),
-    );
-    starts.push(patch.len());
-    Ok(starts.windows(2).map(|range| &patch[range[0]..range[1]]).collect())
 }
 
 /// The one path a part of the patch changes, as Git reads it.

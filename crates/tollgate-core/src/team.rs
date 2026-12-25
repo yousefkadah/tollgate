@@ -35,7 +35,7 @@ use crate::seal::Seal;
 use crate::structure::limits;
 use crate::test_writer::{Side, TestPlaces, coder_note, lead_note};
 use crate::ticket::is_invisible;
-use crate::tree::{Change, ChangeKind, EntryKind, Manifest, copy_file, place, refuse_git_dir, remove_tree};
+use crate::tree::{Change, ChangeKind, EntryKind, Manifest, clear, copy_file, place, refuse_git_dir, remove_tree};
 use crate::{Error, Result};
 
 /// The most agents any rules may let share one task.
@@ -665,11 +665,8 @@ fn join_in(base: &Seal, done: &[Done<'_>], out: &Path, scratch: &Path) -> Result
     let expected = base
         .manifest
         .apply(&changes.iter().map(|(_, change)| change.clone()).collect::<Vec<_>>());
-    // What is deleted goes first, so a folder can take a deleted file's place.
-    for (_, change) in changes.iter().filter(|(_, change)| change.kind != ChangeKind::Added) {
-        let target = out.join(&change.path);
-        fs::remove_file(&target).map_err(|e| Error::io(target.display().to_string(), e))?;
-    }
+    let held = changes.iter().filter(|(_, change)| change.kind != ChangeKind::Added);
+    clear(out, held.map(|(_, change)| change.path.as_str()))?;
     for (i, change) in &changes {
         if let Some(after) = change.after {
             let executable = matches!(after.kind, EntryKind::File { executable: true });

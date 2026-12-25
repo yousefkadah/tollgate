@@ -7,7 +7,8 @@
 mod common;
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
 use common::{TEST_IMAGE, TempDir, commit_all, demo_repo, docker_ready, read, write};
@@ -370,6 +371,101 @@ fn a_patch_keeps_the_bytes_it_had_in_earlier_versions() {
     );
     let applied = patch.apply(&run.seal, &run.at("applied")).unwrap();
     assert_eq!(applied.tree_hash(), Manifest::scan(&work).unwrap().tree_hash());
+}
+
+// Whoever runs Tollgate may have Git attributes for all their own repositories. They are not
+// part of the source, so the same change gives the same patch for everyone. This runs the test
+// above again as each of them.
+#[cfg(unix)]
+#[test]
+fn a_persons_own_git_attributes_change_no_patch() {
+    let settings = TempDir::new("settings");
+    for attributes in ["* text eol=lf", "* text eol=crlf", "* binary", "* -diff"] {
+        write(settings.path(), "git/attributes", attributes);
+        let again = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "a_patch_keeps_the_bytes_it_had_in_earlier_versions"])
+            .env("XDG_CONFIG_HOME", settings.path())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&again.stdout);
+        assert!(
+            again.status.success() && said.contains("1 passed"),
+            "{attributes}: {said}"
+        );
+    }
+}
+
+/// The change `work` makes to `files`, as the patch gives it.
+fn changed_by(files: &[&str], work: impl Fn(&Path)) -> Vec<String> {
+    let repo = TempDir::new("repo");
+    common::git(repo.path(), &["init", "-q"]);
+    for file in files {
+        write(repo.path(), file, &format!("{file}\n"));
+    }
+    let commit = commit_all(repo.path(), "base");
+    let run = Run::from_repo(repo, &commit);
+    work(&run.work());
+
+    let open = ScopeRules::new("repo", Some(&["**"]), &[], None).unwrap();
+    let scope = EffectiveScope::resolve(&[open]).unwrap();
+    let inspection = scope::inspect(Mode::Build, &scope, &run.seal, &run.work()).unwrap();
+    assert!(inspection.report.passed(), "{:?}", inspection.report.violations);
+    let patch = Patch::build(&run.seal, &run.work(), &inspection, &run.at("patch")).unwrap();
+    let applied = patch.apply(&run.seal, &run.at("applied")).unwrap();
+    assert_eq!(applied, Manifest::scan(&run.work()).unwrap());
+    String::from_utf8(patch.bytes().to_vec())
+        .unwrap()
+        .lines()
+        .filter(|line| line.starts_with("diff --git ") || line.contains(" file mode "))
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn a_file_may_take_the_place_of_a_folder() {
+    let changed = changed_by(&["a/b", "a/deep/er/c", "a-b", "z"], |work| {
+        fs::remove_dir_all(work.join("a")).unwrap();
+        write(work, "a", "a file\n");
+    });
+    assert_eq!(
+        changed,
+        [
+            "diff --git a/a b/a",
+            "new file mode 100644",
+            "diff --git a/a/b b/a/b",
+            "deleted file mode 100644",
+            "diff --git a/a/deep/er/c b/a/deep/er/c",
+            "deleted file mode 100644",
+        ]
+    );
+}
+
+// macOS and Windows take `Foo.rs` and `foo.rs` for one file, and so does Git there. The patch
+// has to say the same as anywhere else: one goes, the other comes.
+#[test]
+fn a_rename_in_letter_case_alone_gives_a_patch() {
+    let files = ["src/Foo.rs", "src/bar.rs", "Docs/deep/a.md", "Docs/b.md", "z"];
+    let changed = changed_by(&files, |work| {
+        fs::rename(work.join("src/Foo.rs"), work.join("src/foo.rs")).unwrap();
+        fs::rename(work.join("src/bar.rs"), work.join("src/Bar.rs")).unwrap();
+        write(work, "src/Bar.rs", "changed as well\n");
+        fs::rename(work.join("Docs"), work.join("docs")).unwrap();
+    });
+    let (gone, new) = ("deleted file mode 100644", "new file mode 100644");
+    let expected: Vec<String> = [
+        ("Docs/b.md", gone),
+        ("Docs/deep/a.md", gone),
+        ("docs/b.md", new),
+        ("docs/deep/a.md", new),
+        ("src/Bar.rs", new),
+        ("src/Foo.rs", gone),
+        ("src/bar.rs", gone),
+        ("src/foo.rs", new),
+    ]
+    .iter()
+    .flat_map(|(path, what)| [format!("diff --git a/{path} b/{path}"), what.to_string()])
+    .collect();
+    assert_eq!(changed, expected);
 }
 
 // Git refuses some names, such as `git~1`, which is `.git` on Windows. A source that has one
