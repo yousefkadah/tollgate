@@ -27,6 +27,9 @@ pub struct Github {
     pub corrupt_blobs: bool,
     /// The host's comparison lists a file no one approved.
     pub extra_file: bool,
+    /// The host's comparison lists the second of these paths as moved from the first, as it
+    /// does when their contents are alike.
+    pub moved: Option<(&'static str, &'static str)>,
     /// What the host says when it won't tell its branch rules.
     pub rules_refusal: Option<&'static str>,
     /// The open pull request: `pull`, `check_runs`, `runs`, `jobs`, `log`, `statuses`, `comments` and
@@ -131,6 +134,13 @@ fn respond(github: &Github, tree: &Mutex<Vec<Value>>, request: &Request) -> Fake
                     None => json!({ "filename": entry["path"], "status": "removed", "sha": Value::Null }),
                 })
                 .collect();
+            if let Some((from, to)) = github.moved {
+                files.retain(|file| file["status"] != "removed");
+                for file in files.iter_mut().filter(|file| file["filename"] == to) {
+                    file["status"] = "renamed".into();
+                    file["previous_filename"] = from.into();
+                }
+            }
             if github.extra_file {
                 files.push(
                     json!({ "filename": ".github/workflows/x.yml", "status": "added", "sha": git_blob_id(b"x") }),

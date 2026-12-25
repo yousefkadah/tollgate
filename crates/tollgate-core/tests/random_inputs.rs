@@ -1243,13 +1243,14 @@ fn patch_of_the_whole_tree(seal: &Seal, work: &Path, changes: &[Change], scratch
 
 // Approvals bind to a patch's bytes. Whatever is in the tree and whatever changed, they are
 // the ones a repository with every sealed file gives, and a source or work tree that changed
-// since the inspection is refused.
+// since the inspection is refused. A file in place of a folder got no patch that way, so there
+// applying it has to show that it is right.
 #[test]
 fn a_patch_has_the_bytes_the_whole_tree_gives() {
     let (mut rng, seed) = Rng::from_env();
     let base = std::env::temp_dir().join(format!("tollgate-random-patches-{}", std::process::id()));
     let _cleanup = Trees(base.clone());
-    let (mut built, mut refused, mut folders, mut links, mut tampered) = (0, 0, 0, 0, 0);
+    let (mut built, mut refused, mut files_for_folders, mut folders, mut links, mut tampered) = (0, 0, 0, 0, 0, 0);
 
     for case in 0..(iterations() / 400).max(20) {
         let dir = base.join(case.to_string());
@@ -1292,6 +1293,14 @@ fn a_patch_has_the_bytes_the_whole_tree_gives() {
         let before = patch_of_the_whole_tree(&seal, &work, &inspection.changes, &dir.join("whole"));
         let now = Patch::build(&seal, &work, &inspection, &scratch);
         assert!(!scratch.exists(), "{context}: the throwaway repository was left behind");
+        let for_a_folder = inspection.changes.iter().any(|change| {
+            change.after.is_some() && paths.iter().any(|path| path.starts_with(&format!("{}/", change.path)))
+        });
+        if let Ok(now) = &now {
+            assert_eq!(now.tree(), wanted.tree_hash(), "{context}");
+            let applied = now.apply(&seal, &dir.join("applied")).unwrap();
+            assert_eq!(applied.tree_hash(), wanted.tree_hash(), "{context}: {paths:?}");
+        }
         match (&before, &now) {
             (Some(before), Ok(now)) => {
                 assert_eq!(
@@ -1300,12 +1309,10 @@ fn a_patch_has_the_bytes_the_whole_tree_gives() {
                     "{context}: {paths:?}"
                 );
                 assert_eq!(now.bytes(), before, "{context}: {paths:?}");
-                assert_eq!(now.tree(), wanted.tree_hash(), "{context}");
-                let applied = now.apply(&seal, &dir.join("applied")).unwrap();
-                assert_eq!(applied.tree_hash(), wanted.tree_hash(), "{context}: {paths:?}");
                 built += 1;
             }
-            (None, Err(_)) => refused += 1,
+            (None, Ok(_)) if for_a_folder => files_for_folders += 1,
+            (None, Err(Error::InvalidPath { reason, .. })) if reason.starts_with("Git doesn't take") => refused += 1,
             _ => panic!("{context}: {paths:?} gave {before:?} before and {now:?} now"),
         }
         folders += usize::from(
@@ -1346,11 +1353,11 @@ fn a_patch_has_the_bytes_the_whole_tree_gives() {
         remove_tree(&dir).unwrap();
     }
     eprintln!(
-        "patches: {built} the same, {refused} refused by both, {folders} with a folder in a file's place, \
-         {links} that replace or remove a symlink, {tampered} refused after a late change"
+        "patches: {built} the same, {refused} refused by both, {files_for_folders} with a file in a folder's place, \
+         {folders} with a folder in a file's place, {links} that replace or remove a symlink, {tampered} refused after a late change"
     );
     assert!(
-        built > 10 && folders > 0 && links > 0 && tampered > 10,
+        built > 10 && files_for_folders > 0 && folders > 0 && links > 0 && tampered > 10,
         "seed {seed}: the cases ran out before testing much"
     );
 }

@@ -4,9 +4,11 @@
 //! Every command starts without the caller's `GIT_*` variables and with replace objects
 //! off. [`in_repo`] reads a person's repository and still honours their global config
 //! (for `safe.directory`, for example). [`scratch`] drives the throwaway repositories
-//! Tollgate builds patches in: no system or global config, no hooks, no ignores, and
-//! attributes read from the empty tree, so a `.gitattributes` file in the code cannot
-//! convert line endings or mark files binary. Needs Git 2.40 or newer.
+//! Tollgate builds patches in: no system or global config, no hooks and no ignores. It
+//! reads attributes from the empty tree and none from the computer, so neither a
+//! `.gitattributes` file in the code nor one of whoever runs Tollgate can convert line
+//! endings or mark files binary. Names count as they are written, also on a disk that
+//! ignores letter case. Needs Git 2.40 or newer.
 
 use std::env;
 use std::io::Write;
@@ -29,7 +31,8 @@ fn base() -> Command {
     command
         .env("GIT_NO_REPLACE_OBJECTS", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_CONFIG_NOSYSTEM", "1");
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_ATTR_NOSYSTEM", "1");
     command
 }
 
@@ -92,6 +95,9 @@ fn hermetic(command: &mut Command) {
         "core.precomposeUnicode=false",
         "core.fileMode=true",
         "core.symlinks=true",
+        // `git init` turns this on where the disk ignores letter case.
+        "core.ignoreCase=false",
+        "core.attributesFile=/dev/null",
         "core.excludesFile=/dev/null",
         "core.hooksPath=/dev/null",
         "core.fsmonitor=false",
@@ -163,4 +169,22 @@ pub(crate) fn output(mut command: Command, what: &str, input: Option<&[u8]>) -> 
         }));
     }
     Ok(output.stdout)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The system's file is where Git was installed, so a test can't put one there. It can ask
+    // Git which files it would read.
+    #[test]
+    fn git_reads_no_attributes_file_of_this_computer() {
+        let dir = env::temp_dir();
+        for (file, read) in [("GIT_ATTR_SYSTEM", ""), ("GIT_ATTR_GLOBAL", "/dev/null")] {
+            for mut command in [scratch(&dir, &dir), bare(&dir)] {
+                let output = command.args(["var", file]).output().unwrap();
+                assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), read, "{file}");
+            }
+        }
+    }
 }

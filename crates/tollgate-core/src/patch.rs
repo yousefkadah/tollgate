@@ -3,8 +3,9 @@
 //! A [`Patch`] is built from manifests, never from the agent's `.git`: what was sealed at
 //! the changed paths is copied into a throwaway repository, committed, overlaid with
 //! exactly the changes the scope check passed, and diffed with `git diff --binary`. The
-//! throwaway repository ignores every Git setting and `.gitattributes` or `.gitignore`
-//! file, so the patch is byte-exact, and its git directory sits outside the tree.
+//! throwaway repository ignores every Git setting and attributes file, also those of
+//! whoever runs Tollgate, and every `.gitattributes` or `.gitignore` file, so the patch is
+//! byte-exact, and its git directory sits outside the tree.
 //!
 //! Files that didn't change stay out of that repository: with no attributes read from the
 //! tree and no renames looked for, the bytes for a path come from its two versions alone,
@@ -23,7 +24,7 @@ use crate::git;
 use crate::hash::{Digest, sha256};
 use crate::scope::{self, Inspection};
 use crate::seal::Seal;
-use crate::tree::{self, ChangeKind, EntryKind, Manifest, copy_file, place, refuse_git_dir};
+use crate::tree::{self, EntryKind, Manifest, copy_file, place, refuse_git_dir};
 use crate::{Error, Result};
 
 /// A patch against a seal, with the tree hash applying it must give.
@@ -131,8 +132,8 @@ impl Patch {
     }
 
     fn apply_restored(&self, dest: &Path) -> Result<Manifest> {
-        if !self.is_empty() {
-            git::output(git::apply_in(dest), "git apply", Some(&self.bytes))?;
+        for step in self.steps().iter().filter(|step| !step.is_empty()) {
+            git::output(git::apply_in(dest), "git apply", Some(step))?;
         }
         let manifest = Manifest::scan(dest)?;
         if manifest.tree_hash() != self.tree {
@@ -144,6 +145,45 @@ impl Patch {
         }
         Ok(manifest)
     }
+
+    /// The patch as what it deletes and everything else, to apply in that order.
+    ///
+    /// Before Git touches any file it refuses to add one whose name is taken. Where names that
+    /// differ only in letter case are one file, as on macOS, a file with such a new name would
+    /// be in its own way.
+    fn steps(&self) -> [Vec<u8>; 2] {
+        let deletes = |file: &&[u8]| {
+            let second = file.split(|byte| *byte == b'\n').nth(1);
+            second.is_some_and(|line| line.starts_with(b"deleted file mode "))
+        };
+        match files_of(&self.bytes) {
+            Some(files) => {
+                let (deleted, rest): (Vec<&[u8]>, Vec<&[u8]>) = files.into_iter().partition(deletes);
+                [deleted.concat(), rest.concat()]
+            }
+            // Git says what is wrong with it.
+            None => [Vec::new(), self.bytes.clone()],
+        }
+    }
+}
+
+/// `patch` split into one part per file, each starting at its `diff --git` line, or `None` if
+/// it doesn't start with one.
+pub(crate) fn files_of(patch: &[u8]) -> Option<Vec<&[u8]>> {
+    const HEADER: &[u8] = b"diff --git ";
+    if !patch.starts_with(HEADER) {
+        return None;
+    }
+    let mut starts = vec![0];
+    starts.extend(
+        patch
+            .windows(HEADER.len() + 1)
+            .enumerate()
+            .filter(|(_, window)| window[0] == b'\n' && &window[1..] == HEADER)
+            .map(|(i, _)| i + 1),
+    );
+    starts.push(patch.len());
+    Some(starts.windows(2).map(|range| &patch[range[0]..range[1]]).collect())
 }
 
 fn diff(
@@ -162,7 +202,7 @@ fn diff(
     };
 
     let sealed = seal.restore_only(inspection.changes.iter().map(|change| change.path.as_str()), &tree)?;
-    run(&["init", "--quiet"])?;
+    run(&["init", "--quiet", "--template="])?;
     check_names(&seal.manifest, || {
         let mut command = git::scratch(&git_dir, &tree);
         command.env("GIT_INDEX_FILE", scratch.join("names"));
@@ -171,13 +211,11 @@ fn diff(
     run(&["add", "--all", "--force"])?;
     run(&["commit", "--quiet", "--no-verify", "--allow-empty", "-m", "sealed"])?;
 
+    tree::clear(&tree, sealed.iter().map(|(path, _)| path))?;
     for change in &inspection.changes {
-        let target = place(&tree, &change.path)?;
-        if change.kind != ChangeKind::Added {
-            fs::remove_file(&target).map_err(|e| Error::io(target.display().to_string(), e))?;
-        }
         if let Some(after) = change.after {
             let executable = matches!(after.kind, EntryKind::File { executable: true });
+            let target = place(&tree, &change.path)?;
             copy_file(&work_tree.join(&change.path), &target, executable)?;
         }
     }
@@ -190,6 +228,9 @@ fn diff(
         });
     }
 
+    // From an empty index: Git asks the disk whether a file it knows is still there, and a disk
+    // that ignores letter case says so of `Foo.rs` when only `foo.rs` is.
+    run(&["read-tree", "--empty"])?;
     run(&["add", "--all", "--force"])?;
     run(&[
         "diff",

@@ -20,6 +20,13 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - **A run's change is ready for its checks sooner.** Once the agent was done, working out the exact patch took one to two minutes with 33,000 files, even for one changed line. Now it takes about 5 seconds, and the patch is the same, byte for byte.
 - An approval checks what it did before: every file, when you approve and again before the change is delivered. If the source was changed on disk meanwhile, approving says so.
 
+**Moved and renamed files**
+
+- **An agent may put a file where a folder was.** Such a run used to fail with "File exists" once the agent was done.
+- **An agent may rename a file or folder in letter case alone,** such as `Foo.rs` to `foo.rs`. On a Mac such a run used to fail with "File exists" or because the patched tree was another. The command that puts the change on a branch in your own repository works for it too.
+- **A moved file is delivered to GitHub and GitLab.** They list a file that moved once, so Tollgate counted fewer files than you had approved and stopped the delivery.
+- **Your own Git attributes no longer count.** A line such as `* text eol=lf` in `~/.config/git/attributes` could change a run's patch.
+
 ## 1.0.0 (December 2026)
 
 The first stable release. A whole team can use Tollgate now: invite people in the browser, choose who sees which project, and read who did what on one page. It runs on a server of your own with one Compose file and a backup every day. What you build on it goes on working in every 1.x. A person still approves every change.

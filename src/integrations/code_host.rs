@@ -166,8 +166,10 @@ struct Upload {
     kind: StoredChangeKind,
 }
 
+/// The files to send for `changes`, the deleted ones first: GitLab carries out a commit's
+/// actions one by one, and a file can take the place of a folder.
 fn uploads(changes: &[StoredChange], patched: &Path) -> laravel::Result<Vec<Upload>> {
-    changes
+    let mut uploads = changes
         .iter()
         .map(|change| {
             let content = match change.kind {
@@ -195,7 +197,9 @@ fn uploads(changes: &[StoredChange], patched: &Path) -> laravel::Result<Vec<Uplo
                 kind: change.kind,
             })
         })
-        .collect()
+        .collect::<laravel::Result<Vec<_>>>()?;
+    uploads.sort_by_key(|upload| upload.content.is_some());
+    Ok(uploads)
 }
 
 /// What has to change for a branch that holds `delivered` to hold `approved` instead, both
@@ -380,30 +384,18 @@ async fn deliver_to_github(
         ])
         .await?;
     let compare: Value = expect_success(response, provider, "compare the commit with its base")?.json()?;
-    let reported: BTreeMap<String, (String, Option<String>)> = compare["files"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|file| {
-            (
-                file["filename"].as_str().unwrap_or_default().to_string(),
-                (
-                    file["status"].as_str().unwrap_or_default().to_string(),
-                    file["sha"].as_str().map(String::from),
-                ),
-            )
-        })
-        .collect();
-    check_delivered(
-        provider,
-        uploads,
-        |path| {
-            reported
-                .get(path)
-                .map(|(status, sha)| (status == "removed", sha.clone()))
-        },
-        reported.len(),
-    )?;
+    let mut reported: BTreeMap<String, (bool, Option<String>)> = BTreeMap::new();
+    for file in compare["files"].as_array().into_iter().flatten() {
+        let status = file["status"].as_str().unwrap_or_default();
+        if status == "renamed" {
+            let gone = file["previous_filename"].as_str().unwrap_or_default();
+            reported.entry(gone.to_string()).or_insert((true, None));
+        }
+        let path = file["filename"].as_str().unwrap_or_default().to_string();
+        let blob = file["sha"].as_str().map(String::from);
+        reported.insert(path, (status == "removed", blob));
+    }
+    check_delivered(provider, uploads, |path| reported.get(path).cloned(), reported.len())?;
 
     if let Some(onto) = proposal.onto {
         // Not forced, so GitHub refuses if the branch moved.
@@ -542,6 +534,10 @@ async fn verify_on_gitlab(
     let compare: Value = expect_success(response, provider, "compare the commit with its base")?.json()?;
     let mut reported: BTreeMap<String, (bool, Option<String>)> = BTreeMap::new();
     for diff in compare["diffs"].as_array().into_iter().flatten() {
+        if diff["renamed_file"].as_bool() == Some(true) {
+            let gone = diff["old_path"].as_str().unwrap_or_default();
+            reported.entry(gone.to_string()).or_insert((true, None));
+        }
         let deleted = diff["deleted_file"].as_bool().unwrap_or(false);
         let path = if deleted { &diff["old_path"] } else { &diff["new_path"] };
         reported.insert(path.as_str().unwrap_or_default().to_string(), (deleted, None));
@@ -562,7 +558,8 @@ async fn verify_on_gitlab(
 }
 
 /// The host's view of the commit must be exactly the approved change: the same paths,
-/// deletions where approved, and each file's blob ID equal to the approved bytes'.
+/// deletions where approved, and each file's blob ID equal to the approved bytes'. A host may
+/// list a file that moved once; `reported` has both its paths.
 fn check_delivered(
     provider: Provider,
     uploads: &[Upload],

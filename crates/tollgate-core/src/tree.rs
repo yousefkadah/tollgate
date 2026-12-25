@@ -383,6 +383,26 @@ pub(crate) fn refuse_git_dir(path: &str) -> Result<()> {
     Ok(())
 }
 
+/// Removes the files at the repo-relative `paths` under `root`, and every folder that leaves
+/// empty.
+///
+/// Done before anything is written, so that a file can take the place of such a folder. It
+/// also lets a name change in letter case alone where the disk takes both names for one, as
+/// on macOS: writing to the old file or into the old folder would keep the old name.
+pub(crate) fn clear<'a>(root: &Path, paths: impl Iterator<Item = &'a str>) -> Result<()> {
+    for path in paths {
+        let target = root.join(path);
+        fs::remove_file(&target).map_err(|e| Error::io(target.display().to_string(), e))?;
+        for folder in target.ancestors().skip(1).take_while(|folder| *folder != root) {
+            // It still holds something, and so do the ones above it.
+            if fs::remove_dir(folder).is_err() {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Creates the parent directories of the repo-relative `path` under `root` and returns
 /// its full path. Never follows a symlink.
 pub(crate) fn place(root: &Path, path: &str) -> Result<PathBuf> {

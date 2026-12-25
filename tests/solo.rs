@@ -12,8 +12,8 @@ use app::actions::{journal, own_computer, projects, rules, runs};
 use app::config::tollgate::Tollgate;
 use app::http::handlers::setups;
 use app::models::{
-    AgentRun, CodeHost, Integration, Membership, Organization, OrganizationEvent, Project, Provider, Role,
-    RuleDocument, RuleLevel, RuleSet, RuleStatus, RuleVersion, RunStatus, User,
+    AgentRun, Approval, CodeHost, Integration, Membership, Organization, OrganizationEvent, Project, Provider, Role,
+    RuleDocument, RuleLevel, RuleSet, RuleStatus, RuleVersion, RunMode, RunStatus, User,
 };
 use laravel::model::{create, update};
 use laravel::process;
@@ -683,5 +683,74 @@ async fn one_person_goes_from_nothing_to_a_delivered_change(app: Application) ->
     let viewer = member(&organization, Role::Viewer).await?;
     let page = app.get(format!("/runs/{}", run.id)).acting_as(&viewer).await;
     assert_eq!(page.assert_inertia().prop("takeHome"), Some(&Value::Null));
+    Ok(())
+}
+
+// Where the disk ignores letter case, as on macOS, Git takes a file's new name for one that is
+// already there. The command has to work there too.
+#[laravel::test(app = common::app)]
+async fn the_command_takes_home_files_that_only_changed_their_name(_app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let organization = Organization::factory().create().await?;
+    let repo = demo_repo(&mut scratch);
+    for folder in ["Docs/deep", "src/parts"] {
+        fs::create_dir_all(repo.join(folder)).unwrap();
+    }
+    for file in ["Docs/b.md", "Docs/deep/a.md", "src/It's [Old].rs", "src/parts/one.rs"] {
+        fs::write(repo.join(file), format!("{file}\n")).unwrap();
+    }
+    common::git(&repo, &["add", "--all"]);
+    common::git(&repo, &["commit", "--quiet", "-m", "more"]);
+    let project = common::project(&organization, &repo, &["true"]).await?;
+    let engineer = member(&organization, Role::Engineer).await?;
+    let version = common::active_rules(&organization, common::org_rules()).await?;
+    let run = create!(AgentRun {
+        project_id: project.id,
+        requested_by_id: engineer.id,
+        ticket: "Tidy the names",
+        mode: RunMode::Build,
+        status: RunStatus::Queued,
+        rule_version_ids: vec![version.id],
+        agent: "command",
+        base_ref: "main",
+    })
+    .await?;
+    let run = common::verify_work(run.id, |tree| {
+        fs::rename(tree.join("Docs"), tree.join("docs")).unwrap();
+        fs::rename(tree.join("src/It's [Old].rs"), tree.join("src/it's [old].rs")).unwrap();
+        fs::remove_dir_all(tree.join("src/parts")).unwrap();
+        fs::write(tree.join("src/parts"), "one file now\n").unwrap();
+    })
+    .await?;
+    let approval = create!(Approval {
+        agent_run_id: run.id,
+        approver_id: engineer.id,
+        candidate_hash: runs::propose_candidate(run.id).await?,
+        created_at: laravel::now(),
+    })
+    .await?;
+    assert!(runs::deliver(run.id, approval.id).await?);
+
+    let run = AgentRun::find_or_fail(run.id).await?;
+    let command = runs::take_home(&run, &project).unwrap();
+    let taken = std::process::Command::new("sh").args(["-c", &command]).output()?;
+    assert!(
+        taken.status.success(),
+        "{command}: {}",
+        String::from_utf8_lossy(&taken.stderr)
+    );
+    let files = ".github/CODEOWNERS\nREADME.md\ndocs/b.md\ndocs/deep/a.md\nsrc/it's [old].rs\nsrc/lib.rs\nsrc/parts\ntests/add.rs";
+    assert_eq!(common::git_output(&repo, &["ls-files"]), files);
+    assert_eq!(common::git_output(&repo, &["ls-files", "--others", "--modified"]), "");
+    let names = |folder: &str| {
+        let mut names: Vec<_> = fs::read_dir(repo.join(folder))
+            .unwrap()
+            .map(|item| item.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names("src"), ["it's [old].rs", "lib.rs", "parts"]);
+    assert!(names("").contains(&"docs".to_string()));
     Ok(())
 }

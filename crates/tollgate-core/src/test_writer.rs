@@ -23,7 +23,7 @@ use crate::scope::{Inspection, ScopeReport};
 use crate::seal::Seal;
 use crate::structure::limits;
 use crate::team::Standing;
-use crate::tree::{Change, EntryKind, Manifest, copy_file, place, remove_tree};
+use crate::tree::{Change, EntryKind, Manifest, clear, copy_file, place, remove_tree};
 use crate::verify::{Checks, Report};
 use crate::{Error, Result};
 
@@ -341,13 +341,11 @@ fn carry(source: &Seal, change: &Patch, base: &Seal, places: &TestPlaces, side: 
         .filter(|change| places.side(&change.path) == side)
         .collect();
     base.restore(&tree)?;
-    // What is deleted goes first, so a folder can take a deleted file's place.
-    for change in &kept {
-        if base.manifest.get(&change.path).is_some() {
-            let target = tree.join(&change.path);
-            fs::remove_file(&target).map_err(|e| Error::io(target.display().to_string(), e))?;
-        }
-    }
+    let held = kept
+        .iter()
+        .map(|change| change.path.as_str())
+        .filter(|path| base.manifest.get(path).is_some());
+    clear(&tree, held)?;
     for change in &kept {
         if let Some(after) = change.after {
             let executable = matches!(after.kind, EntryKind::File { executable: true });
