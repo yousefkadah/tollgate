@@ -2,6 +2,10 @@
 
 What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](docs/DECISIONS.md) says why.
 
+## Not released yet
+
+- **A rename in letter case alone also comes back from another machine and works in a team.** On a Mac a folder renamed from `Docs` to `docs` by an agent on another machine was refused as another tree. In a team, an agent that renamed its own file this way was told that two agents had changed it.
+
 ## 1.1.0 (December 2026)
 
 Ready security lists: what keeps a login, a super admin or a newsletter safe goes to the agent with its task, and another agent holds the change against it before you approve. Big repositories are much faster, and files that move or change the case of their name are delivered. A person still approves every change.

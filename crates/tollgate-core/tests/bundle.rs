@@ -72,6 +72,31 @@ fn changes_round_trip_to_the_same_tree() {
     assert_eq!(fs::read_link(copy.join("lib")).unwrap().to_str(), Some("../elsewhere"));
 }
 
+// Where the disk ignores letter case, as on macOS, a folder that is still there would keep its
+// old name.
+#[test]
+fn a_rename_in_letter_case_alone_comes_back() {
+    let dir = TempDir::new("bundle-letter-case");
+    let (sealed, work, copy) = (
+        dir.path().join("sealed"),
+        dir.path().join("work"),
+        dir.path().join("copy"),
+    );
+    fs::create_dir(&sealed).unwrap();
+    for file in ["Docs/deep/a.md", "Docs/b.md", "src/Foo.rs", "src/bar.rs"] {
+        write(&sealed, file, file);
+    }
+    let seal = seal_of(&sealed);
+    seal.restore(&work).unwrap();
+    fs::rename(work.join("Docs"), work.join("docs")).unwrap();
+    fs::rename(work.join("src/Foo.rs"), work.join("src/foo.rs")).unwrap();
+
+    let bundle = Bundle::from_bytes(&Bundle::changes(&seal.manifest, &work).unwrap().to_bytes()).unwrap();
+    let applied = bundle.apply(&seal, &copy).unwrap();
+    let paths: Vec<&str> = applied.iter().map(|(path, _)| path).collect();
+    assert_eq!(paths, ["docs/b.md", "docs/deep/a.md", "src/bar.rs", "src/foo.rs"]);
+}
+
 // A whole tree goes to a worker the same way, and unpacks to exactly the seal.
 #[test]
 fn a_whole_tree_unpacks_to_the_seal() {
