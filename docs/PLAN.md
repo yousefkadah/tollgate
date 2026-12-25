@@ -742,7 +742,7 @@ Acceptance tests:
 - [x] The core reads files on several threads
 - [x] A run's patch is built from the changed files alone, with the same bytes (0105)
 - [x] A file may take a folder's place or change its name in letter case alone, and the computer's own Git attributes don't count (0107)
-- [ ] A release with V34
+- [x] A release with V34: [v1.1.0](https://github.com/yousefkadah/tollgate/releases/tag/v1.1.0)
 
 Acceptance tests:
 
@@ -767,7 +767,7 @@ Acceptance tests:
 - [x] A check-up of a project they already have, with a run to fix each open point
 - [x] A Security page with the lists and a picture to try a task with
 - [ ] Lists of an organization's own
-- [ ] A release with V35
+- [x] A release with V35: [v1.1.0](https://github.com/yousefkadah/tollgate/releases/tag/v1.1.0)
 
 Acceptance tests:
 
