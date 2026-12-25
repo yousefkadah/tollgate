@@ -33,7 +33,7 @@ See [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) for the threats Tollgate is des
 Each release archive and its `SHA256SUMS` file carry a SLSA build provenance attestation, signed through Sigstore by the workflow that built them. Check one before running it:
 
 ```sh
-gh attestation verify tollgate-v1.0.0-x86_64-unknown-linux-gnu.tar.gz --repo yousefkadah/tollgate
+gh attestation verify tollgate-v1.1.0-x86_64-unknown-linux-gnu.tar.gz --repo yousefkadah/tollgate
 ```
 
 The images a release publishes, for the server and the agents, carry the same attestation. Check one by its digest, as given in the release notes:

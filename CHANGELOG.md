@@ -2,7 +2,9 @@
 
 What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](docs/DECISIONS.md) says why.
 
-## Not released yet
+## 1.1.0 (December 2026)
+
+Ready security lists: what keeps a login, a super admin or a newsletter safe goes to the agent with its task, and another agent holds the change against it before you approve. Big repositories are much faster, and files that move or change the case of their name are delivered. A person still approves every change.
 
 **Ready security lists**
 
@@ -26,6 +28,18 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - **An agent may rename a file or folder in letter case alone,** such as `Foo.rs` to `foo.rs`. On a Mac such a run used to fail with "File exists" or because the patched tree was another. The command that puts the change on a branch in your own repository works for it too.
 - **A moved file is delivered to GitHub and GitLab.** They list a file that moved once, so Tollgate counted fewer files than you had approved and stopped the delivery.
 - **Your own Git attributes no longer count.** A line such as `* text eol=lf` in `~/.config/git/attributes` could change a run's patch.
+
+**Tried for real, and not yet**
+
+- The security check and the check-up were tried with made-up answers, not yet with a real model.
+- The times for big repositories were measured on a made-up one with 33,000 files, on a busy Mac.
+- Moved files were delivered to stand-ins for GitHub and GitLab, not yet to the real ones.
+- A rename in letter case alone may still be refused in two cases: a folder that comes back from a worker on a Mac, and a file renamed by one agent of a team. We are checking both. Nothing wrong is delivered.
+- What 1.0.0 hadn't tried is still so, and nobody outside the project has reviewed the threat model yet.
+
+**Upgrading from 1.0.0**
+
+Stop Tollgate and back up your database. Unpack the new release beside the old one, copy your `.env` into it, and replace its empty `storage` folder with yours. Then run `./tollgate migrate`, and `./tollgate serve`. On a server, [docs/SERVER.md](docs/SERVER.md) has the steps. A database can't go back to 1.0.0 afterwards. Your rules stay as they are: no agent checks the security points by itself until they name one.
 
 ## 1.0.0 (December 2026)
 
