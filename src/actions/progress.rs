@@ -4,11 +4,12 @@
 
 use std::collections::BTreeMap;
 
-use laravel::db::Builder;
+use laravel::db::{self, Builder, col};
 use laravel::time::{Timestamp, ToSpan};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::actions::agents::Agent;
 use crate::actions::teams;
 use crate::integrations::OutcomeState;
 use crate::models::{AgentRun, CodeHost, RunEvent, RunMode, RunStatus};
@@ -210,11 +211,51 @@ pub async fn of_each(runs: &[AgentRun], hosts: &BTreeMap<u64, CodeHost>) -> lara
         .collect())
 }
 
+/// How many of the last runs say how long a step takes, and how few of them say nothing yet.
+const MEASURED: u64 = 20;
+const TOO_FEW: usize = 2;
+
+/// How many seconds the `step` usually took, `agent` or `verified`, when `agent` last worked in
+/// `project`: the middle one of its last runs. `None` for any other step, while too few runs
+/// got through it, and for an agent on someone's own computer, whose person sets the pace.
+pub async fn usually(project: u64, agent: &str, step: &str) -> laravel::Result<Option<i64>> {
+    let (from, to) = match step {
+        "agent" if agent != Agent::OWN_COMPUTER => ("sealed", "agent.finished"),
+        "verified" => ("scope.checked", "verified"),
+        _ => return Ok(None),
+    };
+    let ended = [DONE.as_slice(), AWAITING.as_slice(), STOPPED.as_slice()].concat();
+    // Agents that share a task take turns, which says nothing of one that works alone.
+    let runs = among(&[project], &ended)
+        .filter(AgentRun::agent.eq(agent) & AgentRun::team.eq(false) & AgentRun::tests_first.eq(false))
+        .latest(AgentRun::id)
+        .limit(MEASURED)
+        .pluck(AgentRun::id)
+        .await?;
+    let events = RunEvent::query()
+        .filter(RunEvent::agent_run_id.is_in(runs.clone()) & RunEvent::kind.is_in([from, to]))
+        .get()
+        .await?;
+    let at = |run: u64, kind: &str| {
+        events
+            .iter()
+            .find(|event| event.agent_run_id == run && event.kind == kind)
+            .and_then(|event| event.created_at)
+    };
+    let mut took: Vec<i64> = runs
+        .into_iter()
+        .filter_map(|run| Some(at(run, to)?.as_second() - at(run, from)?.as_second()))
+        .collect();
+    took.sort_unstable();
+    Ok((took.len() > TOO_FEW).then(|| took[took.len() / 2]))
+}
+
 /// The runs that need nobody now: queued, at work, or approved and being delivered.
 pub const IN_PROGRESS: [RunStatus; 3] = [RunStatus::Queued, RunStatus::Running, RunStatus::Approved];
 const AWAITING: [RunStatus; 2] = [RunStatus::AwaitingApproval, RunStatus::AwaitingPlan];
 const DONE: [RunStatus; 2] = [RunStatus::Delivered, RunStatus::Completed];
-const STOPPED: [RunStatus; 5] = [
+/// The runs a rule, a check, an error or a person ended before anything was delivered.
+pub const STOPPED: [RunStatus; 5] = [
     RunStatus::Rejected,
     RunStatus::Failed,
     RunStatus::Blocked,
@@ -229,18 +270,31 @@ pub struct Counts {
     /// Changes that wait for an approval, and plans that wait for someone to start them.
     pub awaiting_approval: u64,
     pub done_this_week: u64,
+    /// Those that nobody tried again so far.
     pub stopped_this_week: u64,
 }
 
 pub async fn counts(projects: &[u64]) -> laravel::Result<Counts> {
     let week = (laravel::now() - 7.days()).timestamp();
-    let lately = AgentRun::updated_at.ge(week);
     Ok(Counts {
         in_progress: among(projects, &IN_PROGRESS).count().await?,
         awaiting_approval: among(projects, &AWAITING).count().await?,
-        done_this_week: among(projects, &DONE).filter(lately.clone()).count().await?,
-        stopped_this_week: among(projects, &STOPPED).filter(lately).count().await?,
+        done_this_week: done(projects, week).await?.len() as u64,
+        stopped_this_week: turned_back(projects, week).count().await?,
     })
+}
+
+/// The runs of `projects` that stopped since `since` and that nobody tried again. One that was
+/// lives on in the run that does.
+pub fn turned_back(projects: &[u64], since: Timestamp) -> Builder<AgentRun> {
+    let next = AgentRun::query()
+        .filter(AgentRun::previous_run_id.is_not_null())
+        .select_column(AgentRun::previous_run_id);
+    let anew = AgentRun::query()
+        .filter(AgentRun::tries_again_run_id.is_not_null())
+        .select_column(AgentRun::tries_again_run_id);
+    among(projects, &STOPPED)
+        .filter(AgentRun::updated_at.ge(since) & AgentRun::id.is_not_in(next) & AgentRun::id.is_not_in(anew))
 }
 
 fn among(projects: &[u64], statuses: &[RunStatus]) -> Builder<AgentRun> {
@@ -266,19 +320,12 @@ const QUARTER_SECONDS: i64 = 15 * 60;
 /// The quarter hours since `since` in which runs of `projects` were done or stopped,
 /// oldest first. A delivery counts when it was made, whatever happened to it later.
 pub async fn history(projects: &[u64], since: Timestamp) -> laravel::Result<Vec<Quarter>> {
-    let delivered = among(projects, &[RunStatus::Delivered]).select_column(AgentRun::id);
-    let deliveries = RunEvent::query()
-        .filter(
-            RunEvent::agent_run_id.is_in(delivered) & RunEvent::kind.eq("delivered") & RunEvent::created_at.ge(since),
-        )
-        .pluck(RunEvent::created_at)
-        .await?;
-    let completed = ended(projects, &[RunStatus::Completed], since).await?;
+    let done = done(projects, since).await?;
     let stopped = ended(projects, &STOPPED, since).await?;
 
     let mut quarters: BTreeMap<i64, (u32, u32)> = BTreeMap::new();
     let start = |at: &Timestamp| at.as_second().div_euclid(QUARTER_SECONDS) * QUARTER_SECONDS;
-    for at in deliveries.iter().flatten().chain(&completed) {
+    for at in &done {
         quarters.entry(start(at)).or_default().0 += 1;
     }
     for at in &stopped {
@@ -291,6 +338,46 @@ pub async fn history(projects: &[u64], since: Timestamp) -> laravel::Result<Vec<
             Some(Quarter { at, done, stopped })
         })
         .collect())
+}
+
+/// When each run of `projects` that is done since `since` was: a delivery when it was made, as
+/// the journal says, since what is read about its request later is written to the run too.
+async fn done(projects: &[u64], since: Timestamp) -> laravel::Result<Vec<Timestamp>> {
+    let delivered = among(projects, &[RunStatus::Delivered]).select_column(AgentRun::id);
+    let mut done: Vec<Timestamp> = RunEvent::query()
+        .filter(
+            RunEvent::agent_run_id.is_in(delivered) & RunEvent::kind.eq("delivered") & RunEvent::created_at.ge(since),
+        )
+        .pluck(RunEvent::created_at)
+        .await?
+        .into_iter()
+        .flatten()
+        .collect();
+    done.extend(ended(projects, &[RunStatus::Completed], since).await?);
+    Ok(done)
+}
+
+/// When something last happened in each of `runs`, by their journals.
+pub async fn last_happened(runs: &[AgentRun]) -> laravel::Result<BTreeMap<u64, Timestamp>> {
+    #[derive(db::FromRow)]
+    struct Last {
+        agent_run_id: u64,
+        at: Option<Timestamp>,
+    }
+    let ids: Vec<u64> = runs.iter().map(|run| run.id).collect();
+    let events: Vec<Last> = db::table("run_events")
+        .filter(col("agent_run_id").is_in(ids))
+        .select(("agent_run_id", col("created_at").max().alias("at")))
+        .group_by(["agent_run_id"])
+        .get()
+        .await?;
+    let mut last: BTreeMap<u64, Timestamp> = runs.iter().map(|run| (run.id, run.created_at)).collect();
+    last.extend(
+        events
+            .into_iter()
+            .filter_map(|event| Some((event.agent_run_id, event.at?))),
+    );
+    Ok(last)
 }
 
 async fn ended(projects: &[u64], statuses: &[RunStatus], since: Timestamp) -> laravel::Result<Vec<Timestamp>> {

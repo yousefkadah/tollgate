@@ -9,7 +9,7 @@ Tollgate is an open-source control plane for AI coding agents. A chief engineer 
 What it does today:
 
 - **The gate.** Agents run in a sandbox under your rules: Claude Code, Codex CLI, Gemini CLI or any Agent Client Protocol agent. Tollgate checks the result itself, and people approve the exact change, decline it or send it back.
-- **For one developer.** Set it up from a link, have your own Claude Code prepare your projects, or add one from a folder or a repository yourself, run Claude Code on your own plan, and see on a dashboard what waits for you. A live map shows where every agent is now. On every page you can ask an AI, such as your own Claude Code, which answers and fills in the forms for you to check.
+- **For one developer.** Set it up from a link, have your own Claude Code prepare your projects, or add one from a folder or a repository yourself, run Claude Code on your own plan, and see on a live road where every agent is, what waits for you and what to do next. On every page you can ask an AI, such as your own Claude Code, which answers and fills in the forms for you to check.
 - **Several projects, clearly apart.** One switcher narrows every page to a project, shows which ones need you, and each project has its own mark and its own dashboard.
 - **A team of agents on one task.** One agent plans, you start the plan, several work at once on their own parts, and you approve one change.
 - **Agents that learn your project.** What one agent finds out the hard way, the next one starts with, once you approved its change and kept the lesson.
@@ -23,9 +23,9 @@ What it does today:
 
 Tried for real, and not yet: a run has gone from an issue on GitHub, through Claude Code on a Claude plan, to a draft pull request there, and a comment on that pull request led to a second attempt on it. Codex on a ChatGPT plan and the setup helper's chat haven't met the real services yet, and the other integrations and model providers are tested against faked ones. An outside review of the threat model and a tested disclosure process are still to come. [CHANGELOG.md](CHANGELOG.md) says what is new, and [docs/PLAN.md](docs/PLAN.md) what is left.
 
-![Tollgate's live map: work comes in from GitHub, Jira and Sentry to Tollgate in the middle, which sends sealed copies to the agents, their changes to your checks and the results to you. Marks show what runs by itself, what needs a person, and how many runs are at each place.](site/live-map.svg)
+![The live road on Tollgate's dashboard: garages for the projects, sandboxes where agents work, an arch for the rules, a hall for the checks, and your gate before the bridge to GitHub. Each truck is a run. Two wait at the gate, and a list beside the road opens them.](site/live-road.jpg)
 
-*The live map on the dashboard, drawn from your own runs. With a tracker and a code host connected, seven of the ten steps run by themselves; a person starts the work, approves the exact change and merges it. Turn on Autopilot and marked tickets start by themselves too, which leaves approving and merging.*
+*The live road on the dashboard, here with made-up projects. Every truck is a run, and nothing passes the gate without a person's yes.*
 
 ## Why
 
@@ -277,11 +277,25 @@ cargo run -- tollgate:project acme demo --repo ../my-repo \
 cargo run -- tollgate:run 1 --ticket 'Fix the bug' --as engineer@example.com
 ```
 
-You land on the **dashboard**. It lists what waits for you, each with the one button that opens it: a change to approve, a run that needs your own Claude Code, rules a colleague proposed, a proposal to start. Beside that it shows the runs under way with how far each has got, what the last two weeks' runs ended with, the changes delivered lately with their pull requests, and how much of your Claude or ChatGPT plan and of the month's budget is used. A change is listed as yours only if you may approve it now, by the same check as on its own page (0063). The menu is down the left side: it shrinks to icons, and slides in on a phone.
+You land on the **dashboard**, on a **live road** (0108). Each project is a garage, each run is a truck, and the gate at the bridge is you. Trucks drive when their run goes on: from the garage to a sandbox, under the arch of your rules, through the checks to your gate, and over the bridge to GitHub or GitLab. Press anything to see more and to act:
+
+| Press | You see | You can |
+|---|---|---|
+| The gate | Everything that waits for you | Open each one, to review, read or start it |
+| A truck | Where the run is, how long that has taken and how long it usually takes | Review it, watch it work, or ask the AI about it |
+| Turned back | What a rule, a check or a person stopped this week, and why | Try the task again, with the reason in front of you |
+| A code host | The pull requests that went out, and which were merged | Open them there |
+| A garage | A project's runs | Start one there, or see only that project |
+
+After a while away, it says what happened since you last looked, and the trucks drive from where you saw them to where they are now. A change is listed as yours only if you may approve it now, by the same check as on its own page (0063), and you approve on that page, never on the road. Below the road are what the last two weeks' runs ended with, and how much of your Claude or ChatGPT plan and of the month's budget is used. The menu is down the left side: it shrinks to icons, and slides in on a phone.
 
 With more than one project, the **project switcher** at the top of the menu narrows the dashboard, Runs, Proposals, Lessons, Structure, Security, Autopilot, Rules and Metrics to one of them. The choice stays from page to page and is in the page's link. Beside each project the switcher shows how much waits for you there and how much is under way. *All projects* gives each a card on the dashboard, those that need you first; one project's dashboard adds the projects it works with and the rules that hold there, and says when more waits for you elsewhere. Every run, proposal, ticket and rule set carries its project's mark, two letters and a color. The switcher only narrows what you may see anyway (0090).
 
-The dashboard also has a **live map** with two views. *Whole system* shows everything Tollgate connects, from where the work comes in to the look back two weeks after a merge: ten steps, which of them run by themselves, which need a person, which aren't connected yet, and what is at each now. *My agents* pins every run in the loop to where it is. The map moves only where work is under way, and stays still for people who asked their computer for less motion (0065).
+**How it works**, beside the road, is a map of everything Tollgate connects, from where the work comes in to the look back two weeks after a merge: ten steps, which of them run by themselves, which need a person, which aren't connected yet, and what is at each now (0065). The road and the map move only where work is under way, and stay still for people who asked their computer for less motion. A browser that can't draw the road shows the runs on a flat map.
+
+![Tollgate's live map: work comes in from GitHub, Jira and Sentry to Tollgate in the middle, which sends sealed copies to the agents, their changes to your checks and the results to you. Marks show what runs by itself, what needs a person, and how many runs are at each place.](site/live-map.svg)
+
+*How it works, drawn from your own runs. With a tracker and a code host connected, seven of the ten steps run by themselves; a person starts the work, approves the exact change and merges it. Turn on Autopilot and marked tickets start by themselves too, which leaves approving and merging.*
 
 The Runs page lists every run with a strip of its steps, from sealed through the scope check, verification and approval to delivery and merge. Each run's page draws the run on a map: where its agent is in the loop, what happened at each step, and beside it the loop its own rules set, such as the paths it never touches, the checks it must pass, who approves it and how many attempts it gets. Pick any step under the map to go back to it, or play the run from its start (0065). All of these refresh themselves while a run is in progress. The steps are read from the run's journal and decide nothing (0045). The other pages show their state the same way: proposals from waiting for a person to followed up, each rule set with the version in force and the ones waiting for approval, the month's model spend against its limit, and which integrations are connected, each with its service's logo (0047, 0048). The metrics page draws where the runs are, each guardrail, review load, each agent's scorecard and the audits as bars and tiles; starting a run, or a proposal, means picking a tracker, a mode and an agent from cards with their logos; and a rule version's replay shows which runs it would now stop or allow (0049).
 

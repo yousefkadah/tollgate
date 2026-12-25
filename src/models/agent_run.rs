@@ -98,6 +98,9 @@ pub struct AgentRun {
     pub updates_run_id: Option<u64>,
     /// An attempt at the change in another project this one waits for, so they merge in order.
     pub follows_run_id: Option<u64>,
+    /// The run that was turned back and whose task a person tries again with this one. It
+    /// starts afresh, unlike the next attempt at a change.
+    pub tries_again_run_id: Option<u64>,
     /// What the run drew when its rules named a challenger.
     pub challenger: Option<Json<ChallengerDraw>>,
     /// Whether a team of agents shares the task. The run's own agent leads: it plans the

@@ -182,5 +182,9 @@ export function asksOn(component: string, props: Record<string, unknown>, claude
     return (pages[component]?.(props) ?? []).filter((ask) => claude || !ask.reads);
 }
 
+/** What to ask about one run, wherever it is named. */
+export const asksAbout = (run: Pick<AgentRun, 'id' | 'status'>, claude: boolean): Ask[] =>
+    after[run.status](run.id).filter((ask) => claude || !ask.reads);
+
 /** What a person types in Claude Code to ask `question`, on one line. */
 export const command = (question: string) => `/tollgate ${question.replace(/\s+/g, ' ').trim()}`.trimEnd();

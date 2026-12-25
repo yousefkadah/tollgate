@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
-use laravel::time::ToSpan;
+use laravel::time::{Timestamp, ToSpan};
 use serde_json::{Value, json};
 use tollgate_core::own_computer::{PlanUse, Window};
 
@@ -106,11 +106,18 @@ async fn overview(projects: &[Project], waiting: &Waiting) -> laravel::Result<Ve
     let running = progress::projects_among(&ids, &progress::IN_PROGRESS).await?;
     let mut cards = Vec::new();
     for project in projects {
-        let last = AgentRun::whole()
+        // What went out is still read about, so what happened last isn't what was written to last.
+        let recent = AgentRun::whole()
             .filter(AgentRun::project_id.eq(project.id))
-            .latest(AgentRun::updated_at)
-            .first()
+            .latest(AgentRun::id)
+            .limit(10)
+            .get()
             .await?;
+        let happened = progress::last_happened(&recent).await?;
+        let last = recent
+            .into_iter()
+            .map(|run| (happened[&run.id], run))
+            .max_by_key(|(at, run)| (*at, run.id));
         let for_you = waiting
             .for_you
             .iter()
@@ -120,7 +127,7 @@ async fn overview(projects: &[Project], waiting: &Waiting) -> laravel::Result<Ve
         cards.push((for_you, running, last, project));
     }
     cards.sort_by(|(a_waits, a_runs, a_last, a), (b_waits, b_runs, b_last, b)| {
-        let at = |run: &Option<AgentRun>| run.as_ref().map(|run| run.updated_at);
+        let at = |last: &Option<(Timestamp, AgentRun)>| last.as_ref().map(|(at, _)| *at);
         (b_waits, b_runs, at(b_last))
             .cmp(&(a_waits, a_runs, at(a_last)))
             .then_with(|| a.name.cmp(&b.name))
@@ -131,11 +138,11 @@ async fn overview(projects: &[Project], waiting: &Waiting) -> laravel::Result<Ve
             json!({
                 "id": project.id,
                 "running": running,
-                "last": last.map(|run| json!({
+                "last": last.map(|(at, run)| json!({
                     "id": run.id,
                     "title": waiting::title(&run),
                     "status": run.status,
-                    "at": run.updated_at,
+                    "at": at,
                 })),
             })
         })
@@ -210,6 +217,7 @@ async fn delivered(projects: &[Project], ids: &[u64]) -> laravel::Result<Vec<Val
         .limit(5)
         .get()
         .await?;
+    let happened = progress::last_happened(&runs).await?;
     Ok(runs
         .iter()
         .map(|run| {
@@ -219,6 +227,7 @@ async fn delivered(projects: &[Project], ids: &[u64]) -> laravel::Result<Vec<Val
             shown["url"] = json!(delivery.map(|delivery| &delivery.url));
             shown["number"] = json!(delivery.and_then(|delivery| delivery.number));
             shown["outcome"] = json!(run.outcome.as_ref().map(|outcome| outcome.state));
+            shown["at"] = json!(happened[&run.id]);
             shown
         })
         .collect())
@@ -234,8 +243,6 @@ fn shown(run: &AgentRun, projects: &[Project]) -> Value {
         "agent": run.agent,
         "status": run.status,
         "attempt": run.attempt,
-        "created_at": run.created_at,
-        "updated_at": run.updated_at,
     })
 }
 

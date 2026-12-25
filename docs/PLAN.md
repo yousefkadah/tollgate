@@ -779,6 +779,28 @@ Acceptance tests:
 - [x] A person's own check is kept with its change, adds no approval and has to be looked at (`tests/security.rs`)
 - [x] A check-up suggests what is open, the worst first, and a click starts the run that fixes it (`tests/security.rs`)
 
+### V36 Live road
+
+- [x] One picture on the dashboard: projects as garages, runs as trucks, the person as the gate (0108)
+- [x] Every place and truck can be pressed, answers a question and offers the next step
+- [x] How long a step usually takes, and which run is slower than that
+- [x] What was turned back this week, why, and trying it again
+- [x] What happened since the person last looked
+- [ ] Tried by the person it is for, on their own runs
+- [ ] A release with V36
+
+Acceptance tests:
+
+- [x] A run turned back stays a week with its reason, and only for who may see it (`tests/live_road.rs`)
+- [x] A step's usual time needs three runs, and leaves out teams and runs on one's own computer (`tests/live_road.rs`)
+- [x] Trying again fills in the task, the way it ran and why it stopped, and starts nothing (`tests/live_road.rs`)
+- [x] A run tried again is no longer turned back, and only one of the same project that stopped can be (`tests/live_road.rs`)
+- [x] What went out says when, whatever is read about it later (`tests/live_road.rs`)
+- [x] Every run stands in one place, a queue closes up, and what has room nowhere is counted (`resources/js/components/road/traffic.test.ts`)
+- [x] A truck gets from every place to every other, and arrives (`resources/js/components/road/traffic.test.ts`)
+- [x] A press finds what is under it from every side (`resources/js/components/road/traffic.test.ts`, `resources/js/components/road/camera.test.ts`)
+- [x] News is what happened while away, what waits first (`resources/js/components/road/news.test.ts`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).
