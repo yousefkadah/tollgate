@@ -1,16 +1,22 @@
 mod common;
 
 use app::actions::runs::{RunDirs, approval_token};
-use app::integrations::{Connection, code_host};
-use app::models::{AgentRun, Organization, Provider, RunEvent, RunMode, RunStatus};
+use app::integrations::code_host::{self, Proposal};
+use app::integrations::{Connection, DeliveryRecord};
+use app::models::{AgentRun, Organization, Project, Provider, RunEvent, RunMode, RunStatus};
+use app::support::artifacts::{StoredChange, StoredChangeKind, StoredEntry};
 use app::workflows::RunAgent;
+use laravel::http::client::{self, Request};
 use laravel::model::create;
 use laravel::testing::TestRun;
 use laravel::testing::prelude::*;
-use tollgate_core::hash::git_blob_id;
+use serde_json::Value;
+use tollgate_core::hash::{git_blob_id, sha256};
 
 use common::github::{self, DELIVERED, Github, PULL_URL, TOKEN};
-use common::{AwaitingApproval, Scratch, awaiting_approval_in, github_project, gitlab, gitlab_project, org_rules};
+use common::{
+    AwaitingApproval, Scratch, awaiting_approval_in, github_project, gitlab, gitlab_project, org_rules, unique_dir,
+};
 
 const FIXED: &[u8] = b"pub fn add(a: i32, b: i32) -> i32 { a + b }\n";
 
@@ -285,6 +291,107 @@ async fn by_default_git_fetches_over_https_only(_app: Application) -> laravel::R
         Err(error) => error.to_string(),
     };
     assert!(error.contains("Git could not fetch from the code host"), "{error}");
+    Ok(())
+}
+
+/// Delivers a change that moves `src/lib.rs` to `src`, a file in place of its folder.
+async fn deliver_a_move(
+    scratch: &mut Scratch,
+    connection: &Connection,
+    project: &Project,
+    head: &str,
+) -> laravel::Result<DeliveryRecord> {
+    let patched = scratch.keep(unique_dir("patched"));
+    std::fs::create_dir_all(&patched)?;
+    std::fs::write(patched.join("src"), FIXED)?;
+    let entry = Some(StoredEntry {
+        kind: "file".into(),
+        digest: sha256(FIXED).to_hex(),
+        size: FIXED.len() as u64,
+    });
+    let changes = [
+        StoredChange {
+            path: "src".into(),
+            kind: StoredChangeKind::Added,
+            before: None,
+            after: entry.clone(),
+        },
+        StoredChange {
+            path: "src/lib.rs".into(),
+            kind: StoredChangeKind::Deleted,
+            before: entry,
+            after: None,
+        },
+    ];
+    let proposal = Proposal {
+        run_id: 1,
+        base_commit: head,
+        title: "Move it",
+        body: "",
+        ready: true,
+        onto: None,
+    };
+    code_host::deliver(connection, project, &proposal, &changes, &patched).await
+}
+
+// Hosts list a file that moved once, under its new name, with the old one beside it. Both paths
+// were approved, so both have to be there.
+#[laravel::test(app = common::app_with_local_remotes)]
+async fn a_file_that_moved_is_delivered_to_github(_app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let organization = Organization::factory().create().await?;
+    let (project, head) = github_project(&organization, &mut scratch).await?;
+    let connection = Connection::for_organization(organization.id, Provider::Github).await?;
+    let http = github::fake(Github {
+        head: head.clone(),
+        moved: Some(("src/lib.rs", "src")),
+        ..Github::default()
+    });
+    let delivery = deliver_a_move(&mut scratch, &connection, &project, &head).await?;
+    assert_eq!(delivery.commit, DELIVERED);
+    drop(http);
+
+    // A move of a file no one approved is still not the approved change.
+    let _http = github::fake(Github {
+        head: head.clone(),
+        moved: Some(("README.md", "src")),
+        ..Github::default()
+    });
+    let refused = deliver_a_move(&mut scratch, &connection, &project, &head).await;
+    assert!(refused.unwrap_err().to_string().contains("src/lib.rs"));
+    Ok(())
+}
+
+// GitLab also carries out a commit's actions one by one, and refuses to delete a file whose
+// folder a file replaced before.
+#[laravel::test(app = common::app_with_local_remotes)]
+async fn a_file_that_took_its_folders_place_is_delivered_to_gitlab(_app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let organization = Organization::factory().create().await?;
+    let (project, head) = gitlab_project(&organization, &mut scratch).await?;
+    let connection = Connection::for_organization(organization.id, Provider::Gitlab).await?;
+    let _http = client::fake()
+        .with("gitlab.test/api/v4/*", |request: &Request| {
+            let path = request.url().split('?').next().unwrap();
+            let ok = |value: Value| client::response().json(value);
+            match (request.method().as_str(), path.rsplit('/').next().unwrap()) {
+                ("POST", "commits") if request.data()["actions"][0]["action"] == "delete" => {
+                    ok(json!({ "id": gitlab::DELIVERED }))
+                }
+                ("POST", "commits") => client::response()
+                    .status(400)
+                    .json(json!({ "message": "A file with this name doesn't exist" })),
+                ("GET", "compare") => ok(json!({ "diffs": [
+                    { "old_path": "src/lib.rs", "new_path": "src", "renamed_file": true, "deleted_file": false },
+                ] })),
+                ("GET", "src") => ok(json!({ "blob_id": git_blob_id(FIXED) })),
+                ("POST", "merge_requests") => ok(json!({ "web_url": gitlab::MERGE_REQUEST_URL, "iid": 9 })),
+                _ => client::response().status(404),
+            }
+        })
+        .prevent_stray_requests();
+    let delivery = deliver_a_move(&mut scratch, &connection, &project, &head).await?;
+    assert_eq!(delivery.url, gitlab::MERGE_REQUEST_URL);
     Ok(())
 }
 

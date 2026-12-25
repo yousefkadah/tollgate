@@ -1103,8 +1103,8 @@ fn quoted(path: &Path) -> String {
     format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
 }
 
-/// `path` with the characters that mean something in a `.gitignore` pattern escaped.
-fn literal(path: &str) -> String {
+/// `path` with the characters that mean something in a pattern of Git's escaped.
+pub fn literal(path: &str) -> String {
     let mut text = String::new();
     for c in path.chars() {
         if matches!(c, '*' | '?' | '[' | ']' | '\\') {

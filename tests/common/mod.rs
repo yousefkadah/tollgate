@@ -415,31 +415,33 @@ pub async fn verified_in(
 /// Seals a queued run, has its "agent" fix `add`, and records a passing report for the
 /// fix, without Docker: the run is ready for its candidate.
 pub async fn verify_fix(run_id: u64) -> laravel::Result<AgentRun> {
-    let fix = "pub fn add(a: i32, b: i32) -> i32 { a + b }\n";
-    let (run, passed) = checked(run_id, fix, Exit::Code(0), "").await?;
-    assert!(passed);
-    Ok(run)
+    verify_source(run_id, "pub fn add(a: i32, b: i32) -> i32 { a + b }\n").await
 }
 
 /// [`verify_fix`], for an "agent" that writes `source` instead.
 pub async fn verify_source(run_id: u64, source: &str) -> laravel::Result<AgentRun> {
-    let (run, passed) = checked(run_id, source, Exit::Code(0), "").await?;
+    verify_work(run_id, |tree| fs::write(tree.join("src/lib.rs"), source).unwrap()).await
+}
+
+/// The same for an "agent" that does `work` in its copy of the source.
+pub async fn verify_work(run_id: u64, work: impl FnOnce(&Path)) -> laravel::Result<AgentRun> {
+    let (run, passed) = checked(run_id, work, Exit::Code(0), "").await?;
     assert!(passed);
     Ok(run)
 }
 
 /// The same with an "agent" that writes `source`, whose check then fails and prints `said`.
 pub async fn fail_checks(run_id: u64, source: &str, said: &str) -> laravel::Result<AgentRun> {
-    let (run, passed) = checked(run_id, source, Exit::Code(1), said).await?;
+    let write = |tree: &Path| fs::write(tree.join("src/lib.rs"), source).unwrap();
+    let (run, passed) = checked(run_id, write, Exit::Code(1), said).await?;
     assert!(!passed);
     Ok(run)
 }
 
-async fn checked(run_id: u64, source: &str, exit: Exit, said: &str) -> laravel::Result<(AgentRun, bool)> {
+async fn checked(run_id: u64, work: impl FnOnce(&Path), exit: Exit, said: &str) -> laravel::Result<(AgentRun, bool)> {
     runs::seal(run_id).await?;
     let mut run = AgentRun::find_or_fail(run_id).await?;
-    let work = runs::prepare_work_tree(&run).await?;
-    fs::write(work.join("src/lib.rs"), source).unwrap();
+    work(&runs::prepare_work_tree(&run).await?);
     if !runs::inspect(run.id).await? {
         panic!("inspection failed: {:?}", AgentRun::find_or_fail(run.id).await?.failure);
     }

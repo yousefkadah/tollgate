@@ -741,6 +741,7 @@ Acceptance tests:
 - [x] Approving answers while the change is delivered
 - [x] The core reads files on several threads
 - [x] A run's patch is built from the changed files alone, with the same bytes (0105)
+- [x] A file may take a folder's place or change its name in letter case alone, and the computer's own Git attributes don't count (0107)
 - [ ] A release with V34
 
 Acceptance tests:
@@ -753,6 +754,9 @@ Acceptance tests:
 - [x] For random trees and changes the patch has the bytes it had when every sealed file went into it, or both ways refuse (`crates/tollgate-core/tests/random_inputs.rs`)
 - [x] A patch with every kind of change keeps the digest it had in 1.0.0 (`crates/tollgate-core/tests/verification.rs`)
 - [x] A sealed file or a work tree that changed gets no patch, before the files are copied or after (`crates/tollgate-core/tests/verification.rs`, `crates/tollgate-core/src/patch.rs`)
+- [x] A file in place of a folder and a rename in letter case alone give a patch that applies, also carried on and joined (`crates/tollgate-core/tests/verification.rs`, `crates/tollgate-core/tests/test_writer.rs`, `crates/tollgate-core/tests/team.rs`)
+- [x] The patch stays the same whatever Git attributes the person who runs Tollgate has (`crates/tollgate-core/tests/verification.rs`)
+- [x] Such a change is delivered to GitHub and GitLab, and the take-home command puts it on a branch (`tests/code_hosts.rs`, `tests/solo.rs`)
 
 ### V35 Ready security lists
 

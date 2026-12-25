@@ -1540,7 +1540,7 @@ After an agent finished, building its patch copied the whole sealed tree into a 
 
 On a made-up repository with 33,000 files (803 MB), a one-line change took 79 to 105 seconds before and takes 4 to 5 now, on a busy Mac. Most of that is reading both trees. We considered reading only the changed files of the seal, which would halve it, and decided against it: a source that was changed on disk would be noticed only later, when the checks run.
 
-A file in place of a folder is still refused, as before.
+A file in place of a folder is still refused, as before (until 0107).
 
 No dependency was added.
 
@@ -1571,3 +1571,28 @@ No dependency was added.
 **Trade-off:** an agent told 20 points reads more, and a check takes a few minutes and some of a plan. Neither replaces a security test by a person.
 
 See THREAT-MODEL.md, T60.
+
+## 0107 What is deleted goes first
+
+**Decided:** December 2026. Changes how 0008 and 0105 build and apply a patch. Patches that were right keep their bytes.
+
+Three changes an agent can make had no patch, or a wrong one:
+
+- **A file in place of a folder.** Deleting `a/b` and adding `a` failed with "File exists", because `a` was added while the folder was still there. Now everything the change deletes goes first, with the folders that leaves empty, and then the rest is added. A change carried on to the next attempt (`test_writer::carried`) and the joined parts of a team (`team::join`) do the same.
+- **A rename in letter case alone,** `Foo.rs` to `foo.rs`, on a disk that ignores letter case, as on macOS. `git init` notices such a disk and turns on `core.ignoreCase`. Then `git add` keeps the old name, and the patch was empty. Tollgate turns the setting off and has Git read the changed files into an empty index. With the old index, Git asks the disk whether `Foo.rs` is still there, and the disk says yes.
+- **Any change, with Git attributes of one's own.** The throwaway repository read the attributes file of whoever runs Tollgate, and the system's. `* text eol=lf` there converted line endings, so the patch didn't give the tree it promised. Now it reads neither, and `git init` copies no template, which can hold attributes too.
+
+**We build the patch for a rename in letter case and don't refuse it.** The scope check lets such a rename pass on purpose (0023), the patch is right on every other system, and people do rename `button.tsx` to `Button.tsx`. The patch is the one Linux gives: one file goes, another comes.
+
+`git apply` doesn't take that patch on macOS. Before it changes anything it looks whether `foo.rs` is there, and finds `Foo.rs`. So `Patch::apply` gives Git the deletions first and the rest after. The result must still have the promised tree hash. The command for a repository on one's own computer has two steps for such files as well.
+
+Delivery sends files and not the patch. Two things there would have stopped these changes:
+
+- **GitLab carries out a commit's actions one by one,** as its source shows, so deleting `a/b` would fail once `a` is a file. Deletions are sent first now, to every host.
+- **GitHub and GitLab list a file that moved once,** with its old name beside the new one. The check of the delivered commit counted one file where two were approved, and refused. It now reads both names. It still asks for exactly the approved paths and contents.
+
+The random test that compares a patch with the old way of building it (0105) expected a refusal for a file in place of a folder. It now applies those patches instead, and any other refusal must be the one over a name Git doesn't take. The old way it compares with is unchanged.
+
+No dependency was added.
+
+**Trade-off:** a patch that deletes files and changes others takes two runs of `git apply`, a few milliseconds more. If the second fails, the first has already deleted files, but the tree is a copy and is thrown away.
