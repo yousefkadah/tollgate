@@ -2,12 +2,14 @@
 
 What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](docs/DECISIONS.md) says why.
 
-## Not released yet
+## 1.2.0 (December 2026)
+
+The dashboard is a live road now: your projects, the agents at work and what waits for you, in one picture you can press. A run that was turned back says why and can be tried again. A person still approves every change.
 
 **A live road on the dashboard**
 
 - **See your work drive.** Each project is a garage, each run is a truck, and the gate at the bridge is you. Trucks drive from a sandbox under your rules and through the checks to your gate, and over the bridge to GitHub or GitLab once you approved.
-- **Press anything.** The gate lists what waits for you. A truck says where its run is, how long that has taken and how long it usually takes. A garage starts a run in that project. Questions for the AI are one press away.
+- **Press anything.** The gate lists what waits for you. A truck says where its run is and how long it has been there, and for an agent at work and for the checks how long that usually takes. A garage starts a run in that project. Questions for the AI are one press away.
 - **See why something stopped, and try again.** What was turned back stays a week with its reason. **Try again** opens the start form with the task filled in, for you to change, and takes it off the list once you start.
 - **See what you missed.** After a while away, the dashboard says what happened since you last looked.
 - It works on a phone, fills the window if you like, and has a night view. You still approve on the run's own page, never on the road.
@@ -16,6 +18,16 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 - The dashboard said "just now" about a change delivered long ago, as long as its pull request was open, and counted it as done this week.
 - **A rename in letter case alone also comes back from another machine and works in a team.** On a Mac a folder renamed from `Docs` to `docs` by an agent on another machine was refused as another tree. In a team, an agent that renamed its own file this way was told that two agents had changed it.
+
+**Tried for real, and not yet**
+
+- The road was tried with made-up projects, in Chrome's engine on a Mac, at desktop and phone size. Safari, Firefox and a real phone are still to come.
+- The letter-case fixes were tried on a Mac with test repositories, not yet with a worker on another machine.
+- What 1.1.0 hadn't tried is still so, and nobody outside the project has reviewed the threat model yet.
+
+**Upgrading from 1.1.0**
+
+Stop Tollgate and back up your database. Unpack the new release beside the old one, copy your `.env` into it, and replace its empty `storage` folder with yours. Then run `./tollgate migrate`, and `./tollgate serve`. On a server, [docs/SERVER.md](docs/SERVER.md) has the steps. To go back to 1.1.0, put your backup back. Your rules and settings stay as they are.
 
 ## 1.1.0 (December 2026)
 
