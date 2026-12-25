@@ -10,7 +10,7 @@ use tollgate_core::rules::ALWAYS_PROTECTED;
 
 use crate::actions::progress::{self, Step, StepState};
 use crate::actions::rules::{self, Rules};
-use crate::actions::{audits, waiting};
+use crate::actions::{audits, studies, waiting};
 use crate::integrations::OutcomeState;
 use crate::models::{
     AgentRun, CodeHost, Improvement, ImprovementState, Integration, JobKind, JobStatus, Organization, Project,
@@ -19,6 +19,9 @@ use crate::models::{
 
 /// How many runs of a kind are placed, newest first.
 const PLACED: u64 = 50;
+
+/// How many runs that were turned back are shown.
+const TURNED_BACK: u64 = 6;
 
 /// How many agents stand on the map: the ones that worked last.
 const AGENTS: usize = 3;
@@ -85,6 +88,8 @@ pub struct Map {
     /// What Tollgate starts by itself in some project.
     pub autopilot: Autopilot,
     pub runs: Vec<Placed>,
+    /// The runs that were turned back this week and not tried again, latest first.
+    pub stopped: Vec<Stopped>,
 }
 
 /// Whether some project has marked tickets start by themselves, and failed checks tried
@@ -124,6 +129,7 @@ pub struct Placed {
     pub id: u64,
     pub title: String,
     pub project: Option<String>,
+    pub project_id: u64,
     pub agent: String,
     pub attempt: i32,
     pub status: RunStatus,
@@ -134,6 +140,34 @@ pub struct Placed {
     pub since: Timestamp,
     /// Whether it still waits for its person to open Claude Code on their computer.
     pub unopened: bool,
+    /// How many files it changed, once its agent is done.
+    pub files: Option<usize>,
+    /// How many seconds this step usually takes here, once enough runs have shown it.
+    pub usually: Option<i64>,
+}
+
+/// A run that ended before anything was delivered, with what can be done about it.
+#[derive(Debug, Serialize)]
+pub struct Stopped {
+    pub id: u64,
+    pub title: String,
+    pub project_id: u64,
+    pub agent: String,
+    pub attempt: i32,
+    pub status: RunStatus,
+    /// What stopped it, as its page says.
+    pub why: Option<String>,
+    pub at: Timestamp,
+    /// The ticket its task came from, which is read again before another try.
+    pub ticket: Option<Ticket>,
+    /// Whether its task can be tried again. A study's can't: it is asked for on its own page.
+    pub again: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Ticket {
+    pub provider: Provider,
+    pub reference: String,
 }
 
 /// The map of `projects`, all of them in `organizations`.
@@ -166,7 +200,37 @@ pub async fn of(organizations: &[Organization], projects: &[Project]) -> laravel
             .count()
             .await?,
         runs: placed(projects, &ids).await?,
+        stopped: stopped(&ids).await?,
     })
+}
+
+/// The runs of `projects` that were turned back in the last week and not tried again.
+async fn stopped(projects: &[u64]) -> laravel::Result<Vec<Stopped>> {
+    let week = (laravel::now() - 7.days()).timestamp();
+    let runs = progress::turned_back(projects, week)
+        .latest(AgentRun::id)
+        .limit(TURNED_BACK)
+        .get()
+        .await?;
+    let mut stopped = Vec::new();
+    for run in runs {
+        stopped.push(Stopped {
+            title: waiting::title(&run),
+            again: studies::done_by(&run).await?.is_none(),
+            ticket: run.ticket_source.map(|source| Ticket {
+                provider: source.0.provider,
+                reference: source.0.reference,
+            }),
+            id: run.id,
+            project_id: run.project_id,
+            agent: run.agent,
+            attempt: run.attempt,
+            status: run.status,
+            why: run.failure,
+            at: run.updated_at,
+        });
+    }
+    Ok(stopped)
 }
 
 /// The runs under way or waiting, then the requests open for review, then the merged
@@ -215,12 +279,15 @@ async fn placed(projects: &[Project], ids: &[u64]) -> laravel::Result<Vec<Placed
         id: run.id,
         title: waiting::title(run),
         project: projects.iter().find(|p| p.id == run.project_id).map(|p| p.name.clone()),
+        project_id: run.project_id,
         agent: run.agent.clone(),
         attempt: run.attempt,
         status: run.status,
         at,
         since,
         unopened: unopened.contains(&run.id),
+        files: run.changes.as_ref().map(|changes| changes.0.len()),
+        usually: None,
     };
 
     let mut placed: Vec<Placed> = active
@@ -236,6 +303,21 @@ async fn placed(projects: &[Project], ids: &[u64]) -> laravel::Result<Vec<Placed
             ))
         })
         .collect();
+    let mut paces = BTreeMap::new();
+    for run in active.iter().filter(|run| !run.has_parts()) {
+        let Some(place) = placed.iter_mut().find(|place| place.id == run.id) else {
+            continue;
+        };
+        let key = (run.project_id, run.agent.clone(), place.at);
+        place.usually = match paces.get(&key) {
+            Some(known) => *known,
+            None => {
+                let pace = progress::usually(run.project_id, &run.agent, place.at).await?;
+                paces.insert(key, pace);
+                pace
+            }
+        };
+    }
     placed.extend(open.iter().map(|run| place(run, "merged", run.updated_at)));
     let oldest = (laravel::now() - audits::UNTIL_DAYS.days()).timestamp();
     placed.extend(ended.iter().filter_map(|run| {

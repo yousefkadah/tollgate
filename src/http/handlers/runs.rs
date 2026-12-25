@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use laravel::inertia::{self, Page, props};
+use laravel::model::update;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde::Serialize;
@@ -34,6 +35,8 @@ pub struct TicketPreview {
     after: Option<u64>,
     /// The suggestion of a study the run carries out.
     suggestion: Option<u64>,
+    /// The run that was turned back and whose task is tried again.
+    again: Option<u64>,
 }
 
 #[laravel::input]
@@ -60,6 +63,8 @@ pub struct StartRun {
     follows: Option<u64>,
     /// The suggestion of a study it carries out.
     suggestion: Option<u64>,
+    /// The run that was turned back and whose task it tries again.
+    again: Option<u64>,
     /// Whether a team of agents shares the task.
     #[serde(default)]
     team: bool,
@@ -240,6 +245,16 @@ pub async fn create(
         );
     }
 
+    // The task of a run that was turned back. One from a ticket is read there again instead.
+    let mut again = None;
+    if let (Some(id), Some(project_id)) = (preview.again, preview.project_id)
+        && projects.iter().any(|project| project.id == project_id)
+        && let Some(run) = turned_back(id, project_id, &user).await?
+        && run.ticket_source.is_none()
+    {
+        again = Some(json!({ "run": run.id, "task": run.ticket, "why": run.failure, "mode": run.mode }));
+    }
+
     let mut own_computer = Vec::new();
     // How many agents may share a task in each project.
     let mut team_sizes = BTreeMap::new();
@@ -293,6 +308,7 @@ pub async fn create(
             followOn => follow_on,
             suggested,
             suggestedLists => suggested_lists,
+            again,
             securityLists => lists,
             previewError => preview_error,
             ownComputer => own_computer,
@@ -313,6 +329,19 @@ pub(crate) async fn where_to_add(user: &User) -> laravel::Result<Option<u64>> {
         }
     }
     Ok(None)
+}
+
+/// Run `id` of the project, if it was turned back and `user` may try its task again.
+async fn turned_back(id: u64, project_id: u64, user: &User) -> laravel::Result<Option<AgentRun>> {
+    let Some(run) = AgentRun::find(id).await? else {
+        return Ok(None);
+    };
+    let may = run.project_id == project_id
+        && progress::STOPPED.contains(&run.status)
+        && !run.is_part()
+        && user.can(AgentRunPolicy::view, &run).await?
+        && studies::done_by(&run).await?.is_none();
+    Ok(may.then_some(run))
 }
 
 pub async fn store(
@@ -380,6 +409,11 @@ pub async fn store(
     let point = suggestion.as_ref().and_then(|suggestion| suggestion.point.as_deref());
     lists.extend(point.map(|point| studies::topic_of(point).to_string()));
 
+    let again = match form.again {
+        Some(id) => turned_back(id, project.id, &user).await?,
+        None => None,
+    };
+
     let submitted = stages::submit_beside(
         &project,
         &user,
@@ -400,7 +434,7 @@ pub async fn store(
         follows,
     )
     .await;
-    let run = match submitted {
+    let mut run = match submitted {
         // Said beside the choice it refuses, not on a page of its own.
         Err(error) if error.status().as_u16() == 422 => invalid!(agent => error.to_string()),
         submitted => submitted?,
@@ -408,6 +442,12 @@ pub async fn store(
 
     if let Some(suggestion) = suggestion {
         studies::started(suggestion, &run, &user).await?;
+    }
+    if let Some(again) = again {
+        update!(run {
+            tries_again_run_id: Some(again.id)
+        })
+        .await?;
     }
 
     Ok(redirect!(show, &run).with("status", "Run started."))

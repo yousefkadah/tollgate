@@ -6,6 +6,7 @@ export interface PlacedRun {
     id: number;
     title: string;
     project: string | null;
+    project_id: number;
     agent: string;
     attempt: number;
     status: RunStatus;
@@ -24,6 +25,26 @@ export interface PlacedRun {
     since: string;
     /** Whether it still waits for its person to open Claude Code on their computer. */
     unopened: boolean;
+    /** How many files it changed, once its agent is done. */
+    files: number | null;
+    /** How many seconds this step usually takes there, once enough runs have shown it. */
+    usually: number | null;
+}
+
+/** A run that ended before anything was delivered. */
+export interface StoppedRun {
+    id: number;
+    title: string;
+    project_id: number;
+    agent: string;
+    attempt: number;
+    status: RunStatus;
+    why: string | null;
+    at: string;
+    /** The ticket its task came from. */
+    ticket: { provider: Provider; reference: string } | null;
+    /** Whether its task can be tried again. */
+    again: boolean;
 }
 
 /** Everything the dashboard's map draws, as the server read it. */
@@ -37,6 +58,8 @@ export interface SystemMapData {
     /** What Tollgate starts by itself in some project. */
     autopilot: { starts: boolean; retries: boolean };
     runs: PlacedRun[];
+    /** The runs that were turned back this week and not tried again, latest first. */
+    stopped: StoppedRun[];
 }
 
 /** What waits for the person reading the page, by what it is. */

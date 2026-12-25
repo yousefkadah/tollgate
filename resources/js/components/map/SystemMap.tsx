@@ -3,7 +3,6 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { Icon } from '../icons';
 import { ago } from '../progress';
-import { AgentsMap } from './AgentsMap';
 import { hostNames } from './LoopScene';
 import { MapButton } from './RunMap';
 import {
@@ -265,45 +264,6 @@ export function many(count: number): string {
 
 /** Everything Tollgate connects, and where every run is in it now. */
 export function SystemMap({ map, waiting }: { map: SystemMapData; waiting: WaitingRef[] }) {
-    const [view, setView] = useState<'system' | 'agents'>('system');
-    return (
-        <section
-            aria-label="Live map"
-            className="@container mb-6 overflow-hidden rounded-2xl border border-rule bg-white shadow-sm"
-        >
-            <header className="flex flex-wrap items-center justify-between gap-3 px-4 pt-4 sm:px-5">
-                <h2 className="font-semibold">
-                    {view === 'system' ? 'Everything working together' : 'Where your agents are now'}
-                </h2>
-                <div
-                    className="flex rounded-lg border border-rule p-1 text-sm"
-                    role="group"
-                    aria-label="What the map shows"
-                >
-                    {(
-                        [
-                            ['system', 'Whole system'],
-                            ['agents', 'My agents'],
-                        ] as const
-                    ).map(([key, label]) => (
-                        <button
-                            key={key}
-                            type="button"
-                            aria-pressed={view === key}
-                            onClick={() => setView(key)}
-                            className={`rounded-md px-3 py-1.5 ${view === key ? 'bg-sign text-white' : 'text-muted hover:bg-paper hover:text-ink'}`}
-                        >
-                            {label}
-                        </button>
-                    ))}
-                </div>
-            </header>
-            {view === 'system' ? <System map={map} waiting={waiting} /> : <AgentsMap map={map} waiting={waiting} />}
-        </section>
-    );
-}
-
-function System({ map, waiting }: { map: SystemMapData; waiting: WaitingRef[] }) {
     const steps = stepsOf(map);
     const byPeople = steps.filter((step) => step.person).map((step) => step.name);
     const [picked, setPicked] = useState<number | null>(null);

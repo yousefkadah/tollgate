@@ -1598,3 +1598,28 @@ The random test that compares a patch with the old way of building it (0105) exp
 No dependency was added.
 
 **Trade-off:** a patch that deletes files and changes others takes two runs of `git apply`, a few milliseconds more. If the second fails, the first has already deleted files, but the tree is a copy and is thrown away.
+
+## 0108 The dashboard is a road
+
+**Decided:** December 2026. Replaces the two views and the lists of 0063 and 0065 on the dashboard. What is listed as whose stays as it was.
+
+The dashboard had four figures, a map, and three lists of runs. Each was right, and a person still had to put them together: this title in the list is that dot on the map. Now there is one picture. Each project is a garage, each run a truck, and the person is the gate. It is the way the code already describes the system: a boundary, with someone who decides what passes.
+
+**It has to be useful, not only nice.** Every place and truck answers a question a person comes with, and offers the next step:
+
+- **What needs me?** The gate lists everything that waits, not only changes.
+- **Is it stuck?** A run says how long its step has taken and how long the step usually takes in that project with that agent: the middle of the last 20 runs, and nothing until there are three. It counts as slow at twice that, and never before two minutes over.
+- **Why did it stop?** What was turned back stays a week, with its reason. **Try again** opens the start form with the task and the reason, or reads the ticket again as it is now. It starts nothing by itself. The new run starts afresh and remembers which one it tries again, so that one leaves the road, whatever the person made of its task.
+- **What did I miss?** The browser keeps where each run was when the person last looked. Afterwards it says what happened, and the trucks drive the rest of the way. Nothing about it is sent to the server.
+
+**Nobody approves on the road.** The button leads to the run's page, where the exact change is. A picture is no place to read a diff, and a click beside a truck must not be an approval.
+
+**Our own WebGL, no package.** The road is some boxes, a shadow and a sun. A 3D library would be the largest package the console has. What decides where a truck goes is apart from the drawing and has tests of its own: where runs stand, which way they drive, what a press finds, what counts as news. The names are HTML over the picture, so they can be read, pressed and tabbed to. A browser without WebGL 2 gets the flat map of 0065.
+
+**It rests when nothing drives.** It draws about a dozen pictures a second then, and none when it isn't on the screen. People who asked for less motion see each truck where it belongs, at once.
+
+**True times.** Tollgate looks at an open pull request every few minutes and writes what it read to the run. The dashboard took the time of that for when the run was delivered, so it said "just now" for days. It now asks the journal, also for what was done this week.
+
+No dependency was added.
+
+**Trade-off:** 3,400 lines draw a picture and answer a press on it, where plain lists took a few hundred. They stand in one folder, and the lists are beside the road. Four garages and two code hosts have room; the busiest projects get them, and the others are one press away.

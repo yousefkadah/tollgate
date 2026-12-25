@@ -4,6 +4,17 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 ## Not released yet
 
+**A live road on the dashboard**
+
+- **See your work drive.** Each project is a garage, each run is a truck, and the gate at the bridge is you. Trucks drive from a sandbox under your rules and through the checks to your gate, and over the bridge to GitHub or GitLab once you approved.
+- **Press anything.** The gate lists what waits for you. A truck says where its run is, how long that has taken and how long it usually takes. A garage starts a run in that project. Questions for the AI are one press away.
+- **See why something stopped, and try again.** What was turned back stays a week with its reason. **Try again** opens the start form with the task filled in, for you to change, and takes it off the list once you start.
+- **See what you missed.** After a while away, the dashboard says what happened since you last looked.
+- It works on a phone, fills the window if you like, and has a night view. You still approve on the run's own page, never on the road.
+
+**Fixed**
+
+- The dashboard said "just now" about a change delivered long ago, as long as its pull request was open, and counted it as done this week.
 - **A rename in letter case alone also comes back from another machine and works in a team.** On a Mac a folder renamed from `Docs` to `docs` by an agent on another machine was refused as another tree. In a team, an agent that renamed its own file this way was told that two agents had changed it.
 
 ## 1.1.0 (December 2026)

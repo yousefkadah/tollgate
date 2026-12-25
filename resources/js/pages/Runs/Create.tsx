@@ -13,7 +13,7 @@ import { SecurityPicker } from '../../components/security/Picker';
 import type { Topic } from '../../components/security/types';
 import { Pair } from '../../components/teams/Pair';
 import { useChoice } from '../../components/projects/choice';
-import type { Project, Provider, TicketSource } from '../../types';
+import type { Project, Provider, RunMode, TicketSource } from '../../types';
 
 interface Props {
     projects: Project[];
@@ -23,6 +23,7 @@ interface Props {
         reference: string | null;
         after: number | null;
         suggestion: number | null;
+        again: number | null;
     };
     ticket: TicketSource | null;
     agentText: string | null;
@@ -30,6 +31,8 @@ interface Props {
     followOn: string | null;
     /** The task that carries out a suggestion from the Structure page or the Security page. */
     suggested: string | null;
+    /** The run that was turned back and whose task is tried again. */
+    again: { run: number; task: string; why: string | null; mode: RunMode } | null;
     /** The security lists that suggestion is about, by key. */
     suggestedLists: string[];
     /** Every security list there is. */
@@ -71,6 +74,26 @@ const modes: { value: string; label: string; note: string; icon: IconName }[] = 
     { value: 'assist', label: 'Assist', note: 'Change and verify, deliver nothing', icon: 'assist' },
     { value: 'build', label: 'Build', note: 'Change, verify, and deliver after approval', icon: 'build' },
 ];
+
+/** Why the task that is tried again didn't work before, so the person can write it better. */
+function Again({ run, why }: { run: number; why: string | null }) {
+    return (
+        <div className="mb-4 flex items-start gap-3 rounded-lg border border-stop/40 bg-white px-4 py-3 text-sm">
+            <Icon name="retry" className="mt-0.5 size-4 shrink-0 text-stop" />
+            <div className="min-w-0">
+                <p className="font-medium">
+                    This is the task of{' '}
+                    <Link href={`/runs/${run}`} className="text-sign underline-offset-2 hover:underline">
+                        run {run}
+                    </Link>
+                    , which was turned back
+                </p>
+                {why && <p className="mt-0.5 break-words">{why}</p>}
+                <p className="mt-1 text-muted">Change what the agent should do differently, then start.</p>
+            </div>
+        </div>
+    );
+}
 
 /** The agents a run can use, each with the logo of whoever makes it or an icon for the project's own. */
 const agents: { value: string; label: string; note: string; logo?: string; icon?: IconName }[] = [
@@ -399,6 +422,7 @@ export default function Create({
     followOn: following,
     suggested,
     suggestedLists,
+    again,
     securityLists,
     previewError,
     ownComputer,
@@ -418,10 +442,11 @@ export default function Create({
     // It was written for one project, so it goes when another is picked.
     const followOn = projectId === preview.project_id ? following : null;
     const suggestion = projectId === preview.project_id ? suggested : null;
-    const written = followOn ?? suggestion;
+    const before = projectId === preview.project_id ? again : null;
+    const written = followOn ?? suggestion ?? before?.task ?? null;
     const opened = useDraft('run');
     const draft = opened && !fromTicket && opened.fields.project_id === projectId ? opened.fields : null;
-    const [mode, setMode] = useState<string>(draft?.mode ?? 'build');
+    const [mode, setMode] = useState<string>(draft?.mode ?? again?.mode ?? 'build');
     const [typed, setTyped] = useState<string | null>(null);
     const most = projectId === undefined ? 1 : (teamSizes[projectId] ?? 1);
     const writer = projectId === undefined ? undefined : testWriters[projectId];
@@ -474,76 +499,79 @@ export default function Create({
                 itself, and nothing is delivered until a person approves the exact change.
             </p>
 
-            <Section title="From a ticket">
-                <div className="space-y-4 rounded-xl border border-rule bg-white p-4 shadow-sm">
-                    <div>
-                        <p className="mb-1.5 text-sm" id="tracker-label">
-                            Tracker
-                        </p>
-                        <div className="flex flex-wrap gap-2" role="group" aria-labelledby="tracker-label">
-                            {providers.map((p) => (
-                                <button
-                                    key={p.value}
-                                    type="button"
-                                    onClick={() => setProvider(p.value)}
-                                    aria-pressed={provider === p.value}
-                                    className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm ${
-                                        provider === p.value
-                                            ? 'border-sign bg-tint font-medium text-sign'
-                                            : 'border-rule hover:bg-paper'
-                                    }`}
-                                >
-                                    <Logo service={p.value} name={p.name} bare size="size-4" />
-                                    {p.name}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-                    <div className="flex flex-wrap items-end gap-3">
+            {/* The task that is tried again is already there. */}
+            {!before && (
+                <Section title="From a ticket">
+                    <div className="space-y-4 rounded-xl border border-rule bg-white p-4 shadow-sm">
                         <div>
-                            <label htmlFor="preview_project" className="mb-1 block text-sm">
-                                Project
-                            </label>
-                            <select
-                                id="preview_project"
-                                value={projectId}
-                                onChange={(e) => setProjectId(Number(e.target.value))}
-                                className="rounded-lg border border-rule px-3 py-2"
-                            >
-                                {projects.map((project) => (
-                                    <option key={project.id} value={project.id}>
-                                        {project.name}
-                                    </option>
+                            <p className="mb-1.5 text-sm" id="tracker-label">
+                                Tracker
+                            </p>
+                            <div className="flex flex-wrap gap-2" role="group" aria-labelledby="tracker-label">
+                                {providers.map((p) => (
+                                    <button
+                                        key={p.value}
+                                        type="button"
+                                        onClick={() => setProvider(p.value)}
+                                        aria-pressed={provider === p.value}
+                                        className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm ${
+                                            provider === p.value
+                                                ? 'border-sign bg-tint font-medium text-sign'
+                                                : 'border-rule hover:bg-paper'
+                                        }`}
+                                    >
+                                        <Logo service={p.value} name={p.name} bare size="size-4" />
+                                        {p.name}
+                                    </button>
                                 ))}
-                            </select>
-                        </div>
-                        <div className="grow">
-                            <label htmlFor="reference" className="mb-1 block text-sm">
-                                {providers.find((p) => p.value === provider)?.label}
-                            </label>
-                            <div className="flex items-center gap-2 rounded-lg border border-rule px-3 focus-within:border-sign">
-                                <Icon name="ticket" className="size-4 text-muted" />
-                                <input
-                                    id="reference"
-                                    value={reference}
-                                    onChange={(e) => setReference(e.target.value)}
-                                    placeholder={providers.find((p) => p.value === provider)?.example}
-                                    className="w-full py-2 font-mono outline-none"
-                                />
                             </div>
                         </div>
-                        <button
-                            type="button"
-                            onClick={loadTicket}
-                            className="flex items-center gap-1.5 rounded-lg border border-rule px-4 py-2 hover:bg-paper"
-                        >
-                            Load ticket
-                            <Icon name="arrow" className="size-4" />
-                        </button>
+                        <div className="flex flex-wrap items-end gap-3">
+                            <div>
+                                <label htmlFor="preview_project" className="mb-1 block text-sm">
+                                    Project
+                                </label>
+                                <select
+                                    id="preview_project"
+                                    value={projectId}
+                                    onChange={(e) => setProjectId(Number(e.target.value))}
+                                    className="rounded-lg border border-rule px-3 py-2"
+                                >
+                                    {projects.map((project) => (
+                                        <option key={project.id} value={project.id}>
+                                            {project.name}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                            <div className="grow">
+                                <label htmlFor="reference" className="mb-1 block text-sm">
+                                    {providers.find((p) => p.value === provider)?.label}
+                                </label>
+                                <div className="flex items-center gap-2 rounded-lg border border-rule px-3 focus-within:border-sign">
+                                    <Icon name="ticket" className="size-4 text-muted" />
+                                    <input
+                                        id="reference"
+                                        value={reference}
+                                        onChange={(e) => setReference(e.target.value)}
+                                        placeholder={providers.find((p) => p.value === provider)?.example}
+                                        className="w-full py-2 font-mono outline-none"
+                                    />
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={loadTicket}
+                                className="flex items-center gap-1.5 rounded-lg border border-rule px-4 py-2 hover:bg-paper"
+                            >
+                                Load ticket
+                                <Icon name="arrow" className="size-4" />
+                            </button>
+                        </div>
                     </div>
-                </div>
-                {previewError && <p className="mt-2 text-sm text-stop">{previewError}</p>}
-            </Section>
+                    {previewError && <p className="mt-2 text-sm text-stop">{previewError}</p>}
+                </Section>
+            )}
 
             {ticket && (
                 <Section title="What the agent will read">
@@ -561,7 +589,8 @@ export default function Create({
                 </Section>
             )}
 
-            {written && !draft && (
+            {before && !draft && <Again {...before} />}
+            {written && !before && !draft && (
                 <p className="mb-4 flex items-start gap-2 rounded-lg border border-sign/30 bg-tint px-4 py-3 text-sm">
                     <Icon name={followOn ? 'chain' : 'structure'} className="mt-0.5 size-4 shrink-0 text-sign" />
                     Tollgate wrote this task for {project?.name} from the {followOn ? 'change' : 'suggestion'} you came
@@ -587,7 +616,7 @@ export default function Create({
                         ) : (
                             <>
                                 <label htmlFor="ticket" className="mb-1 block text-sm font-medium">
-                                    Or describe the task
+                                    {before ? 'The task' : 'Or describe the task'}
                                 </label>
                                 <textarea
                                     id="ticket"
@@ -599,6 +628,9 @@ export default function Create({
                                     className="mb-1 w-full rounded-lg border border-rule p-3 text-sm"
                                 />
                             </>
+                        )}
+                        {preview.again && projectId === preview.project_id && (
+                            <input type="hidden" name="again" value={preview.again} />
                         )}
                         {suggestion && preview.suggestion && !fromTicket && (
                             <input type="hidden" name="suggestion" value={preview.suggestion} />
