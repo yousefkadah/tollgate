@@ -1578,13 +1578,15 @@ See THREAT-MODEL.md, T60.
 
 Three changes an agent can make had no patch, or a wrong one:
 
-- **A file in place of a folder.** Deleting `a/b` and adding `a` failed with "File exists", because `a` was added while the folder was still there. Now everything the change deletes goes first, with the folders that leaves empty, and then the rest is added. A change carried on to the next attempt (`test_writer::carried`) and the joined parts of a team (`team::join`) do the same.
+- **A file in place of a folder.** Deleting `a/b` and adding `a` failed with "File exists", because `a` was added while the folder was still there. Now everything the change deletes goes first, with the folders that leaves empty, and then the rest is added. A change carried on to the next attempt (`test_writer::carried`), the joined parts of a team (`team::join`) and a change that comes back from a worker (`Bundle::apply`) do the same.
 - **A rename in letter case alone,** `Foo.rs` to `foo.rs`, on a disk that ignores letter case, as on macOS. `git init` notices such a disk and turns on `core.ignoreCase`. Then `git add` keeps the old name, and the patch was empty. Tollgate turns the setting off and has Git read the changed files into an empty index. With the old index, Git asks the disk whether `Foo.rs` is still there, and the disk says yes.
 - **Any change, with Git attributes of one's own.** The throwaway repository read the attributes file of whoever runs Tollgate, and the system's. `* text eol=lf` there converted line endings, so the patch didn't give the tree it promised. Now it reads neither, and `git init` copies no template, which can hold attributes too.
 
 **We build the patch for a rename in letter case and don't refuse it.** The scope check lets such a rename pass on purpose (0023), the patch is right on every other system, and people do rename `button.tsx` to `Button.tsx`. The patch is the one Linux gives: one file goes, another comes.
 
 `git apply` doesn't take that patch on macOS. Before it changes anything it looks whether `foo.rs` is there, and finds `Foo.rs`. So `Patch::apply` gives Git the deletions first and the rest after. The result must still have the promised tree hash. The command for a repository on one's own computer has two steps for such files as well.
+
+In a team a part may make such a rename too. Joining compares names without letter case, so it took the old and the new name for two changes to one file and refused them, even from the same part. Now it takes one part's deletion and addition of a name. It still refuses a name that two parts changed, and two files of one name from the same part.
 
 Delivery sends files and not the patch. Two things there would have stopped these changes:
 

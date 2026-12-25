@@ -15,7 +15,7 @@ use tollgate_core::rules::{Denial, EffectiveScope, Mode, ScopeRules};
 use tollgate_core::scope::{self, Violation};
 use tollgate_core::seal::Seal;
 use tollgate_core::team::{self, Done, Drafted, MAX_PARTS, Plan, USUAL_PARTS, join, part_task, plan_task};
-use tollgate_core::tree::Manifest;
+use tollgate_core::tree::{Entry, EntryKind, Manifest};
 
 const ANSWER: &str = r#"The prices and the page don't share a file, so two can work at once.
 ```json
@@ -352,6 +352,32 @@ fn a_part_may_put_a_file_in_place_of_a_folder() {
     assert_eq!(joined.tree_hash(), patch.tree());
 }
 
+#[test]
+fn a_part_may_rename_in_letter_case_alone() {
+    let step = Step::new();
+    let plan = plan(vec![
+        part("The code", &["src/**", "Src/**"], 1),
+        part("The tests", &["tests/**"], 1),
+    ])
+    .unwrap();
+    let code = step.patch("one", &anywhere(), |tree| {
+        fs::rename(tree.join("src/lib.rs"), tree.join("src/Lib.rs")).unwrap();
+        fs::rename(tree.join("src"), tree.join("Src")).unwrap();
+    });
+    let tests = step.patch("two", &anywhere(), |tree| {
+        fs::rename(tree.join("tests/add.rs"), tree.join("tests/Add.rs")).unwrap();
+    });
+    let done: Vec<Done<'_>> = plan
+        .parts()
+        .iter()
+        .zip([&code, &tests])
+        .map(|(part, patch)| Done { part, patch })
+        .collect();
+    let joined = step.join(&done).unwrap();
+    let paths: Vec<&str> = joined.iter().map(|(path, _)| path).collect();
+    assert_eq!(paths, ["README.md", "Src/Lib.rs", "tests/Add.rs"]);
+}
+
 // THREAT-MODEL.md, T50.
 #[test]
 fn a_part_that_changed_what_it_doesnt_own_is_never_joined() {
@@ -375,22 +401,67 @@ fn two_parts_never_change_the_same_file() {
     let step = Step::new();
     // One after the other in the plan, but handed over as if they had worked at once.
     let plan = plan(vec![part("one", &["src/**"], 1), part("two", &["src/**"], 2)]).unwrap();
-    let one = step.patch("one", &anywhere(), |tree| write(tree, "src/new.rs", "// one\n"));
-    let two = step.patch("two", &anywhere(), |tree| write(tree, "src/New.rs", "// two\n"));
-    let refused = step.join(&[
-        Done {
-            part: &plan.parts()[0],
-            patch: &one,
-        },
-        Done {
-            part: &plan.parts()[1],
-            patch: &two,
-        },
-    ]);
+    let added = step.patch("added", &anywhere(), |tree| write(tree, "src/new.rs", "// one\n"));
+    let same = step.patch("same", &anywhere(), |tree| write(tree, "src/New.rs", "// two\n"));
+    let edited = step.patch("edited", &anywhere(), |tree| write(tree, "src/lib.rs", "// one\n"));
+    let gone = step.patch("gone", &anywhere(), |tree| {
+        fs::remove_file(tree.join("src/lib.rs")).unwrap()
+    });
+    let renamed = step.patch("renamed", &anywhere(), |tree| {
+        fs::rename(tree.join("src/lib.rs"), tree.join("src/Lib.rs")).unwrap();
+    });
+    for (one, two) in [
+        (&added, &same),
+        (&edited, &renamed),
+        (&renamed, &edited),
+        (&gone, &renamed),
+    ] {
+        let refused = step.join(&[
+            Done {
+                part: &plan.parts()[0],
+                patch: one,
+            },
+            Done {
+                part: &plan.parts()[1],
+                patch: two,
+            },
+        ]);
+        assert!(
+            matches!(&refused, Err(Error::NotJoined { reason }) if reason.contains("\"one\" and \"two\" both changed")),
+            "{refused:?}"
+        );
+    }
+}
+
+// The scope check already refuses such a change, and a disk that ignores letter case can't
+// hold it.
+#[test]
+fn a_part_never_leaves_two_files_of_one_name() {
+    let step = Step::new();
+    let plan = plan(vec![part("code", &["src/**"], 1)]).unwrap();
+    let entry = Entry {
+        kind: EntryKind::File { executable: false },
+        digest: sha256(b"// new\n"),
+        size: 7,
+    };
+    let mut tree = step.seal.manifest.clone();
+    let mut bytes = String::new();
+    for path in ["src/New.rs", "src/new.rs"] {
+        tree.insert(path, entry).unwrap();
+        bytes += &format!("diff --git a/{path} b/{path}\nnew file mode 100644\n");
+        bytes += &format!("--- /dev/null\n+++ b/{path}\n@@ -0,0 +1 @@\n+// new\n");
+    }
+    let refused = step.join(&[Done {
+        part: &plan.parts()[0],
+        patch: &Patch::new(bytes.into_bytes(), tree.tree_hash()),
+    }]);
+    let one_name = step.seal.dir.join("readme.md").exists();
     assert!(
-        matches!(&refused, Err(Error::NotJoined { reason }) if reason.contains("one") && reason.contains("two")),
+        matches!(&refused, Err(Error::NotJoined { reason }) if reason.contains("two files named src/new.rs"))
+            || (one_name && refused.is_err()),
         "{refused:?}"
     );
+    assert!(!step.at("joined").exists());
 }
 
 #[test]

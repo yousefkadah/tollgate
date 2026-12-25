@@ -15,6 +15,7 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 **Fixed**
 
 - The dashboard said "just now" about a change delivered long ago, as long as its pull request was open, and counted it as done this week.
+- **A rename in letter case alone also comes back from another machine and works in a team.** On a Mac a folder renamed from `Docs` to `docs` by an agent on another machine was refused as another tree. In a team, an agent that renamed its own file this way was told that two agents had changed it.
 
 ## 1.1.0 (December 2026)
 

@@ -231,25 +231,26 @@ impl Bundle {
     }
 
     fn write(&self, dest: &Path, base: Option<&Manifest>) -> Result<()> {
-        // Deletions first, so a path can turn from a file into a directory or back.
-        for (path, content) in &self.entries {
-            if content.is_some() {
-                continue;
-            }
+        let deleted = || self.entries.iter().filter(|(_, content)| content.is_none());
+        for (path, _) in deleted() {
             if base.and_then(|base| base.get(path)).is_none() {
                 return Err(Error::InvalidPath {
                     path: path.clone(),
                     reason: "a bundle deletes a path that isn't there",
                 });
             }
-            let full = place(dest, path)?;
-            fs::remove_file(&full).map_err(|e| Error::io(full.display().to_string(), e))?;
         }
+        tree::clear(dest, deleted().map(|(path, _)| path.as_str()))?;
         for (path, content) in &self.entries {
             let Some(content) = content else { continue };
             let full = place(dest, path)?;
             match fs::symlink_metadata(&full) {
-                Ok(meta) if meta.is_dir() => remove_empty_dirs(&full, path)?,
+                Ok(meta) if meta.is_dir() => {
+                    return Err(Error::InvalidPath {
+                        path: path.clone(),
+                        reason: "a bundle replaces a directory that still holds files",
+                    });
+                }
                 Ok(_) => fs::remove_file(&full).map_err(|e| Error::io(full.display().to_string(), e))?,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(Error::io(full.display().to_string(), e)),
@@ -309,23 +310,6 @@ fn changed_while_bundled(path: &str) -> Error {
         path: path.to_string(),
         reason: "the tree changed while it was bundled",
     }
-}
-
-/// Removes a directory that holds nothing but directories, never following a symlink.
-fn remove_empty_dirs(dir: &Path, path: &str) -> Result<()> {
-    let listing = fs::read_dir(dir).map_err(|e| Error::io(dir.display().to_string(), e))?;
-    for item in listing {
-        let item = item.map_err(|e| Error::io(dir.display().to_string(), e))?;
-        let meta = fs::symlink_metadata(item.path()).map_err(|e| Error::io(item.path().display().to_string(), e))?;
-        if !meta.is_dir() {
-            return Err(Error::InvalidPath {
-                path: path.to_string(),
-                reason: "a bundle replaces a directory that still holds files",
-            });
-        }
-        remove_empty_dirs(&item.path(), path)?;
-    }
-    fs::remove_dir(dir).map_err(|e| Error::io(dir.display().to_string(), e))
 }
 
 fn malformed(reason: &'static str) -> Error {

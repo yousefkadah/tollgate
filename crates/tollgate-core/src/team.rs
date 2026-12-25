@@ -621,8 +621,9 @@ pub struct Done<'a> {
 /// `out`, and returns its manifest. `out` and `scratch` must not exist yet, and `scratch` is
 /// removed again.
 ///
-/// Refuses a change outside its part's paths, and a path two parts changed. The result is
-/// `base` with exactly each part's changes, or there is none.
+/// Refuses a change outside its part's paths, and a path two parts changed, with names
+/// compared the way macOS and Windows compare them. The result is `base` with exactly each
+/// part's changes, or there is none.
 pub fn join(base: &Seal, done: &[Done<'_>], out: &Path, scratch: &Path) -> Result<Manifest> {
     fs::create_dir(scratch).map_err(|e| Error::io(scratch.display().to_string(), e))?;
     let joined = join_in(base, done, out, scratch);
@@ -635,7 +636,8 @@ pub fn join(base: &Seal, done: &[Done<'_>], out: &Path, scratch: &Path) -> Resul
 
 fn join_in(base: &Seal, done: &[Done<'_>], out: &Path, scratch: &Path) -> Result<Manifest> {
     let refused = |reason: String| Err(Error::NotJoined { reason });
-    let mut owners: BTreeMap<String, &str> = BTreeMap::new();
+    // Which part changed a name, and whether it leaves a file there.
+    let mut names: BTreeMap<String, (usize, bool)> = BTreeMap::new();
     let mut changes: Vec<(usize, Change)> = Vec::new();
     for (i, Done { part, patch }) in done.iter().enumerate() {
         // Applying holds the result against the tree the part's change was checked as.
@@ -651,12 +653,21 @@ fn join_in(base: &Seal, done: &[Done<'_>], out: &Path, scratch: &Path) -> Result
             if change.after.is_some_and(|entry| entry.kind == EntryKind::Symlink) {
                 return refused(format!("the part {:?} made {} a symlink", part.title, change.path));
             }
-            if let Some(owner) = owners.insert(fold_path(&change.path), &part.title) {
+            let (owner, filled) = names.entry(fold_path(&change.path)).or_insert((i, false));
+            if *owner != i {
                 return refused(format!(
-                    "the parts {owner:?} and {:?} both changed {}",
+                    "the parts {:?} and {:?} both changed {}",
+                    done[*owner].part.title, part.title, change.path
+                ));
+            }
+            // A part may rename its own file in letter case alone: one name goes, one comes.
+            if *filled && change.after.is_some() {
+                return refused(format!(
+                    "the part {:?} has two files named {} but for letter case",
                     part.title, change.path
                 ));
             }
+            *filled |= change.after.is_some();
             changes.push((i, change));
         }
     }
