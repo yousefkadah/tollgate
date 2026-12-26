@@ -29,6 +29,8 @@ export interface PlacedRun {
     files: number | null;
     /** How many seconds this step usually takes there, once enough runs have shown it. */
     usually: number | null;
+    /** How far its checks are, while they run. A worker doesn't say which one runs. */
+    checks: { done: number; of: number; now: string | null; left_seconds: number | null } | null;
 }
 
 /** A run that ended before anything was delivered. */
@@ -96,7 +98,8 @@ export function doing(run: PlacedRun, yours: boolean): string {
         case 'scope':
             return 'At the gate';
         case 'verified':
-            return 'Checks are running';
+            if (!run.checks?.now || run.checks.of === 1) return 'Checks are running';
+            return `Check ${run.checks.done + 1} of ${run.checks.of} runs`;
         case 'reviewers':
             return 'Reviewers are reading';
         case 'approved':

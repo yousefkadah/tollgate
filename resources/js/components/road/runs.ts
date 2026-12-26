@@ -39,6 +39,8 @@ export interface RoadRun {
     files: number | null;
     /** How many seconds this step usually takes in its project. */
     usually: number | null;
+    /** About how many seconds its checks still take, while they run and if anyone can know. */
+    left: number | null;
     stopped: Pick<StoppedRun, 'why' | 'ticket' | 'again'> | null;
     delivered: Pick<DeliveredRun, 'provider' | 'url' | 'number' | 'outcome'> | null;
 }
@@ -94,6 +96,7 @@ export function runsOf(map: SystemMapData, delivered: DeliveredRun[], waiting: W
             yours,
             files: run.files,
             usually: run.usually,
+            left: run.checks?.left_seconds ?? null,
             stopped: null,
             delivered: out.get(run.id) ?? null,
         });
@@ -122,7 +125,7 @@ function blank(
     station: Station,
 ): Omit<RoadRun, 'says' | 'since'> {
     const { id, title, project_id: project, agent, attempt, status } = run;
-    const nothing = { yours: false, files: null, usually: null, stopped: null, delivered: null };
+    const nothing = { yours: false, files: null, usually: null, left: null, stopped: null, delivered: null };
     return { id, title, project, agent, attempt, status, station, ...nothing };
 }
 
@@ -153,8 +156,10 @@ export interface Pace {
     slow: boolean;
 }
 
-/** How long a run has been where it is, next to how long that usually takes. */
-export function pace(run: Pick<RoadRun, 'since' | 'usually'>, now: number): Pace {
+/** How long a run has been where it is, next to how long that usually takes, or how long is left. */
+export function pace(run: Pick<RoadRun, 'since' | 'usually' | 'left'>, now: number): Pace {
+    if (run.left !== null)
+        return { says: run.left < 30 ? 'any moment now' : `about ${lasting(run.left)} left`, slow: false };
     const taken = Math.max(0, (now - new Date(run.since).getTime()) / 1000);
     if (run.usually === null) return { says: lasting(taken), slow: false };
     const slow = taken > Math.max(run.usually * 2, run.usually + 120);

@@ -512,7 +512,8 @@ async fn the_control_plane_refuses_what_the_rules_do(app: Application) -> larave
     let session = own_computer::open(run.id, "test").await?;
     let made = session.made().await?;
     let exit = tollgate_core::sandbox::Exit::Code(0);
-    let run = session.hand_over(made, exit, std::time::Duration::ZERO, None).await?;
+    let handed = session.hand_over(made, exit, std::time::Duration::ZERO, None).await?;
+    let run = handed.run().await?;
     assert_eq!(run.status, RunStatus::Rejected);
     assert!(run.failure.unwrap().contains("tests/add.rs"));
     Ok(())
@@ -543,7 +544,8 @@ async fn a_folder_behind_a_symlink_never_comes_along(app: Application) -> larave
         .collect();
     assert_eq!(paths, ["src", "src/lib.rs"]);
     let exit = tollgate_core::sandbox::Exit::Code(0);
-    let run = session.hand_over(made, exit, std::time::Duration::ZERO, None).await?;
+    let handed = session.hand_over(made, exit, std::time::Duration::ZERO, None).await?;
+    let run = handed.run().await?;
     assert!(
         matches!(run.status, RunStatus::Rejected | RunStatus::Failed),
         "{:?}",

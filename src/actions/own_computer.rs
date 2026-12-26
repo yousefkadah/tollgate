@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::os::unix::fs::{DirBuilderExt, symlink};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use laravel::db::Builder;
@@ -40,7 +40,7 @@ use crate::models::{
     WorkerJob, resets_in,
 };
 use crate::support::artifacts::exit_code;
-use crate::support::program_here;
+use crate::support::{apart, program_here};
 use crate::workers::coordinator;
 
 /// What Claude Code and the system leave in a folder that is never part of a change.
@@ -540,15 +540,14 @@ impl Session {
     }
 
     /// Hands the change to the control plane, which takes the run on from there, and
-    /// removes it from this computer. Returns the run the person started: the team's, for one
-    /// of its parts.
+    /// removes it from this computer.
     pub async fn hand_over(
         self,
         made: Made,
         exit: Exit,
         worked: Duration,
         said: Option<String>,
-    ) -> laravel::Result<AgentRun> {
+    ) -> laravel::Result<HandedOver> {
         // Nobody recorded what was said to a person: it is their own conversation.
         let nothing = sha256(b"").to_hex();
         let ran = AgentRan {
@@ -564,8 +563,65 @@ impl Session {
             failure: None,
         };
         coordinator::accept_from_person(&self.run, &self.job, ran, made.changes).await?;
+        let handed = HandedOver::goes_on(&self.run, self.job.id).await?;
         remove_tree(&self.root)?;
-        AgentRun::find_or_fail(self.run.team_run_id.unwrap_or(self.run.id)).await
+        Ok(handed)
+    }
+}
+
+/// A run that goes on from the change its person handed over.
+pub struct HandedOver {
+    run_id: u64,
+    job_id: u64,
+    /// The program that goes on with it apart from this one, while that is at work.
+    apart: Option<Child>,
+}
+
+impl HandedOver {
+    async fn goes_on(run: &AgentRun, job_id: u64) -> laravel::Result<HandedOver> {
+        let started = apart::is_possible().then(|| apart::start(&["tollgate:go-on", &job_id.to_string()]));
+        let apart = match started {
+            Some(Ok(program)) => Some(program),
+            Some(Err(error)) => {
+                tracing::warn!(%error, run = run.id, "the run goes on in this terminal, and ends with it");
+                None
+            }
+            None => None,
+        };
+        if apart.is_none() {
+            coordinator::go_on(job_id).await?;
+        }
+        Ok(HandedOver {
+            run_id: run.team_run_id.unwrap_or(run.id),
+            job_id,
+            apart,
+        })
+    }
+
+    /// Whether the run went as far as it goes by itself, or waits for something elsewhere.
+    pub async fn is_done(&mut self) -> laravel::Result<bool> {
+        let Some(program) = &mut self.apart else {
+            return Ok(true);
+        };
+        let Some(ended) = program.try_wait()? else {
+            return Ok(false);
+        };
+        self.apart = None;
+        // It may not have come as far as the run. Going on twice does no harm.
+        if !ended.success() {
+            coordinator::go_on(self.job_id).await?;
+        }
+        Ok(true)
+    }
+
+    /// The ID of the run the person started: the team's, for one of its parts.
+    pub fn run_id(&self) -> u64 {
+        self.run_id
+    }
+
+    /// That run as it stands now.
+    pub async fn run(&self) -> laravel::Result<AgentRun> {
+        AgentRun::find_or_fail(self.run_id).await
     }
 }
 

@@ -15,7 +15,7 @@ use super::instructions;
 use crate::actions::notifications::app_url;
 use crate::actions::runs::run_url;
 use crate::actions::waiting::{self, Kind};
-use crate::actions::{lessons, metrics, own_computer, progress, rules, studies, take_home, teams};
+use crate::actions::{checking, lessons, metrics, own_computer, progress, rules, studies, take_home, teams};
 use crate::models::{
     AgentRun, AgentRunPolicy, Improvement, ImprovementState, LessonState, Organization, OrganizationPolicy, Project,
     RuleSet, RuleVersion, RuleVersionPolicy, RunEvent, RunStatus, StudyKind, User,
@@ -262,6 +262,8 @@ async fn run(organization: &Organization, user: &User, id: u64) -> laravel::Resu
             "exit": check.exit,
             "seconds": check.duration_ms / 1000,
         })).collect::<Vec<_>>(),
+        // While they run: about how long is left, and whether they stand still.
+        "checks_running": checking::of(&run).await?,
         "risk": risk.map(|risk| json!({
             "tier": risk.tier,
             "score": risk.score,

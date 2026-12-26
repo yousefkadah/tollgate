@@ -9,7 +9,7 @@ use laravel::task;
 use tollgate_core::sandbox::Exit;
 
 use super::claude::{PULSE, ended, report, show, take_on as take_on_one};
-use super::{guide, security};
+use super::{guide, handing_over, security};
 use crate::actions::own_computer::{self, Decided, Made, Session, Turn};
 use crate::actions::{runs, teams};
 use crate::models::{AgentRun, TeamPlan, User};
@@ -106,9 +106,10 @@ async fn plan(console: &mut Console, run: &AgentRun, version: &str) -> laravel::
     match session.plan().await? {
         Ok(answer) => {
             let made = session.made().await?;
-            session
+            let handed = session
                 .hand_over(made, Exit::Code(0), started.elapsed(), Some(answer))
                 .await?;
+            handing_over::wait(console, handed).await?;
             Ok(None)
         }
         Err(why) => {
@@ -284,7 +285,8 @@ async fn finish(console: &mut Console, one: Working, exit: Exit) -> laravel::Res
         }
     ));
     let said = one.session.said();
-    one.session.hand_over(made, exit, one.since.elapsed(), said).await?;
+    let handed = one.session.hand_over(made, exit, one.since.elapsed(), said).await?;
+    handing_over::wait(console, handed).await?;
     Ok(true)
 }
 

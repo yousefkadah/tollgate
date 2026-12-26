@@ -1,4 +1,6 @@
+pub mod apart;
 pub mod artifacts;
+pub mod awake;
 pub mod diff;
 pub mod docker;
 pub mod e2b;

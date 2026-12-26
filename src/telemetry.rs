@@ -9,10 +9,15 @@
 //! What an agent does inside its sandbox (its own tool calls) is not visible to
 //! Tollgate, so it is not traced.
 
+use std::sync::Arc;
+
 use tollgate_core::error::Result;
 use tollgate_core::sandbox::{Conversation, Exit, Outcome, RunSpec, RunningServices, Sandbox, Services};
+use tollgate_core::verify::Checks;
 use tracing::Span;
 use tracing::field::Empty;
+
+use crate::actions::checking::Board;
 
 /// The conventions these spans follow, on every span, since they may still change.
 pub const SCHEMA_URL: &str = "https://opentelemetry.io/schemas/semconv-genai-dev/0.1.0-dev";
@@ -98,12 +103,23 @@ pub fn exit_error(exit: Exit) -> Option<&'static str> {
 /// told apart by their command, which is all a sandbox sees.
 pub struct TracedChecks {
     inner: Box<dyn Sandbox + Send + Sync>,
-    checks: Vec<(Vec<String>, String)>,
+    checks: Checks,
+    board: Option<Arc<Board>>,
 }
 
 impl TracedChecks {
-    pub fn new(inner: Box<dyn Sandbox + Send + Sync>, checks: Vec<(Vec<String>, String)>) -> TracedChecks {
-        TracedChecks { inner, checks }
+    pub fn new(inner: Box<dyn Sandbox + Send + Sync>, checks: &Checks) -> TracedChecks {
+        TracedChecks {
+            inner,
+            checks: checks.clone(),
+            board: None,
+        }
+    }
+
+    /// Marks on `board` when each begins and ends.
+    pub fn marked_on(mut self, board: &Arc<Board>) -> TracedChecks {
+        self.board = Some(Arc::clone(board));
+        self
     }
 }
 
@@ -132,11 +148,17 @@ impl Sandbox for TracedChecks {
         let name = self
             .checks
             .iter()
-            .find(|(command, _)| *command == spec.command)
-            .map_or("check", |(_, name)| name.as_str());
+            .find(|check| check.command == spec.command)
+            .map_or("check", |check| check.name.as_str());
         let span = execute_tool(name);
         let _entered = span.enter();
+        if let Some(board) = &self.board {
+            board.begins(&spec.command);
+        }
         let outcome = self.inner.run(spec);
+        if let Some(board) = &self.board {
+            board.ends(outcome.as_ref().is_ok_and(|outcome| outcome.exit == Exit::Code(0)));
+        }
         match &outcome {
             Ok(outcome) => {
                 if let Some(error_type) = exit_error(outcome.exit) {

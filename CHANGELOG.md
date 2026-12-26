@@ -12,6 +12,13 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - Tollgate only looks: it changes nothing in your folder and doesn't go online for it. After a merge on the code host, one `git fetch` lets it see that.
 - Ask AI knows what is left, too.
 
+**See how far the checks are**
+
+- **The run's page says which check runs and about how long is left.** It goes by how long each check took in that project's last runs. A check that failed shows at once, and so does one that takes much longer than usual. The live road and Ask AI say the same.
+- **You can close the terminal.** After you hand a change over with `tollgate:claude`, the checks used to end with the terminal, and began again from the start minutes later. Now they go on without it, also after Ctrl+C.
+- **A Mac stays awake while an agent or checks are at work on it.** It doesn't fall asleep by itself any more. Leave its lid open, though: a closed Mac sleeps whatever Tollgate does, and the page and the terminal say so. `TOLLGATE_STAY_AWAKE=false` turns this off.
+- **Checks that stand still say so.** If the computer slept, the page tells you for how long. If nothing is heard from the checks for a minute, it says that instead of "running".
+
 **Fixed**
 
 - On the dashboard, a long task name made the panel beside the road scroll sideways.

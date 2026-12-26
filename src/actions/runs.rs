@@ -37,6 +37,7 @@ use tollgate_core::tree::Manifest;
 use tollgate_core::verify::{self, Findings, Report};
 
 use crate::actions::agents::{Agent, Gateway};
+use crate::actions::checking::{self, Board};
 use crate::actions::{
     budgets, evidence, journal, lessons, notifications, outside_checks, reviewers, rules, security, studies, teams,
 };
@@ -54,8 +55,9 @@ use crate::models::{
 use crate::support::artifacts::{
     StoredAssessment, StoredChange, StoredReport, StoredRequirement, digest, exit_code, parse_exit,
 };
+use crate::support::awake::Awake;
 use crate::support::{docker, e2b};
-use crate::telemetry;
+use crate::telemetry::{self, TracedChecks};
 use crate::workers::{self, coordinator};
 use crate::workflows::{RunAgent, RunTeam};
 
@@ -1539,7 +1541,13 @@ pub async fn verify(run_id: u64) -> laravel::Result<bool> {
     }
     let patch = stored_patch(&run)?;
     let image = Image::pinned(run.image_in(&project))?;
-    let report = run_checks(&run, &rules, patch, image, RunDirs::of(run_id), stop, sandbox).await?;
+    let board = Board::of(&run, &rules.checks).await?;
+    let sandbox = TracedChecks::new(sandbox, &rules.checks).marked_on(&board);
+    // Another program may have begun them, if it was away for so long that this one goes on.
+    let mut dirs = RunDirs::of(run_id);
+    dirs.verify = dirs.root.join(format!("verify-{}", std::process::id()));
+    let working = run_checks(&run, &rules, patch, image, dirs, stop, sandbox);
+    let report = checking::followed(&board, working).await?;
     if is_over(run_id).await? {
         return Ok(false);
     }
@@ -1564,17 +1572,12 @@ async fn run_checks(
     image: Image,
     dirs: RunDirs,
     stop: Stop,
-    sandbox: Box<dyn Sandbox + Send + Sync>,
+    sandbox: TracedChecks,
 ) -> laravel::Result<tollgate_core::Result<Report>> {
     let timeout = Duration::from_secs(settings().check_timeout_seconds);
     let sealed = sealed(run)?;
     let checks = rules.checks.clone();
     let services = rules.services.clone();
-    let named = checks
-        .iter()
-        .map(|check| (check.command.clone(), check.name.clone()))
-        .collect();
-    let sandbox = telemetry::TracedChecks::new(sandbox, named);
     let (dispatch, current) = (tracing::dispatcher::get_default(Clone::clone), tracing::Span::current());
 
     let working = task::spawn_blocking(move || -> laravel::Result<tollgate_core::Result<Report>> {
@@ -1615,6 +1618,7 @@ pub(crate) async fn check_tests_alone(run: &AgentRun, tests: &AgentRun) -> larav
     let mut dirs = RunDirs::of(run.id);
     dirs.verify = dirs.root.join("tests-alone");
     let image = Image::pinned(run.image_in(&project))?;
+    let sandbox = TracedChecks::new(sandbox, &rules.checks);
     let report = run_checks(run, &rules, stored_patch(tests)?, image, dirs, stop, sandbox).await?;
     Ok(report.map_err(|error| error.to_string()))
 }
@@ -2798,12 +2802,19 @@ pub(crate) async fn is_over(run_id: u64) -> laravel::Result<bool> {
 }
 
 /// Waits for `working`, and asks `stop` once the run ends some other way. The run is read
-/// again every couple of seconds, since it may be stopped from another process.
+/// again every couple of seconds, since it may be stopped from another process. This computer
+/// stays awake meanwhile, if it can be kept so. It asks `stop` as well when nobody waits any
+/// more, because another program went on with a run that slept here.
 pub(crate) async fn until_over<T>(run_id: u64, stop: &Stop, working: impl Future<Output = T>) -> T {
+    let _awake = Awake::hold();
+    let mut left = StopsOnceLeft(Some(stop));
     let mut working = std::pin::pin!(working);
     loop {
         task::select! {
-            done = &mut working => return done,
+            done = &mut working => {
+                left.0 = None;
+                return done;
+            }
             () = task::sleep(LOOK_AGAIN_SECONDS.seconds()) => {
                 match AgentRun::find(run_id).await {
                     Ok(Some(run)) if is_finished(run.status) => stop.ask(),
@@ -2811,6 +2822,16 @@ pub(crate) async fn until_over<T>(run_id: u64, stop: &Stop, working: impl Future
                     Err(error) => tracing::warn!(%error, run = run_id, "could not look whether a run was stopped"),
                 }
             }
+        }
+    }
+}
+
+struct StopsOnceLeft<'a>(Option<&'a Stop>);
+
+impl Drop for StopsOnceLeft<'_> {
+    fn drop(&mut self) {
+        if let Some(stop) = self.0 {
+            stop.ask();
         }
     }
 }

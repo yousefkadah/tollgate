@@ -17,6 +17,7 @@ const run = (id: number, station: Station, more: Partial<RoadRun> = {}): RoadRun
     yours: false,
     files: null,
     usually: null,
+    left: null,
     stopped: null,
     delivered: null,
     ...more,

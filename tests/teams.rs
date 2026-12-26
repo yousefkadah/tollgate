@@ -1048,6 +1048,7 @@ async fn answer(run: &AgentRun, said: &str, change: impl FnOnce(&PathBuf)) -> la
     let changes = Bundle::changes(&Manifest::scan(&sealed)?, &made)?.to_bytes();
     fs::remove_dir_all(&made)?;
     coordinator::accept_from_person(run, &job, ran(said), changes).await?;
+    coordinator::go_on(job.id).await?;
     Ok(job.id)
 }
 

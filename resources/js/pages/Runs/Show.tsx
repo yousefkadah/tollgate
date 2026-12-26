@@ -14,6 +14,8 @@ import { hostNames } from '../../components/map/LoopScene';
 import DraftNote from '../../components/helper/DraftNote';
 import { draftSent, useDraft } from '../../components/helper/store';
 import Layout, { Badge, Hash, Section } from '../../components/Layout';
+import { ChecksUnderWay, LidOpen } from '../../components/checks/ChecksUnderWay';
+import { type Checking, left } from '../../components/checks/words';
 import { RunMap } from '../../components/map/RunMap';
 import { Stepper, type StepperItem, groupOf, stepDetail, whereItIs } from '../../components/progress';
 import { kindPaths } from '../../components/proposals';
@@ -107,6 +109,10 @@ interface Props {
     planTokens: number | null;
     /** Set while the run waits for its requester to run Claude Code themselves. */
     ownComputer: OwnComputer | null;
+    /** How far the required checks are, while they run. */
+    checking: Checking | null;
+    /** Whether the run works on a Mac whose lid has to stay open meanwhile. */
+    lidOpen: boolean;
     /** Whether the run studied how projects are built. */
     study: boolean;
     /** How far a delivered change is in the folder it was made for. Missing while Git looks there. */
@@ -166,6 +172,8 @@ export default function Show({
     gateway,
     planTokens,
     ownComputer,
+    checking,
+    lidOpen,
     home,
     before,
     changeGuide,
@@ -331,6 +339,7 @@ export default function Show({
                     mostCalls: MOST_CALLS,
                     checksSecurity: security !== null && security.wanted && security.check === null,
                     home,
+                    checking,
                 }}
                 patch={patch}
                 attempts={attempts}
@@ -348,13 +357,27 @@ export default function Show({
                                   : sentBack
                                     ? 'Sent back'
                                     : step.label,
-                        detail: stepDetail(run, step),
+                        detail: checking && step.key === 'verified' ? left(checking) : stepDetail(run, step),
                         state: sentBack ? 'done' : step.state,
                         icon: sentBack ? 'reverted' : undefined,
                         warn: sentBack,
                     };
                 })}
             />
+
+            {checking ? (
+                <ChecksUnderWay
+                    checking={checking}
+                    terminal={run.agent === OWN_COMPUTER && requester.id === auth.user?.id}
+                    lidOpen={lidOpen}
+                />
+            ) : (
+                lidOpen && (
+                    <ul className="mb-6 rounded-xl border border-rule bg-white px-4 py-3 text-sm shadow-sm sm:px-5">
+                        <LidOpen what="the run stands" />
+                    </ul>
+                )
+            )}
 
             {ownComputer && (
                 <OnTheirComputer

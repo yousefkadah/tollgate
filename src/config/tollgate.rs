@@ -78,6 +78,11 @@ pub struct Tollgate {
     #[env("TOLLGATE_CHECK_TIMEOUT_SECONDS", default = 1800)]
     pub check_timeout_seconds: u64,
 
+    /// Whether a Mac is kept from falling asleep by itself while an agent or checks are at work
+    /// on it.
+    #[env("TOLLGATE_STAY_AWAKE", default = true)]
+    pub stay_awake: bool,
+
     /// The protocols Git may use to fetch from a code host, separated by colons.
     /// Only `https` in production: `file` is for tests, and `ssh` or `git` would bypass
     /// the token Tollgate holds for the organization.

@@ -38,5 +38,7 @@ pub fn on_its_own_database() -> ApplicationBuilder {
             ),
             ("WORKFLOW_STORE", "memory"),
         ])
+        // Hundreds of tests run at once, and none is waited for overnight.
+        .with_env("TOLLGATE_STAY_AWAKE", "false")
         .with_env("TOLLGATE_WORK_DIR", work_dir.display().to_string())
 }

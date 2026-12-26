@@ -8,6 +8,7 @@ use laravel::time::{Timestamp, ToSpan};
 use serde::Serialize;
 use tollgate_core::rules::ALWAYS_PROTECTED;
 
+use crate::actions::checking::{self, Checking};
 use crate::actions::progress::{self, Step, StepState};
 use crate::actions::rules::{self, Rules};
 use crate::actions::{audits, studies, waiting};
@@ -144,6 +145,28 @@ pub struct Placed {
     pub files: Option<usize>,
     /// How many seconds this step usually takes here, once enough runs have shown it.
     pub usually: Option<i64>,
+    /// How far its checks are, while they run.
+    pub checks: Option<ChecksSoFar>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ChecksSoFar {
+    pub done: usize,
+    pub of: usize,
+    /// The one that runs now. A worker doesn't say.
+    pub now: Option<String>,
+    pub left_seconds: Option<u64>,
+}
+
+impl From<Checking> for ChecksSoFar {
+    fn from(checking: Checking) -> Self {
+        ChecksSoFar {
+            done: checking.done,
+            of: checking.checks.len(),
+            now: checking.now().map(|check| check.name.clone()),
+            left_seconds: checking.left_seconds,
+        }
+    }
 }
 
 /// A run that ended before anything was delivered, with what can be done about it.
@@ -288,6 +311,7 @@ async fn placed(projects: &[Project], ids: &[u64]) -> laravel::Result<Vec<Placed
         unopened: unopened.contains(&run.id),
         files: run.changes.as_ref().map(|changes| changes.0.len()),
         usually: None,
+        checks: None,
     };
 
     let mut placed: Vec<Placed> = active
@@ -304,10 +328,16 @@ async fn placed(projects: &[Project], ids: &[u64]) -> laravel::Result<Vec<Placed
         })
         .collect();
     let mut paces = BTreeMap::new();
-    for run in active.iter().filter(|run| !run.has_parts()) {
+    for run in &active {
         let Some(place) = placed.iter_mut().find(|place| place.id == run.id) else {
             continue;
         };
+        if place.at == "verified" {
+            place.checks = checking::of(run).await?.map(ChecksSoFar::from);
+        }
+        if run.has_parts() {
+            continue;
+        }
         let key = (run.project_id, run.agent.clone(), place.at);
         place.usually = match paces.get(&key) {
             Some(known) => *known,
