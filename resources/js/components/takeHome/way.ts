@@ -119,6 +119,20 @@ export const hostNames: Record<Host, string> = {
 /** What a code host calls a request to merge. */
 export const requestOn = (host: Host | null) => (host === 'gitlab' ? 'merge request' : 'pull request');
 
+/** What is pressed in a code host's form to create the request. */
+const createsOn: Record<Host, string> = {
+    github: 'Create pull request',
+    gitlab: 'Create merge request',
+    azure_devops: 'Create',
+    bitbucket: 'Create pull request',
+};
+
+/** The button to the code host. It opens a form and creates nothing, so it doesn't say that it does. */
+export const toForm = (host: Host) => `Open the form on ${hostNames[host]}`;
+
+export const aboutForm = (host: Host) =>
+    `What opens is only a form. There is no ${requestOn(host)} until you press “${createsOn[host]}” there.`;
+
 /** Where a push goes, in words: the code host if it is known, or the remote's own name. */
 export const pushesTo = (home: Home) => (home.host ? hostNames[home.host] : (home.remote ?? 'the remote'));
 
