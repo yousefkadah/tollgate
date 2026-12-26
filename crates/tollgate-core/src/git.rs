@@ -8,7 +8,8 @@
 //! reads attributes from the empty tree and none from the computer, so neither a
 //! `.gitattributes` file in the code nor one of whoever runs Tollgate can convert line
 //! endings or mark files binary. Names count as they are written, also on a disk that
-//! ignores letter case. Needs Git 2.40 or newer.
+//! ignores letter case. [`looking`] is for a look at a person's repository later on, and leaves
+//! no trace there. Needs Git 2.40 or newer.
 
 use std::env;
 use std::io::Write;
@@ -40,6 +41,30 @@ fn base() -> Command {
 pub(crate) fn in_repo(repo: &Path) -> Command {
     let mut command = base();
     command.arg("-C").arg(repo).args(["-c", "core.fsmonitor=false"]);
+    command
+}
+
+/// `git` looking around in the repository at `repo`, which goes on being its owner's: it
+/// writes nothing there, not even a refreshed index, starts no program the repository names,
+/// reaches no server, also not for a file a partial clone lacks, and compares files the way
+/// Tollgate builds its patches, whatever the repository's attributes and settings say.
+pub(crate) fn looking(repo: &Path) -> Command {
+    let mut command = in_repo(repo);
+    command
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "none");
+    for setting in [
+        "core.hooksPath=/dev/null",
+        "core.attributesFile=/dev/null",
+        "core.quotePath=true",
+        "diff.suppressBlankEmpty=false",
+    ] {
+        command.args(["-c", setting]);
+    }
+    command
+        .arg("--literal-pathspecs")
+        .arg(format!("--attr-source={EMPTY_TREE}"));
     command
 }
 

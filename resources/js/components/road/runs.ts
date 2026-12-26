@@ -2,7 +2,9 @@ import type { Provider, RunStatus } from '../../types';
 import { type PlacedRun, type StoppedRun, type SystemMapData, type WaitingRef, doing } from '../map/system';
 
 /** The places a run goes through on the road, from its project to its code host. */
-export type Station = 'project' | 'sandbox' | 'rules' | 'checks' | 'gate' | 'bridge' | 'host' | 'back';
+export const everyStation = ['project', 'sandbox', 'rules', 'checks', 'gate', 'bridge', 'host', 'back'] as const;
+
+export type Station = (typeof everyStation)[number];
 
 /** One of the changes that went out last, as the dashboard has them. */
 export interface DeliveredRun {

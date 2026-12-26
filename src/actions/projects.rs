@@ -771,15 +771,8 @@ pub async fn hosted_at(folder: &str) -> laravel::Result<Option<(CodeHost, String
 }
 
 /// The code host and the path a remote's address names. A sign-in in the address is dropped.
-fn hosted_by(remote: &str) -> Option<(CodeHost, String)> {
-    let address = remote.trim().trim_end_matches('/');
-    let address = address.strip_suffix(".git").unwrap_or(address);
-    let (server, path) = match address.split_once("://") {
-        Some((_, rest)) => rest.split_once('/')?,
-        // As `git@github.com:owner/name`.
-        None => address.split_once(':')?,
-    };
-    let server = server.rsplit('@').next()?.split(':').next()?.to_ascii_lowercase();
+pub fn hosted_by(remote: &str) -> Option<(CodeHost, String)> {
+    let (server, path) = server_and_path(remote)?;
     let parts: Vec<&str> = path.split('/').collect();
     let (host, repo) = match (server.as_str(), parts.as_slice()) {
         ("github.com", _) => (CodeHost::Github, path.to_string()),
@@ -791,6 +784,61 @@ fn hosted_by(remote: &str) -> Option<(CodeHost, String)> {
         _ => return None,
     };
     hosted_repository(&repo, host).then_some((host, repo))
+}
+
+/// The server a remote's address names, and the path there.
+fn server_and_path(remote: &str) -> Option<(String, &str)> {
+    let address = remote.trim().trim_end_matches('/');
+    let address = address.strip_suffix(".git").unwrap_or(address);
+    let (server, path) = match address.split_once("://") {
+        Some((_, rest)) => rest.split_once('/')?,
+        // As `git@github.com:owner/name`.
+        None => address.split_once(':')?,
+    };
+    let server = server.rsplit('@').next()?.split(':').next()?.to_ascii_lowercase();
+    Some((server, path))
+}
+
+/// Where someone opens a request to take `branch` into `target` on the code host of `remote`, if
+/// that is one everybody uses.
+pub fn request_page(remote: &str, branch: &str, target: &str) -> Option<(CodeHost, String)> {
+    let (host, repo) = hosted_by(remote)?;
+    let (branch, target) = (in_address(branch), in_address(target));
+    let page = match host {
+        CodeHost::Local => return None,
+        CodeHost::Github => format!("https://github.com/{repo}/compare/{target}...{branch}?expand=1"),
+        CodeHost::Gitlab => format!(
+            "https://gitlab.com/{repo}/-/merge_requests/new?merge_request%5Bsource_branch%5D={branch}\
+             &merge_request%5Btarget_branch%5D={target}"
+        ),
+        CodeHost::Bitbucket => {
+            format!("https://bitbucket.org/{repo}/pull-requests/new?source={branch}&dest={target}")
+        }
+        CodeHost::AzureDevops => {
+            let (_, path) = server_and_path(remote)?;
+            let organization = path.strip_prefix("v3/").unwrap_or(path).split('/').next()?;
+            let (project, name) = repo.split_once('/')?;
+            format!(
+                "https://dev.azure.com/{}/{}/_git/{}/pullrequestcreate?sourceRef={branch}&targetRef={target}",
+                in_address(organization),
+                in_address(project),
+                in_address(name)
+            )
+        }
+    };
+    Some((host, page))
+}
+
+/// `text` as a part of a web address. A slash stays one, as code hosts write branches.
+fn in_address(text: &str) -> String {
+    let mut address = String::new();
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => address.push(byte.into()),
+            _ => address += &format!("%{byte:02X}"),
+        }
+    }
+    address
 }
 
 /// `image` without its tag. A colon before the last `/` is a registry's port.
@@ -905,6 +953,42 @@ mod tests {
         ] {
             assert_eq!(hosted_by(elsewhere), None, "{elsewhere}");
         }
+    }
+
+    #[test]
+    fn a_request_is_opened_on_the_code_host_of_the_remote() {
+        for (remote, page) in [
+            (
+                "git@github.com:acme/api.git",
+                "https://github.com/acme/api/compare/main...tollgate/run-7?expand=1",
+            ),
+            (
+                "https://sam:sesame@gitlab.com/acme/platform/api.git",
+                "https://gitlab.com/acme/platform/api/-/merge_requests/new?merge_request%5Bsource_branch%5D=tollgate/run-7&merge_request%5Btarget_branch%5D=main",
+            ),
+            (
+                "git@bitbucket.org:acme/api.git",
+                "https://bitbucket.org/acme/api/pull-requests/new?source=tollgate/run-7&dest=main",
+            ),
+            (
+                "git@ssh.dev.azure.com:v3/acme/Shop%20Front/api",
+                "https://dev.azure.com/acme/Shop%20Front/_git/api/pullrequestcreate?sourceRef=tollgate/run-7&targetRef=main",
+            ),
+            (
+                "https://acme@dev.azure.com/acme/shop/_git/api",
+                "https://dev.azure.com/acme/shop/_git/api/pullrequestcreate?sourceRef=tollgate/run-7&targetRef=main",
+            ),
+        ] {
+            let opened = request_page(remote, "tollgate/run-7", "main").map(|(_, page)| page);
+            assert_eq!(opened.as_deref(), Some(page), "{remote}");
+        }
+        assert!(request_page("git@github.example.com:acme/api.git", "a", "b").is_none());
+        // A branch's name is only a name.
+        let (_, odd) = request_page("git@github.com:acme/api.git", "a?b#c&d é", "main").unwrap();
+        assert_eq!(
+            odd,
+            "https://github.com/acme/api/compare/main...a%3Fb%23c%26d%20%C3%A9?expand=1"
+        );
     }
 
     #[test]

@@ -15,7 +15,7 @@ use super::instructions;
 use crate::actions::notifications::app_url;
 use crate::actions::runs::run_url;
 use crate::actions::waiting::{self, Kind};
-use crate::actions::{lessons, metrics, own_computer, progress, rules, studies, teams};
+use crate::actions::{lessons, metrics, own_computer, progress, rules, studies, take_home, teams};
 use crate::models::{
     AgentRun, AgentRunPolicy, Improvement, ImprovementState, LessonState, Organization, OrganizationPolicy, Project,
     RuleSet, RuleVersion, RuleVersionPolicy, RunEvent, RunStatus, StudyKind, User,
@@ -232,6 +232,8 @@ async fn run(organization: &Organization, user: &User, id: u64) -> laravel::Resu
         .iter()
         .map(|step| json!({ "step": step.label, "state": step.state }))
         .collect();
+    // Only the steps: a command can hold the task's own words, and the page shows it.
+    let left = take_home::left(&run, &project, false).await?;
     let review = rules::for_run(&run).await.ok().map(|rules| rules.review);
     let waits = run.status == RunStatus::AwaitingApproval;
     let attempt = u32::try_from(run.attempt).unwrap_or(u32::MAX);
@@ -272,6 +274,11 @@ async fn run(organization: &Organization, user: &User, id: u64) -> laravel::Resu
             "to": delivery.provider,
             "url": delivery.url,
             "became": run.outcome.as_ref().map(|outcome| outcome.state),
+        })),
+        // What the person does in their own folder. The run's page has the next command.
+        "left_after_approval": left.as_ref().map(|left| json!({
+            "steps": left.steps,
+            "files_not_as_approved": left.unlike.len(),
         })),
     });
 
@@ -348,6 +355,11 @@ async fn run(organization: &Organization, user: &User, id: u64) -> laravel::Resu
         Part::of("Why it stopped", Some(&stopped), PRINTED),
         Part::of("What the agent found", run.findings.as_deref(), TASK),
         Part::of("The files it changed", Some(&files.join("\n")), TASK),
+        Part::of(
+            "The files in the person's folder that aren't as they were approved",
+            left.as_ref().map(|left| left.unlike.join("\n")).as_deref(),
+            TASK,
+        ),
         Part::of("What AI reviewers found", Some(&findings.join("\n")), TASK),
         Part::of("Checks other services ran", Some(&elsewhere.join("\n")), PRINTED),
     ];

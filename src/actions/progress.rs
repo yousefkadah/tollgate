@@ -82,7 +82,8 @@ fn plan(run: &AgentRun, host: CodeHost) -> Vec<(&'static str, &'static str)> {
     ];
     let mut steps = match run.mode {
         _ if run.is_part() => PART.to_vec(),
-        // Nothing tells Tollgate when the owner of a local repository merges a change.
+        // Nothing tells Tollgate when the owner of a local repository merges a change. Its page
+        // looks in the folder while it is open, see `take_home`.
         RunMode::Build if host == CodeHost::Local => BUILD[..6].to_vec(),
         RunMode::Build => BUILD.to_vec(),
         RunMode::Assist => ASSIST.to_vec(),

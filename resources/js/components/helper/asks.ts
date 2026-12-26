@@ -36,6 +36,7 @@ const after: Record<RunStatus, (run: number) => Ask[]> = {
     approved: (run) => [{ says: 'What was approved?', typed: `What did run ${run} change?`, reads: true }],
     delivered: (run) => [
         { says: 'What was delivered?', typed: `What did run ${run} deliver?`, reads: true },
+        { says: 'What is left for me?', typed: `What is left for me to do after approving run ${run}?`, reads: true },
         { says: 'What should come next?', typed: `What should come after run ${run}? Fill in the task`, reads: true },
     ],
     completed: (run) => [

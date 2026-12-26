@@ -1623,3 +1623,23 @@ The dashboard had four figures, a map, and three lists of runs. Each was right, 
 No dependency was added.
 
 **Trade-off:** 3,400 lines draw a picture and answer a press on it, where plain lists took a few hundred. They stand in one folder, and the lists are beside the road. Four garages and two code hosts have room; the busiest projects get them, and the others are one press away.
+
+## 0109 The run's page says what is left after the approval
+
+**Decided:** December 2026. Changes one part of 0060, which ended a run for a folder with one command, because nothing would ever tell Tollgate about a merge. That Tollgate leaves the folder itself to its owner stays as it was.
+
+The first person who used this on their own project approved a change, ran the command, committed, pushed, and came back to a page that still said "Approved. Take the change into your folder". They asked what they had missed. Nothing had told Tollgate, so it said the same thing for ever.
+
+**Tollgate looks in the folder while the page is open.** From that it knows how far the change is: in the folder, committed, pushed, merged. It shows one next step, not four, and looks again when the person comes back to the page. It keeps nothing of it: the folder is the truth, and it can go backwards.
+
+**It recognizes the change by what it does to the files, not by the name of a branch or a commit.** People rename branches, squash, rebase, split a change into several commits and delete the branch afterwards. The trust core compares what each commit since the run's own does to each file with the approved patch, like `git patch-id --verbatim`. A file that isn't as approved is named, because nobody approved the difference.
+
+**It only looks, and offline.** Git runs with no network, no lock and no hook, and none of the programs a repository can name in its settings (T61). So a merge on the code host is seen only after the person fetches, and the page gives them that command. Fetching ourselves would use their sign-in without asking.
+
+**The commands stay with whoever asked for the run.** They name folders on this computer. Everyone else who sees the run sees how far it is.
+
+**What it says is no gate.** Nothing is allowed or refused because of it. The run was delivered when the patch was written, and its record ends there.
+
+No dependency was added.
+
+**Trade-off:** the look costs a second in a large repository, so the page loads without it and fills it in. A change that was edited much before it was committed may not be recognized, and then the page offers the first step again.

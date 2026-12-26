@@ -11,7 +11,8 @@ use crate::actions::live_map::LoopRules;
 use crate::actions::project_choice::Choice;
 use crate::actions::runs::{self as stages, NewRun};
 use crate::actions::{
-    change_sets, guides, lessons, own_computer, plans, progress, project_uses, rules, security, studies, teams,
+    change_sets, guides, lessons, own_computer, plans, progress, project_uses, rules, security, studies, take_home,
+    teams,
 };
 use crate::integrations::{Connection, TicketSource, tickets};
 use crate::models::{
@@ -579,9 +580,13 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
         }
     }
     let may_let_go = agent_run.follows_run_id.is_some() && user.can(AgentRunPolicy::approve, &agent_run).await?;
-    let take_home = match agent_run.requested_by_id == user.id {
-        true => stages::take_home(&agent_run, &project),
-        false => None,
+    let home = match take_home::is_for(&agent_run, &project) {
+        true => {
+            let (run, project, mine) = (agent_run.clone(), project.clone(), agent_run.requested_by_id == user.id);
+            // Git goes through what happened in the folder since, so the page doesn't wait for it.
+            inertia::defer(async move || take_home::left(&run, &project, mine).await)
+        }
+        false => inertia::null(),
     };
 
     Ok(inertia::render(
@@ -607,7 +612,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             gateway,
             planTokens => plan_tokens,
             ownComputer => own_computer,
-            takeHome => take_home,
+            home => home,
             // Not `guide`: every page gets the setup guide by that name.
             changeGuide => guide,
             security,

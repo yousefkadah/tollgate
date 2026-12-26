@@ -22,6 +22,8 @@
 //!   the reason for every point.
 //! - [`security`]: lists of what keeps a login, a payment or a campaign safe: which ones a task
 //!   or a change touches, and what a second agent says of each point.
+//! - [`folder`]: how far an approved change has got in the repository of whoever takes it home,
+//!   and whether what is there is what was approved.
 //! - [`audit`]: what became of a merged change on its branch: kept, reworked or reverted.
 //! - [`improvement`]: the task Tollgate proposes from a production signal, and the narrower
 //!   writable paths such a run gets.
@@ -72,6 +74,7 @@ pub mod codeowners;
 pub mod connect;
 pub mod error;
 pub mod evidence;
+pub mod folder;
 pub mod gateway;
 mod git;
 pub mod glob;

@@ -7,6 +7,7 @@ import { readPatch } from '../changes/patch';
 import { agentLogos } from '../logos';
 import { LinkPaths } from '../projects/LeftOut';
 import { OWN_COMPUTER, agentLabels, dollars } from '../rules/summary';
+import { type Home, current, explain, headline, isHome } from '../takeHome/way';
 import { isDone, proofs, verdict } from '../teams/scenes';
 import { tokens } from '../tokens';
 import { type Movement, type Place, hostNames, inWords, lasting } from './LoopScene';
@@ -40,6 +41,8 @@ export interface Told {
     next: { id: number; number: number } | null;
     /** The most model calls the page is sent. */
     mostCalls: number;
+    /** How far the approved change is in the folder it was made for, once Git looked there. */
+    home?: Home | null;
 }
 
 /** The part of the loop's rules that a step is about. */
@@ -670,8 +673,9 @@ function decision(step: RunStep, told: Told, now: boolean, failed: boolean, why:
     };
 }
 
-function delivery({ run, project }: Told, now: boolean, failed: boolean, why: string): Part {
+function delivery({ run, project, requester, home: found }: Told, now: boolean, failed: boolean, why: string): Part {
     const home = project.code_host === 'local';
+    if (found && found.steps.length > 0) return inFolder(found, requester.you);
     return {
         title: now
             ? 'On its way out'
@@ -706,6 +710,22 @@ function delivery({ run, project }: Told, now: boolean, failed: boolean, why: st
             ) : (
                 opened(run)
             ),
+    };
+}
+
+/** An approved change on its way through its owner's folder. */
+function inFolder(home: Home, mine: boolean): Part {
+    const next = current(home);
+    return {
+        title: headline(home, mine),
+        text: next === null ? 'It went all the way. Nothing is left to do.' : explain(home, next),
+        facts: [['Branch', <code className="font-mono text-xs break-all">{home.branch}</code>]],
+        moving: isHome(home) ? [] : [{ way: 'ship', kind: 'change' }],
+        action: (
+            <a href="#take-home" className={button}>
+                {next === null ? 'See the way it went' : 'Show what is left'}
+            </a>
+        ),
     };
 }
 
