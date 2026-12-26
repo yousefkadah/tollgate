@@ -22,6 +22,7 @@ use crate::actions::reviewers::{self, Reviewed};
 use crate::actions::runs::{self, Machine};
 use crate::config::tollgate::Tollgate;
 use crate::support::artifacts::StoredReport;
+use crate::support::awake::Awake;
 use crate::workers::{Assignment, Claim, JobResult, Work};
 
 /// Does one job in `dir`, which must not exist yet and is removed afterwards. Never
@@ -254,6 +255,7 @@ async fn until_called_off<T>(
     stop: &Stop,
     working: impl Future<Output = T>,
 ) -> T {
+    let _awake = Awake::hold();
     let mut working = std::pin::pin!(working);
     loop {
         task::select! {

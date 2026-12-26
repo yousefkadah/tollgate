@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
+import { headline, left } from '../checks/words';
 import { Icon, type IconName } from '../icons';
 import { type StepperItem, Stepper } from '../progress';
 import { OWN_COMPUTER, dollars } from '../rules/summary';
@@ -152,9 +153,18 @@ export function RunMap({
                                 Attempt {run.attempt} of {Math.max(attempts.max, run.attempt)}
                             </Chip>
                         )}
-                        <Chip label="Waiting for" tone={waitsFor(told) === 'You' ? 'you' : undefined}>
-                            {waitsFor(told)}
-                        </Chip>
+                        {told.checking ? (
+                            <Chip
+                                label={headline(told.checking)}
+                                tone={told.checking.silent_seconds === null ? undefined : 'you'}
+                            >
+                                {left(told.checking)}
+                            </Chip>
+                        ) : (
+                            <Chip label="Waiting for" tone={waitsFor(told) === 'You' ? 'you' : undefined}>
+                                {waitsFor(told)}
+                            </Chip>
+                        )}
                     </ul>
                     <Floor label={`${story.title}. ${story.text}`} focus={places[story.at]} paused={paused}>
                         <LoopScene

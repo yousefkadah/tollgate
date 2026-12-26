@@ -822,6 +822,26 @@ Acceptance tests:
 - [x] A folder that can't be read still gets the first command, and says why (`tests/after_approval.rs`)
 - [x] The picture's truck stands at the last step done, on every width (`resources/js/components/takeHome/way.test.ts`)
 
+### V38 While the checks run
+
+- [x] The run's page, the road and the helper say which check runs and about how long is left (0110)
+- [x] After a change is handed over, the checks need no terminal
+- [x] A Mac stays awake while a run works on it, and its person is told to leave the lid open
+- [x] Checks that stand still, or stood still while the computer slept, say so
+- [ ] Tried by the person it is for, on their own run
+- [ ] A release with V38
+
+Acceptance tests:
+
+- [x] The page says which check runs and how long is left, by what each took before (`tests/while_checks_run.rs`)
+- [x] A check that failed shows before the others are done (`tests/while_checks_run.rs`)
+- [x] Checks nobody hears from don't look as if they ran, and time asleep is told apart (`tests/while_checks_run.rs`)
+- [x] Checks on a worker go by the clock, and say which worker has them (`tests/while_checks_run.rs`)
+- [x] A Mac stays awake for exactly as long as the checks take, unless the setting says no (`tests/while_checks_run.rs`)
+- [x] The checks go on after the terminal is closed or Ctrl+C is pressed, and one left open says how they went (`tests/while_checks_run.rs`)
+- [x] Checks that no program waits for any more end (`tests/while_checks_run.rs`)
+- [x] Nothing is guessed that can't be known, and the bar is never full before a check is done (`resources/js/components/checks/words.test.ts`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

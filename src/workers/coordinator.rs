@@ -383,8 +383,8 @@ pub async fn persons_job(run: &AgentRun) -> laravel::Result<Option<WorkerJob>> {
     .await
 }
 
-/// Takes what a person made of a run on their own computer, and wakes the run. Like
-/// [`accept`], it only stores it.
+/// Takes what a person made of a run on their own computer. Like [`accept`], it only stores
+/// it. The run waits until [`go_on`].
 pub async fn accept_from_person(
     run: &AgentRun,
     job: &WorkerJob,
@@ -406,7 +406,16 @@ pub async fn accept_from_person(
     if answered == 0 {
         return Err(laravel::abort_with(409, "This run is no longer waiting for you."));
     }
-    wake(run, job).await
+    Ok(())
+}
+
+/// Goes on with the run of the job `job_id`, whose person handed their change over.
+pub async fn go_on(job_id: u64) -> laravel::Result<()> {
+    let job = WorkerJob::find_or_fail(job_id).await?;
+    if job.kind != JobKind::Person || job.status != JobStatus::Done {
+        return Err(laravel::abort_with(409, "Nobody handed a change over for this job."));
+    }
+    wake(&AgentRun::find_or_fail(job.agent_run_id).await?, &job).await
 }
 
 /// After the agent job: stops the run if no worker finished it in time or the worker

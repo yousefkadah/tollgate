@@ -4,6 +4,7 @@ pub mod audits;
 pub mod backups;
 pub mod budgets;
 pub mod change_sets;
+pub mod checking;
 pub mod claude_code;
 pub mod connections;
 pub mod evidence;

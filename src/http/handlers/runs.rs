@@ -11,8 +11,8 @@ use crate::actions::live_map::LoopRules;
 use crate::actions::project_choice::Choice;
 use crate::actions::runs::{self as stages, NewRun};
 use crate::actions::{
-    change_sets, guides, lessons, own_computer, plans, progress, project_uses, rules, security, studies, take_home,
-    teams,
+    change_sets, checking, guides, lessons, own_computer, plans, progress, project_uses, rules, security, studies,
+    take_home, teams,
 };
 use crate::integrations::{Connection, TicketSource, tickets};
 use crate::models::{
@@ -21,6 +21,7 @@ use crate::models::{
     SuggestionPolicy, User,
 };
 use crate::support::artifacts::{StoredRequirement, StoredTopic};
+use crate::support::awake;
 use tollgate_core::own_computer::Window;
 use tollgate_core::review::DEFAULT_ATTEMPTS;
 
@@ -579,6 +580,12 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             }));
         }
     }
+    // What works on a worker, or in a person's own Claude Code, doesn't work here.
+    let lid_open = agent_run.status == RunStatus::Running
+        && own_computer.is_none()
+        && !stages::settings().uses_workers()?
+        && awake::is_kept()
+        && awake::has_lid();
     let may_let_go = agent_run.follows_run_id.is_some() && user.can(AgentRunPolicy::approve, &agent_run).await?;
     let home = match take_home::is_for(&agent_run, &project) {
         true => {
@@ -612,6 +619,8 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             gateway,
             planTokens => plan_tokens,
             ownComputer => own_computer,
+            checking => checking::of(&agent_run).await?,
+            lidOpen => lid_open,
             home => home,
             // Not `guide`: every page gets the setup guide by that name.
             changeGuide => guide,

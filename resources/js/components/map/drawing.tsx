@@ -754,6 +754,8 @@ export function Held({ at, kind }: { at: Point; kind: PacketKind }) {
 export interface NoteRow {
     text: string;
     mark: 'ok' | 'no' | 'busy';
+    /** Whether it is the one at work now. */
+    now?: boolean;
 }
 
 /** A card beside a place: what is looked at there, line by line. */
@@ -776,8 +778,9 @@ export function Note({ x, y, title, rows }: { x: number; y: number; title: strin
                         strokeWidth={3}
                         strokeLinecap="round"
                         strokeLinejoin="round"
+                        className={row.now ? 'map-blink' : undefined}
                     />
-                    <text x={24} fontSize={LABEL} fill={paint.ink}>
+                    <text x={24} fontSize={LABEL} fontWeight={row.now ? 700 : undefined} fill={paint.ink}>
                         {row.text}
                     </text>
                 </g>

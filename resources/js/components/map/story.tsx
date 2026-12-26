@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import type { AgentRun, GatewayRequest, LoopRules, Project, RunEvent, RunStep, Team } from '../../types';
 import { Hash } from '../Layout';
 import { readPatch } from '../changes/patch';
+import { type Checking, left, time } from '../checks/words';
 import { agentLogos } from '../logos';
 import { LinkPaths } from '../projects/LeftOut';
 import { OWN_COMPUTER, agentLabels, dollars } from '../rules/summary';
@@ -43,10 +44,14 @@ export interface Told {
     mostCalls: number;
     /** How far the approved change is in the folder it was made for, once Git looked there. */
     home?: Home | null;
+    /** How far the checks are, while they run. */
+    checking: Checking | null;
 }
 
 /** The part of the loop's rules that a step is about. */
 export type RuleKey = 'protected' | 'links' | 'checks' | 'reviewers' | 'approval' | 'attempts' | 'limit';
+
+type Fact = [string, ReactNode];
 
 /** One step of the run, told in plain words and drawn on the map. */
 export interface Story {
@@ -55,7 +60,7 @@ export interface Story {
     text: string;
     tag: string;
     tone: Tone;
-    facts: [string, ReactNode][];
+    facts: Fact[];
     moving: Movement[];
     note?: { title: string; rows: NoteRow[] };
     rules: RuleKey[];
@@ -526,7 +531,8 @@ function gateRules({ submodules }: AgentRun, broken: string[]): RuleKey[] {
     ];
 }
 
-function checks({ run, loopRules }: Told, now: boolean, failed: boolean, why: string): Part {
+function checks({ run, loopRules, checking }: Told, now: boolean, failed: boolean, why: string): Part {
+    if (now && checking) return underWay(checking);
     const ran = run.report?.checks ?? [];
     const names = loopRules?.checks ?? [];
     return {
@@ -551,6 +557,29 @@ function checks({ run, loopRules }: Told, now: boolean, failed: boolean, why: st
                               : rows(names, (name) => ({ text: tail(name), mark: 'busy' })),
                   }
                 : undefined,
+        rules: ['checks'],
+    };
+}
+
+function underWay(checking: Checking): Part {
+    // Those that are done make room for the ones that are not.
+    const from = checking.checks.length > 4 ? Math.min(Math.max(checking.done - 1, 0), checking.checks.length - 4) : 0;
+    return {
+        title: 'Your checks run in a clean room',
+        text: 'A fresh sandbox the agent never touched runs them on the exact change.',
+        facts: [
+            ['Time', left(checking)],
+            ...checking.checks.slice(from, from + 4).map((check): Fact => [check.name, time(check)]),
+        ],
+        moving: [{ way: 'through', kind: 'change' }],
+        note: {
+            title: 'Checks you asked for',
+            rows: rows(checking.checks.slice(from), ({ name, state }) => ({
+                text: tail(name),
+                mark: state === 'passed' ? 'ok' : state === 'failed' ? 'no' : 'busy',
+                now: state === 'running' && checking.silent_seconds === null,
+            })),
+        },
         rules: ['checks'],
     };
 }

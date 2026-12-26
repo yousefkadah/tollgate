@@ -1643,3 +1643,25 @@ The first person who used this on their own project approved a change, ran the c
 No dependency was added.
 
 **Trade-off:** the look costs a second in a large repository, so the page loads without it and fills it in. A change that was edited much before it was committed may not be recognized, and then the page offers the first step again.
+
+## 0110 Checks go on without the terminal, and say how long is left
+
+**Decided:** December 2026. Changes one part of 0059: a run no longer goes on inside the terminal in which its change was handed over.
+
+On the first real run, the checks were a quarter of an hour of work. Its person closed the lid of their Mac meanwhile, so they took three hours, and the page said "running" all that time. Nothing had said how long they would take, that the lid had to stay open, or whether the terminal was still needed. It was: with the `sync` queue, which one person on their own computer has, the rest of the run worked inside `tollgate:claude`, so closing the terminal ended the checks as well.
+
+**The run goes on in a program of its own.** `tollgate:claude` stores the change and starts `tollgate:go-on` in a process group of its own, which neither a closed terminal nor Ctrl+C reaches. The terminal only watches. The command takes a run on from a change that was already handed over, and no other, so typing it gives nobody anything they didn't have. What it logs goes to `storage/logs/apart.log`. If it can't start, or fails, the terminal goes on with the run as before. With a queue that has workers of its own nothing had to change.
+
+**A Mac is kept awake with its own `caffeinate`,** while an agent, a reviewer or a check works on it, in a sandbox here or as a worker. It ends with the work, and with Tollgate should that be killed. It only stops the Mac from falling asleep by itself: the screen still turns off, and nothing keeps a closed Mac awake, so on a Mac with a battery the page and the terminal say to leave the lid open. Changing the energy settings would do more, and would need the administrator's password and outlive the run. `TOLLGATE_STAY_AWAKE=false` turns it off. Other systems are left as they are.
+
+**How far the checks are is measured, not guessed.** The sandbox marks when each check begins and ends. How long one usually takes is the middle of what it took when it passed, with the same command, in the project's last 20 runs. One earlier run is enough, unlike on the road (0108): a check does the same each time, and an agent doesn't. Where one never passed, or takes far longer than usual, the page gives no time instead of a wrong one. A worker says when it is done and not how far it is, so its checks go by the clock.
+
+**Nothing heard is not "running".** The program that runs the checks says so at least every ten seconds. After a minute without word the page says that they stand still. A program's own clock rests while the computer sleeps and the clock on the wall doesn't: the difference is how long it slept. That time counts neither for a check's time nor against its limit.
+
+**It is a display, and lives in the cache.** Nothing is allowed or refused by it. The report, made and stored as before, is what a check said.
+
+**Two programs may meet.** If a computer sleeps for long, another program may go on with the run, and then the first one wakes up. Each lays out the checked tree in a folder of its own, and a program that lost the run stops its checks.
+
+No dependency was added.
+
+**Trade-off:** a check that suddenly takes three times as long makes the time left wrong until it counts as late, at twice its usual time. And while a run is at work, a Mac on battery uses more of it than one asleep.

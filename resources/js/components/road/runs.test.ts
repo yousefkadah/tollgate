@@ -16,6 +16,7 @@ const placed = (id: number, at: PlacedRun['at'], more: Partial<PlacedRun> = {}):
     unopened: false,
     files: null,
     usually: null,
+    checks: null,
     ...more,
 });
 const stopped = (id: number, more: Partial<StoppedRun> = {}): StoppedRun => ({
@@ -142,10 +143,25 @@ describe('how long it takes', () => {
     });
 
     it('is slow only well past what is usual', () => {
-        expect(pace({ since: since(9), usually: 300 }, now)).toEqual({ says: '9 min, usually 5 min', slow: false });
-        expect(pace({ since: since(11), usually: 300 }, now).slow).toBe(true);
+        const after = (minutes: number, usually: number | null) =>
+            pace({ since: since(minutes), usually, left: null }, now);
+        expect(after(9, 300)).toEqual({ says: '9 min, usually 5 min', slow: false });
+        expect(after(11, 300).slow).toBe(true);
         // A step of seconds isn't slow because it took a minute.
-        expect(pace({ since: since(1), usually: 5 }, now).slow).toBe(false);
-        expect(pace({ since: since(500), usually: null }, now)).toEqual({ says: '8 h 20 min', slow: false });
+        expect(after(1, 5).slow).toBe(false);
+        expect(after(500, null)).toEqual({ says: '8 h 20 min', slow: false });
+    });
+
+    it('is what is left, once the checks say so', () => {
+        const checks = { done: 1, of: 3, now: 'tests', left_seconds: 420 };
+        const [run] = runsOf(map([placed(1, 'verified', { checks, usually: 60 })]), [], []);
+        expect(run.says).toBe('Check 2 of 3 runs');
+        // A computer that slept made them late. They still take only this long.
+        expect(pace({ ...run, since: since(200) }, now)).toEqual({ says: 'about 7 min left', slow: false });
+        expect(pace({ ...run, left: 5 }, now).says).toBe('any moment now');
+
+        const onWorker = placed(2, 'verified', { checks: { ...checks, done: 0, now: null, left_seconds: null } });
+        const [other] = runsOf(map([onWorker]), [], []);
+        expect([other.says, other.left]).toEqual(['Checks are running', null]);
     });
 });
