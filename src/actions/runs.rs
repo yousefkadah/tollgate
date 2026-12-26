@@ -2,7 +2,6 @@
 //! run from the database and every artifact from disk, because steps may run on
 //! different workers, and every trust decision is the core's.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -21,7 +20,6 @@ use serde_json::json;
 use tollgate_core::agent::{Report as AgentReport, acp};
 use tollgate_core::automatic::{self, FailedAttempt, NoRetry};
 use tollgate_core::candidate::{Approval as Grant, ApprovalPolicy, Attempt, Candidate};
-use tollgate_core::glob::fold_path;
 use tollgate_core::hash::{Digest, sha256};
 use tollgate_core::lesson::Where;
 use tollgate_core::own_computer;
@@ -39,7 +37,6 @@ use tollgate_core::tree::Manifest;
 use tollgate_core::verify::{self, Findings, Report};
 
 use crate::actions::agents::{Agent, Gateway};
-use crate::actions::own_computer::{literal, word};
 use crate::actions::{
     budgets, evidence, journal, lessons, notifications, outside_checks, reviewers, rules, security, studies, teams,
 };
@@ -55,7 +52,7 @@ use crate::models::{
     StudiedProject, User, Worker, project::REMOVED,
 };
 use crate::support::artifacts::{
-    StoredAssessment, StoredChange, StoredChangeKind, StoredReport, StoredRequirement, digest, exit_code, parse_exit,
+    StoredAssessment, StoredChange, StoredReport, StoredRequirement, digest, exit_code, parse_exit,
 };
 use crate::support::{docker, e2b};
 use crate::telemetry;
@@ -111,61 +108,6 @@ impl RunDirs {
     pub fn delivered_patch(run_id: u64) -> PathBuf {
         settings().work_dir().join("deliveries").join(format!("{run_id}.patch"))
     }
-}
-
-/// The command that puts a change delivered from a repository on this computer on a
-/// branch of its own there, starting from the commit it was made on. Tollgate writes the
-/// approved patch and leaves the repository itself to its owner.
-///
-/// Git adds no file whose name is taken. Where the disk ignores letter case, `foo.rs` is taken
-/// while `Foo.rs` is there, even if the patch deletes that one, so such files come in a second
-/// step.
-pub fn take_home(run: &AgentRun, project: &Project) -> Option<String> {
-    let patch = RunDirs::delivered_patch(run.id);
-    if run.status != RunStatus::Delivered || project.code_host != CodeHost::Local || !patch.is_file() {
-        return None;
-    }
-    let patch = word(&patch);
-    let respelled = respelled(run.changes.as_ref().map_or(&[], |changes| &changes.0));
-    let each = |option: &str| -> String {
-        let options = respelled.iter().map(|name| format!("--{option}={name}"));
-        options.map(|option| word(Path::new(&option)) + " ").collect()
-    };
-    let mut command = format!(
-        "cd {} && git switch -c tollgate/run-{} {} && git apply --index {}{patch}",
-        word(Path::new(&project.repo)),
-        run.id,
-        run.base_commit.as_deref()?,
-        each("exclude"),
-    );
-    if !respelled.is_empty() {
-        command += &format!(" && git apply --index {}{patch}", each("include"));
-    }
-    Some(command)
-}
-
-/// Patterns for `git apply` that match the files `changes` adds under the name of one it
-/// deletes, but for letter case: the file, or everything in the folder that was renamed.
-fn respelled(changes: &[StoredChange]) -> BTreeSet<String> {
-    let paths = |kind| {
-        let of_kind = changes.iter().filter(move |change| change.kind == kind);
-        of_kind.map(|change| change.path.as_str())
-    };
-    let deleted: BTreeMap<String, &str> = paths(StoredChangeKind::Deleted)
-        .map(|path| (fold_path(path), path))
-        .collect();
-    paths(StoredChangeKind::Added)
-        .filter_map(|path| {
-            let old = deleted.get(&fold_path(path))?;
-            let same = path.split('/').zip(old.split('/')).take_while(|(new, old)| new == old);
-            let at = same.count();
-            let name = literal(&path.split('/').take(at + 1).collect::<Vec<_>>().join("/"));
-            Some(match path.split('/').count() > at + 1 {
-                true => name + "/*",
-                false => name,
-            })
-        })
-        .collect()
 }
 
 /// What people decided about the change a run waits on, sent to its workflow.

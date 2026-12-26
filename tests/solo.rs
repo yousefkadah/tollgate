@@ -663,7 +663,8 @@ async fn one_person_goes_from_nothing_to_a_delivered_change(app: Application) ->
     // approved change on a branch there.
     assert_eq!(branches(&repo), "* main");
     let page = app.get(format!("/runs/{}", run.id)).acting_as(&person).await;
-    let command = page.assert_inertia().prop("takeHome").cloned().unwrap();
+    let home = page.assert_inertia().load_deferred_props().await;
+    let command = home.prop("home.next.command").cloned().unwrap();
     // Nothing tells Tollgate about a merge here, so the run ends with the delivery.
     let steps = page.assert_inertia().prop("steps").cloned().unwrap();
     let last = steps.as_array().unwrap().last().unwrap();
@@ -682,14 +683,15 @@ async fn one_person_goes_from_nothing_to_a_delivered_change(app: Application) ->
     // It names folders on this computer, so nobody else who may see the run sees it.
     let viewer = member(&organization, Role::Viewer).await?;
     let page = app.get(format!("/runs/{}", run.id)).acting_as(&viewer).await;
-    assert_eq!(page.assert_inertia().prop("takeHome"), Some(&Value::Null));
+    let home = page.assert_inertia().load_deferred_props().await;
+    assert_eq!(home.prop("home.next"), Some(&Value::Null));
     Ok(())
 }
 
 // Where the disk ignores letter case, as on macOS, Git takes a file's new name for one that is
 // already there. The command has to work there too.
 #[laravel::test(app = common::app)]
-async fn the_command_takes_home_files_that_only_changed_their_name(_app: Application) -> laravel::Result<()> {
+async fn the_command_takes_home_files_that_only_changed_their_name(app: Application) -> laravel::Result<()> {
     let mut scratch = Scratch::new();
     let organization = Organization::factory().create().await?;
     let repo = demo_repo(&mut scratch);
@@ -732,7 +734,14 @@ async fn the_command_takes_home_files_that_only_changed_their_name(_app: Applica
     assert!(runs::deliver(run.id, approval.id).await?);
 
     let run = AgentRun::find_or_fail(run.id).await?;
-    let command = runs::take_home(&run, &project).unwrap();
+    let page = app.get(format!("/runs/{}", run.id)).acting_as(&engineer).await;
+    let page = page.assert_inertia();
+    let home = page.load_deferred_props().await;
+    let command = home
+        .prop("home.next.command")
+        .and_then(Value::as_str)
+        .unwrap()
+        .to_string();
     let taken = std::process::Command::new("sh").args(["-c", &command]).output()?;
     assert!(
         taken.status.success(),
@@ -742,6 +751,9 @@ async fn the_command_takes_home_files_that_only_changed_their_name(_app: Applica
     let files = ".github/CODEOWNERS\nREADME.md\ndocs/b.md\ndocs/deep/a.md\nsrc/it's [old].rs\nsrc/lib.rs\nsrc/parts\ntests/add.rs";
     assert_eq!(common::git_output(&repo, &["ls-files"]), files);
     assert_eq!(common::git_output(&repo, &["ls-files", "--others", "--modified"]), "");
+    let home = page.load_deferred_props().await;
+    assert_eq!(home.prop("home.steps.0.state"), Some(&json!("done")));
+    assert_eq!(home.prop("home.unlike"), Some(&json!([])));
     let names = |folder: &str| {
         let mut names: Vec<_> = fs::read_dir(repo.join(folder))
             .unwrap()

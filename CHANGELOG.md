@@ -2,6 +2,21 @@
 
 What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](docs/DECISIONS.md) says why.
 
+## Not released yet
+
+**See what is left after you approve**
+
+- **The run's page goes along until the change is merged.** For a project in a folder, it shows the way of the change: in the folder, committed, pushed, merged. It looks in the folder, ticks off what is done and gives you the one command or button that comes next. When nothing is left, it says so.
+- **A button opens the pull request** on GitHub, GitLab, Bitbucket or Azure DevOps, with the branches filled in. If you work alone, you can merge in the folder instead.
+- **It tells you when a file isn't as you approved it,** for example after a later edit or a formatter.
+- Tollgate only looks: it changes nothing in your folder and doesn't go online for it. After a merge on the code host, one `git fetch` lets it see that.
+- Ask AI knows what is left, too.
+
+**Fixed**
+
+- On the dashboard, a long task name made the panel beside the road scroll sideways.
+- The dashboard stayed empty if the browser had kept something about the road that this version doesn't know.
+
 ## 1.2.0 (December 2026)
 
 The dashboard is a live road now: your projects, the agents at work and what waits for you, in one picture you can press. A run that was turned back says why and can be tried again. A person still approves every change.

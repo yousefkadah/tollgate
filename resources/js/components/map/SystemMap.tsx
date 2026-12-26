@@ -203,7 +203,7 @@ const everyStep: Step[] = [
         title: 'Someone merges it',
         text: (map) =>
             onlyFolders(map)
-                ? 'You merge the branch in your folder yourself. Tollgate doesn’t hear of it.'
+                ? 'You merge it yourself. The run’s page looks in your folder and says what is left.'
                 : 'That happens on the code host. Tollgate asks there every 15 minutes.',
         here: ['merged'],
         empty: 'Nothing is open for review.',

@@ -582,7 +582,7 @@ export function Since({
                     Got it
                 </button>
             </div>
-            <ul className="mt-1.5 grid gap-1">
+            <ul className="mt-1.5 grid grid-cols-1 gap-1">
                 {shown.map(({ run, says }) => (
                     <li key={run.id}>
                         <button

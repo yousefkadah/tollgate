@@ -801,6 +801,26 @@ Acceptance tests:
 - [x] A press finds what is under it from every side (`resources/js/components/road/traffic.test.ts`, `resources/js/components/road/camera.test.ts`)
 - [x] News is what happened while away, what waits first (`resources/js/components/road/news.test.ts`)
 
+### V37 After the approval
+
+- [x] The run's page looks in the folder and says how far the change is, up to the merge (0109)
+- [x] One next step at a time, with its command, or a button that opens the request on the code host
+- [x] Files that aren't as they were approved are named
+- [x] The map, the helper and the texts about a delivered change say the same
+- [ ] Tried by the person it is for, on their own run
+- [ ] A release with V37
+
+Acceptance tests:
+
+- [x] The change is recognized in several commits, on a branch with another name, and squashed or rebased onto newer code (`crates/tollgate-core/tests/folder.rs`)
+- [x] Looking changes nothing, runs none of the repository's programs and doesn't go online (`crates/tollgate-core/tests/folder.rs`)
+- [x] The page goes along from the approval to the merge, with commands that work as they are, and still says so once the branch is deleted (`tests/after_approval.rs`)
+- [x] With a remote it is pushed and merged on the code host, or merged in the folder and pushed then (`tests/after_approval.rs`)
+- [x] A sign-in in the remote's address never shows, and a task can't write a command (`tests/after_approval.rs`)
+- [x] Others see how far it is, and no command, folder or error message (`tests/after_approval.rs`)
+- [x] A folder that can't be read still gets the first command, and says why (`tests/after_approval.rs`)
+- [x] The picture's truck stands at the last step done, on every width (`resources/js/components/takeHome/way.test.ts`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

@@ -42,6 +42,7 @@ pub mod second_step;
 pub mod security;
 pub mod setup;
 pub mod studies;
+pub mod take_home;
 pub mod teams;
 pub mod tokens;
 pub mod waiting;

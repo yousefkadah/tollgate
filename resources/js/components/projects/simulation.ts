@@ -164,7 +164,7 @@ export function simulate(what: What, project: Simulated): Scene[] {
             tone: 'done',
             title: here ? 'It goes to your folder' : `It arrives on ${project.hostName}`,
             text: here
-                ? 'One command puts it on a new branch there. You merge it when you like.'
+                ? 'One command puts it on a new branch there. The run’s page then says what is left, up to the merge.'
                 : `As a pull request into ${project.branch}. ` +
                   (project.wait_for.length > 0
                       ? `It is ready once ${listed(project.wait_for)} ${project.wait_for.length === 1 ? 'passes' : 'pass'} there too.`

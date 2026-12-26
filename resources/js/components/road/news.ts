@@ -1,5 +1,5 @@
 import type { Spot } from './places';
-import type { RoadRun, Station } from './runs';
+import { type RoadRun, type Station, everyStation } from './runs';
 
 /** What the road looked like when this person last saw it, kept in their browser. */
 export interface Seen {
@@ -21,13 +21,17 @@ export function seenNow(runs: RoadRun[], at: number): Seen {
     };
 }
 
-/** Reads what the browser kept. Anything else than that counts as nothing. */
+/**
+ * Reads what the browser kept. Anything else than that counts as nothing, and so does a run at a
+ * station this road doesn't have: another version of Tollgate may have kept it.
+ */
 export function readSeen(kept: string | null): Seen | null {
     if (!kept) return null;
     try {
         const seen = JSON.parse(kept) as Partial<Seen> | null;
         if (typeof seen?.at !== 'number' || typeof seen.runs !== 'object' || seen.runs === null) return null;
-        return seen as Seen;
+        const known = Object.entries(seen.runs).filter(([, run]) => everyStation.includes(run?.station));
+        return { at: seen.at, runs: Object.fromEntries(known) };
     } catch {
         return null;
     }

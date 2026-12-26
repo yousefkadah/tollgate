@@ -60,6 +60,11 @@ describe('since you last looked', () => {
         const seen = seenNow([run(1, 'gate')], noon);
         expect(readSeen(JSON.stringify(seen))).toEqual(seen);
     });
+
+    it('forgets a run it kept at a station that is not on the road', () => {
+        const runs = { 1: { station: 'gate', outcome: null }, 2: { station: 'ferry', outcome: null }, 3: null };
+        expect(readSeen(JSON.stringify({ at: noon, runs }))).toEqual(seenNow([run(1, 'gate')], noon));
+    });
 });
 
 describe('a truck that went on meanwhile', () => {

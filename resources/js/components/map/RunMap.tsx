@@ -6,6 +6,7 @@ import { OWN_COMPUTER, dollars } from '../rules/summary';
 import { tokens } from '../tokens';
 import { LoopScene, type LoopWay, type Place, hostNames, places, short } from './LoopScene';
 import { Chip, Floor, Held, Legend, Note, type PathState, Pin, type Tone } from './drawing';
+import { current } from '../takeHome/way';
 import { type RuleKey, type Story, type Told, agentName, agentShort, tell } from './story';
 
 /** How long each step shows when the run is played from its start. */
@@ -295,11 +296,15 @@ function person({ run, approvers, canApprove, approvedByYou, requester, loopRule
     return requester.you && loopRules?.requester_may_approve ? 'You' : 'A person';
 }
 
-function waitsFor({ run, canApprove, approvedByYou, ownComputer, requester, steps, team }: Told): string {
+function waitsFor({ run, canApprove, approvedByYou, ownComputer, requester, steps, team, home }: Told): string {
     if (run.status === 'awaiting_plan') return team?.can_start ? 'You' : requester.name;
     if (run.status === 'awaiting_approval') return canApprove && !approvedByYou ? 'You' : 'Another person';
     if (ownComputer) return ownComputer.yours ? 'You' : requester.name;
     if (steps.some((step) => step.key === 'merged' && step.state === 'current')) return 'The merge';
+    // An approved change for a folder is its owner's to take home. Merging it can be a team's.
+    const left = home ? current(home) : null;
+    if (left === 'merged' && home?.remote) return 'The merge';
+    if (left !== null) return requester.you ? 'You' : requester.name;
     return 'Nobody';
 }
 

@@ -170,20 +170,24 @@ impl Patch {
 /// `patch` split into one part per file, each starting at its `diff --git` line, or `None` if
 /// it doesn't start with one.
 pub(crate) fn files_of(patch: &[u8]) -> Option<Vec<&[u8]>> {
-    const HEADER: &[u8] = b"diff --git ";
-    if !patch.starts_with(HEADER) {
+    parts_of(patch, b"diff --git ")
+}
+
+/// `text` split before every line that starts with `header`, or `None` if it doesn't start with
+/// one. No line of a file's content does in a patch: Git puts a character before each.
+pub(crate) fn parts_of<'a>(text: &'a [u8], header: &[u8]) -> Option<Vec<&'a [u8]>> {
+    if !text.starts_with(header) {
         return None;
     }
     let mut starts = vec![0];
     starts.extend(
-        patch
-            .windows(HEADER.len() + 1)
+        text.windows(header.len() + 1)
             .enumerate()
-            .filter(|(_, window)| window[0] == b'\n' && &window[1..] == HEADER)
+            .filter(|(_, window)| window[0] == b'\n' && &window[1..] == header)
             .map(|(i, _)| i + 1),
     );
-    starts.push(patch.len());
-    Some(starts.windows(2).map(|range| &patch[range[0]..range[1]]).collect())
+    starts.push(text.len());
+    Some(starts.windows(2).map(|range| &text[range[0]..range[1]]).collect())
 }
 
 fn diff(

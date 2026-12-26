@@ -21,6 +21,8 @@ import { LessonsOnRun } from '../../components/lessons/OnRun';
 import type { RunLessons } from '../../components/lessons/types';
 import { Looks, SecurityOnRun, lookAt } from '../../components/security/OnRun';
 import { type Point, type RunSecurity, fixes } from '../../components/security/types';
+import { Looking, WhatIsLeft } from '../../components/takeHome/WhatIsLeft';
+import type { Home } from '../../components/takeHome/way';
 import { PartNote, TeamCard } from '../../components/teams/TeamCard';
 import { TestsProof } from '../../components/teams/TestsProof';
 import { coders, isDone } from '../../components/teams/scenes';
@@ -107,8 +109,8 @@ interface Props {
     ownComputer: OwnComputer | null;
     /** Whether the run studied how projects are built. */
     study: boolean;
-    /** The command that puts a delivered change on a branch in the requester's own folder. */
-    takeHome: string | null;
+    /** How far a delivered change is in the folder it was made for. Missing while Git looks there. */
+    home?: Home | null;
     /** The last attempt at this change that made one, from the same source. */
     before: AttemptBefore | null;
     /** An agent's explanation of the change, or how to get one. */
@@ -164,7 +166,7 @@ export default function Show({
     gateway,
     planTokens,
     ownComputer,
-    takeHome,
+    home,
     before,
     changeGuide,
     usedBy,
@@ -328,6 +330,7 @@ export default function Show({
                     next: next ? { id: next.id, number: next.number } : null,
                     mostCalls: MOST_CALLS,
                     checksSecurity: security !== null && security.wanted && security.check === null,
+                    home,
                 }}
                 patch={patch}
                 attempts={attempts}
@@ -443,23 +446,10 @@ export default function Show({
                 )
             )}
 
-            {takeHome && (
-                <section
-                    aria-labelledby="take-home"
-                    className="mb-6 rounded-xl border border-sign/40 bg-white p-5 shadow-sm ring-4 ring-sign/5"
-                >
-                    <h2 id="take-home" className="flex items-center gap-3 text-lg font-semibold">
-                        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-sign text-white">
-                            <Icon name="check" className="size-5" />
-                        </span>
-                        Approved. Take the change into your folder
-                    </h2>
-                    <p className="mt-1 mb-4 text-sm text-muted">
-                        This puts exactly what you approved on a new branch,{' '}
-                        <code className="font-mono">tollgate/run-{run.id}</code>, staged for you to commit.
-                    </p>
-                    <CommandBox command={takeHome} />
-                </section>
+            {home === undefined ? (
+                <Looking />
+            ) : (
+                home && <WhatIsLeft home={home} owner={requester.name} mine={requester.id === auth.user?.id} />
             )}
 
             {run.delivery && (

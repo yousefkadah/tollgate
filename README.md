@@ -106,7 +106,7 @@ cp .env.example .env
    With several projects, or when you aren't sure what to fill in, let your own Claude Code do it: see [below](#let-your-claude-code-prepare-your-projects).
 3. **Your first run.** Describe a task. "Claude Code on your computer" is chosen for you: you run your own Claude Code, on your own Claude plan. The other agents need a model route, and an image with their CLI.
 
-When you approve a change to a project in a folder, the run's page gives you one command that puts it on a new branch there. On a code host, it arrives as a pull or merge request: ready for review if you work alone, a draft in a team, or as your rules say.
+When you approve a change to a project in a folder, the run's page goes along until it is merged. It looks in the folder, ticks off what you did and gives you the next step: one command that puts the change on a new branch, then the commit, the push and the pull request. For a project on a code host, it arrives as a pull or merge request: ready for review if you work alone, a draft in a team, or as your rules say.
 
 **Checks run without internet,** so the image must already have the packages your tests need. The page gives you a command that builds one. For a Node project it looks like this:
 
