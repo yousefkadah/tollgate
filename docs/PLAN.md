@@ -804,7 +804,8 @@ Acceptance tests:
 ### V37 After the approval
 
 - [x] The run's page looks in the folder and says how far the change is, up to the merge (0109)
-- [x] One next step at a time, with its command, or a button that opens the request on the code host
+- [x] One next step at a time, with its command, or a button that opens the form for the request on the code host
+- [x] On the code host it says what is left in three steps, because the open form was taken for the request itself (`resources/js/components/takeHome/way.test.ts`)
 - [x] Files that aren't as they were approved are named
 - [x] The map, the helper and the texts about a delivered change say the same
 - [ ] Tried by the person it is for, on their own run

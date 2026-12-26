@@ -9,6 +9,7 @@ import { Picture } from './Picture';
 import {
     type Home,
     type HomeKey,
+    aboutForm,
     current,
     explain,
     headline,
@@ -17,6 +18,7 @@ import {
     named,
     pushesTo,
     requestOn,
+    toForm,
 } from './way';
 
 /** How often it looks again while there is a command to run beside the page. */
@@ -137,39 +139,13 @@ function useLookAgain(left: boolean, beside: boolean) {
     }, [left]);
 }
 
-const InTerminal = ({ children }: { children: ReactNode }) => <p className="mt-4 mb-2 font-medium">{children}</p>;
-
 function Next({ home, next, step }: { home: Home; next: NonNullable<Home['next']>; step: HomeKey }) {
-    const request = requestOn(next.open?.host ?? home.host);
-    const onHost = step === 'merged' && home.remote !== null;
     return (
         <>
-            {next.open && (
-                <>
-                    <a
-                        href={next.open.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="mt-4 inline-flex min-h-10 items-center gap-2 rounded-lg bg-sign px-4 py-2 font-medium text-white hover:bg-sign-deep"
-                    >
-                        <Logo service={next.open.host} name={hostNames[next.open.host]} size="size-6" />
-                        Open the {request} on {hostNames[next.open.host]}
-                    </a>
-                    <p className="mt-2 text-muted">
-                        Check there that it goes into <code className="font-mono text-ink">{home.target}</code>. If it
-                        is open already, this shows it.
-                    </p>
-                </>
-            )}
-            {onHost && !next.open && (
-                <p className="mt-2">
-                    Open a request there from <code className="font-mono break-all">{home.branch}</code> into{' '}
-                    <code className="font-mono break-all">{home.target}</code>.
-                </p>
-            )}
+            {step === 'merged' && home.remote !== null && <OnTheHost home={home} next={next} />}
             {next.command && (
                 <>
-                    <InTerminal>Run this in a terminal</InTerminal>
+                    <p className="mt-4 mb-2 font-medium">Run this in a terminal</p>
                     <CommandBox command={next.command} />
                     {step === 'committed' && (
                         <p className="mt-2 text-muted">
@@ -177,16 +153,6 @@ function Next({ home, next, step }: { home: Home; next: NonNullable<Home['next']
                             <code className="font-mono text-ink">git diff --staged</code> there.
                         </p>
                     )}
-                </>
-            )}
-            {onHost && next.fetch && (
-                <>
-                    <InTerminal>Merged already? Let your folder know</InTerminal>
-                    <CommandBox command={next.fetch} />
-                    <p className="mt-2 text-muted">
-                        Tollgate only looks in your folder, so it sees the merge after this. It changes none of your
-                        files.
-                    </p>
                 </>
             )}
             {next.merge && (
@@ -202,6 +168,69 @@ function Next({ home, next, step }: { home: Home; next: NonNullable<Home['next']
                 </details>
             )}
         </>
+    );
+}
+
+/** Tollgate can't see how far these three are, so it shows them all, in their order. */
+function OnTheHost({ home, next }: { home: Home; next: NonNullable<Home['next']> }) {
+    const branch = (name: string | null) => <code className="font-mono break-words text-ink">{name}</code>;
+    return (
+        <ol className="mt-4 space-y-5">
+            <Part number={1} title={`Create the ${requestOn(home.host)}`}>
+                {next.open ? (
+                    <>
+                        <a
+                            href={next.open.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-sign px-4 py-2 font-medium text-white hover:bg-sign-deep"
+                        >
+                            <Logo service={next.open.host} name={hostNames[next.open.host]} size="size-6" />
+                            {toForm(next.open.host)}
+                        </a>
+                        <p className="mt-2 text-muted">
+                            {aboutForm(next.open.host)} Check that it goes into {branch(home.target)}.
+                        </p>
+                    </>
+                ) : (
+                    <p className="text-muted">
+                        On {pushesTo(home)}, from {branch(home.branch)} into {branch(home.target)}.
+                    </p>
+                )}
+            </Part>
+            <Part number={2} title="Merge it there">
+                <p className="text-muted">
+                    Its checks may have to pass first, which can take a while. Go on once it says there that it is
+                    merged.
+                </p>
+            </Part>
+            {next.fetch && (
+                <Part number={3} title="Let your folder know">
+                    <CommandBox command={next.fetch} />
+                    <p className="mt-2 text-muted">
+                        Tollgate only looks in your folder, so it sees the merge after this. Before the merge it changes
+                        nothing here.
+                    </p>
+                </Part>
+            )}
+        </ol>
+    );
+}
+
+function Part({ number, title, children }: { number: number; title: string; children: ReactNode }) {
+    return (
+        <li className="flex gap-3">
+            <span
+                aria-hidden
+                className="flex size-6 shrink-0 items-center justify-center rounded-full border border-rule bg-white text-xs font-semibold"
+            >
+                {number}
+            </span>
+            <div className="min-w-0 flex-1">
+                <p className="mb-2 font-medium">{title}</p>
+                {children}
+            </div>
+        </li>
     );
 }
 

@@ -1,7 +1,21 @@
 import { expect, test } from 'vite-plus/test';
 
 import type { StepState } from '../../types';
-import { type Home, type HomeKey, current, explain, headline, isHome, labelOf, named, wayOf } from './way';
+import {
+    type Home,
+    type HomeKey,
+    type Host,
+    aboutForm,
+    current,
+    explain,
+    headline,
+    hostNames,
+    isHome,
+    labelOf,
+    named,
+    toForm,
+    wayOf,
+} from './way';
 
 const home = (done: number, keys: HomeKey[] = ['folder', 'committed', 'pushed', 'merged']): Home => ({
     steps: keys.map((key, index) => ({
@@ -47,6 +61,17 @@ test('merged in the folder first, the branch it went to is pushed', () => {
     expect(headline(alone, true)).toBe('It’s in develop. Push it');
     expect(explain(alone, 'pushed')).toContain('Sends develop to GitHub');
     expect(explain(home(2), 'pushed')).toContain('Sends the branch to GitHub');
+});
+
+test('the button promises a form, and beside it stands what creates the request', () => {
+    for (const host of Object.keys(hostNames) as Host[]) {
+        // Someone took the open form for the request itself, and waited for a merge that couldn't come.
+        expect(toForm(host)).toBe(`Open the form on ${hostNames[host]}`);
+        expect(aboutForm(host)).toContain('only a form');
+        expect(aboutForm(host)).toMatch(/until you press “Create.*” there/);
+    }
+    expect(aboutForm('github')).toContain('no pull request');
+    expect(aboutForm('gitlab')).toContain('no merge request');
 });
 
 test('a server without a known name is called by the name of the remote', () => {
