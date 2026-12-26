@@ -1,5 +1,5 @@
 # The Tollgate server, made from a release's own Linux binary. Build it from the unpacked
-# release: docker build -f deploy/Dockerfile tollgate-v1.1.0-x86_64-unknown-linux-gnu
+# release: docker build -f deploy/Dockerfile tollgate-v1.2.0-x86_64-unknown-linux-gnu
 #
 # It has no way to Docker, so it never runs an agent or a check itself: workers do. git seals
 # and delivers, and Postgres's own programs make backups and put them back.

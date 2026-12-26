@@ -787,7 +787,7 @@ Acceptance tests:
 - [x] What was turned back this week, why, and trying it again
 - [x] What happened since the person last looked
 - [ ] Tried by the person it is for, on their own runs
-- [ ] A release with V36
+- [x] A release with V36: [v1.2.0](https://github.com/yousefkadah/tollgate/releases/tag/v1.2.0)
 
 Acceptance tests:
 
