@@ -809,7 +809,7 @@ Acceptance tests:
 - [x] Files that aren't as they were approved are named
 - [x] The map, the helper and the texts about a delivered change say the same
 - [ ] Tried by the person it is for, on their own run
-- [ ] A release with V37
+- [x] A release with V37: [v1.3.0](https://github.com/yousefkadah/tollgate/releases/tag/v1.3.0)
 
 Acceptance tests:
 
@@ -829,7 +829,7 @@ Acceptance tests:
 - [x] A Mac stays awake while a run works on it, and its person is told to leave the lid open
 - [x] Checks that stand still, or stood still while the computer slept, say so
 - [ ] Tried by the person it is for, on their own run
-- [ ] A release with V38
+- [x] A release with V38: [v1.3.0](https://github.com/yousefkadah/tollgate/releases/tag/v1.3.0)
 
 Acceptance tests:
 

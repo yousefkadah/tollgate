@@ -2,7 +2,9 @@
 
 What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](docs/DECISIONS.md) says why.
 
-## Not released yet
+## 1.3.0 (December 2026)
+
+A run's page goes along from the checks to the merge. It says how long the checks still take, and after you approve, the one step that comes next. The checks no longer need your terminal, and a Mac stays awake for them. A person still approves every change.
 
 **See what is left after you approve**
 
@@ -23,6 +25,16 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 - On the dashboard, a long task name made the panel beside the road scroll sideways.
 - The dashboard stayed empty if the browser had kept something about the road that this version doesn't know.
+
+**Tried for real, and not yet**
+
+- The steps after the approval went along with one real change, from a folder on a Mac to its merge on GitHub. The forms of GitLab, Bitbucket and Azure DevOps haven't been opened for real yet.
+- The time left, the closed terminal and checks that stand still were tried on a Mac with made-up runs. A real run whose Mac falls asleep, and a lid that closes, are still to come.
+- What 1.2.0 hadn't tried is still so, and nobody outside the project has reviewed the threat model yet.
+
+**Upgrading from 1.2.0**
+
+Stop Tollgate when no run is at work, and back up your database. Unpack the new release beside the old one, copy your `.env` into it, and replace its empty `storage` folder with yours. Then run `./tollgate migrate`, and `./tollgate serve`. On a server, [docs/SERVER.md](docs/SERVER.md) has the steps. The database is the same as in 1.2.0, so you can go back to it. Your rules and settings stay as they are.
 
 ## 1.2.0 (December 2026)
 

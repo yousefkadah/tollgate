@@ -4,7 +4,7 @@
 
 Tollgate is an open-source control plane for AI coding agents. A chief engineer sets one set of rules for every agent and repository. Tollgate then runs each agent in a sandbox under those rules, verifies its work independently, and delivers only the exact diff a human approved.
 
-> **Status: 1.2.** [v1.2.0](https://github.com/yousefkadah/tollgate/releases/tag/v1.2.0) is the latest stable release: [docs/STABLE.md](docs/STABLE.md) says what stays the same in every 1.x. Nobody outside the project has reviewed its threat model yet, so start with a project where a mistake is easy to undo.
+> **Status: 1.3.** [v1.3.0](https://github.com/yousefkadah/tollgate/releases/tag/v1.3.0) is the latest stable release: [docs/STABLE.md](docs/STABLE.md) says what stays the same in every 1.x. Nobody outside the project has reviewed its threat model yet, so start with a project where a mistake is easy to undo.
 
 What it does today:
 
@@ -59,10 +59,10 @@ See the gate stop an agent in about ten minutes, with one binary and a SQLite fi
 Download [the latest release](https://github.com/yousefkadah/tollgate/releases/latest) for your computer. With the [GitHub CLI](https://cli.github.com) 2.49 or newer, signed in with `gh auth login`, on a Mac with an Apple chip:
 
 ```sh
-gh release download v1.2.0 --repo yousefkadah/tollgate --pattern '*aarch64-apple-darwin*'
-gh attestation verify tollgate-v1.2.0-aarch64-apple-darwin.tar.gz --repo yousefkadah/tollgate
-tar -xzf tollgate-v1.2.0-aarch64-apple-darwin.tar.gz
-cd tollgate-v1.2.0-aarch64-apple-darwin
+gh release download v1.3.0 --repo yousefkadah/tollgate --pattern '*aarch64-apple-darwin*'
+gh attestation verify tollgate-v1.3.0-aarch64-apple-darwin.tar.gz --repo yousefkadah/tollgate
+tar -xzf tollgate-v1.3.0-aarch64-apple-darwin.tar.gz
+cd tollgate-v1.3.0-aarch64-apple-darwin
 ```
 
 On Linux, put `x86_64-unknown-linux-gnu` or `aarch64-unknown-linux-gnu` in place of `aarch64-apple-darwin`, and get the GitHub CLI from its own site: the one some distributions ship is too old for the second command. That command checks that this repository's release workflow built the file ([SECURITY.md](SECURITY.md#verifying-a-release)). A Mac may refuse to open the program if you download it in a browser instead, because it isn't signed with an Apple certificate.
