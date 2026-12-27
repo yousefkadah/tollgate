@@ -273,6 +273,8 @@ async fn checks_nobody_hears_from_dont_look_as_if_they_ran(app: Application) -> 
     let here = here(&mut scratch, org_rules()).await?;
     let run = checked(&here).await?;
 
+    // On a busy computer a second may go by between the word and the page.
+    app.freeze_second();
     checking::keep(run.id, &kept([State::Running, State::Waiting], [Some(20), None])).await?;
     let said = on_the_page(&app, &here, &run).await;
     assert_eq!(said["left_seconds"], 40 + 60);
@@ -347,6 +349,7 @@ async fn checks_on_a_worker_go_by_the_clock(app: Application) -> laravel::Result
     assert_eq!(said["worker"], json!({ "name": null, "seconds": null }));
     assert_eq!(said["left_seconds"], Value::Null, "nobody took them yet");
 
+    app.freeze_second();
     update!(job {
         status: JobStatus::Claimed,
         worker_id: Some(worker.id),
