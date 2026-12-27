@@ -1,5 +1,5 @@
 import { usePage } from '@inertiajs/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { RunStep, SharedProps } from '../../types';
 import { Icon, type IconName } from '../icons';
@@ -10,6 +10,7 @@ import { useChoice } from '../projects/choice';
 import type { Waiting } from '../waiting';
 import { LiveRoad } from './LiveRoad';
 import { Panel, Since, type Subject } from './Panel';
+import { useWindow } from './RoadBox';
 import { type News, type Seen, newsSince, readSeen, seenNow } from './news';
 import { type Layout, layoutOf } from './places';
 import { type DeliveredRun, runsOf } from './runs';
@@ -42,17 +43,7 @@ export function RoadCard(props: Props) {
     const { seen, news, letGo } = useNews(`${KEPT}.${auth.user?.id}.${chosen ?? 'all'}`, runs);
     const steps = useMemo(() => new Map(running.map((run) => [run.id, run.steps])), [running]);
 
-    useEffect(() => {
-        if (!big) return;
-        const out = (event: KeyboardEvent) => event.key === 'Escape' && setBig(false);
-        const { overflow } = document.body.style;
-        document.body.style.overflow = 'hidden';
-        window.addEventListener('keydown', out);
-        return () => {
-            document.body.style.overflow = overflow;
-            window.removeEventListener('keydown', out);
-        };
-    }, [big]);
+    useWindow(big, () => setBig(false));
 
     // What needs the person comes first, and else what is under way.
     const subject: Subject = picked ?? { place: waiting.for_you.length > 0 ? 'gate' : 'road' };
@@ -157,17 +148,27 @@ function Sign({
     subject,
     onPick,
 }: Pick<Props, 'waiting' | 'counts' | 'onPick'> & { subject: Subject }) {
-    const figures: { place: 'gate' | 'road' | 'delivered' | 'back'; icon: IconName; says: string; count: string }[] = [
-        {
-            place: 'gate',
-            icon: 'waiting',
-            says: 'For you',
-            count: `${waiting.for_you.length}${waiting.more.length > 0 ? '+' : ''}`,
-        },
-        { place: 'road', icon: 'progress', says: 'On the road', count: String(counts.in_progress) },
-        { place: 'delivered', icon: 'check', says: 'Done this week', count: String(counts.done_this_week) },
-        { place: 'back', icon: 'stop', says: 'Turned back', count: String(counts.stopped_this_week) },
-    ];
+    const figures: { place: 'gate' | 'road' | 'delivered' | 'back'; icon: IconName; says: ReactNode; count: string }[] =
+        [
+            {
+                place: 'gate',
+                icon: 'waiting',
+                says: 'For you',
+                count: `${waiting.for_you.length}${waiting.more.length > 0 ? '+' : ''}`,
+            },
+            { place: 'road', icon: 'progress', says: 'On the road', count: String(counts.in_progress) },
+            {
+                place: 'delivered',
+                icon: 'check',
+                says: (
+                    <>
+                        Done<span className="hidden sm:inline"> this week</span>
+                    </>
+                ),
+                count: String(counts.done_this_week),
+            },
+            { place: 'back', icon: 'stop', says: 'Turned back', count: String(counts.stopped_this_week) },
+        ];
     return (
         <ul
             aria-label="This week on the road"

@@ -43,7 +43,7 @@ export function BeforeAndAfter({ proof, live }: { proof: RunProof; live: boolean
     }, [alone, start, stop]);
     useWhenBack(command !== null && making === null, part);
     return (
-        <div className="space-y-3">
+        <div id="proof" className="scroll-mt-20 space-y-3">
             {making && <UnderWay making={making} />}
             {stands && <Result proof={stands} another={another} command={command} />}
             {!making && !stands && command && <Offer command={command} sure={proof.reads_like_a_bug} />}

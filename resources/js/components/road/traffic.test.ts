@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 
-import { type Layout, type Spot, areaAt, areasOf, garageX, inside, layoutOf, place, spotsAt } from './places';
+import { Camera } from './camera';
+import { type Layout, type Spot, areasOf, garageX, inside, layoutOf, place, pressed, spotsAt } from './places';
 import type { RoadRun, Station } from './runs';
 import { Fleet, wayBetween } from './traffic';
 
@@ -71,17 +72,34 @@ describe('where runs stand', () => {
 });
 
 describe('a press on the road', () => {
+    const areas = areasOf(layout);
+    const camera = new Camera();
+    camera.resize(1180, 440);
+    const at = (x: number, y: number, z: number) => pressed(areas, camera.ray(...camera.onScreen(x, y, z)))?.key;
+
     it('finds the place under it', () => {
-        const areas = areasOf(layout);
-        for (const area of areas) {
-            const [west, north, east, south] = area.ground;
-            expect(areaAt(areas, (west + east) / 2, (north + south) / 2), area.key).toBe(area.key);
+        for (const { key, ground } of areas) {
+            const [west, north, east, south] = ground;
+            expect(at((west + east) / 2, 0, (north + south) / 2), key).toBe(key);
         }
-        expect(areaAt(areas, 31, 20)).toBeNull();
+        expect(at(31, 0, 20)).toBeUndefined();
+    });
+
+    it('finds a building by its roof and its walls', () => {
+        for (const { key, stands = [] } of areas) {
+            for (const [west, north, east, south, high] of stands) {
+                const middle = (west + east) / 2;
+                expect(at(middle, high, north + 0.1), key).toBe(key);
+                expect(at(middle, high, south - 0.1), key).toBe(key);
+                expect(at(middle, high / 2, south), key).toBe(key);
+            }
+        }
+        expect(areas.filter(({ stands }) => stands).map(({ key }) => key)).toEqual(
+            expect.arrayContaining(['project:1', 'host:0', 'rules', 'checks', 'gate']),
+        );
     });
 
     it('finds a truck’s place under each of its spots', () => {
-        const areas = areasOf(layout);
         const expected: Partial<Record<Station, string>> = {
             sandbox: 'sandboxes',
             gate: 'gate',
@@ -92,7 +110,7 @@ describe('a press on the road', () => {
         };
         for (const [station, key] of Object.entries(expected)) {
             for (const spot of spotsAt(station as Station, layout, run(1, station as Station))) {
-                expect(areaAt(areas, spot.x, spot.z), spot.key).toBe(key);
+                expect(at(spot.x, 0, spot.z), spot.key).toBe(key);
             }
         }
     });

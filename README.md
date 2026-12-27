@@ -34,6 +34,7 @@ AI agents made writing code faster and trusting it slower. Reviews pile up, nobo
 
 - **A closed sandbox.** The agent reaches its model and nothing else. It holds no key to push or deploy with.
 - **A live road.** You see where every agent is, how long it usually takes, and what waits for you.
+- **A road for each task.** Everyone who works on it has a place there. Press one to see what it got and what it never sees. *In the next release.*
 - **Tests by another agent.** One writes the tests from your task. The one that writes the code can't touch them.
 
 **Before you say yes**
@@ -51,9 +52,9 @@ AI agents made writing code faster and trusting it slower. Reviews pile up, nobo
 
 ## How a change gets through
 
-[![One task goes through the network. Tollgate stands in the middle, and every road leads to it: from you, the lead, the test writer, two coders, your checks, the security check and GitHub. The road to GitHub opens only when you approved one exact change.](site/network.svg)](https://yousefkadah.github.io/tollgate/#network)
+[![The road of one task. A lead, a test writer and two coders each have a yard beside it. Trucks carry their work under the arch of your rules and through the hall of your checks to two agents who read it, and then to your gate, which stands before the bridge to GitHub.](site/task-road.jpg)](https://yousefkadah.github.io/tollgate/#network)
 
-*[Play it yourself](https://yousefkadah.github.io/tollgate/#network) on the website: see what each one gets and never sees, and what happens when an agent edits a test, the fix is wrong, or a line changes after your yes.*
+*One task and everyone who works on it. [Play it yourself](https://yousefkadah.github.io/tollgate/#network) on the website: see what each one gets and never sees, and what happens when an agent edits a test, the fix is wrong, or a line changes after your yes.*
 
 1. **Rules.** They come from the organization, the team and the project. A lower level can only tighten them.
 2. **Seal.** The exact source the agent starts from is recorded and hashed.

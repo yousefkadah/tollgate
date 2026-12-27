@@ -8,9 +8,9 @@ use app::actions::agents::Agent;
 use app::actions::{journal, rules};
 use app::integrations::{DeliveryRecord, Outcome, OutcomeState};
 use app::models::{
-    AgentRun, ClaudeAccount, CodeHost, Improvement, ImprovementKind, ImprovementState, Integration, JobKind, JobStatus,
-    Organization, Project, Provider, ReviewDocument, ReviewerSpec, Role, RuleDocument, RuleStatus, RuleVersion,
-    RunMode, RunStatus, User, WorkerJob,
+    AgentRun, ClaudeAccount, CodeHost, GuideSpec, Improvement, ImprovementKind, ImprovementState, Integration, JobKind,
+    JobStatus, Organization, Project, Provider, ReviewDocument, ReviewerSpec, Role, RuleDocument, RuleStatus,
+    RuleVersion, RunMode, RunStatus, SecuritySpec, User, WorkerJob,
 };
 use app::support::artifacts::StoredAudit;
 use laravel::db::Json;
@@ -87,6 +87,18 @@ async fn a_run_shows_the_loop_its_own_rules_set(app: Application) -> laravel::Re
                     approvals: 1,
                     role: None,
                 }],
+                security: Some(SecuritySpec {
+                    agent: "command".into(),
+                    image: None,
+                    command: vec!["true".into()],
+                    approvals: 1,
+                    role: None,
+                }),
+                guide: Some(GuideSpec {
+                    agent: "command".into(),
+                    image: None,
+                    command: vec!["true".into()],
+                }),
                 ..ReviewDocument::default()
             }),
             ..org_rules()
@@ -104,6 +116,15 @@ async fn a_run_shows_the_loop_its_own_rules_set(app: Application) -> laravel::Re
     );
     assert_eq!(texts(page.prop("loopRules.checks")), ["tests"]);
     assert_eq!(texts(page.prop("loopRules.reviewers")), ["security"]);
+    assert_eq!(
+        page.prop("loopRules.readers"),
+        Some(&json!([
+            { "does": "review", "name": "security", "agent": "command" },
+            { "does": "security", "name": null, "agent": "command" },
+            { "does": "guide", "name": null, "agent": "command" },
+        ])),
+        "everyone the rules have read a change, in the order they do"
+    );
     page.equals("loopRules.max_changed_files", 20)
         .equals("loopRules.requester_may_approve", true)
         .equals("loopRules.attempts", 2)

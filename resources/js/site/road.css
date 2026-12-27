@@ -1,0 +1,15 @@
+@import 'tailwindcss' source(none);
+@import '../../css/theme.css';
+
+@source './';
+@source '../components/road/RoadBox.tsx';
+@source '../components/task';
+
+@theme {
+    --font-sans: 'Overpass', 'Helvetica Neue', Arial, sans-serif;
+    --font-mono: 'Overpass Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+:host {
+    display: block;
+}

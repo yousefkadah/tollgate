@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 
 import type { StoredReport, TestsAlone } from '../../types';
 import { Icon, type IconName } from '../icons';
-import { proofs, verdict } from './scenes';
+import { proofs, verdict } from './plan';
 
 const tones = {
     now: { box: 'border-live/50 bg-live/10', badge: 'bg-white text-live-deep ring-2 ring-live', icon: 'progress' },

@@ -1,13 +1,13 @@
 import { Link } from '@inertiajs/react';
 import { useState } from 'react';
 
+import { agentShort } from '../agents';
 import { Icon } from '../icons';
 import { ago } from '../progress';
 import { OWN_COMPUTER } from '../rules/summary';
 import { LoopScene, type Place, hostNames, places, short } from './LoopScene';
 import { MapButton } from './RunMap';
 import { Chip, Floor, Label, type Tone } from './drawing';
-import { agentShort } from './story';
 import { type PlacedRun, type SystemMapData, type WaitingRef, doing } from './system';
 
 const placeOf: Record<PlacedRun['at'], Place> = {

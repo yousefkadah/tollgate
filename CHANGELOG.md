@@ -12,6 +12,15 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - **It takes a few minutes and a little of your plan,** and only if you say yes. `tollgate:claude` asks once, while the checks run. `tollgate:proof` and the run's number does it later. You can close the terminal meanwhile.
 - **It counts for nothing in the approval.** You read both results and decide. The journal and the signed evidence keep it, in a new field, `proof`. So far it is for runs on your own Claude plan. A bug that needs the internet or a real screen can't be shown.
 
+**Every run has a road of its own**
+
+- **The run's page shows the task as a road,** like the dashboard's. Everyone who works on it has a yard: the agent that plans, the one that writes the tests and each one that writes code. Those that read the change have a desk. Trucks carry the work from one to the next, through your rules and checks to your gate, live while the run goes on. It takes the place of the map there.
+- **Press an agent to see what went through its hands:** what it got, which files it may change, what it handed over and what it never sees.
+- **Play it.** Watch a run again from its start, or see how one that is still under way will go. The plan of a team plays on the same road before you start it.
+- **Ask "What if".** The road plays what the run's own rules do when an agent changes a protected file or a test, when the code is wrong, when you send it back, or when a line changes after your yes. It says the whole time that this didn't happen.
+- You approve where you did before, beside the exact change and never on the road. On a phone the view goes along with the truck. A browser that can't draw the road shows the flat map.
+- The [website](https://yousefkadah.github.io/tollgate/#network) has such a road to play with.
+
 **One command after you approve**
 
 - **`tollgate:take-home` goes all the way with you,** for a project in a folder: onto a branch, committed, pushed, on to the pull request, and once that is merged, back to your main branch with the newest code. It used to take five commands from the run's page. It shows each Git command and asks before it runs it. Leave whenever you like, and the same command goes on from there.
@@ -33,6 +42,7 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - **A Mac on battery is told to be plugged in** while an agent or checks work on it, on the run's page and in the terminal. Below 30% the page says so more clearly.
 - After you approve a change to a project in a folder, the page no longer says that Tollgate is delivering it. It says that the change isn't in the folder yet.
 - While the last seconds of the checks run, the terminal says "Any moment now", as the page does.
+- On a phone, the words over the dashboard's road no longer run into each other.
 - How to use Tollgate has a guide of its own, [docs/GUIDE.md](docs/GUIDE.md), in the order you need it. It used to fill the README. Every download brings the guides along, in `docs`.
 - The database gets a new table, so run `./tollgate migrate` when you upgrade.
 

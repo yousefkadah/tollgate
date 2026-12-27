@@ -230,7 +230,8 @@
                 padding: clamp(60px, 9vw, 112px) 0 0;
                 scroll-margin-top: -30px;
             }
-            section > h2 {
+            section > h2,
+            section > .wrap > h2 {
                 font-weight: 800;
                 font-size: clamp(1.75rem, 3.2vw, 2.6rem);
                 line-height: 1.1;
@@ -245,412 +246,21 @@
                 margin: 0 0 2em;
             }
 
-            /* The network */
-            .net-what {
-                display: flex;
-                flex-wrap: wrap;
-                align-items: center;
-                gap: 8px;
-                margin-bottom: 14px;
+            /* The road of one task, drawn by road.js as wide as the window */
+            .road.coming {
+                min-height: 870px;
             }
-            .net-what span {
-                margin-right: 4px;
-                font-weight: 600;
-            }
-            .net-what button {
-                min-height: 42px;
-                padding: 0 16px;
-                border: 2px solid var(--road);
-                border-radius: 10px;
-                background: var(--white);
-                color: var(--ink);
-                font: inherit;
-                font-weight: 600;
-                cursor: pointer;
-            }
-            .net-what button:hover {
-                border-color: var(--sign);
-            }
-            .net-what button[aria-pressed='true'] {
-                border-color: var(--sign);
-                background: var(--sign);
-                color: var(--white);
-            }
-            .net {
-                display: grid;
-                grid-template-columns: minmax(0, 1fr) 344px;
-                border: 2px solid var(--rule);
-                border-radius: 14px;
-                background: var(--white);
-                overflow: hidden;
-            }
-            .net-map {
-                position: relative;
-                height: 590px;
-                background: #e4eefc;
-                overflow: hidden;
-            }
-            .net-roads {
-                position: absolute;
-                inset: 0;
+            .road img {
+                display: block;
                 width: 100%;
-                height: 100%;
-            }
-            .net-roads .way {
-                stroke: var(--road);
-                stroke-width: 18;
-            }
-            .net-roads .dash {
-                stroke: var(--white);
-                stroke-width: 2;
-                stroke-dasharray: 10 9;
-            }
-            .net-roads .on .way {
-                stroke: #7692ff;
-            }
-            .net-roads .shut .way {
-                stroke: #d9a19d;
-            }
-            .net-who {
-                position: absolute;
-                left: var(--x);
-                top: var(--y);
-                z-index: 1;
-                display: flex;
-                flex-direction: column;
-                align-items: center;
-                justify-content: center;
-                width: 126px;
-                min-height: 84px;
-                padding: 8px 6px;
-                border: 2px dashed var(--road);
-                border-radius: 14px;
-                background: var(--white);
-                color: var(--ink);
-                font: inherit;
-                line-height: 1.2;
-                text-align: center;
-                cursor: pointer;
-                transform: translate(-50%, -50%);
-            }
-            .net-who:hover {
-                border-color: var(--sign);
-            }
-            .net-who svg {
-                width: 26px;
-                height: 26px;
-                margin-bottom: 5px;
-            }
-            .net-who b {
-                font-size: 0.95rem;
-                font-weight: 800;
-            }
-            .net-who small {
-                color: var(--muted);
-                font-size: 0.8rem;
-            }
-            .net-who.solid {
-                border-style: solid;
-            }
-            .net-who.you {
-                border: 2px solid var(--ink);
-                background: var(--amber);
-            }
-            .net-who.you .line {
-                stroke: var(--ink);
-            }
-            .net-who.you small {
-                color: var(--ink);
-            }
-            .net-who.hub {
-                width: 172px;
-                min-height: 126px;
-                border: 0;
-                border-radius: 18px;
-                background: var(--sign);
-                color: var(--white);
-                box-shadow: inset 0 0 0 6px var(--sign), inset 0 0 0 8px var(--white);
-            }
-            .net-who.hub svg {
-                width: 34px;
-                height: 34px;
-            }
-            .net-who.hub b {
-                font-size: 1.15rem;
-            }
-            .net-who.hub small {
-                color: var(--white);
-            }
-            .net-who.busy {
-                border-color: var(--sign);
-                box-shadow: 0 0 0 5px rgb(118 146 255 / 45%);
-            }
-            .net-who.hub.busy {
-                box-shadow:
-                    inset 0 0 0 6px var(--sign),
-                    inset 0 0 0 8px var(--white),
-                    0 0 0 5px rgb(118 146 255 / 55%);
-            }
-            .net-who.picked {
-                outline: 3px solid var(--ink);
-                outline-offset: 3px;
-            }
-            .net-who .state {
-                position: absolute;
-                top: -11px;
-                right: -11px;
-                display: none;
-                align-items: center;
-                justify-content: center;
-                width: 26px;
-                height: 26px;
-                border: 2px solid var(--white);
-                border-radius: 50%;
-                background: var(--sign);
-                color: var(--white);
-                font-size: 0.85rem;
-                font-weight: 800;
-                line-height: 1;
-            }
-            .net-who.done .state,
-            .net-who.found .state,
-            .net-who.stopped .state {
-                display: flex;
-            }
-            .net-who.done .state::before {
-                content: '✓';
-            }
-            .net-who.stopped .state {
-                background: var(--stop);
-            }
-            .net-who.stopped .state::before {
-                content: '✕';
-            }
-            .net-who.stopped {
-                border-color: var(--stop);
-            }
-            .net-who.found .state {
-                background: var(--amber);
-                color: var(--ink);
-            }
-            .net-who.found .state::before {
-                content: '!';
-            }
-            .net-who .soon {
-                margin-top: 4px;
-                padding: 1px 8px;
-                border-radius: 999px;
-                background: #dfe7fb;
-                color: var(--sign);
-                font-size: 0.72rem;
-                font-weight: 600;
-            }
-            .net-code {
-                position: absolute;
-                left: 50%;
-                bottom: -34px;
-                padding: 3px 10px;
-                border: 2px solid var(--ink);
-                border-radius: 7px;
-                background: var(--white);
-                color: var(--ink);
-                font-family: var(--mono);
-                font-size: 0.85rem;
-                font-weight: 600;
-                white-space: nowrap;
-                transform: translateX(-50%);
-            }
-            .net-code.wrong {
-                border-color: var(--stop);
-                color: var(--stop);
-            }
-            .net-code:empty {
-                display: none;
-            }
-            .net-bar {
-                position: absolute;
-                z-index: 1;
-                width: 38px;
-                height: 10px;
-                margin-top: -5px;
-                border: 2px solid var(--ink);
-                border-radius: 3px;
-                background: repeating-linear-gradient(135deg, var(--amber) 0 8px, var(--white) 8px 16px);
-                transform-origin: 0 50%;
-                transition: rotate 420ms ease;
-            }
-            .net-bar::before {
-                content: '';
-                position: absolute;
-                left: -9px;
-                top: -4px;
-                width: 14px;
-                height: 14px;
-                border-radius: 50%;
-                background: var(--ink);
-            }
-            .net-bar.red {
-                background: repeating-linear-gradient(135deg, var(--stop) 0 8px, var(--white) 8px 16px);
-            }
-            .net-load {
-                position: absolute;
-                left: 0;
-                top: 0;
-                z-index: 3;
-                padding: 5px 12px;
-                border: 2px solid var(--ink);
-                border-radius: 8px;
-                background: var(--white);
-                font-size: 0.88rem;
-                font-weight: 600;
-                line-height: 1.2;
-                white-space: nowrap;
-                pointer-events: none;
-            }
-            .net-load.yes {
-                background: var(--amber);
-            }
-            .net-load.no {
-                border-color: var(--stop);
-                background: var(--stop);
-                color: var(--white);
-            }
-            .net-side {
-                display: flex;
-                flex-direction: column;
-                min-width: 0;
-                height: 590px;
-                border-left: 2px solid var(--rule);
-            }
-            .net-says {
-                min-height: 236px;
-                padding: 0 22px 14px;
-            }
-            .net-says p {
-                margin: 0;
-                color: var(--muted);
-                font-size: 1rem;
-                line-height: 1.5;
-            }
-            .net-says h3 {
-                margin: 2px 0 6px;
-                font-size: 1.25rem;
-                font-weight: 800;
-                line-height: 1.2;
-            }
-            .net-says .count {
-                font-size: 0.9rem;
-            }
-            .net-says .soon {
-                margin-top: 8px;
-                color: var(--sign);
-                font-size: 0.92rem;
-                font-weight: 600;
-            }
-            .net-says dl {
-                margin: 10px 0 0;
-            }
-            .net-says dt {
-                font-size: 0.92rem;
-                font-weight: 800;
-            }
-            .net-says dd {
-                margin: 0 0 9px;
-                color: var(--muted);
-                line-height: 1.45;
-            }
-            .net-play {
-                display: grid;
-                grid-template-columns: 1fr 1.5fr 1fr;
-                gap: 8px;
-                padding: 18px 22px 12px;
-            }
-            .net-play button {
-                min-height: 44px;
-                border: 2px solid var(--sign);
-                border-radius: 10px;
-                background: var(--white);
-                color: var(--sign);
-                font: inherit;
-                font-weight: 800;
-                cursor: pointer;
-            }
-            .net-play button:hover {
-                background: var(--paper);
-            }
-            .net-play .main {
-                background: var(--sign);
-                color: var(--white);
-            }
-            .net-play .main:hover {
-                background: var(--sign-deep);
-            }
-            .net-play button:disabled {
-                border-color: var(--rule);
-                background: var(--white);
-                color: #8d97b5;
-                cursor: default;
-            }
-            .net-dots {
-                display: flex;
-                gap: 4px;
-                padding: 0 22px 14px;
-            }
-            .net-dots i {
-                flex: 1;
-                height: 6px;
-                border-radius: 3px;
-                background: var(--rule);
-            }
-            .net-dots .on {
-                background: var(--sign);
-            }
-            .net-dots .no {
-                background: var(--stop);
-            }
-            .net-log {
-                scrollbar-color: var(--road) transparent;
-                flex: 1;
-                min-height: 0;
-                margin: 0;
-                padding: 12px 22px 16px;
-                border-top: 2px solid var(--rule);
-                background: #f6faff;
-                font-size: 0.92rem;
-                line-height: 1.4;
-                list-style: none;
-                overflow-y: auto;
-            }
-            .net-log li {
-                display: grid;
-                grid-template-columns: 22px minmax(0, 1fr);
-                gap: 8px;
-                padding: 4px 0;
-                color: var(--muted);
-            }
-            .net-log svg {
-                width: 18px;
-                height: 18px;
-                margin-top: 1px;
-                fill: none;
-                stroke: var(--sign);
-                stroke-width: 2.4;
-                stroke-linecap: round;
-                stroke-linejoin: round;
-            }
-            .net-log b {
-                color: var(--ink);
-            }
-            .net-log .no,
-            .net-log .no b {
-                color: var(--stop);
-            }
-            .net-log .no svg {
-                stroke: var(--stop);
-            }
-            .net-key {
+                height: auto;
+                min-height: 320px;
+                object-fit: cover;
+                object-position: right;
+            }
+            .aside {
                 max-width: 78ch;
-                margin: 14px 0 0;
+                margin: 28px 0 0;
                 color: var(--muted);
             }
 
@@ -1254,19 +864,6 @@
                 font-weight: 600;
             }
 
-            @media (max-width: 1020px) {
-                .net {
-                    grid-template-columns: minmax(0, 1fr);
-                }
-                .net-side {
-                    height: auto;
-                    border-left: 0;
-                    border-top: 2px solid var(--rule);
-                }
-                .net-log {
-                    max-height: 210px;
-                }
-            }
             @media (max-width: 900px) {
                 .gate,
                 .get,
@@ -1292,59 +889,8 @@
                 .posts {
                     height: 30px;
                 }
-                .net-what {
-                    display: grid;
-                    grid-template-columns: 1fr 1fr;
-                }
-                .net-what span {
-                    grid-column: 1 / -1;
-                }
-                .net-what button {
-                    min-height: 52px;
-                    padding: 4px 10px;
-                    line-height: 1.2;
-                }
-                .net-map {
-                    height: 530px;
-                }
-                .net-who {
-                    left: var(--px, var(--x));
-                    top: var(--py, var(--y));
-                    width: 94px;
-                    min-height: 70px;
-                    padding: 6px 4px;
-                }
-                .net-who b {
-                    font-size: 0.85rem;
-                }
-                .net-who small {
-                    display: none;
-                }
-                .net-who.hub {
-                    width: 104px;
-                    min-height: 96px;
-                }
-                .net-who.hub b {
-                    font-size: 1rem;
-                }
-                .net-who .soon {
-                    font-size: 0.68rem;
-                }
-                .net-roads .way {
-                    stroke-width: 14;
-                }
-                .net-bar {
-                    width: 32px;
-                }
-                .net-load {
-                    padding: 4px 9px;
-                    font-size: 0.82rem;
-                }
-                .net-says,
-                .net-play,
-                .net-dots,
-                .net-log {
-                    padding-inline: 18px;
+                .road.coming {
+                    min-height: 1130px;
                 }
                 .works div {
                     grid-template-columns: minmax(0, 1fr);
@@ -1382,8 +928,7 @@
                 html:focus-within {
                     scroll-behavior: auto;
                 }
-                .arm,
-                .net-bar {
+                .arm {
                     transition: none;
                 }
             }
@@ -1443,143 +988,32 @@
                 </figure>
             </div>
 
-            <section class="wrap" id="network" aria-labelledby="network-title">
-                <h2 id="network-title">Follow one task through the network</h2>
-                <p class="lede">
-                    Agents never talk to each other here, and never to your code host. Everything goes through Tollgate,
-                    and each one gets only what its job needs. Press anyone to see what that is.
-                </p>
-                <div class="net-what" id="net-what" role="group" aria-label="What happens in the story">
-                    <span>What if</span>
-                    <button type="button" data-story="well" aria-pressed="true">all goes well</button>
-                    <button type="button" data-story="test" aria-pressed="false">an agent edits a test</button>
-                    <button type="button" data-story="wrong" aria-pressed="false">the fix is wrong</button>
-                    <button type="button" data-story="late" aria-pressed="false">a line changes after your yes</button>
+            <section id="network" aria-labelledby="network-title">
+                <div class="wrap">
+                    <h2 id="network-title">Watch a team of agents share one task</h2>
+                    <p class="lede">
+                        Every agent works alone, in a yard of its own. They never talk to each other, and never to your
+                        code host. Trucks carry the work from one to the next: under your rules, through your checks and
+                        to your gate. Press an agent to see what it got, and what it never sees.
+                    </p>
                 </div>
-                <div class="net" id="net">
-                    <div class="net-map" id="net-map" role="group" aria-label="Who takes part">
-                        <svg class="net-roads" id="net-roads" aria-hidden="true"></svg>
-                        <button type="button" class="net-who hub" data-who="hub" style="--x: 50%; --y: 49%; --py: 46%">
-                            <svg viewBox="0 0 32 32" aria-hidden="true">
-                                <rect x="5" y="16" width="4" height="12" fill="#fff" />
-                                <rect x="7" y="11" width="22" height="5" rx="1" fill="#F2B705" />
-                            </svg>
-                            <b>Tollgate</b>
-                            <small>Carries everything</small>
-                            <span class="net-code" id="net-code"></span>
-                        </button>
-                        <button type="button" class="net-who you" data-who="you" style="--x: 11%; --y: 33%; --px: 16%; --py: 30%">
-                            <i class="state"></i>
-                            <svg viewBox="0 0 24 24" aria-hidden="true" class="line"><circle cx="12" cy="8" r="5" /><path d="M20 21a8 8 0 0 0-16 0" /></svg>
-                            <b>You</b>
-                            <small>Decide</small>
-                        </button>
-                        <button
-                            type="button"
-                            class="net-who"
-                            data-who="lead"
-                            style="--x: 30%; --y: 12%; --px: 16%; --py: 10%"
-                        >
-                            <i class="state"></i>
-                            <svg viewBox="0 0 24 24" aria-hidden="true" class="line"><circle cx="12" cy="5" r="3" /><circle cx="5" cy="19" r="3" /><circle cx="19" cy="19" r="3" /><path d="M12 8v4" /><path d="M5 16v-1a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v1" /></svg>
-                            <b>Lead</b>
-                            <small>Plans the work</small>
-                        </button>
-                        <button
-                            type="button"
-                            class="net-who"
-                            data-who="tester"
-                            style="--x: 56%; --y: 12%; --px: 50%; --py: 10%"
-                        >
-                            <i class="state"></i>
-                            <svg viewBox="0 0 24 24" aria-hidden="true" class="line"><rect width="8" height="4" x="8" y="2" rx="1" ry="1" /><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" /><path d="M12 11h4" /><path d="M12 16h4" /><path d="M8 11h.01" /><path d="M8 16h.01" /></svg>
-                            <b>Test writer</b>
-                            <small>Writes only tests</small>
-                        </button>
-                        <button
-                            type="button"
-                            class="net-who"
-                            data-who="one"
-                            style="--x: 83%; --y: 19%; --px: 84%; --py: 10%"
-                        >
-                            <i class="state"></i>
-                            <svg viewBox="0 0 24 24" aria-hidden="true" class="line"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /><path d="m15 5 4 4" /></svg>
-                            <b>Coder 1</b>
-                            <small>The report</small>
-                        </button>
-                        <button
-                            type="button"
-                            class="net-who"
-                            data-who="two"
-                            style="--x: 89%; --y: 48%; --px: 84%; --py: 30%"
-                        >
-                            <i class="state"></i>
-                            <svg viewBox="0 0 24 24" aria-hidden="true" class="line"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /><path d="m15 5 4 4" /></svg>
-                            <b>Coder 2</b>
-                            <small>The page</small>
-                        </button>
-                        <button
-                            type="button"
-                            class="net-who solid"
-                            data-who="checks"
-                            style="--x: 83%; --y: 78%; --px: 84%; --py: 63%"
-                        >
-                            <i class="state"></i>
-                            <svg viewBox="0 0 24 24" aria-hidden="true" class="line"><path d="M12 19h8" /><path d="m4 17 6-6-6-6" /></svg>
-                            <b>Your checks</b>
-                            <small>In a fresh sandbox</small>
-                        </button>
-                        <button
-                            type="button"
-                            class="net-who"
-                            data-who="proof"
-                            style="--x: 59%; --y: 87%; --px: 69%; --py: 88%"
-                        >
-                            <i class="state"></i>
-                            <svg viewBox="0 0 24 24" aria-hidden="true" class="line"><path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" /></svg>
-                            <b>Proof writer</b>
-                            <small>Shows the bug</small>
-                            <span class="soon">Next release</span>
-                        </button>
-                        <button
-                            type="button"
-                            class="net-who"
-                            data-who="guard"
-                            style="--x: 34%; --y: 87%; --px: 31%; --py: 88%"
-                        >
-                            <i class="state"></i>
-                            <svg viewBox="0 0 24 24" aria-hidden="true" class="line"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="M12 8v4" /><path d="M12 16h.01" /></svg>
-                            <b>Security check</b>
-                            <small>Holds it to a list</small>
-                        </button>
-                        <button
-                            type="button"
-                            class="net-who solid"
-                            data-who="github"
-                            style="--x: 11%; --y: 67%; --px: 16%; --py: 63%"
-                        >
-                            <i class="state"></i>
-                            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#181717" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" /></svg>
-                            <b>GitHub</b>
-                            <small>Or another host</small>
-                        </button>
-                    </div>
-                    <div class="net-side">
-                        <div class="net-play">
-                            <button type="button" id="net-back">Back</button>
-                            <button type="button" class="main" id="net-go">Play</button>
-                            <button type="button" id="net-next">Next</button>
-                        </div>
-                        <div class="net-dots" id="net-dots" aria-hidden="true"></div>
-                        <div class="net-says" id="net-says" aria-live="polite"></div>
-                        <ol class="net-log" id="net-log" tabindex="0" aria-label="The journal of this task"></ol>
-                    </div>
+                <div class="road" id="road">
+                    <img
+                        src="task-road.jpg"
+                        width="1256"
+                        height="508"
+                        loading="lazy"
+                        alt="The road of one task. A lead, a test writer and two coders each have a yard beside it. Trucks carry their work under the arch of your rules and through the hall of your checks to two agents who read it, and then to your gate, which stands before the bridge to GitHub."
+                    />
                 </div>
-                <p class="net-key">
-                    A dashed border is an agent, alone in a closed sandbox, whose only road leads to Tollgate. A small
-                    task needs one agent, and you choose which of the others join. With your own Claude plan, the agents
-                    work in a copy on your computer instead.
-                </p>
+                <div class="wrap">
+                    <p class="aside">
+                        The task is made up, and the road is Tollgate’s own. From the next release on, the page of every
+                        run has one like it, with what really happened. A small task needs one agent, and you choose
+                        which of the others join. With your own Claude plan, the agents work in a copy on your computer
+                        instead.
+                    </p>
+                </div>
             </section>
 
             <section class="wrap" aria-labelledby="demo-title">
@@ -1685,7 +1119,12 @@
                         <dl>
                             <div>
                                 <dt>
-                                    <svg viewBox="0 0 24 24" aria-hidden="true" class="line"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>
+                                    <svg viewBox="0 0 24 24" aria-hidden="true" class="line">
+                                        <path
+                                            d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"
+                                        />
+                                        <path d="m9 12 2 2 4-4" />
+                                    </svg>
                                     Rules in plain words
                                 </dt>
                                 <dd>
@@ -1696,7 +1135,13 @@
                             </div>
                             <div>
                                 <dt>
-                                    <svg viewBox="0 0 24 24" aria-hidden="true" class="line"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="M12 8v4" /><path d="M12 16h.01" /></svg>
+                                    <svg viewBox="0 0 24 24" aria-hidden="true" class="line">
+                                        <path
+                                            d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"
+                                        />
+                                        <path d="M12 8v4" />
+                                        <path d="M12 16h.01" />
+                                    </svg>
                                     Ready security lists
                                 </dt>
                                 <dd>
@@ -1706,7 +1151,11 @@
                             </div>
                             <div>
                                 <dt>
-                                    <svg viewBox="0 0 24 24" aria-hidden="true" class="line"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></svg>
+                                    <svg viewBox="0 0 24 24" aria-hidden="true" class="line">
+                                        <path
+                                            d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"
+                                        />
+                                    </svg>
                                     Projects prepared for you
                                 </dt>
                                 <dd>
@@ -1721,7 +1170,12 @@
                         <dl>
                             <div>
                                 <dt>
-                                    <svg viewBox="0 0 24 24" aria-hidden="true" class="line"><path d="M12 17v5" /><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></svg>
+                                    <svg viewBox="0 0 24 24" aria-hidden="true" class="line">
+                                        <path d="M12 17v5" />
+                                        <path
+                                            d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"
+                                        />
+                                    </svg>
                                     One look at all of it
                                 </dt>
                                 <dd>
@@ -1731,7 +1185,13 @@
                             </div>
                             <div>
                                 <dt>
-                                    <svg viewBox="0 0 24 24" aria-hidden="true" class="line"><circle cx="12" cy="5" r="3" /><circle cx="5" cy="19" r="3" /><circle cx="19" cy="19" r="3" /><path d="M12 8v4" /><path d="M5 16v-1a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v1" /></svg>
+                                    <svg viewBox="0 0 24 24" aria-hidden="true" class="line">
+                                        <circle cx="12" cy="5" r="3" />
+                                        <circle cx="5" cy="19" r="3" />
+                                        <circle cx="19" cy="19" r="3" />
+                                        <path d="M12 8v4" />
+                                        <path d="M5 16v-1a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v1" />
+                                    </svg>
                                     Teams, and tests by another agent
                                 </dt>
                                 <dd>
@@ -1741,7 +1201,10 @@
                             </div>
                             <div>
                                 <dt>
-                                    <svg viewBox="0 0 24 24" aria-hidden="true" class="line"><path d="m12 14 4-4" /><path d="M3.34 19a10 10 0 1 1 17.32 0" /></svg>
+                                    <svg viewBox="0 0 24 24" aria-hidden="true" class="line">
+                                        <path d="m12 14 4-4" />
+                                        <path d="M3.34 19a10 10 0 1 1 17.32 0" />
+                                    </svg>
                                     A stop button, a budget and lessons
                                 </dt>
                                 <dd>
@@ -1756,7 +1219,16 @@
                         <dl>
                             <div>
                                 <dt>
-                                    <svg viewBox="0 0 24 24" aria-hidden="true" class="line"><rect width="8" height="4" x="8" y="2" rx="1" ry="1" /><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" /><path d="M12 11h4" /><path d="M12 16h4" /><path d="M8 11h.01" /><path d="M8 16h.01" /></svg>
+                                    <svg viewBox="0 0 24 24" aria-hidden="true" class="line">
+                                        <rect width="8" height="4" x="8" y="2" rx="1" ry="1" />
+                                        <path
+                                            d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"
+                                        />
+                                        <path d="M12 11h4" />
+                                        <path d="M12 16h4" />
+                                        <path d="M8 11h.01" />
+                                        <path d="M8 16h.01" />
+                                    </svg>
                                     A change you can read
                                 </dt>
                                 <dd>
@@ -1766,7 +1238,10 @@
                             </div>
                             <div>
                                 <dt>
-                                    <svg viewBox="0 0 24 24" aria-hidden="true" class="line"><path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" /></svg>
+                                    <svg viewBox="0 0 24 24" aria-hidden="true" class="line">
+                                        <path d="m21 21-4.34-4.34" />
+                                        <circle cx="11" cy="11" r="8" />
+                                    </svg>
                                     A risk score, with its reasons
                                 </dt>
                                 <dd>
@@ -1776,7 +1251,10 @@
                             </div>
                             <div>
                                 <dt>
-                                    <svg viewBox="0 0 24 24" aria-hidden="true" class="line"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /></svg>
+                                    <svg viewBox="0 0 24 24" aria-hidden="true" class="line">
+                                        <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+                                        <path d="M21 3v5h-5" />
+                                    </svg>
                                     Or send it back
                                 </dt>
                                 <dd>
@@ -1791,7 +1269,11 @@
                         <dl>
                             <div>
                                 <dt>
-                                    <svg viewBox="0 0 24 24" aria-hidden="true" class="line"><circle cx="18" cy="18" r="3" /><circle cx="6" cy="6" r="3" /><path d="M6 21V9a9 9 0 0 0 9 9" /></svg>
+                                    <svg viewBox="0 0 24 24" aria-hidden="true" class="line">
+                                        <circle cx="18" cy="18" r="3" />
+                                        <circle cx="6" cy="6" r="3" />
+                                        <path d="M6 21V9a9 9 0 0 0 9 9" />
+                                    </svg>
                                     All the way to the merge
                                 </dt>
                                 <dd>
@@ -1801,7 +1283,12 @@
                             </div>
                             <div>
                                 <dt>
-                                    <svg viewBox="0 0 24 24" aria-hidden="true" class="line"><path d="M3 3v16a2 2 0 0 0 2 2h16" /><path d="M18 17V9" /><path d="M13 17V5" /><path d="M8 17v-3" /></svg>
+                                    <svg viewBox="0 0 24 24" aria-hidden="true" class="line">
+                                        <path d="M3 3v16a2 2 0 0 0 2 2h16" />
+                                        <path d="M18 17V9" />
+                                        <path d="M13 17V5" />
+                                        <path d="M8 17v-3" />
+                                    </svg>
                                     A look back
                                 </dt>
                                 <dd>
@@ -1811,7 +1298,14 @@
                             </div>
                             <div>
                                 <dt>
-                                    <svg viewBox="0 0 24 24" aria-hidden="true" class="line"><path d="M12 8V4H8" /><rect width="16" height="12" x="4" y="8" rx="2" /><path d="M2 14h2" /><path d="M20 14h2" /><path d="M15 13v2" /><path d="M9 13v2" /></svg>
+                                    <svg viewBox="0 0 24 24" aria-hidden="true" class="line">
+                                        <path d="M12 8V4H8" />
+                                        <rect width="16" height="12" x="4" y="8" rx="2" />
+                                        <path d="M2 14h2" />
+                                        <path d="M20 14h2" />
+                                        <path d="M15 13v2" />
+                                        <path d="M9 13v2" />
+                                    </svg>
                                     The next task, by itself
                                 </dt>
                                 <dd>
@@ -1832,7 +1326,9 @@
                             chat that helps you set up.
                         </p>
                         <ul>
-                            <li>You read every form and send it yourself. The AI saves, starts and approves nothing.</li>
+                            <li>
+                                You read every form and send it yourself. The AI saves, starts and approves nothing.
+                            </li>
                             <li>It can make rules stricter, never looser.</li>
                             <li>It never needs a token, and reads a change only where your rules allow it.</li>
                         </ul>
@@ -1908,8 +1404,8 @@
                         <ol>
                             <li><b>Paste the commands.</b> The last but one prints a link that makes your account.</li>
                             <li>
-                                <b>Let Claude Code prepare your projects.</b> Press <b>Add the skills</b> on the Projects
-                                page, then type <code>/add-to-tollgate</code>. Or point at a folder yourself.
+                                <b>Let Claude Code prepare your projects.</b> Press <b>Add the skills</b> on the
+                                Projects page, then type <code>/add-to-tollgate</code>. Or point at a folder yourself.
                             </li>
                             <li>
                                 <b>Describe a task.</b> Your own Claude Code does it, with no API key. You read the
@@ -1988,55 +1484,378 @@ docker compose run --rm server tollgate:setup</code></pre>
                     <div>
                         <dt>Agents</dt>
                         <dd>
-                            <span><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#D97757" d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z" /></svg>Claude Code</span>
-                            <span><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#000000" fill-rule="evenodd" d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z" /></svg>Codex</span>
-                            <span><svg viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient gradientUnits="userSpaceOnUse" id="google-4-g0" x1="7" x2="11" y1="15.5" y2="12"><stop stop-color="#08B962" /><stop offset="1" stop-color="#08B962" stop-opacity="0" /></linearGradient><linearGradient gradientUnits="userSpaceOnUse" id="google-4-g1" x1="8" x2="11.5" y1="5.5" y2="11"><stop stop-color="#F94543" /><stop offset="1" stop-color="#F94543" stop-opacity="0" /></linearGradient><linearGradient gradientUnits="userSpaceOnUse" id="google-4-g2" x1="3.5" x2="17.5" y1="13.5" y2="12"><stop stop-color="#FABC12" /><stop offset=".46" stop-color="#FABC12" stop-opacity="0" /></linearGradient></defs><path fill="#3186FF" d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z" /><path fill="url(#google-4-g0)" d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z" /><path fill="url(#google-4-g1)" d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z" /><path fill="url(#google-4-g2)" d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z" /></svg>Gemini CLI</span>
-                            <span><svg viewBox="0 0 24 24" aria-hidden="true" class="line"><rect width="8" height="8" x="3" y="3" rx="2" /><path d="M7 11v4a2 2 0 0 0 2 2h4" /><rect width="8" height="8" x="13" y="13" rx="2" /></svg>Any Agent Client Protocol agent</span>
+                            <span
+                                ><svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path
+                                        fill="#D97757"
+                                        d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"
+                                    /></svg
+                                >Claude Code</span
+                            >
+                            <span
+                                ><svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path
+                                        fill="#000000"
+                                        fill-rule="evenodd"
+                                        d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z"
+                                    /></svg
+                                >Codex</span
+                            >
+                            <span
+                                ><svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <defs>
+                                        <linearGradient
+                                            gradientUnits="userSpaceOnUse"
+                                            id="google-4-g0"
+                                            x1="7"
+                                            x2="11"
+                                            y1="15.5"
+                                            y2="12"
+                                        >
+                                            <stop stop-color="#08B962" />
+                                            <stop offset="1" stop-color="#08B962" stop-opacity="0" />
+                                        </linearGradient>
+                                        <linearGradient
+                                            gradientUnits="userSpaceOnUse"
+                                            id="google-4-g1"
+                                            x1="8"
+                                            x2="11.5"
+                                            y1="5.5"
+                                            y2="11"
+                                        >
+                                            <stop stop-color="#F94543" />
+                                            <stop offset="1" stop-color="#F94543" stop-opacity="0" />
+                                        </linearGradient>
+                                        <linearGradient
+                                            gradientUnits="userSpaceOnUse"
+                                            id="google-4-g2"
+                                            x1="3.5"
+                                            x2="17.5"
+                                            y1="13.5"
+                                            y2="12"
+                                        >
+                                            <stop stop-color="#FABC12" />
+                                            <stop offset=".46" stop-color="#FABC12" stop-opacity="0" />
+                                        </linearGradient>
+                                    </defs>
+                                    <path
+                                        fill="#3186FF"
+                                        d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z"
+                                    />
+                                    <path
+                                        fill="url(#google-4-g0)"
+                                        d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z"
+                                    />
+                                    <path
+                                        fill="url(#google-4-g1)"
+                                        d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z"
+                                    />
+                                    <path
+                                        fill="url(#google-4-g2)"
+                                        d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z"
+                                    /></svg
+                                >Gemini CLI</span
+                            >
+                            <span
+                                ><svg viewBox="0 0 24 24" aria-hidden="true" class="line">
+                                    <rect width="8" height="8" x="3" y="3" rx="2" />
+                                    <path d="M7 11v4a2 2 0 0 0 2 2h4" />
+                                    <rect width="8" height="8" x="13" y="13" rx="2" /></svg
+                                >Any Agent Client Protocol agent</span
+                            >
                         </dd>
                     </div>
                     <div>
                         <dt>Code</dt>
                         <dd>
-                            <span><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#181717" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" /></svg>GitHub</span>
-                            <span><svg viewBox="0 0 128 128" aria-hidden="true"><path fill="#E24329" d="m124.755 51.382-.177-.452L107.47 6.282a4.459 4.459 0 0 0-1.761-2.121 4.581 4.581 0 0 0-5.236.281 4.578 4.578 0 0 0-1.518 2.304L87.404 42.088H40.629L29.077 6.746a4.492 4.492 0 0 0-1.518-2.31 4.581 4.581 0 0 0-5.236-.281 4.502 4.502 0 0 0-1.761 2.121L3.422 50.904l-.17.452c-5.059 13.219-.763 28.192 10.537 36.716l.059.046.157.111 26.061 19.516 12.893 9.758 7.854 5.93a5.283 5.283 0 0 0 6.388 0l7.854-5.93 12.893-9.758 26.218-19.634.065-.052c11.273-8.526 15.562-23.472 10.524-36.677z" /><path fill="#FC6D26" d="m124.755 51.382-.177-.452a57.79 57.79 0 0 0-23.005 10.341L64 89.682c12.795 9.68 23.934 18.09 23.934 18.09l26.218-19.634.065-.052c11.291-8.527 15.586-23.488 10.538-36.704z" /><path fill="#FCA326" d="m40.066 107.771 12.893 9.758 7.854 5.93a5.283 5.283 0 0 0 6.388 0l7.854-5.93 12.893-9.758s-11.152-8.436-23.947-18.09a18379.202 18379.202 0 0 0-23.935 18.09z" /><path fill="#FC6D26" d="M26.42 61.271A57.73 57.73 0 0 0 3.422 50.904l-.17.452c-5.059 13.219-.763 28.192 10.537 36.716l.059.046.157.111 26.061 19.516L64 89.655 26.42 61.271z" /></svg>GitLab</span>
-                            <span><svg viewBox="0 0 128 128" aria-hidden="true"><defs><linearGradient id="bitbucket-7-a" gradientUnits="userSpaceOnUse" x1="28.593" y1="14.226" x2="16.672" y2="23.532" gradientTransform="scale(4)"><stop offset=".176" stop-color="#0052cc" /><stop offset="1" stop-color="#2684ff" /></linearGradient></defs><path fill="#2684ff" d="M19.082 20c-1.918 0-3.355 1.758-3.039 3.516l12.95 79.289c.32 2.078 2.077 3.515 4.155 3.515h62.66c1.442 0 2.72-1.12 3.04-2.558l13.109-80.086c.316-1.918-1.121-3.516-3.039-3.516zM74.07 77.227H54.09l-5.278-28.293h30.215zm0 0" /><path fill="url(#bitbucket-7-a)" d="M107.64 48.934H78.868L74.07 77.227H54.09l-23.5 27.972s1.12.961 2.719.961h62.66c1.441 0 2.719-1.12 3.039-2.558zm0 0" /></svg>Bitbucket</span>
-                            <span><svg viewBox="0 0 128 128" aria-hidden="true"><defs><linearGradient id="azure_devops-8-a" gradientUnits="userSpaceOnUse" x1="9" y1="16.97" x2="9" y2="1.03" gradientTransform="scale(7.11111)"><stop offset="0" stop-color="#0078d4" /><stop offset=".16" stop-color="#1380da" /><stop offset=".53" stop-color="#3c91e5" /><stop offset=".82" stop-color="#559cec" /><stop offset="1" stop-color="#5ea0ef" /></linearGradient></defs><path fill="url(#azure_devops-8-a)" d="M120.89 28.445v69.262l-28.445 23.324-44.09-16.07v15.93L23.395 88.25l72.746 5.688V31.574ZM96.64 31.93 55.82 7.11v16.285L18.348 34.418 7.109 48.852v32.785l16.075 7.11V46.718Zm0 0" /></svg>Azure DevOps</span>
-                            <span><svg viewBox="0 0 24 24" aria-hidden="true" class="line"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></svg>A folder on your computer</span>
+                            <span
+                                ><svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path
+                                        fill="#181717"
+                                        d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"
+                                    /></svg
+                                >GitHub</span
+                            >
+                            <span
+                                ><svg viewBox="0 0 128 128" aria-hidden="true">
+                                    <path
+                                        fill="#E24329"
+                                        d="m124.755 51.382-.177-.452L107.47 6.282a4.459 4.459 0 0 0-1.761-2.121 4.581 4.581 0 0 0-5.236.281 4.578 4.578 0 0 0-1.518 2.304L87.404 42.088H40.629L29.077 6.746a4.492 4.492 0 0 0-1.518-2.31 4.581 4.581 0 0 0-5.236-.281 4.502 4.502 0 0 0-1.761 2.121L3.422 50.904l-.17.452c-5.059 13.219-.763 28.192 10.537 36.716l.059.046.157.111 26.061 19.516 12.893 9.758 7.854 5.93a5.283 5.283 0 0 0 6.388 0l7.854-5.93 12.893-9.758 26.218-19.634.065-.052c11.273-8.526 15.562-23.472 10.524-36.677z"
+                                    />
+                                    <path
+                                        fill="#FC6D26"
+                                        d="m124.755 51.382-.177-.452a57.79 57.79 0 0 0-23.005 10.341L64 89.682c12.795 9.68 23.934 18.09 23.934 18.09l26.218-19.634.065-.052c11.291-8.527 15.586-23.488 10.538-36.704z"
+                                    />
+                                    <path
+                                        fill="#FCA326"
+                                        d="m40.066 107.771 12.893 9.758 7.854 5.93a5.283 5.283 0 0 0 6.388 0l7.854-5.93 12.893-9.758s-11.152-8.436-23.947-18.09a18379.202 18379.202 0 0 0-23.935 18.09z"
+                                    />
+                                    <path
+                                        fill="#FC6D26"
+                                        d="M26.42 61.271A57.73 57.73 0 0 0 3.422 50.904l-.17.452c-5.059 13.219-.763 28.192 10.537 36.716l.059.046.157.111 26.061 19.516L64 89.655 26.42 61.271z"
+                                    /></svg
+                                >GitLab</span
+                            >
+                            <span
+                                ><svg viewBox="0 0 128 128" aria-hidden="true">
+                                    <defs>
+                                        <linearGradient
+                                            id="bitbucket-7-a"
+                                            gradientUnits="userSpaceOnUse"
+                                            x1="28.593"
+                                            y1="14.226"
+                                            x2="16.672"
+                                            y2="23.532"
+                                            gradientTransform="scale(4)"
+                                        >
+                                            <stop offset=".176" stop-color="#0052cc" />
+                                            <stop offset="1" stop-color="#2684ff" />
+                                        </linearGradient>
+                                    </defs>
+                                    <path
+                                        fill="#2684ff"
+                                        d="M19.082 20c-1.918 0-3.355 1.758-3.039 3.516l12.95 79.289c.32 2.078 2.077 3.515 4.155 3.515h62.66c1.442 0 2.72-1.12 3.04-2.558l13.109-80.086c.316-1.918-1.121-3.516-3.039-3.516zM74.07 77.227H54.09l-5.278-28.293h30.215zm0 0"
+                                    />
+                                    <path
+                                        fill="url(#bitbucket-7-a)"
+                                        d="M107.64 48.934H78.868L74.07 77.227H54.09l-23.5 27.972s1.12.961 2.719.961h62.66c1.441 0 2.719-1.12 3.039-2.558zm0 0"
+                                    /></svg
+                                >Bitbucket</span
+                            >
+                            <span
+                                ><svg viewBox="0 0 128 128" aria-hidden="true">
+                                    <defs>
+                                        <linearGradient
+                                            id="azure_devops-8-a"
+                                            gradientUnits="userSpaceOnUse"
+                                            x1="9"
+                                            y1="16.97"
+                                            x2="9"
+                                            y2="1.03"
+                                            gradientTransform="scale(7.11111)"
+                                        >
+                                            <stop offset="0" stop-color="#0078d4" />
+                                            <stop offset=".16" stop-color="#1380da" />
+                                            <stop offset=".53" stop-color="#3c91e5" />
+                                            <stop offset=".82" stop-color="#559cec" />
+                                            <stop offset="1" stop-color="#5ea0ef" />
+                                        </linearGradient>
+                                    </defs>
+                                    <path
+                                        fill="url(#azure_devops-8-a)"
+                                        d="M120.89 28.445v69.262l-28.445 23.324-44.09-16.07v15.93L23.395 88.25l72.746 5.688V31.574ZM96.64 31.93 55.82 7.11v16.285L18.348 34.418 7.109 48.852v32.785l16.075 7.11V46.718Zm0 0"
+                                    /></svg
+                                >Azure DevOps</span
+                            >
+                            <span
+                                ><svg viewBox="0 0 24 24" aria-hidden="true" class="line">
+                                    <path
+                                        d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"
+                                    /></svg
+                                >A folder on your computer</span
+                            >
                         </dd>
                     </div>
                     <div>
                         <dt>Tickets</dt>
                         <dd>
-                            <span><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#181717" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" /></svg>GitHub</span>
-                            <span><svg viewBox="0 0 128 128" aria-hidden="true"><path fill="#E24329" d="m124.755 51.382-.177-.452L107.47 6.282a4.459 4.459 0 0 0-1.761-2.121 4.581 4.581 0 0 0-5.236.281 4.578 4.578 0 0 0-1.518 2.304L87.404 42.088H40.629L29.077 6.746a4.492 4.492 0 0 0-1.518-2.31 4.581 4.581 0 0 0-5.236-.281 4.502 4.502 0 0 0-1.761 2.121L3.422 50.904l-.17.452c-5.059 13.219-.763 28.192 10.537 36.716l.059.046.157.111 26.061 19.516 12.893 9.758 7.854 5.93a5.283 5.283 0 0 0 6.388 0l7.854-5.93 12.893-9.758 26.218-19.634.065-.052c11.273-8.526 15.562-23.472 10.524-36.677z" /><path fill="#FC6D26" d="m124.755 51.382-.177-.452a57.79 57.79 0 0 0-23.005 10.341L64 89.682c12.795 9.68 23.934 18.09 23.934 18.09l26.218-19.634.065-.052c11.291-8.527 15.586-23.488 10.538-36.704z" /><path fill="#FCA326" d="m40.066 107.771 12.893 9.758 7.854 5.93a5.283 5.283 0 0 0 6.388 0l7.854-5.93 12.893-9.758s-11.152-8.436-23.947-18.09a18379.202 18379.202 0 0 0-23.935 18.09z" /><path fill="#FC6D26" d="M26.42 61.271A57.73 57.73 0 0 0 3.422 50.904l-.17.452c-5.059 13.219-.763 28.192 10.537 36.716l.059.046.157.111 26.061 19.516L64 89.655 26.42 61.271z" /></svg>GitLab</span>
-                            <span><svg viewBox="0 0 128 128" aria-hidden="true"><defs><linearGradient id="jira-11-a" gradientUnits="userSpaceOnUse" x1="22.034" y1="9.773" x2="17.118" y2="14.842" gradientTransform="scale(4)"><stop offset=".176" stop-color="#0052cc" /><stop offset="1" stop-color="#2684ff" /></linearGradient><linearGradient id="jira-11-b" gradientUnits="userSpaceOnUse" x1="16.641" y1="15.564" x2="10.957" y2="21.094" gradientTransform="scale(4)"><stop offset=".176" stop-color="#0052cc" /><stop offset="1" stop-color="#2684ff" /></linearGradient></defs><path fill="#2684ff" d="M108.023 16H61.805c0 11.52 9.324 20.848 20.847 20.848h8.5v8.226c0 11.52 9.328 20.848 20.848 20.848V19.977A3.98 3.98 0 00108.023 16zm0 0" /><path fill="url(#jira-11-a)" d="M85.121 39.04H38.902c0 11.519 9.325 20.847 20.844 20.847h8.504v8.226c0 11.52 9.328 20.848 20.848 20.848V43.016a3.983 3.983 0 00-3.977-3.977zm0 0" /><path fill="url(#jira-11-b)" d="M62.219 62.078H16c0 11.524 9.324 20.848 20.848 20.848h8.5v8.23c0 11.52 9.328 20.844 20.847 20.844V66.059a3.984 3.984 0 00-3.976-3.98zm0 0" /></svg>Jira</span>
-                            <span><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#5E6AD2" d="M2.886 4.18A11.982 11.982 0 0 1 11.99 0C18.624 0 24 5.376 24 12.009c0 3.64-1.62 6.903-4.18 9.105L2.887 4.18ZM1.817 5.626l16.556 16.556c-.524.33-1.075.62-1.65.866L.951 7.277c.247-.575.537-1.126.866-1.65ZM.322 9.163l14.515 14.515c-.71.172-1.443.282-2.195.322L0 11.358a12 12 0 0 1 .322-2.195Zm-.17 4.862 9.823 9.824a12.02 12.02 0 0 1-9.824-9.824Z" /></svg>Linear</span>
+                            <span
+                                ><svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path
+                                        fill="#181717"
+                                        d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"
+                                    /></svg
+                                >GitHub</span
+                            >
+                            <span
+                                ><svg viewBox="0 0 128 128" aria-hidden="true">
+                                    <path
+                                        fill="#E24329"
+                                        d="m124.755 51.382-.177-.452L107.47 6.282a4.459 4.459 0 0 0-1.761-2.121 4.581 4.581 0 0 0-5.236.281 4.578 4.578 0 0 0-1.518 2.304L87.404 42.088H40.629L29.077 6.746a4.492 4.492 0 0 0-1.518-2.31 4.581 4.581 0 0 0-5.236-.281 4.502 4.502 0 0 0-1.761 2.121L3.422 50.904l-.17.452c-5.059 13.219-.763 28.192 10.537 36.716l.059.046.157.111 26.061 19.516 12.893 9.758 7.854 5.93a5.283 5.283 0 0 0 6.388 0l7.854-5.93 12.893-9.758 26.218-19.634.065-.052c11.273-8.526 15.562-23.472 10.524-36.677z"
+                                    />
+                                    <path
+                                        fill="#FC6D26"
+                                        d="m124.755 51.382-.177-.452a57.79 57.79 0 0 0-23.005 10.341L64 89.682c12.795 9.68 23.934 18.09 23.934 18.09l26.218-19.634.065-.052c11.291-8.527 15.586-23.488 10.538-36.704z"
+                                    />
+                                    <path
+                                        fill="#FCA326"
+                                        d="m40.066 107.771 12.893 9.758 7.854 5.93a5.283 5.283 0 0 0 6.388 0l7.854-5.93 12.893-9.758s-11.152-8.436-23.947-18.09a18379.202 18379.202 0 0 0-23.935 18.09z"
+                                    />
+                                    <path
+                                        fill="#FC6D26"
+                                        d="M26.42 61.271A57.73 57.73 0 0 0 3.422 50.904l-.17.452c-5.059 13.219-.763 28.192 10.537 36.716l.059.046.157.111 26.061 19.516L64 89.655 26.42 61.271z"
+                                    /></svg
+                                >GitLab</span
+                            >
+                            <span
+                                ><svg viewBox="0 0 128 128" aria-hidden="true">
+                                    <defs>
+                                        <linearGradient
+                                            id="jira-11-a"
+                                            gradientUnits="userSpaceOnUse"
+                                            x1="22.034"
+                                            y1="9.773"
+                                            x2="17.118"
+                                            y2="14.842"
+                                            gradientTransform="scale(4)"
+                                        >
+                                            <stop offset=".176" stop-color="#0052cc" />
+                                            <stop offset="1" stop-color="#2684ff" />
+                                        </linearGradient>
+                                        <linearGradient
+                                            id="jira-11-b"
+                                            gradientUnits="userSpaceOnUse"
+                                            x1="16.641"
+                                            y1="15.564"
+                                            x2="10.957"
+                                            y2="21.094"
+                                            gradientTransform="scale(4)"
+                                        >
+                                            <stop offset=".176" stop-color="#0052cc" />
+                                            <stop offset="1" stop-color="#2684ff" />
+                                        </linearGradient>
+                                    </defs>
+                                    <path
+                                        fill="#2684ff"
+                                        d="M108.023 16H61.805c0 11.52 9.324 20.848 20.847 20.848h8.5v8.226c0 11.52 9.328 20.848 20.848 20.848V19.977A3.98 3.98 0 00108.023 16zm0 0"
+                                    />
+                                    <path
+                                        fill="url(#jira-11-a)"
+                                        d="M85.121 39.04H38.902c0 11.519 9.325 20.847 20.844 20.847h8.504v8.226c0 11.52 9.328 20.848 20.848 20.848V43.016a3.983 3.983 0 00-3.977-3.977zm0 0"
+                                    />
+                                    <path
+                                        fill="url(#jira-11-b)"
+                                        d="M62.219 62.078H16c0 11.524 9.324 20.848 20.848 20.848h8.5v8.23c0 11.52 9.328 20.844 20.847 20.844V66.059a3.984 3.984 0 00-3.976-3.98zm0 0"
+                                    /></svg
+                                >Jira</span
+                            >
+                            <span
+                                ><svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path
+                                        fill="#5E6AD2"
+                                        d="M2.886 4.18A11.982 11.982 0 0 1 11.99 0C18.624 0 24 5.376 24 12.009c0 3.64-1.62 6.903-4.18 9.105L2.887 4.18ZM1.817 5.626l16.556 16.556c-.524.33-1.075.62-1.65.866L.951 7.277c.247-.575.537-1.126.866-1.65ZM.322 9.163l14.515 14.515c-.71.172-1.443.282-2.195.322L0 11.358a12 12 0 0 1 .322-2.195Zm-.17 4.862 9.823 9.824a12.02 12.02 0 0 1-9.824-9.824Z"
+                                    /></svg
+                                >Linear</span
+                            >
                         </dd>
                     </div>
                     <div>
                         <dt>Production</dt>
                         <dd>
-                            <span><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#362D59" d="M13.91 2.505c-.873-1.448-2.972-1.448-3.844 0L6.904 7.92a15.478 15.478 0 0 1 8.53 12.811h-2.221A13.301 13.301 0 0 0 5.784 9.814l-2.926 5.06a7.65 7.65 0 0 1 4.435 5.848H2.194a.365.365 0 0 1-.298-.534l1.413-2.402a5.16 5.16 0 0 0-1.614-.913L.296 19.275a2.182 2.182 0 0 0 .812 2.999 2.24 2.24 0 0 0 1.086.288h6.983a9.322 9.322 0 0 0-3.845-8.318l1.11-1.922a11.47 11.47 0 0 1 4.95 10.24h5.915a17.242 17.242 0 0 0-7.885-15.28l2.244-3.845a.37.37 0 0 1 .504-.13c.255.14 9.75 16.708 9.928 16.9a.365.365 0 0 1-.327.543h-2.287c.029.612.029 1.223 0 1.831h2.297a2.206 2.206 0 0 0 1.922-3.31z" /></svg>Sentry</span>
-                            <span><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#06AC38" d="M16.965 1.18C15.085.164 13.769 0 10.683 0H3.73v14.55h6.926c2.743 0 4.8-.164 6.61-1.37 1.975-1.303 3.004-3.484 3.004-6.007 0-2.716-1.262-4.896-3.305-5.994zm-5.5 10.326h-4.21V3.113l3.977-.027c3.62-.028 5.43 1.234 5.43 4.128 0 3.113-2.248 4.292-5.197 4.292zM3.73 17.61h3.525V24H3.73Z" /></svg>PagerDuty</span>
-                            <span><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#632CA6" d="M19.57 17.04l-1.997-1.316-1.665 2.782-1.937-.567-1.706 2.604.087.82 9.274-1.71-.538-5.794zm-8.649-2.498l1.488-.204c.241.108.409.15.697.223.45.117.97.23 1.741-.16.18-.088.553-.43.704-.625l6.096-1.106.622 7.527-10.444 1.882zm11.325-2.712l-.602.115L20.488 0 .789 2.285l2.427 19.693 2.306-.334c-.184-.263-.471-.581-.96-.989-.68-.564-.44-1.522-.039-2.127.53-1.022 3.26-2.322 3.106-3.956-.056-.594-.15-1.368-.702-1.898-.02.22.017.432.017.432s-.227-.289-.34-.683c-.112-.15-.2-.199-.319-.4-.085.233-.073.503-.073.503s-.186-.437-.216-.807c-.11.166-.137.48-.137.48s-.241-.69-.186-1.062c-.11-.323-.436-.965-.343-2.424.6.421 1.924.321 2.44-.439.171-.251.288-.939-.086-2.293-.24-.868-.835-2.16-1.066-2.651l-.028.02c.122.395.374 1.223.47 1.625.293 1.218.372 1.642.234 2.204-.116.488-.397.808-1.107 1.165-.71.358-1.653-.514-1.713-.562-.69-.55-1.224-1.447-1.284-1.883-.062-.477.275-.763.445-1.153-.243.07-.514.192-.514.192s.323-.334.722-.624c.165-.109.262-.178.436-.323a9.762 9.762 0 0 0-.456.003s.42-.227.855-.392c-.318-.014-.623-.003-.623-.003s.937-.419 1.678-.727c.509-.208 1.006-.147 1.286.257.367.53.752.817 1.569.996.501-.223.653-.337 1.284-.509.554-.61.99-.688.99-.688s-.216.198-.274.51c.314-.249.66-.455.66-.455s-.134.164-.259.426l.03.043c.366-.22.797-.394.797-.394s-.123.156-.268.358c.277-.002.838.012 1.056.037 1.285.028 1.552-1.374 2.045-1.55.618-.22.894-.353 1.947.68.903.888 1.609 2.477 1.259 2.833-.294.295-.874-.115-1.516-.916a3.466 3.466 0 0 1-.716-1.562 1.533 1.533 0 0 0-.497-.85s.23.51.23.96c0 .246.03 1.165.424 1.68-.039.076-.057.374-.1.43-.458-.554-1.443-.95-1.604-1.067.544.445 1.793 1.468 2.273 2.449.453.927.186 1.777.416 1.997.065.063.976 1.197 1.15 1.767.306.994.019 2.038-.381 2.685l-1.117.174c-.163-.045-.273-.068-.42-.153.08-.143.241-.5.243-.572l-.063-.111c-.348.492-.93.97-1.414 1.245-.633.359-1.363.304-1.838.156-1.348-.415-2.623-1.327-2.93-1.566 0 0-.01.191.048.234.34.383 1.119 1.077 1.872 1.56l-1.605.177.759 5.908c-.337.048-.39.071-.757.124-.325-1.147-.946-1.895-1.624-2.332-.599-.384-1.424-.47-2.214-.314l-.05.059a2.851 2.851 0 0 1 1.863.444c.654.413 1.181 1.481 1.375 2.124.248.822.42 1.7-.248 2.632-.476.662-1.864 1.028-2.986.237.3.481.705.876 1.25.95.809.11 1.577-.03 2.106-.574.452-.464.69-1.434.628-2.456l.714-.104.258 1.834 11.827-1.424zM15.05 6.848c-.034.075-.085.125-.007.37l.004.014.013.032.032.073c.14.287.295.558.552.696.067-.011.136-.019.207-.023.242-.01.395.028.492.08.009-.048.01-.119.005-.222-.018-.364.072-.982-.626-1.308-.264-.122-.634-.084-.757.068a.302.302 0 0 1 .058.013c.186.066.06.13.027.207m1.958 3.392c-.092-.05-.52-.03-.821.005-.574.068-1.193.267-1.328.372-.247.191-.135.523.047.66.511.382.96.638 1.432.575.29-.038.546-.497.728-.914.124-.288.124-.598-.058-.698m-5.077-2.942c.162-.154-.805-.355-1.556.156-.554.378-.571 1.187-.041 1.646.053.046.096.078.137.104a4.77 4.77 0 0 1 1.396-.412c.113-.125.243-.345.21-.745-.044-.542-.455-.456-.146-.749" /></svg>Datadog</span>
+                            <span
+                                ><svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path
+                                        fill="#362D59"
+                                        d="M13.91 2.505c-.873-1.448-2.972-1.448-3.844 0L6.904 7.92a15.478 15.478 0 0 1 8.53 12.811h-2.221A13.301 13.301 0 0 0 5.784 9.814l-2.926 5.06a7.65 7.65 0 0 1 4.435 5.848H2.194a.365.365 0 0 1-.298-.534l1.413-2.402a5.16 5.16 0 0 0-1.614-.913L.296 19.275a2.182 2.182 0 0 0 .812 2.999 2.24 2.24 0 0 0 1.086.288h6.983a9.322 9.322 0 0 0-3.845-8.318l1.11-1.922a11.47 11.47 0 0 1 4.95 10.24h5.915a17.242 17.242 0 0 0-7.885-15.28l2.244-3.845a.37.37 0 0 1 .504-.13c.255.14 9.75 16.708 9.928 16.9a.365.365 0 0 1-.327.543h-2.287c.029.612.029 1.223 0 1.831h2.297a2.206 2.206 0 0 0 1.922-3.31z"
+                                    /></svg
+                                >Sentry</span
+                            >
+                            <span
+                                ><svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path
+                                        fill="#06AC38"
+                                        d="M16.965 1.18C15.085.164 13.769 0 10.683 0H3.73v14.55h6.926c2.743 0 4.8-.164 6.61-1.37 1.975-1.303 3.004-3.484 3.004-6.007 0-2.716-1.262-4.896-3.305-5.994zm-5.5 10.326h-4.21V3.113l3.977-.027c3.62-.028 5.43 1.234 5.43 4.128 0 3.113-2.248 4.292-5.197 4.292zM3.73 17.61h3.525V24H3.73Z"
+                                    /></svg
+                                >PagerDuty</span
+                            >
+                            <span
+                                ><svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path
+                                        fill="#632CA6"
+                                        d="M19.57 17.04l-1.997-1.316-1.665 2.782-1.937-.567-1.706 2.604.087.82 9.274-1.71-.538-5.794zm-8.649-2.498l1.488-.204c.241.108.409.15.697.223.45.117.97.23 1.741-.16.18-.088.553-.43.704-.625l6.096-1.106.622 7.527-10.444 1.882zm11.325-2.712l-.602.115L20.488 0 .789 2.285l2.427 19.693 2.306-.334c-.184-.263-.471-.581-.96-.989-.68-.564-.44-1.522-.039-2.127.53-1.022 3.26-2.322 3.106-3.956-.056-.594-.15-1.368-.702-1.898-.02.22.017.432.017.432s-.227-.289-.34-.683c-.112-.15-.2-.199-.319-.4-.085.233-.073.503-.073.503s-.186-.437-.216-.807c-.11.166-.137.48-.137.48s-.241-.69-.186-1.062c-.11-.323-.436-.965-.343-2.424.6.421 1.924.321 2.44-.439.171-.251.288-.939-.086-2.293-.24-.868-.835-2.16-1.066-2.651l-.028.02c.122.395.374 1.223.47 1.625.293 1.218.372 1.642.234 2.204-.116.488-.397.808-1.107 1.165-.71.358-1.653-.514-1.713-.562-.69-.55-1.224-1.447-1.284-1.883-.062-.477.275-.763.445-1.153-.243.07-.514.192-.514.192s.323-.334.722-.624c.165-.109.262-.178.436-.323a9.762 9.762 0 0 0-.456.003s.42-.227.855-.392c-.318-.014-.623-.003-.623-.003s.937-.419 1.678-.727c.509-.208 1.006-.147 1.286.257.367.53.752.817 1.569.996.501-.223.653-.337 1.284-.509.554-.61.99-.688.99-.688s-.216.198-.274.51c.314-.249.66-.455.66-.455s-.134.164-.259.426l.03.043c.366-.22.797-.394.797-.394s-.123.156-.268.358c.277-.002.838.012 1.056.037 1.285.028 1.552-1.374 2.045-1.55.618-.22.894-.353 1.947.68.903.888 1.609 2.477 1.259 2.833-.294.295-.874-.115-1.516-.916a3.466 3.466 0 0 1-.716-1.562 1.533 1.533 0 0 0-.497-.85s.23.51.23.96c0 .246.03 1.165.424 1.68-.039.076-.057.374-.1.43-.458-.554-1.443-.95-1.604-1.067.544.445 1.793 1.468 2.273 2.449.453.927.186 1.777.416 1.997.065.063.976 1.197 1.15 1.767.306.994.019 2.038-.381 2.685l-1.117.174c-.163-.045-.273-.068-.42-.153.08-.143.241-.5.243-.572l-.063-.111c-.348.492-.93.97-1.414 1.245-.633.359-1.363.304-1.838.156-1.348-.415-2.623-1.327-2.93-1.566 0 0-.01.191.048.234.34.383 1.119 1.077 1.872 1.56l-1.605.177.759 5.908c-.337.048-.39.071-.757.124-.325-1.147-.946-1.895-1.624-2.332-.599-.384-1.424-.47-2.214-.314l-.05.059a2.851 2.851 0 0 1 1.863.444c.654.413 1.181 1.481 1.375 2.124.248.822.42 1.7-.248 2.632-.476.662-1.864 1.028-2.986.237.3.481.705.876 1.25.95.809.11 1.577-.03 2.106-.574.452-.464.69-1.434.628-2.456l.714-.104.258 1.834 11.827-1.424zM15.05 6.848c-.034.075-.085.125-.007.37l.004.014.013.032.032.073c.14.287.295.558.552.696.067-.011.136-.019.207-.023.242-.01.395.028.492.08.009-.048.01-.119.005-.222-.018-.364.072-.982-.626-1.308-.264-.122-.634-.084-.757.068a.302.302 0 0 1 .058.013c.186.066.06.13.027.207m1.958 3.392c-.092-.05-.52-.03-.821.005-.574.068-1.193.267-1.328.372-.247.191-.135.523.047.66.511.382.96.638 1.432.575.29-.038.546-.497.728-.914.124-.288.124-.598-.058-.698m-5.077-2.942c.162-.154-.805-.355-1.556.156-.554.378-.571 1.187-.041 1.646.053.046.096.078.137.104a4.77 4.77 0 0 1 1.396-.412c.113-.125.243-.345.21-.745-.044-.542-.455-.456-.146-.749"
+                                    /></svg
+                                >Datadog</span
+                            >
                         </dd>
                     </div>
                     <div>
                         <dt>Messages</dt>
                         <dd>
-                            <span><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#E01E5A" d="M5.042 15.165a2.528 2.528 0 0 1-2.52 2.523A2.528 2.528 0 0 1 0 15.165a2.527 2.527 0 0 1 2.522-2.52h2.52v2.52zM6.313 15.165a2.527 2.527 0 0 1 2.521-2.52 2.527 2.527 0 0 1 2.521 2.52v6.313A2.528 2.528 0 0 1 8.834 24a2.528 2.528 0 0 1-2.521-2.522v-6.313z" /><path fill="#36C5F0" d="M8.834 5.042a2.528 2.528 0 0 1-2.521-2.52A2.528 2.528 0 0 1 8.834 0a2.528 2.528 0 0 1 2.521 2.522v2.52H8.834zM8.834 6.313a2.528 2.528 0 0 1 2.521 2.521 2.528 2.528 0 0 1-2.521 2.521H2.522A2.528 2.528 0 0 1 0 8.834a2.528 2.528 0 0 1 2.522-2.521h6.312z" /><path fill="#2EB67D" d="M18.956 8.834a2.528 2.528 0 0 1 2.522-2.521A2.528 2.528 0 0 1 24 8.834a2.528 2.528 0 0 1-2.522 2.521h-2.522V8.834zM17.688 8.834a2.528 2.528 0 0 1-2.523 2.521 2.527 2.527 0 0 1-2.52-2.521V2.522A2.527 2.527 0 0 1 15.165 0a2.528 2.528 0 0 1 2.523 2.522v6.312z" /><path fill="#ECB22E" d="M15.165 18.956a2.528 2.528 0 0 1 2.523 2.522A2.528 2.528 0 0 1 15.165 24a2.527 2.527 0 0 1-2.52-2.522v-2.522h2.52zM15.165 17.688a2.527 2.527 0 0 1-2.52-2.523 2.526 2.526 0 0 1 2.52-2.52h6.313A2.527 2.527 0 0 1 24 15.165a2.528 2.528 0 0 1-2.522 2.523h-6.313z" /></svg>Slack</span>
-                            <span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18.5" cy="5.5" r="2.5" fill="#5059C9" /><path fill="#5059C9" d="M15 9.5h6.5a1.5 1.5 0 0 1 1.5 1.5v5a4 4 0 0 1-4 4h-.5a4 4 0 0 1-3.5-2z" /><circle cx="11.5" cy="4.5" r="3.5" fill="#7B83EB" /><path fill="#7B83EB" d="M6 9.5h11a1 1 0 0 1 1 1V16a6 6 0 0 1-12 0z" /><rect x="1" y="6.5" width="11" height="11" rx="1.5" fill="#4B53BC" /><path fill="#fff" d="M3.5 9h6v1.6H7.4V15H5.6v-4.4H3.5z" /></svg>Microsoft Teams</span>
-                            <span><svg viewBox="0 0 24 24" aria-hidden="true" class="line"><rect width="20" height="16" x="2" y="4" rx="2" /><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" /></svg>Email</span>
-                            <span><svg viewBox="0 0 24 24" aria-hidden="true" class="line"><path d="M18 16.98h-5.99c-1.1 0-1.95.94-2.48 1.9A4 4 0 0 1 2 17c.01-.7.2-1.4.57-2" /><path d="m6 17 3.13-5.78c.53-.97.1-2.18-.5-3.1a4 4 0 1 1 6.89-4.06" /><path d="m12 6 3.13 5.73C15.66 12.7 16.9 13 18 13a4 4 0 0 1 0 8" /></svg>Signed webhooks</span>
+                            <span
+                                ><svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path
+                                        fill="#E01E5A"
+                                        d="M5.042 15.165a2.528 2.528 0 0 1-2.52 2.523A2.528 2.528 0 0 1 0 15.165a2.527 2.527 0 0 1 2.522-2.52h2.52v2.52zM6.313 15.165a2.527 2.527 0 0 1 2.521-2.52 2.527 2.527 0 0 1 2.521 2.52v6.313A2.528 2.528 0 0 1 8.834 24a2.528 2.528 0 0 1-2.521-2.522v-6.313z"
+                                    />
+                                    <path
+                                        fill="#36C5F0"
+                                        d="M8.834 5.042a2.528 2.528 0 0 1-2.521-2.52A2.528 2.528 0 0 1 8.834 0a2.528 2.528 0 0 1 2.521 2.522v2.52H8.834zM8.834 6.313a2.528 2.528 0 0 1 2.521 2.521 2.528 2.528 0 0 1-2.521 2.521H2.522A2.528 2.528 0 0 1 0 8.834a2.528 2.528 0 0 1 2.522-2.521h6.312z"
+                                    />
+                                    <path
+                                        fill="#2EB67D"
+                                        d="M18.956 8.834a2.528 2.528 0 0 1 2.522-2.521A2.528 2.528 0 0 1 24 8.834a2.528 2.528 0 0 1-2.522 2.521h-2.522V8.834zM17.688 8.834a2.528 2.528 0 0 1-2.523 2.521 2.527 2.527 0 0 1-2.52-2.521V2.522A2.527 2.527 0 0 1 15.165 0a2.528 2.528 0 0 1 2.523 2.522v6.312z"
+                                    />
+                                    <path
+                                        fill="#ECB22E"
+                                        d="M15.165 18.956a2.528 2.528 0 0 1 2.523 2.522A2.528 2.528 0 0 1 15.165 24a2.527 2.527 0 0 1-2.52-2.522v-2.522h2.52zM15.165 17.688a2.527 2.527 0 0 1-2.52-2.523 2.526 2.526 0 0 1 2.52-2.52h6.313A2.527 2.527 0 0 1 24 15.165a2.528 2.528 0 0 1-2.522 2.523h-6.313z"
+                                    /></svg
+                                >Slack</span
+                            >
+                            <span
+                                ><svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <circle cx="18.5" cy="5.5" r="2.5" fill="#5059C9" />
+                                    <path
+                                        fill="#5059C9"
+                                        d="M15 9.5h6.5a1.5 1.5 0 0 1 1.5 1.5v5a4 4 0 0 1-4 4h-.5a4 4 0 0 1-3.5-2z"
+                                    />
+                                    <circle cx="11.5" cy="4.5" r="3.5" fill="#7B83EB" />
+                                    <path fill="#7B83EB" d="M6 9.5h11a1 1 0 0 1 1 1V16a6 6 0 0 1-12 0z" />
+                                    <rect x="1" y="6.5" width="11" height="11" rx="1.5" fill="#4B53BC" />
+                                    <path fill="#fff" d="M3.5 9h6v1.6H7.4V15H5.6v-4.4H3.5z" /></svg
+                                >Microsoft Teams</span
+                            >
+                            <span
+                                ><svg viewBox="0 0 24 24" aria-hidden="true" class="line">
+                                    <rect width="20" height="16" x="2" y="4" rx="2" />
+                                    <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" /></svg
+                                >Email</span
+                            >
+                            <span
+                                ><svg viewBox="0 0 24 24" aria-hidden="true" class="line">
+                                    <path
+                                        d="M18 16.98h-5.99c-1.1 0-1.95.94-2.48 1.9A4 4 0 0 1 2 17c.01-.7.2-1.4.57-2"
+                                    />
+                                    <path d="m6 17 3.13-5.78c.53-.97.1-2.18-.5-3.1a4 4 0 1 1 6.89-4.06" />
+                                    <path d="m12 6 3.13 5.73C15.66 12.7 16.9 13 18 13a4 4 0 0 1 0 8" /></svg
+                                >Signed webhooks</span
+                            >
                         </dd>
                     </div>
                     <div>
                         <dt>Records</dt>
                         <dd>
-                            <span class="wide"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#000000" d="M23.348 11.911l-2.241-1.091v-.65L24 11.621v.593l-2.893 1.438v-.636zm-5.397 1.841h-.961v-5.31h.961v3.116h.102l1.28-1.481.723.31-1.23 1.316 1.453 1.809-.888.311-1.44-1.996zm-2.577-.002v-2.068a2.685 2.685 0 0 0-.026-.42.791.791 0 0 0-.09-.26c-.113-.202-.308-.304-.59-.304a.888.888 0 0 0-.461.113.673.673 0 0 0-.286.33 1.012 1.012 0 0 0-.07.263c-.012.13-.019.262-.017.395v1.95h-.961v-3.614h.961l.002.485c.185-.2.373-.348.566-.437.192-.089.418-.134.673-.134.286 0 .527.058.721.177a1.016 1.016 0 0 1 .475.665 1.972 1.972 0 0 1 .054.448c.002.1.004.22.004.358v2.053zm-4.115.002l-.002-.485a1.783 1.783 0 0 1-.565.437 1.597 1.597 0 0 1-.674.135c-.285 0-.524-.057-.72-.17a.972.972 0 0 1-.425-.504.75.75 0 0 1-.054-.167 1.918 1.918 0 0 1-.033-.199 2.033 2.033 0 0 1-.017-.258 15.516 15.516 0 0 1-.005-.355V10.13h.956v2.07c-.003.141.006.282.026.42.015.092.045.18.09.26.113.204.308.306.59.306.36 0 .606-.15.74-.449.035-.082.06-.168.074-.257.017-.134.024-.269.022-.403v-1.95h.955v3.624zM7.184 8.44h.955v5.31h-.955zM5.759 11.9c0-.396-.08-.708-.24-.937a.759.759 0 0 0-.657-.345.804.804 0 0 0-.693.366c-.171.245-.256.574-.253.99 0 .405.084.723.25.957a.796.796 0 0 0 .69.347.685.685 0 0 0 .433-.135.985.985 0 0 0 .277-.34c.071-.14.121-.292.147-.448.03-.151.043-.3.046-.455m1.01-.036c.003.266-.04.532-.129.786-.082.23-.204.441-.364.626-.31.361-.764.567-1.24.563a1.67 1.67 0 0 1-.313-.028 1.041 1.041 0 0 1-.275-.098 1.33 1.33 0 0 1-.257-.178 2.379 2.379 0 0 1-.265-.268v2.293h-.929v-5.425h.93l.004.529c.169-.212.353-.368.55-.468.197-.1.426-.15.688-.147a1.509 1.509 0 0 1 1.156.507c.148.166.259.361.33.571.08.236.12.485.115.737m-4.21.89a.946.946 0 0 1-.102.441 1.007 1.007 0 0 1-.282.345c-.13.1-.275.173-.43.22a1.8 1.8 0 0 1-.546.08 1.985 1.985 0 0 1-.637-.097 1.964 1.964 0 0 1-.563-.32l.312-.505c.15.126.284.217.405.275.115.057.24.087.368.087a.557.557 0 0 0 .373-.12.396.396 0 0 0 .14-.322.475.475 0 0 0-.12-.318 1.306 1.306 0 0 0-.187-.173 9.231 9.231 0 0 0-.308-.232 6.787 6.787 0 0 1-.281-.21 2.11 2.11 0 0 1-.252-.232 1.039 1.039 0 0 1-.18-.275.826.826 0 0 1-.069-.347.893.893 0 0 1 .094-.409.935.935 0 0 1 .255-.314 1.22 1.22 0 0 1 .39-.203c.16-.05.327-.074.494-.072.184 0 .368.026.545.076.174.05.338.123.488.219l-.282.454a1.05 1.05 0 0 0-.608-.201.504.504 0 0 0-.323.102.307.307 0 0 0-.126.253c0 .098.041.193.113.26.074.078.203.186.385.325.185.136.336.253.457.355.104.085.202.182.286.286.065.08.115.173.145.273a.808.808 0 0 1 .046.299Z" /></svg>Splunk</span>
-                            <span><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#632CA6" d="M19.57 17.04l-1.997-1.316-1.665 2.782-1.937-.567-1.706 2.604.087.82 9.274-1.71-.538-5.794zm-8.649-2.498l1.488-.204c.241.108.409.15.697.223.45.117.97.23 1.741-.16.18-.088.553-.43.704-.625l6.096-1.106.622 7.527-10.444 1.882zm11.325-2.712l-.602.115L20.488 0 .789 2.285l2.427 19.693 2.306-.334c-.184-.263-.471-.581-.96-.989-.68-.564-.44-1.522-.039-2.127.53-1.022 3.26-2.322 3.106-3.956-.056-.594-.15-1.368-.702-1.898-.02.22.017.432.017.432s-.227-.289-.34-.683c-.112-.15-.2-.199-.319-.4-.085.233-.073.503-.073.503s-.186-.437-.216-.807c-.11.166-.137.48-.137.48s-.241-.69-.186-1.062c-.11-.323-.436-.965-.343-2.424.6.421 1.924.321 2.44-.439.171-.251.288-.939-.086-2.293-.24-.868-.835-2.16-1.066-2.651l-.028.02c.122.395.374 1.223.47 1.625.293 1.218.372 1.642.234 2.204-.116.488-.397.808-1.107 1.165-.71.358-1.653-.514-1.713-.562-.69-.55-1.224-1.447-1.284-1.883-.062-.477.275-.763.445-1.153-.243.07-.514.192-.514.192s.323-.334.722-.624c.165-.109.262-.178.436-.323a9.762 9.762 0 0 0-.456.003s.42-.227.855-.392c-.318-.014-.623-.003-.623-.003s.937-.419 1.678-.727c.509-.208 1.006-.147 1.286.257.367.53.752.817 1.569.996.501-.223.653-.337 1.284-.509.554-.61.99-.688.99-.688s-.216.198-.274.51c.314-.249.66-.455.66-.455s-.134.164-.259.426l.03.043c.366-.22.797-.394.797-.394s-.123.156-.268.358c.277-.002.838.012 1.056.037 1.285.028 1.552-1.374 2.045-1.55.618-.22.894-.353 1.947.68.903.888 1.609 2.477 1.259 2.833-.294.295-.874-.115-1.516-.916a3.466 3.466 0 0 1-.716-1.562 1.533 1.533 0 0 0-.497-.85s.23.51.23.96c0 .246.03 1.165.424 1.68-.039.076-.057.374-.1.43-.458-.554-1.443-.95-1.604-1.067.544.445 1.793 1.468 2.273 2.449.453.927.186 1.777.416 1.997.065.063.976 1.197 1.15 1.767.306.994.019 2.038-.381 2.685l-1.117.174c-.163-.045-.273-.068-.42-.153.08-.143.241-.5.243-.572l-.063-.111c-.348.492-.93.97-1.414 1.245-.633.359-1.363.304-1.838.156-1.348-.415-2.623-1.327-2.93-1.566 0 0-.01.191.048.234.34.383 1.119 1.077 1.872 1.56l-1.605.177.759 5.908c-.337.048-.39.071-.757.124-.325-1.147-.946-1.895-1.624-2.332-.599-.384-1.424-.47-2.214-.314l-.05.059a2.851 2.851 0 0 1 1.863.444c.654.413 1.181 1.481 1.375 2.124.248.822.42 1.7-.248 2.632-.476.662-1.864 1.028-2.986.237.3.481.705.876 1.25.95.809.11 1.577-.03 2.106-.574.452-.464.69-1.434.628-2.456l.714-.104.258 1.834 11.827-1.424zM15.05 6.848c-.034.075-.085.125-.007.37l.004.014.013.032.032.073c.14.287.295.558.552.696.067-.011.136-.019.207-.023.242-.01.395.028.492.08.009-.048.01-.119.005-.222-.018-.364.072-.982-.626-1.308-.264-.122-.634-.084-.757.068a.302.302 0 0 1 .058.013c.186.066.06.13.027.207m1.958 3.392c-.092-.05-.52-.03-.821.005-.574.068-1.193.267-1.328.372-.247.191-.135.523.047.66.511.382.96.638 1.432.575.29-.038.546-.497.728-.914.124-.288.124-.598-.058-.698m-5.077-2.942c.162-.154-.805-.355-1.556.156-.554.378-.571 1.187-.041 1.646.053.046.096.078.137.104a4.77 4.77 0 0 1 1.396-.412c.113-.125.243-.345.21-.745-.044-.542-.455-.456-.146-.749" /></svg>Datadog</span>
-                            <span><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#005571" d="M20.345 16.33l-3.959-.926-1.05-2.01 5.177-4.535a3.962 3.962 0 012.559 3.702 4.006 4.006 0 01-2.727 3.77m-2.976 4.68c-.616 0-1.22-.207-1.714-.587l.782-4.077 3.596.841c.115.31.172.642.172.987a2.839 2.839 0 01-2.836 2.836m-2.637-.586a5.92 5.92 0 01-4.908 2.6A5.947 5.947 0 014 15.905l5.167-4.67 5.272 2.403 1.167 2.23zM.928 11.443a4.007 4.007 0 012.726-3.77l3.95.933.927 1.98-5.05 4.565a3.97 3.97 0 01-2.553-3.708m5.703-8.45a2.841 2.841 0 011.723.58l-.789 4.092-3.598-.85a2.842 2.842 0 01-.172-.986A2.84 2.84 0 016.63 2.992m2.66.59A5.92 5.92 0 0120.1 6.93c0 .4-.038.781-.114 1.164l-5.299 4.643-5.251-2.394-1.026-2.19zM24 12.571a4.723 4.723 0 00-3.124-4.454 6.695 6.695 0 00.126-1.29A6.789 6.789 0 0014.22.047 6.769 6.769 0 008.727 2.86a3.586 3.586 0 00-2.204-.754A3.604 3.604 0 003.15 6.959 4.786 4.786 0 000 11.431 4.727 4.727 0 003.139 15.9a6.876 6.876 0 00-.124 1.289 6.773 6.773 0 006.765 6.765c2.19 0 4.22-1.052 5.49-2.824a3.568 3.568 0 002.207.769 3.603 3.603 0 003.374-4.854A4.785 4.785 0 0024 12.572" /></svg>Elasticsearch</span>
-                            <span><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#569A31" d="M20.913 13.147l.12-.895c.947.576 1.258.922 1.354 1.071-.16.031-.562.046-1.474-.176zm-2.174 7.988a.547.547 0 0 0-.005.073c0 .084-.207.405-1.124.768a10.28 10.28 0 0 1-1.438.432c-1.405.325-3.128.504-4.853.504-4.612 0-7.412-1.184-7.412-1.704a.547.547 0 0 0-.005-.073L1.81 5.602c.135.078.28.154.432.227.042.02.086.038.128.057.134.062.272.122.417.18l.179.069c.154.058.314.114.478.168.043.013.084.029.13.043.207.065.423.127.646.187l.176.044c.175.044.353.087.534.127a23.414 23.414 0 0 0 .843.17l.121.023c.252.045.508.085.768.122.071.011.144.02.216.03.2.027.4.053.604.077l.24.027c.245.026.49.05.74.07l.081.009c.275.022.552.04.83.056l.233.012c.21.01.422.018.633.025a33.088 33.088 0 0 0 2.795-.026l.232-.011c.278-.016.555-.034.83-.056l.08-.008c.25-.02.497-.045.742-.072l.238-.026c.205-.024.408-.05.609-.077.07-.01.141-.019.211-.03.261-.037.519-.078.772-.122l.111-.02c.215-.04.427-.082.634-.125l.212-.047c.186-.041.368-.085.546-.13l.166-.042c.225-.06.444-.122.654-.189.04-.012.077-.026.115-.038a10.6 10.6 0 0 0 .493-.173c.058-.021.114-.044.17-.066.15-.06.293-.12.43-.185.038-.017.079-.034.116-.052.153-.073.3-.15.436-.228l-.976 7.245c-2.488-.78-5.805-2.292-7.311-3a1.09 1.09 0 0 0-1.088-1.085c-.6 0-1.088.489-1.088 1.088 0 .6.488 1.089 1.088 1.089.196 0 .378-.056.537-.148 1.72.812 5.144 2.367 7.715 3.15zm-7.42-20.047c5.677 0 9.676 1.759 9.75 2.736l-.014.113c-.01.033-.031.067-.048.101-.015.028-.026.057-.047.087-.024.033-.058.068-.09.102-.028.03-.051.06-.084.09-.038.035-.087.07-.133.105-.04.03-.074.06-.119.091-.053.036-.116.071-.177.107-.05.03-.095.06-.15.09-.068.036-.147.073-.222.11-.059.028-.114.057-.177.085-.084.038-.177.074-.268.111-.068.027-.13.054-.203.082-.097.036-.205.072-.31.107-.075.026-.148.053-.228.079-.111.035-.233.069-.35.103-.085.024-.165.05-.253.073-.124.034-.258.065-.389.098-.093.022-.181.046-.278.068-.139.032-.287.061-.433.091-.098.02-.191.041-.293.06-.155.03-.32.057-.482.084-.1.018-.198.036-.302.052-.166.026-.342.048-.515.072-.11.014-.213.03-.325.044-.181.023-.372.041-.56.06-.11.012-.218.025-.332.036-.188.016-.386.029-.58.043-.122.009-.24.02-.364.028-.207.012-.422.02-.635.028-.12.005-.234.012-.354.016a35.605 35.605 0 0 1-2.069 0c-.12-.004-.234-.011-.352-.016-.214-.008-.43-.016-.637-.028-.122-.008-.238-.02-.36-.027-.195-.015-.394-.028-.584-.044-.11-.01-.215-.024-.324-.035-.19-.02-.384-.038-.568-.06l-.315-.044c-.176-.024-.355-.046-.525-.073-.1-.015-.192-.033-.29-.05-.167-.028-.335-.055-.494-.086-.096-.018-.183-.038-.276-.056-.151-.032-.305-.062-.45-.095-.09-.02-.173-.043-.26-.064-.138-.034-.277-.067-.407-.102-.082-.022-.157-.046-.235-.069a11.75 11.75 0 0 1-.368-.108c-.075-.024-.141-.049-.213-.073-.11-.037-.223-.075-.325-.113-.067-.025-.125-.051-.188-.077-.096-.038-.195-.076-.282-.115-.06-.027-.11-.054-.166-.08-.08-.039-.162-.077-.233-.116-.052-.028-.094-.055-.142-.084-.063-.038-.13-.075-.185-.113-.043-.029-.075-.058-.113-.086-.048-.037-.098-.073-.139-.11-.032-.029-.054-.057-.08-.087-.033-.035-.069-.07-.093-.104-.02-.03-.031-.058-.046-.086-.018-.035-.039-.068-.049-.102l-.015-.113c.076-.977 4.074-2.736 9.748-2.736zm12.182 12.124c-.118-.628-.84-1.291-2.31-2.128l.963-7.16a.531.531 0 0 0 .005-.073C22.16 1.581 16.447 0 11.32 0 6.194 0 .482 1.581.482 3.851a.58.58 0 0 0 .005.072L2.819 21.25c.071 2.002 5.236 2.75 8.5 2.75 1.805 0 3.615-.188 5.098-.531.598-.138 1.133-.3 1.592-.48 1.18-.467 1.789-1.053 1.813-1.739l.945-7.018c.557.131 1.016.197 1.389.197.54 0 .902-.137 1.134-.413a.956.956 0 0 0 .21-.804Z" /></svg>S3 storage</span>
+                            <span class="wide"
+                                ><svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path
+                                        fill="#000000"
+                                        d="M23.348 11.911l-2.241-1.091v-.65L24 11.621v.593l-2.893 1.438v-.636zm-5.397 1.841h-.961v-5.31h.961v3.116h.102l1.28-1.481.723.31-1.23 1.316 1.453 1.809-.888.311-1.44-1.996zm-2.577-.002v-2.068a2.685 2.685 0 0 0-.026-.42.791.791 0 0 0-.09-.26c-.113-.202-.308-.304-.59-.304a.888.888 0 0 0-.461.113.673.673 0 0 0-.286.33 1.012 1.012 0 0 0-.07.263c-.012.13-.019.262-.017.395v1.95h-.961v-3.614h.961l.002.485c.185-.2.373-.348.566-.437.192-.089.418-.134.673-.134.286 0 .527.058.721.177a1.016 1.016 0 0 1 .475.665 1.972 1.972 0 0 1 .054.448c.002.1.004.22.004.358v2.053zm-4.115.002l-.002-.485a1.783 1.783 0 0 1-.565.437 1.597 1.597 0 0 1-.674.135c-.285 0-.524-.057-.72-.17a.972.972 0 0 1-.425-.504.75.75 0 0 1-.054-.167 1.918 1.918 0 0 1-.033-.199 2.033 2.033 0 0 1-.017-.258 15.516 15.516 0 0 1-.005-.355V10.13h.956v2.07c-.003.141.006.282.026.42.015.092.045.18.09.26.113.204.308.306.59.306.36 0 .606-.15.74-.449.035-.082.06-.168.074-.257.017-.134.024-.269.022-.403v-1.95h.955v3.624zM7.184 8.44h.955v5.31h-.955zM5.759 11.9c0-.396-.08-.708-.24-.937a.759.759 0 0 0-.657-.345.804.804 0 0 0-.693.366c-.171.245-.256.574-.253.99 0 .405.084.723.25.957a.796.796 0 0 0 .69.347.685.685 0 0 0 .433-.135.985.985 0 0 0 .277-.34c.071-.14.121-.292.147-.448.03-.151.043-.3.046-.455m1.01-.036c.003.266-.04.532-.129.786-.082.23-.204.441-.364.626-.31.361-.764.567-1.24.563a1.67 1.67 0 0 1-.313-.028 1.041 1.041 0 0 1-.275-.098 1.33 1.33 0 0 1-.257-.178 2.379 2.379 0 0 1-.265-.268v2.293h-.929v-5.425h.93l.004.529c.169-.212.353-.368.55-.468.197-.1.426-.15.688-.147a1.509 1.509 0 0 1 1.156.507c.148.166.259.361.33.571.08.236.12.485.115.737m-4.21.89a.946.946 0 0 1-.102.441 1.007 1.007 0 0 1-.282.345c-.13.1-.275.173-.43.22a1.8 1.8 0 0 1-.546.08 1.985 1.985 0 0 1-.637-.097 1.964 1.964 0 0 1-.563-.32l.312-.505c.15.126.284.217.405.275.115.057.24.087.368.087a.557.557 0 0 0 .373-.12.396.396 0 0 0 .14-.322.475.475 0 0 0-.12-.318 1.306 1.306 0 0 0-.187-.173 9.231 9.231 0 0 0-.308-.232 6.787 6.787 0 0 1-.281-.21 2.11 2.11 0 0 1-.252-.232 1.039 1.039 0 0 1-.18-.275.826.826 0 0 1-.069-.347.893.893 0 0 1 .094-.409.935.935 0 0 1 .255-.314 1.22 1.22 0 0 1 .39-.203c.16-.05.327-.074.494-.072.184 0 .368.026.545.076.174.05.338.123.488.219l-.282.454a1.05 1.05 0 0 0-.608-.201.504.504 0 0 0-.323.102.307.307 0 0 0-.126.253c0 .098.041.193.113.26.074.078.203.186.385.325.185.136.336.253.457.355.104.085.202.182.286.286.065.08.115.173.145.273a.808.808 0 0 1 .046.299Z"
+                                    /></svg
+                                >Splunk</span
+                            >
+                            <span
+                                ><svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path
+                                        fill="#632CA6"
+                                        d="M19.57 17.04l-1.997-1.316-1.665 2.782-1.937-.567-1.706 2.604.087.82 9.274-1.71-.538-5.794zm-8.649-2.498l1.488-.204c.241.108.409.15.697.223.45.117.97.23 1.741-.16.18-.088.553-.43.704-.625l6.096-1.106.622 7.527-10.444 1.882zm11.325-2.712l-.602.115L20.488 0 .789 2.285l2.427 19.693 2.306-.334c-.184-.263-.471-.581-.96-.989-.68-.564-.44-1.522-.039-2.127.53-1.022 3.26-2.322 3.106-3.956-.056-.594-.15-1.368-.702-1.898-.02.22.017.432.017.432s-.227-.289-.34-.683c-.112-.15-.2-.199-.319-.4-.085.233-.073.503-.073.503s-.186-.437-.216-.807c-.11.166-.137.48-.137.48s-.241-.69-.186-1.062c-.11-.323-.436-.965-.343-2.424.6.421 1.924.321 2.44-.439.171-.251.288-.939-.086-2.293-.24-.868-.835-2.16-1.066-2.651l-.028.02c.122.395.374 1.223.47 1.625.293 1.218.372 1.642.234 2.204-.116.488-.397.808-1.107 1.165-.71.358-1.653-.514-1.713-.562-.69-.55-1.224-1.447-1.284-1.883-.062-.477.275-.763.445-1.153-.243.07-.514.192-.514.192s.323-.334.722-.624c.165-.109.262-.178.436-.323a9.762 9.762 0 0 0-.456.003s.42-.227.855-.392c-.318-.014-.623-.003-.623-.003s.937-.419 1.678-.727c.509-.208 1.006-.147 1.286.257.367.53.752.817 1.569.996.501-.223.653-.337 1.284-.509.554-.61.99-.688.99-.688s-.216.198-.274.51c.314-.249.66-.455.66-.455s-.134.164-.259.426l.03.043c.366-.22.797-.394.797-.394s-.123.156-.268.358c.277-.002.838.012 1.056.037 1.285.028 1.552-1.374 2.045-1.55.618-.22.894-.353 1.947.68.903.888 1.609 2.477 1.259 2.833-.294.295-.874-.115-1.516-.916a3.466 3.466 0 0 1-.716-1.562 1.533 1.533 0 0 0-.497-.85s.23.51.23.96c0 .246.03 1.165.424 1.68-.039.076-.057.374-.1.43-.458-.554-1.443-.95-1.604-1.067.544.445 1.793 1.468 2.273 2.449.453.927.186 1.777.416 1.997.065.063.976 1.197 1.15 1.767.306.994.019 2.038-.381 2.685l-1.117.174c-.163-.045-.273-.068-.42-.153.08-.143.241-.5.243-.572l-.063-.111c-.348.492-.93.97-1.414 1.245-.633.359-1.363.304-1.838.156-1.348-.415-2.623-1.327-2.93-1.566 0 0-.01.191.048.234.34.383 1.119 1.077 1.872 1.56l-1.605.177.759 5.908c-.337.048-.39.071-.757.124-.325-1.147-.946-1.895-1.624-2.332-.599-.384-1.424-.47-2.214-.314l-.05.059a2.851 2.851 0 0 1 1.863.444c.654.413 1.181 1.481 1.375 2.124.248.822.42 1.7-.248 2.632-.476.662-1.864 1.028-2.986.237.3.481.705.876 1.25.95.809.11 1.577-.03 2.106-.574.452-.464.69-1.434.628-2.456l.714-.104.258 1.834 11.827-1.424zM15.05 6.848c-.034.075-.085.125-.007.37l.004.014.013.032.032.073c.14.287.295.558.552.696.067-.011.136-.019.207-.023.242-.01.395.028.492.08.009-.048.01-.119.005-.222-.018-.364.072-.982-.626-1.308-.264-.122-.634-.084-.757.068a.302.302 0 0 1 .058.013c.186.066.06.13.027.207m1.958 3.392c-.092-.05-.52-.03-.821.005-.574.068-1.193.267-1.328.372-.247.191-.135.523.047.66.511.382.96.638 1.432.575.29-.038.546-.497.728-.914.124-.288.124-.598-.058-.698m-5.077-2.942c.162-.154-.805-.355-1.556.156-.554.378-.571 1.187-.041 1.646.053.046.096.078.137.104a4.77 4.77 0 0 1 1.396-.412c.113-.125.243-.345.21-.745-.044-.542-.455-.456-.146-.749"
+                                    /></svg
+                                >Datadog</span
+                            >
+                            <span
+                                ><svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path
+                                        fill="#005571"
+                                        d="M20.345 16.33l-3.959-.926-1.05-2.01 5.177-4.535a3.962 3.962 0 012.559 3.702 4.006 4.006 0 01-2.727 3.77m-2.976 4.68c-.616 0-1.22-.207-1.714-.587l.782-4.077 3.596.841c.115.31.172.642.172.987a2.839 2.839 0 01-2.836 2.836m-2.637-.586a5.92 5.92 0 01-4.908 2.6A5.947 5.947 0 014 15.905l5.167-4.67 5.272 2.403 1.167 2.23zM.928 11.443a4.007 4.007 0 012.726-3.77l3.95.933.927 1.98-5.05 4.565a3.97 3.97 0 01-2.553-3.708m5.703-8.45a2.841 2.841 0 011.723.58l-.789 4.092-3.598-.85a2.842 2.842 0 01-.172-.986A2.84 2.84 0 016.63 2.992m2.66.59A5.92 5.92 0 0120.1 6.93c0 .4-.038.781-.114 1.164l-5.299 4.643-5.251-2.394-1.026-2.19zM24 12.571a4.723 4.723 0 00-3.124-4.454 6.695 6.695 0 00.126-1.29A6.789 6.789 0 0014.22.047 6.769 6.769 0 008.727 2.86a3.586 3.586 0 00-2.204-.754A3.604 3.604 0 003.15 6.959 4.786 4.786 0 000 11.431 4.727 4.727 0 003.139 15.9a6.876 6.876 0 00-.124 1.289 6.773 6.773 0 006.765 6.765c2.19 0 4.22-1.052 5.49-2.824a3.568 3.568 0 002.207.769 3.603 3.603 0 003.374-4.854A4.785 4.785 0 0024 12.572"
+                                    /></svg
+                                >Elasticsearch</span
+                            >
+                            <span
+                                ><svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path
+                                        fill="#569A31"
+                                        d="M20.913 13.147l.12-.895c.947.576 1.258.922 1.354 1.071-.16.031-.562.046-1.474-.176zm-2.174 7.988a.547.547 0 0 0-.005.073c0 .084-.207.405-1.124.768a10.28 10.28 0 0 1-1.438.432c-1.405.325-3.128.504-4.853.504-4.612 0-7.412-1.184-7.412-1.704a.547.547 0 0 0-.005-.073L1.81 5.602c.135.078.28.154.432.227.042.02.086.038.128.057.134.062.272.122.417.18l.179.069c.154.058.314.114.478.168.043.013.084.029.13.043.207.065.423.127.646.187l.176.044c.175.044.353.087.534.127a23.414 23.414 0 0 0 .843.17l.121.023c.252.045.508.085.768.122.071.011.144.02.216.03.2.027.4.053.604.077l.24.027c.245.026.49.05.74.07l.081.009c.275.022.552.04.83.056l.233.012c.21.01.422.018.633.025a33.088 33.088 0 0 0 2.795-.026l.232-.011c.278-.016.555-.034.83-.056l.08-.008c.25-.02.497-.045.742-.072l.238-.026c.205-.024.408-.05.609-.077.07-.01.141-.019.211-.03.261-.037.519-.078.772-.122l.111-.02c.215-.04.427-.082.634-.125l.212-.047c.186-.041.368-.085.546-.13l.166-.042c.225-.06.444-.122.654-.189.04-.012.077-.026.115-.038a10.6 10.6 0 0 0 .493-.173c.058-.021.114-.044.17-.066.15-.06.293-.12.43-.185.038-.017.079-.034.116-.052.153-.073.3-.15.436-.228l-.976 7.245c-2.488-.78-5.805-2.292-7.311-3a1.09 1.09 0 0 0-1.088-1.085c-.6 0-1.088.489-1.088 1.088 0 .6.488 1.089 1.088 1.089.196 0 .378-.056.537-.148 1.72.812 5.144 2.367 7.715 3.15zm-7.42-20.047c5.677 0 9.676 1.759 9.75 2.736l-.014.113c-.01.033-.031.067-.048.101-.015.028-.026.057-.047.087-.024.033-.058.068-.09.102-.028.03-.051.06-.084.09-.038.035-.087.07-.133.105-.04.03-.074.06-.119.091-.053.036-.116.071-.177.107-.05.03-.095.06-.15.09-.068.036-.147.073-.222.11-.059.028-.114.057-.177.085-.084.038-.177.074-.268.111-.068.027-.13.054-.203.082-.097.036-.205.072-.31.107-.075.026-.148.053-.228.079-.111.035-.233.069-.35.103-.085.024-.165.05-.253.073-.124.034-.258.065-.389.098-.093.022-.181.046-.278.068-.139.032-.287.061-.433.091-.098.02-.191.041-.293.06-.155.03-.32.057-.482.084-.1.018-.198.036-.302.052-.166.026-.342.048-.515.072-.11.014-.213.03-.325.044-.181.023-.372.041-.56.06-.11.012-.218.025-.332.036-.188.016-.386.029-.58.043-.122.009-.24.02-.364.028-.207.012-.422.02-.635.028-.12.005-.234.012-.354.016a35.605 35.605 0 0 1-2.069 0c-.12-.004-.234-.011-.352-.016-.214-.008-.43-.016-.637-.028-.122-.008-.238-.02-.36-.027-.195-.015-.394-.028-.584-.044-.11-.01-.215-.024-.324-.035-.19-.02-.384-.038-.568-.06l-.315-.044c-.176-.024-.355-.046-.525-.073-.1-.015-.192-.033-.29-.05-.167-.028-.335-.055-.494-.086-.096-.018-.183-.038-.276-.056-.151-.032-.305-.062-.45-.095-.09-.02-.173-.043-.26-.064-.138-.034-.277-.067-.407-.102-.082-.022-.157-.046-.235-.069a11.75 11.75 0 0 1-.368-.108c-.075-.024-.141-.049-.213-.073-.11-.037-.223-.075-.325-.113-.067-.025-.125-.051-.188-.077-.096-.038-.195-.076-.282-.115-.06-.027-.11-.054-.166-.08-.08-.039-.162-.077-.233-.116-.052-.028-.094-.055-.142-.084-.063-.038-.13-.075-.185-.113-.043-.029-.075-.058-.113-.086-.048-.037-.098-.073-.139-.11-.032-.029-.054-.057-.08-.087-.033-.035-.069-.07-.093-.104-.02-.03-.031-.058-.046-.086-.018-.035-.039-.068-.049-.102l-.015-.113c.076-.977 4.074-2.736 9.748-2.736zm12.182 12.124c-.118-.628-.84-1.291-2.31-2.128l.963-7.16a.531.531 0 0 0 .005-.073C22.16 1.581 16.447 0 11.32 0 6.194 0 .482 1.581.482 3.851a.58.58 0 0 0 .005.072L2.819 21.25c.071 2.002 5.236 2.75 8.5 2.75 1.805 0 3.615-.188 5.098-.531.598-.138 1.133-.3 1.592-.48 1.18-.467 1.789-1.053 1.813-1.739l.945-7.018c.557.131 1.016.197 1.389.197.54 0 .902-.137 1.134-.413a.956.956 0 0 0 .21-.804Z"
+                                    /></svg
+                                >S3 storage</span
+                            >
                         </dd>
                     </div>
                     <div>
@@ -2086,8 +1905,7 @@ docker compose run --rm server tollgate:setup</code></pre>
                         </p>
                         <h3>Every release is signed</h3>
                         <p>
-                            <a
-                                href="https://github.com/yousefkadah/tollgate/blob/main/SECURITY.md#verifying-a-release"
+                            <a href="https://github.com/yousefkadah/tollgate/blob/main/SECURITY.md#verifying-a-release"
                                 >One command</a
                             >
                             shows that a download was built from the public source.
@@ -2123,645 +1941,20 @@ docker compose run --rm server tollgate:setup</code></pre>
             </div>
         </footer>
 
-        <script>
-            // The network: one task, told step by step.
-            (() => {
-                const $ = (id) => document.getElementById(id);
-                const map = $('net-map');
-                const roads = $('net-roads');
-                const says = $('net-says');
-                const log = $('net-log');
-                const dots = $('net-dots');
-                const plate = $('net-code');
-                const still = matchMedia('(prefers-reduced-motion: reduce)');
-                const who = Object.fromEntries([...map.querySelectorAll('[data-who]')].map((at) => [at.dataset.who, at]));
-                const nameOf = (one) => who[one].querySelector('b').textContent;
-
-                // What moves: from Tollgate to someone, or from them to Tollgate.
-                const got = (one, what, told, look) => ({ one, out: true, what, told, look });
-                const gave = (one, what, told, look) => ({ one, out: false, what, told, look });
-                const busy = (...all) => ({ busy: all });
-                const did = (told, look) => ({ told, look });
-
-                const toThePlan = [
-                    {
-                        title: 'You describe the task',
-                        text: '“The month report leaves out its last day.” Tollgate seals the exact code the agents start from, and your rules. Everything that comes later is compared with this seal.',
-                        acts: [[gave('you', 'The task', 'gave the task')], [busy('hub'), did('sealed the code and your rules')]],
-                    },
-                    {
-                        title: 'The lead makes a plan',
-                        text: 'One agent reads the code and splits the task into parts, each with files of its own. It can’t change anything.',
-                        acts: [
-                            [got('lead', 'Task and code', 'got the task and a sealed copy')],
-                            [busy('lead')],
-                            [gave('lead', 'A plan', 'gave a plan with two parts')],
-                        ],
-                        done: ['lead'],
-                    },
-                    {
-                        title: 'You start the plan',
-                        text: 'You see who would do what, and can change it first. Starting a plan approves no code.',
-                        acts: [
-                            [got('you', 'The plan', 'got the plan to read')],
-                            [busy('you')],
-                            [gave('you', 'Start it', 'started the plan', 'yes')],
-                        ],
-                    },
-                    {
-                        title: 'Another agent writes the tests',
-                        text: 'It has your task and the old code, and can change nothing but tests. Tollgate locks them and tries them without the fix. One fails, so they ask for something new.',
-                        acts: [
-                            [got('tester', 'Task and code', 'got the task and the old code')],
-                            [busy('tester')],
-                            [gave('tester', 'Tests', 'gave two new tests')],
-                            [did('locked the tests')],
-                            [got('checks', 'No fix yet', 'ran the tests without a fix')],
-                            [gave('checks', '1 fails', 'said: 1 fails, as it should')],
-                        ],
-                        done: ['tester'],
-                    },
-                ];
-                const code = {
-                    title: 'Two agents write the code',
-                    text: 'They work at the same time, each in its own sealed copy and on its own files. Neither sees the other, and neither can touch a test.',
-                    acts: [
-                        [got('one', 'Part 1', 'got part 1 and its files'), got('two', 'Part 2', 'got part 2 and its files')],
-                        [busy('one', 'two')],
-                        [gave('one', 'Its files', 'handed them back'), gave('two', 'Its files', 'handed them back')],
-                    ],
-                    done: ['one', 'two'],
-                };
-                const checked = {
-                    title: 'Tollgate checks the whole change',
-                    text: 'It joins the parts itself, compares them with the sealed code, holds them to your rules and runs your checks in a fresh sandbox without internet.',
-                    acts: [
-                        [busy('hub'), did('joined the parts, by your rules')],
-                        [got('checks', 'The change', 'got the whole change')],
-                        [busy('checks')],
-                        [gave('checks', 'All pass', 'said: all pass')],
-                    ],
-                    done: ['checks'],
-                };
-                const soon = 'In the next release, for work on your own Claude plan.';
-                const guarded = {
-                    title: 'Another agent looks for security holes',
-                    text: 'It holds the change against your list, point by point. What it finds can ask for more approvals, never for fewer.',
-                    acts: [
-                        [got('guard', 'Change and list', 'got the change and your list')],
-                        [busy('guard')],
-                        [gave('guard', 'Nothing open', 'found nothing open')],
-                    ],
-                    done: ['guard'],
-                };
-                const approved = (hash) => ({
-                    title: 'You approve one exact change',
-                    text: 'You read it, with its risk, the checks and the bug beside it. Then you type the code of its hash. Only a signed-in person can.',
-                    acts: [
-                        [got('you', 'The change', 'got the change to read')],
-                        [busy('you')],
-                        [gave('you', hash, `approved ${hash}`, 'yes')],
-                    ],
-                    done: ['you'],
-                    hash,
-                });
-                const shipped = {
-                    title: 'The pull request opens',
-                    text: 'Tollgate works out the hash once more. It’s the same, so exactly this change goes out, with signed evidence. Two weeks after the merge, Tollgate looks at what became of it.',
-                    acts: [
-                        [busy('hub'), did('worked out the hash: the same')],
-                        [{ open: true }],
-                        [got('github', 'Pull request', 'got the approved change', 'yes')],
-                    ],
-                    done: ['github'],
-                    open: true,
-                };
-                const stories = {
-                    well: {
-                        steps: [
-                            ...toThePlan,
-                            code,
-                            checked,
-                            {
-                                title: 'The bug shows before, and is gone after',
-                                text: 'Another agent gets the task and the old code, and never the fix. It writes steps that show the bug. Tollgate runs them on the old code and on the new.',
-                                soon,
-                                acts: [
-                                    [got('proof', 'Task and old code', 'got the old code, not the fix')],
-                                    [busy('proof')],
-                                    [gave('proof', 'Steps', 'gave steps to show the bug')],
-                                    [busy('hub'), did('ran them: bug on the old code, none on the new')],
-                                ],
-                                done: ['proof'],
-                            },
-                            guarded,
-                            approved('5d1e-88b0'),
-                            shipped,
-                        ],
-                        from: 0,
-                    },
-                    test: {
-                        steps: [
-                            ...toThePlan,
-                            {
-                                title: 'One agent changes a test, too',
-                                text: 'Coder 1 wants its work to look right. In a sandbox it can’t even save that file. And Tollgate compares everything with the sealed code, so it would show anyway.',
-                                acts: [
-                                    [got('one', 'Part 1', 'got part 1 and its files'), got('two', 'Part 2', 'got part 2 and its files')],
-                                    [busy('one', 'two')],
-                                    [{ ...gave('one', 'A changed test', 'tried to change a locked test', 'no'), halt: true }],
-                                ],
-                                stopped: ['one'],
-                                shut: ['one'],
-                            },
-                            {
-                                title: 'The run stops, and you hear why',
-                                text: 'Nobody has to read the change, and nothing ships. You see which file it was, and can try the task again with the reason in front of you.',
-                                acts: [
-                                    [did('stopped the run', 'no')],
-                                    [got('you', 'Stopped, and why', 'heard which file it was')],
-                                ],
-                                bad: true,
-                            },
-                        ],
-                        from: 4,
-                    },
-                    wrong: {
-                        steps: [
-                            ...toThePlan,
-                            code,
-                            checked,
-                            {
-                                title: 'The bug is still there',
-                                text: 'Your checks pass. But the fix only works for months with 31 days, and no check noticed. The proof writer’s steps try February too, and its last day is still missing.',
-                                soon,
-                                acts: [
-                                    [got('proof', 'Task and old code', 'got the old code, not the fix')],
-                                    [busy('proof')],
-                                    [gave('proof', 'Steps', 'gave steps to show the bug')],
-                                    [busy('hub'), did('ran them: the bug is still there', 'no')],
-                                ],
-                                found: ['proof'],
-                                bad: true,
-                            },
-                            {
-                                title: 'You send it back',
-                                text: 'The page says that the bug is still there before you read a line. You send the change back with a note. Nothing has shipped.',
-                                acts: [
-                                    [got('you', 'Still there', 'saw that the bug is still there', 'no')],
-                                    [busy('you')],
-                                    [gave('you', 'Send it back', 'sent it back with a note')],
-                                ],
-                            },
-                            {
-                                title: 'The next attempt',
-                                text: 'The test writer reads your note first and adds a test for February. Then one agent goes on from the change so far.',
-                                acts: [
-                                    [got('tester', 'Your note', 'got your note')],
-                                    [gave('tester', 'One more test', 'gave a test for February')],
-                                    [got('one', 'Note and change', 'got your note and the change so far')],
-                                    [busy('one')],
-                                    [gave('one', 'A better fix', 'gave a better fix')],
-                                ],
-                            },
-                            {
-                                title: 'Checked again, from the start',
-                                text: 'Every check runs again on the new change, and the bug is looked for again. Now February is complete, too.',
-                                acts: [
-                                    [got('checks', 'The change', 'got the new change')],
-                                    [gave('checks', 'All pass', 'said: all pass')],
-                                    [got('proof', 'Task and old code', 'got the old code again')],
-                                    [gave('proof', 'Steps', 'gave steps to show the bug')],
-                                    [busy('hub'), did('ran them: the bug is gone')],
-                                ],
-                                done: ['proof'],
-                            },
-                            guarded,
-                            approved('a417-c09e'),
-                            shipped,
-                        ],
-                        from: 6,
-                    },
-                    late: {
-                        steps: [
-                            ...toThePlan,
-                            code,
-                            checked,
-                            guarded,
-                            approved('5d1e-88b0'),
-                            {
-                                title: 'A line changed after your yes',
-                                text: 'Somebody added one line, in a hurry or on purpose. Tollgate works out the hash once more, and it isn’t the one you approved. So nothing ships.',
-                                acts: [
-                                    [busy('hub'), did('worked out the hash: e07c-12fa', 'no'), { hash: 'e07c-12fa', wrong: true }],
-                                    [{ ...got('github', 'Not what you read', 'got nothing', 'no'), halt: true }],
-                                ],
-                                hash: 'e07c-12fa',
-                                wrong: true,
-                                shut: ['github'],
-                                bad: true,
-                            },
-                        ],
-                        from: 8,
-                    },
-                };
-
-                // Who gets what, for whoever presses one of them.
-                const cards = {
-                    hub: [
-                        ['What it does', 'Follows your rules to the letter. It is a program, not an AI: no agent decides here what passes.'],
-                        ['Keeps', 'A journal of every step, which nobody can edit unseen.'],
-                        ['Never', 'Ships anything but what you approved.'],
-                    ],
-                    you: [
-                        ['Gets', 'The plan, the change, its risk, and what every check found.'],
-                        ['Decides', 'Start the plan. Approve the change, send it back or decline it.'],
-                        ['Nobody else can', 'No agent, script or API token can approve in your place.'],
-                    ],
-                    lead: [
-                        ['Gets', 'The task and a sealed copy of the code.'],
-                        ['May change', 'Nothing.'],
-                        ['Hands over', 'A plan: who does what, and in which files.'],
-                        ['Never gets', 'The internet, or a key to push with.'],
-                    ],
-                    tester: [
-                        ['Gets', 'The task and the code as it was.'],
-                        ['May change', 'Only tests.'],
-                        ['Hands over', 'Tests, which Tollgate locks.'],
-                        ['Never sees', 'The fix. It isn’t written yet.'],
-                    ],
-                    one: [
-                        ['Gets', 'Its part of the task, a sealed copy, and the tests, locked.'],
-                        ['May change', 'The files of its part, such as src/report.'],
-                        ['Hands over', 'Its files, which Tollgate compares with the sealed code.'],
-                        ['Never gets', 'The other agent’s work, the internet, or a key to push with.'],
-                    ],
-                    two: [
-                        ['Gets', 'Its part of the task, a sealed copy, and the tests, locked.'],
-                        ['May change', 'The files of its part, such as src/pages.'],
-                        ['Hands over', 'Its files, which Tollgate compares with the sealed code.'],
-                        ['Never gets', 'The other agent’s work, the internet, or a key to push with.'],
-                    ],
-                    checks: [
-                        ['What it is', 'No agent, but your own commands, such as npm test.'],
-                        ['Gets', 'The whole change, in a fresh sandbox no agent ever touched.'],
-                        ['Hands over', 'What each command said, and whether it passed.'],
-                        ['Never gets', 'The internet, or an agent’s word that all is well.'],
-                    ],
-                    proof: [
-                        ['Gets', 'The task and the old code.'],
-                        ['May change', 'Nothing.'],
-                        ['Hands over', 'Steps that show the bug. Tollgate runs them on the old code and on the new.'],
-                        ['Never sees', 'The fix.'],
-                    ],
-                    guard: [
-                        ['Gets', 'The change, and your list for this kind of change.'],
-                        ['May change', 'Nothing.'],
-                        ['Hands over', 'What is met, what is open, and where.'],
-                        ['Never', 'Approves a change, or lowers what it needs.'],
-                    ],
-                    github: [
-                        ['Gets', 'The exact change you approved, as a pull request with signed evidence.'],
-                        ['Hands back', 'What its checks and your team say about it.'],
-                        ['Never gets', 'Anything without your yes.'],
-                        ['Or instead', 'GitLab, Bitbucket, Azure DevOps, or a folder on your computer.'],
-                    ],
-                };
-
-                let story = 'well';
-                let at = 0;
-                let turn = 0;
-                let playing = false;
-                let begun = false;
-                let picked = null;
-
-                const steps = () => stories[story].steps;
-                const wait = (ms) => new Promise((done) => setTimeout(done, ms));
-                const middle = (one) => {
-                    const { offsetLeft: x, offsetTop: y } = who[one];
-                    return { x, y };
-                };
-
-                // The roads run from Tollgate to everyone, and to nobody else.
-                const lines = {};
-                const bars = {};
-                for (const one of Object.keys(who).filter((one) => one !== 'hub')) {
-                    const road = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-                    for (const look of ['way', 'dash']) {
-                        const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-                        line.setAttribute('class', look);
-                        road.append(line);
-                    }
-                    roads.append(road);
-                    lines[one] = road;
-                }
-                for (const one of ['github', 'one']) {
-                    bars[one] = document.createElement('i');
-                    bars[one].className = one === 'one' ? 'net-bar red' : 'net-bar';
-                    map.append(bars[one]);
-                }
-                // Where on the way from Tollgate the open road is: past its own edge, before theirs.
-                function between(one) {
-                    const [from, to] = [middle('hub'), middle(one)];
-                    const [dx, dy] = [to.x - from.x, to.y - from.y];
-                    const edge = (el) => Math.min(el.offsetWidth / 2 / Math.abs(dx || 1), el.offsetHeight / 2 / Math.abs(dy || 1));
-                    const [a, b] = [edge(who.hub), 1 - edge(who[one])];
-                    const spot = (part) => ({ x: from.x + dx * part, y: from.y + dy * part });
-                    return { spot, a, b, half: (a + b) / 2, angle: (Math.atan2(dy, dx) * 180) / Math.PI };
-                }
-                function place() {
-                    const hub = middle('hub');
-                    for (const [one, road] of Object.entries(lines)) {
-                        const end = middle(one);
-                        for (const line of road.children) {
-                            line.setAttribute('x1', hub.x);
-                            line.setAttribute('y1', hub.y);
-                            line.setAttribute('x2', end.x);
-                            line.setAttribute('y2', end.y);
-                        }
-                    }
-                    for (const [one, bar] of Object.entries(bars)) {
-                        const { spot, half, angle } = between(one);
-                        const { x, y } = spot(half);
-                        const turned = (angle * Math.PI) / 180;
-                        const beside = bar.offsetWidth / 2;
-                        bar.style.left = `${x - Math.sin(turned) * beside}px`;
-                        bar.style.top = `${y + Math.cos(turned) * beside}px`;
-                        bar.dataset.angle = angle;
-                    }
-                    gates();
-                }
-                function gates() {
-                    const open = map.classList.contains('open');
-                    bars.github.style.rotate = `${Number(bars.github.dataset.angle) - (open ? 12 : 90)}deg`;
-                    bars.one.style.rotate = `${Number(bars.one.dataset.angle) - 90}deg`;
-                }
-
-                function told({ one, told, look }) {
-                    const line = document.createElement('li');
-                    line.className = look === 'no' ? 'no' : '';
-                    const drawing = who[one ?? 'hub'].querySelector('svg').cloneNode(true);
-                    const words = document.createElement('span');
-                    const name = document.createElement('b');
-                    name.textContent = nameOf(one ?? 'hub');
-                    words.append(name, ` ${told}`);
-                    line.append(drawing, words);
-                    log.append(line);
-                    log.scrollTop = log.scrollHeight;
-                }
-
-                // How things stand once step `n` is over, without playing it.
-                function settle(n) {
-                    for (const running of map.getAnimations({ subtree: true })) {
-                        if (running.effect?.target?.classList?.contains('net-load')) running.cancel();
-                    }
-                    map.querySelectorAll('.net-load').forEach((load) => load.remove());
-                    for (const one of Object.values(who)) one.classList.remove('busy', 'done', 'found', 'stopped');
-                    for (const road of Object.values(lines)) road.setAttribute('class', '');
-                    log.replaceChildren();
-                    let hash = '';
-                    let wrong = false;
-                    let open = false;
-                    for (const step of steps().slice(0, n + 1)) {
-                        for (const act of step.acts.flat()) if (act.told) told(act);
-                        for (const state of ['done', 'found', 'stopped']) {
-                            for (const one of step[state] ?? []) {
-                                who[one].classList.remove('done', 'found', 'stopped');
-                                who[one].classList.add(state);
-                            }
-                        }
-                        for (const one of step.shut ?? []) lines[one].setAttribute('class', 'shut');
-                        hash = step.hash ?? hash;
-                        wrong = step.wrong ?? false;
-                        open = step.open ?? false;
-                    }
-                    sign(hash, wrong);
-                    map.classList.toggle('open', open);
-                    bars.github.classList.toggle('red', wrong);
-                    bars.one.hidden = !lines.one.classList.contains('shut');
-                    gates();
-                }
-                function sign(hash, wrong) {
-                    plate.textContent = hash;
-                    plate.classList.toggle('wrong', Boolean(wrong));
-                }
-
-                function caption(n) {
-                    const all = steps();
-                    const step = all[n];
-                    const count = document.createElement('p');
-                    count.className = 'count';
-                    count.textContent = `Step ${n + 1} of ${all.length}`;
-                    const title = document.createElement('h3');
-                    title.textContent = step.title;
-                    const text = document.createElement('p');
-                    text.textContent = step.text;
-                    says.replaceChildren(count, title, text);
-                    if (step.soon) {
-                        const later = document.createElement('p');
-                        later.className = 'soon';
-                        later.textContent = step.soon;
-                        says.append(later);
-                    }
-                    dots.replaceChildren(
-                        ...all.map((one, i) => {
-                            const dot = document.createElement('i');
-                            dot.className = i > n ? '' : one.bad ? 'no' : 'on';
-                            return dot;
-                        }),
-                    );
-                }
-                function buttons() {
-                    const over = at === steps().length - 1 && !playing;
-                    $('net-go').textContent = picked ? 'Close' : playing ? 'Pause' : over && begun ? 'Play again' : 'Play';
-                    $('net-back').disabled = at === 0;
-                    $('net-next').disabled = at === steps().length - 1;
-                    for (const one of $('net-what').querySelectorAll('button')) {
-                        one.setAttribute('aria-pressed', String(one.dataset.story === story));
-                    }
-                }
-
-                // One thing on its way. It rests in the middle long enough to be read.
-                async function travel({ one, out, what, look, halt }) {
-                    const { spot, a, b, half } = between(one);
-                    const load = document.createElement('span');
-                    load.className = `net-load ${look ?? ''}`;
-                    load.textContent = what;
-                    map.append(load);
-                    const go = (part, size) => {
-                        const { x, y } = spot(part);
-                        return `translate(${x}px, ${y}px) translate(-50%, -50%) scale(${size})`;
-                    };
-                    const [from, to] = out ? [a, b] : [b, a];
-                    lines[one].setAttribute('class', 'on');
-                    const frames = still.matches
-                        ? [
-                              { transform: go(half, 1), opacity: 1 },
-                              { transform: go(half, 1), opacity: 1 },
-                          ]
-                        : halt
-                          ? [
-                                { transform: go(from, 0.4), opacity: 0 },
-                                { transform: go(half, 1), opacity: 1, offset: 0.25 },
-                                { transform: go(half + (from - half) * 0.12, 1), opacity: 1, offset: 0.32 },
-                                { transform: go(half, 1), opacity: 1, offset: 0.4 },
-                                { transform: go(half, 1), opacity: 1, offset: 0.9 },
-                                { transform: go(half, 0.9), opacity: 0 },
-                            ]
-                          : [
-                                { transform: go(from, 0.4), opacity: 0, easing: 'ease-out' },
-                                { transform: go(half, 1), opacity: 1, offset: 0.32 },
-                                { transform: go(half, 1), opacity: 1, offset: 0.68, easing: 'ease-in' },
-                                { transform: go(to, 0.4), opacity: 0 },
-                            ];
-                    const trip = load.animate(frames, { duration: halt ? 2300 : 1500, fill: 'both' });
-                    try {
-                        await trip.finished;
-                        load.remove();
-                        if (!halt) lines[one].setAttribute('class', '');
-                    } catch {
-                        // The story moved on without it.
-                    }
-                }
-
-                async function perform(all, mine) {
-                    const trips = [];
-                    let least = 0;
-                    for (const act of all) {
-                        if (act.told) told(act);
-                        if (act.hash) sign(act.hash, act.wrong);
-                        if (act.wrong) bars.github.classList.add('red');
-                        if (act.open) {
-                            map.classList.add('open');
-                            gates();
-                            least = 500;
-                        }
-                        if (act.one) {
-                            if (act.halt && act.one === 'one') bars.one.hidden = false;
-                            if (act.halt) bars[act.one].classList.add('red');
-                            trips.push(travel(act));
-                        }
-                        for (const one of act.busy ?? []) {
-                            who[one].classList.add('busy');
-                            least = 1300;
-                        }
-                    }
-                    await Promise.all([...trips, wait(least)]);
-                    if (mine !== turn) return;
-                    for (const one of all.flatMap((act) => act.busy ?? [])) who[one].classList.remove('busy');
-                }
-
-                async function run(n) {
-                    const mine = ++turn;
-                    const began = performance.now();
-                    at = n;
-                    begun = true;
-                    unpick();
-                    settle(n - 1);
-                    caption(n);
-                    buttons();
-                    for (const all of steps()[n].acts) {
-                        await perform(all, mine);
-                        if (mine !== turn) return;
-                    }
-                    settle(n);
-                    if (!playing) return;
-                    // Long enough to read what the step says.
-                    await wait(Math.max(900, steps()[n].text.length * 38 - (performance.now() - began)));
-                    if (mine !== turn || !playing) return;
-                    if (n + 1 < steps().length) return run(n + 1);
-                    playing = false;
-                    buttons();
-                }
-                function rest() {
-                    playing = false;
-                    turn += 1;
-                    settle(at);
-                    buttons();
-                }
-
-                function unpick() {
-                    if (picked) who[picked].classList.remove('picked');
-                    picked = null;
-                }
-                function pick(one) {
-                    const again = picked === one;
-                    rest();
-                    unpick();
-                    if (again) {
-                        caption(at);
-                        return buttons();
-                    }
-                    picked = one;
-                    who[one].classList.add('picked');
-                    const title = document.createElement('h3');
-                    title.textContent = nameOf(one);
-                    const facts = document.createElement('dl');
-                    for (const [name, words] of cards[one]) {
-                        const term = document.createElement('dt');
-                        term.textContent = name;
-                        const text = document.createElement('dd');
-                        text.textContent = words;
-                        facts.append(term, text);
-                    }
-                    says.replaceChildren(title, facts);
-                    if (one === 'proof') {
-                        const later = document.createElement('p');
-                        later.className = 'soon';
-                        later.textContent = soon;
-                        says.append(later);
-                    }
-                    buttons();
-                }
-
-                $('net-go').addEventListener('click', () => {
-                    if (picked) {
-                        unpick();
-                        caption(at);
-                        return buttons();
-                    }
-                    if (playing) return rest();
-                    playing = true;
-                    const over = at === steps().length - 1;
-                    run(begun && !over ? at + 1 : begun && over ? stories[story].from : at);
-                });
-                $('net-back').addEventListener('click', () => {
-                    playing = false;
-                    run(Math.max(0, at - 1));
-                });
-                $('net-next').addEventListener('click', () => {
-                    playing = false;
-                    run(Math.min(steps().length - 1, begun ? at + 1 : at));
-                });
-                for (const one of $('net-what').querySelectorAll('button')) {
-                    one.addEventListener('click', () => {
-                        story = one.dataset.story;
-                        playing = true;
-                        run(stories[story].from);
-                    });
-                }
-                for (const [one, button] of Object.entries(who)) button.addEventListener('click', () => pick(one));
-
-                settle(-1);
-                caption(0);
-                buttons();
-                place();
-                new ResizeObserver(place).observe(map);
-                document.fonts?.ready.then(place);
-
-                // It starts by itself once, when it comes into view, unless someone wants less motion.
-                const seen = new IntersectionObserver(
-                    ([entry]) => {
-                        if (!entry.isIntersecting) return;
-                        seen.disconnect();
-                        if (begun || picked || still.matches) return;
-                        playing = true;
-                        run(0);
-                    },
-                    { threshold: 0.6 },
-                );
-                seen.observe(map);
-            })();
+        <script type="module">
+            // The road weighs more than the rest of the page, so it comes once somebody gets near it.
+            const road = document.getElementById('road');
+            // Its room is kept from the start, so nothing below it moves.
+            road.classList.add('coming');
+            const near = new IntersectionObserver(
+                ([entry]) => {
+                    if (!entry.isIntersecting) return;
+                    near.disconnect();
+                    import('./road.js').catch(() => road.classList.remove('coming'));
+                },
+                { rootMargin: '800px' },
+            );
+            near.observe(road);
         </script>
 
         <script>

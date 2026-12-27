@@ -52,6 +52,8 @@ pub struct LoopRules {
     pub checks: Vec<String>,
     /// The AI reviewers that read every change, by name.
     pub reviewers: Vec<String>,
+    /// Every agent the rules have read a change once its checks passed, in the order they do.
+    pub readers: Vec<Reader>,
     pub requester_may_approve: bool,
     /// How many attempts a change gets, the first included.
     pub attempts: u32,
@@ -59,8 +61,38 @@ pub struct LoopRules {
     pub retries_checks: bool,
 }
 
+/// An agent that reads changes, by the name a run gives one.
+#[derive(Debug, Serialize)]
+pub struct Reader {
+    pub does: Reads,
+    /// What a reviewer's findings are known by.
+    pub name: Option<String>,
+    pub agent: String,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reads {
+    Review,
+    /// Only a change that touches one of the security lists.
+    Security,
+    Guide,
+}
+
 impl LoopRules {
     pub fn of(rules: &Rules) -> LoopRules {
+        let reviewers = rules.reviewers.iter().map(|named| Reader {
+            does: Reads::Review,
+            name: Some(named.name.clone()),
+            agent: named.agent.clone(),
+        });
+        let reader = |does: Reads, agent: &str| Reader {
+            does,
+            name: None,
+            agent: agent.to_string(),
+        };
+        let checker = rules.security.iter().map(|named| reader(Reads::Security, &named.agent));
+        let writer = rules.guide.iter().map(|named| reader(Reads::Guide, &named.agent));
         let mut protected = distinct(rules.scope.protected().map(|(_, pattern)| pattern.as_str().to_string()));
         protected.sort_by_key(|pattern| ALWAYS_PROTECTED.contains(&pattern.as_str()));
         LoopRules {
@@ -68,6 +100,7 @@ impl LoopRules {
             max_changed_files: rules.scope.max_changed_files(),
             checks: rules.checks.iter().map(|check| check.name.clone()).collect(),
             reviewers: rules.review.reviewers().into_iter().map(str::to_string).collect(),
+            readers: reviewers.chain(checker).chain(writer).collect(),
             requester_may_approve: rules.requester_may_approve,
             attempts: rules.review.attempts(),
             retries_checks: rules.automatic.retries_checks(),

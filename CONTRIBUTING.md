@@ -16,7 +16,7 @@ Thanks for helping. [docs/PLAN.md](docs/PLAN.md) lists what is still open. Tryin
 | `src/`, `resources/`, `database/` | The control plane, built on [Laravel Rust](https://github.com/laravel/rust) with Inertia and React |
 | [`images/`](images) | A pinned image for each agent's CLI |
 | [`docs/`](docs) | The guides, the design and every decision |
-| [`site/`](site) | The website |
+| [`site/`](site) | The website. The road on it is built from `resources/js/site/` with `npm run build:site` |
 
 ## Run it from the source
 
