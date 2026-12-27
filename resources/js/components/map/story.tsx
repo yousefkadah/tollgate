@@ -1,15 +1,29 @@
 import { Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
-import type { AgentRun, GatewayRequest, LoopRules, Project, RunEvent, RunStep, Team } from '../../types';
+import { agentName } from '../agents';
+import type {
+    AgentRun,
+    GatewayRequest,
+    LoopRules,
+    PartOf,
+    Project,
+    RunEvent,
+    RunStep,
+    ShownGuide,
+    Team,
+} from '../../types';
 import { Hash } from '../Layout';
+import type { UsingProject } from '../changes/UsedBy';
 import { readPatch } from '../changes/patch';
 import { type Checking, left, time } from '../checks/words';
-import { agentLogos } from '../logos';
+import type { RunLessons } from '../lessons/types';
 import { LinkPaths } from '../projects/LeftOut';
-import { OWN_COMPUTER, agentLabels, dollars } from '../rules/summary';
+import type { RunProof } from '../proof/words';
+import { OWN_COMPUTER, dollars } from '../rules/summary';
+import type { RunSecurity } from '../security/types';
 import { type Home, current, explain, headline, isHome } from '../takeHome/way';
-import { isDone, proofs, verdict } from '../teams/scenes';
+import { isDone, proofs, verdict } from '../teams/plan';
 import { tokens } from '../tokens';
 import { type Movement, type Place, hostNames, inWords, lasting } from './LoopScene';
 import type { NoteRow, Tone } from './drawing';
@@ -31,6 +45,8 @@ export interface Told {
     requester: { name: string; you: boolean };
     /** Who approved the change, in the order they did. */
     approvers: string[];
+    /** Whether the change comes to the person reading this once it is ready. */
+    mayDecide: boolean;
     canApprove: boolean;
     approvedByYou: boolean;
     /** How many approvals the change has, of how many it needs. Unknown until it is scored. */
@@ -38,6 +54,8 @@ export interface Told {
     declinedFor: string | null;
     /** The agents that share the task, when several do. */
     team: Team | null;
+    /** Which part of a team's task this is, on the page of one of its agents. */
+    part: PartOf | null;
     /** The attempt that answers the notes this one was sent back with. */
     next: { id: number; number: number } | null;
     /** The most model calls the page is sent. */
@@ -46,6 +64,16 @@ export interface Told {
     home?: Home | null;
     /** How far the checks are, while they run. */
     checking: Checking | null;
+    /** The security lists the change is about, and what a check of it said. */
+    security: RunSecurity | null;
+    /** An agent's explanation of the change, or how to get one. */
+    guide: ShownGuide | null;
+    /** The bug its task tells of on the old code and on the new, or how to see that. */
+    proof: RunProof | null;
+    /** What its agents were told by earlier runs. */
+    lessons: RunLessons | null;
+    /** The projects that use this one. */
+    usedBy: UsingProject[];
 }
 
 /** The part of the loop's rules that a step is about. */
@@ -119,11 +147,6 @@ export function lines(patch: string | null): { added: number; removed: number } 
         removed: files.reduce((sum, file) => sum + file.removed, 0),
     };
 }
-
-export const agentName = (agent: string) => (agent === OWN_COMPUTER ? 'Claude Code' : (agentLabels[agent] ?? agent));
-
-/** An agent's name where there is room for a word or two. */
-export const agentShort = (agent: string) => (agentLogos[agent] ? agentName(agent) : 'Your agent');
 
 const button =
     'flex min-h-10 flex-1 items-center justify-center rounded-lg bg-sign px-3 py-2 text-center text-sm font-medium text-white hover:bg-sign-deep';
@@ -466,9 +489,9 @@ function atWork(step: RunStep, told: Told, now: boolean, failed: boolean, why: s
         return {
             ...part,
             title: `${name} is working`,
-            text: talks
-                ? 'It edits the copy inside its sandbox, and reaches its model only through Tollgate’s gateway.'
-                : 'It edits the copy inside its sandbox.',
+            text: `It ${run.mode === 'analyze' ? 'only reads' : 'edits'} the copy inside its sandbox${
+                talks ? ', and reaches its model only through Tollgate’s gateway' : ''
+            }.`,
         };
     }
     return {

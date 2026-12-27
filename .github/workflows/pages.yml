@@ -5,6 +5,12 @@ on:
         branches: [main]
         paths:
             - 'site/**'
+            # The road on the page is the app's own.
+            - 'resources/js/**'
+            - 'resources/css/**'
+            - 'package.json'
+            - 'package-lock.json'
+            - 'vite.site.config.ts'
             - '.github/workflows/pages.yml'
     workflow_dispatch:
 
@@ -26,6 +32,15 @@ jobs:
             url: ${{ steps.deployment.outputs.page_url }}
         steps:
             - uses: actions/checkout@v7
+
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: 24
+
+            - name: Build the road
+              run: |
+                  npm ci
+                  npm run build:site
 
             - uses: actions/configure-pages@v6
 

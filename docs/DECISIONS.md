@@ -1745,3 +1745,33 @@ No dependency was added.
 **Trade-off:** it shows that one bug is gone, and nothing about what else the change does. It takes a little of a plan, and the computer has more to do while the checks run.
 
 See THREAT-MODEL.md, T63.
+
+## 0114 A task has a road of its own
+
+**Decided:** December 2026. Replaces the map of 0065 on a run's page and the small picture of a team (0088, 0089), and looks like the dashboard of 0108. What the page says about each step stays as it was.
+
+A run's page drew Tollgate in the middle and everything else around it. The owner found the dashboard's road clearer, because a road shows what comes next. They also wanted to see something the map had no place for: the agents that work on one task, and what goes from one to the next.
+
+**One road, in the order of the work.** It starts at the project's garage. Whoever works on the task has a yard beside it: the lead, the test writer, the coders. Those who work at the same time are across the road from each other. Then comes what every change meets: a house where Tollgate puts the parts together, the arch of the rules, the hall of the checks, a desk for each agent that reads the change, the person's gate, and the bridge to the code host or the folder. A run gets only what it has, so one agent alone has a short road. A part of a team's task ends where it joins the others, and a run that only reads ends at its person.
+
+**It shows what happened.** Where the trucks are, and how everyone stands, comes from the run's journal, its plan and the rules it started under. The trucks drive on when a step is done, and a person can go back to any step or play the run from its start.
+
+**Press an agent, and its card says what went through its hands:** what it got, which files it may change, what it handed over, where it worked and what it never sees. That last line is why one agent's word on another's work counts for something. The one that writes the tests never sees the code they are for, and no reader sees what another one said. The files it may change are the lists the server holds it to: one for each level of the rules that names any, and one for its part of a plan.
+
+**"What if" follows the run's own rules.** The agent changes a protected file, a test, or another agent's file. The code is wrong. The person sends it back. A line changes after the approval. The road plays what these rules do then, and says "This didn't happen" the whole time. It offers only what they have an answer for, and never what did happen. For a run that is still under way, **See how it will go** plays the rest of the way. While a team's plan waits, that follows every change a person makes to it.
+
+**Nobody approves on it,** as in 0108. Pressing the gate goes to that step, and the button stays beside the exact change.
+
+**The website draws its example with the same code.** `resources/js/site/` makes one file of the app's own road and a made-up task. The Pages workflow builds it, and the page loads it only when somebody comes near it. So the website can't show a road that Tollgate doesn't have.
+
+**A browser that can't draw it gets the flat map of 0065.** The names are part of the page, as in 0108, so they can be read out, pressed and tabbed to. Where two would cover each other, one moves and keeps a line to what it names. People who asked for less motion see each moment at once.
+
+We decided against:
+
+- **A network with Tollgate in the middle.** The website had one for a day. It shows who is connected with whom, which is almost the same for every task, and not what happens next.
+- **The same picture in every run,** with grey yards for agents it doesn't have. It would show what Tollgate can do, on a page that is about what was done. The what-if with a team is for that.
+- **A copy of the road for the website.** It would soon show something else.
+
+No dependency was added.
+
+**Trade-off:** about 2,700 lines draw one task, beside the 3,400 of the dashboard's road, and the two share what they can. The two pictures in `site/` are still copies, for the README and for browsers that can't draw the road.

@@ -20,6 +20,23 @@ export const norm = (a: Vec): Vec => {
 /** A matrix, a column on each line. */
 const rows = (...four: number[][]) => new Float32Array(four.flat());
 
+/** A look into the picture: from where, and which way. */
+export interface Ray {
+    from: Vec;
+    way: Vec;
+}
+
+/** How far along a look a box is, by its lowest and its highest corner. Infinitely far where it isn't. */
+export function meets({ from, way }: Ray, low: Vec, high: Vec): number {
+    let [near, far] = [0, Infinity];
+    for (const i of [0, 1, 2]) {
+        const [a, b] = [(low[i] - from[i]) / way[i], (high[i] - from[i]) / way[i]];
+        near = Math.max(near, Math.min(a, b));
+        far = Math.min(far, Math.max(a, b));
+    }
+    return near <= far ? near : Infinity;
+}
+
 export function multiply(a: Matrix, b: Matrix): Matrix {
     const out = new Float32Array(16);
     for (let c = 0; c < 4; c++) {

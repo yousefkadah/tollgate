@@ -49,6 +49,10 @@ export function wayBetween(from: Spot, to: Spot, standing: number[]): Leg[] | nu
     if (inLane && !east) return null;
     const legs: Leg[] = [];
     let start: Point = [from.x, from.z];
+    // Out of a garage and no further than its door needs no turn on the road.
+    if (from.leaves === 'forwards' && to.leaves === 'forwards' && from.x === to.x) {
+        return [{ points: [start, [to.x, to.z]], backwards: false }];
+    }
     const blocked = standing.some((x) => x > from.x + 1 && x < off - 1);
     const lane = !east || blocked ? WEST : EAST;
     if (from.leaves === 'backwards') {

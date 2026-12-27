@@ -8,6 +8,7 @@
         "dev:vite": "vp dev",
         "build": "vp build",
         "build:ssr": "vp build && vp build --ssr",
+        "build:site": "vp build --config vite.site.config.ts",
         "ssr": "node bootstrap/ssr/app.js",
         "types:check": "tsc --noEmit",
         "test": "vp test run",

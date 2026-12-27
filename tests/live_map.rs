@@ -8,9 +8,9 @@ use app::actions::agents::Agent;
 use app::actions::{journal, rules};
 use app::integrations::{DeliveryRecord, Outcome, OutcomeState};
 use app::models::{
-    AgentRun, ClaudeAccount, CodeHost, Improvement, ImprovementKind, ImprovementState, Integration, JobKind, JobStatus,
-    Organization, Project, Provider, ReviewDocument, ReviewerSpec, Role, RuleDocument, RuleStatus, RuleVersion,
-    RunMode, RunStatus, User, WorkerJob,
+    AgentRun, ClaudeAccount, CodeHost, GuideSpec, Improvement, ImprovementKind, ImprovementState, Integration, JobKind,
+    JobStatus, Organization, Project, Provider, ReviewDocument, ReviewerSpec, Role, RuleDocument, RuleStatus,
+    RuleVersion, RunMode, RunStatus, SecuritySpec, User, WorkerJob,
 };
 use app::support::artifacts::StoredAudit;
 use laravel::db::Json;
@@ -76,6 +76,7 @@ async fn a_run_shows_the_loop_its_own_rules_set(app: Application) -> laravel::Re
         RuleDocument {
             protected: vec!["tests/**".into(), ".github/**".into(), "tests/**".into()],
             max_changed_files: Some(20),
+            team_size: Some(2),
             review: Some(ReviewDocument {
                 attempts: Some(2),
                 reviewers: vec![ReviewerSpec {
@@ -87,6 +88,18 @@ async fn a_run_shows_the_loop_its_own_rules_set(app: Application) -> laravel::Re
                     approvals: 1,
                     role: None,
                 }],
+                security: Some(SecuritySpec {
+                    agent: "command".into(),
+                    image: None,
+                    command: vec!["true".into()],
+                    approvals: 1,
+                    role: None,
+                }),
+                guide: Some(GuideSpec {
+                    agent: "command".into(),
+                    image: None,
+                    command: vec!["true".into()],
+                }),
                 ..ReviewDocument::default()
             }),
             ..org_rules()
@@ -104,9 +117,20 @@ async fn a_run_shows_the_loop_its_own_rules_set(app: Application) -> laravel::Re
     );
     assert_eq!(texts(page.prop("loopRules.checks")), ["tests"]);
     assert_eq!(texts(page.prop("loopRules.reviewers")), ["security"]);
+    assert_eq!(
+        page.prop("loopRules.readers"),
+        Some(&json!([
+            { "does": "review", "name": "security", "agent": "command" },
+            { "does": "security", "name": null, "agent": "command" },
+            { "does": "guide", "name": null, "agent": "command" },
+        ])),
+        "everyone the rules have read a change, in the order they do"
+    );
     page.equals("loopRules.max_changed_files", 20)
         .equals("loopRules.requester_may_approve", true)
         .equals("loopRules.attempts", 2)
+        .equals("loopRules.team_size", 2)
+        .equals("loopRules.test_writer", false)
         .equals("week", Value::Null);
 
     // New rules are for new runs. This one keeps the loop it started with.
@@ -134,6 +158,44 @@ async fn a_run_shows_the_loop_its_own_rules_set(app: Application) -> laravel::Re
     Ok(())
 }
 
+// Acceptance (V42): the card of an agent says which files it may change, so the page is told
+// every list of the rules that limits that, and whether there is one at all.
+#[laravel::test(app = common::app)]
+async fn a_run_shows_where_its_agents_may_write(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let repo = demo_repo(&mut scratch);
+    let cases = [
+        (None, Value::Null),
+        // The whole project is no limit.
+        (Some(vec!["**"]), json!([])),
+        (Some(vec!["src/**", "docs/**"]), json!([["src/**", "docs/**"]])),
+    ];
+    for (writable, shown) in cases {
+        let organization = Organization::factory().create().await?;
+        let project = project(&organization, &repo, &["true"]).await?;
+        let engineer = member(&organization, Role::Engineer).await?;
+        let version = common::active_rules(
+            &organization,
+            RuleDocument {
+                writable: writable.map(|paths| paths.into_iter().map(String::from).collect()),
+                ..org_rules()
+            },
+        )
+        .await?;
+        let mut working = run(&project, &engineer, "At work", RunStatus::Running, &["sealed"]).await?;
+        update!(working {
+            rule_version_ids: Json(vec![version.id])
+        })
+        .await?;
+        let page = app.get(format!("/runs/{}", working.id)).acting_as(&engineer).await;
+        page.assert_ok()
+            .assert_inertia()
+            .equals("loopRules.writable", shown)
+            .equals("loopRules.team_size", 4);
+    }
+    Ok(())
+}
+
 #[laravel::test(app = common::app)]
 async fn a_run_whose_rules_no_longer_read_still_opens(app: Application) -> laravel::Result<()> {
     let mut scratch = Scratch::new();
@@ -153,7 +215,10 @@ async fn a_run_whose_rules_no_longer_read_still_opens(app: Application) -> larav
     assert!(rules::for_run(&stopped).await.is_err());
 
     let page = app.get(format!("/runs/{}", stopped.id)).acting_as(&engineer).await;
-    page.assert_ok().assert_inertia().equals("loopRules", Value::Null);
+    page.assert_ok()
+        .assert_inertia()
+        .equals("loopRules", Value::Null)
+        .equals("mayDecide", false);
     Ok(())
 }
 

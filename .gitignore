@@ -15,6 +15,7 @@
 /node_modules
 /public/build
 /public/hot
+/site/road.js
 /storage/framework/sessions/
 /storage/tollgate
 /target

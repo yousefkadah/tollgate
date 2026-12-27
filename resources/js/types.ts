@@ -418,18 +418,37 @@ export interface AgentRun {
     created_at: string;
 }
 
+/** An agent the rules have read every change. */
+export interface ChangeReader {
+    does: 'review' | 'security' | 'guide';
+    /** What a reviewer's findings are known by. */
+    name: string | null;
+    agent: string;
+}
+
 /** What a run's rules make of its loop, for its page to show. */
 export interface LoopRules {
     /** The rules' own paths, then the ones Tollgate always protects. */
     protected: string[];
+    /**
+     * Where the run's agent may write, one list for each level that limits it. A path needs a place
+     * in every list. Null when they leave it nowhere.
+     */
+    writable: string[][] | null;
     max_changed_files: number | null;
     checks: string[];
     reviewers: string[];
+    /** Every agent that reads a change once its checks passed, in the order they do. */
+    readers: ChangeReader[];
     requester_may_approve: boolean;
     /** How many attempts a change gets, the first included. */
     attempts: number;
     /** Whether a change whose required checks failed is tried again by itself. */
     retries_checks: boolean;
+    /** How many agents may share a task. */
+    team_size: number;
+    /** Whether they leave a test writer somewhere to write. */
+    test_writer: boolean;
 }
 
 /** The last attempt at a change before this one, from the same source. */

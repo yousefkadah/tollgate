@@ -1,4 +1,5 @@
 import type { RoadRun, Station } from './runs';
+import { type Ray, meets } from './shapes';
 
 /*
  * The road runs from west to east: x grows towards the code host, z towards the person looking.
@@ -190,40 +191,73 @@ export type PlaceKey =
     | `project:${number}`
     | `host:${number}`;
 
+/** Something that stands on the ground: its west, north, east and south, and how high it is. */
+export type Block = [number, number, number, number, number];
+
 export interface Area {
     key: PlaceKey;
     /** The ground it takes, as west, north, east and south. */
     ground: [number, number, number, number];
     /** Where its name stands. */
     label: [number, number, number];
+    /** What stands there, for a press on a wall or a roof. */
+    stands?: Block[];
 }
+
+/** The room each kind of building takes, by its middle. */
+export const STANDS = {
+    garage: (x: number): Block[] => [[x - 3.3, -13.7, x + 3.3, -7.1, 4]],
+    rules: (x: number): Block[] => [[x - 0.45, -3.75, x + 0.45, 3.75, 5.1]],
+    checks: (x: number): Block[] => [[x - 3.6, -4.2, x + 3.6, 3.9, 4.5]],
+    gate: (x: number): Block[] => [
+        [x - 1.8, -4.5, x + 1.8, 4.5, 6.1],
+        [x - 1.6, 4.5, x + 1.2, 6.7, 2.4],
+    ],
+    host: (x: number): Block[] => [[x - 5.1, -13.5, x + 5.1, -8.5, 5]],
+};
 
 /** The ground of every place, for clicks and for the frame around the one that is picked. */
 export function areasOf(layout: Layout): Area[] {
     const garages = layout.garages.map((id, index): Area => {
         const x = garageX(index, layout.garages.length);
-        return { key: `project:${id}`, ground: [x - 3.05, -13.7, x + 3.05, -3.3], label: [x, 5, -10.4] };
+        const ground: Area['ground'] = [x - 3.05, -13.7, x + 3.05, -3.3];
+        return { key: `project:${id}`, ground, label: [x, 5, -10.4], stands: STANDS.garage(x) };
     });
     const hosts = layout.hosts.map((_, index): Area => {
         const [north, south] = index === 0 ? [-13.4, -3.3] : [3.3, 13.4];
         const label: Area['label'] = index === 0 ? [HOST_X, 6, -12] : [HOST_X, 0, 14.4];
-        return { key: `host:${index}`, ground: [HOST_X - 5.5, north, HOST_X + 5.5, south], label };
+        const ground: Area['ground'] = [HOST_X - 5.5, north, HOST_X + 5.5, south];
+        return { key: `host:${index}`, ground, label, stands: index === 0 ? STANDS.host(HOST_X) : undefined };
     });
     return [
         ...garages,
         ...hosts,
         { key: 'sandboxes', ground: [BAYS[0] - 3.2, 4.9, BAYS[3] + 3.2, 13.2], label: [-9.45, 0, 14.6] },
         { key: 'back', ground: [LOT.west, LOT.north - 0.3, LOT.east, LOT.south], label: [LOT.x, 0, 14.4] },
-        { key: 'rules', ground: [ARCH - 0.8, -4, ARCH + 0.8, 4], label: [ARCH, 5.4, 0] },
-        { key: 'checks', ground: [HALL - 3.6, -4, HALL + 3.6, 4.4], label: [HALL, 5, -4.4] },
-        { key: 'gate', ground: [WAITING.west - 0.1, WAITING.north - 0.4, GATE + 2.2, 6.6], label: [GATE, 6.6, 0] },
+        { key: 'rules', ground: [ARCH - 0.8, -4, ARCH + 0.8, 4], label: [ARCH, 5.4, 0], stands: STANDS.rules(ARCH) },
+        {
+            key: 'checks',
+            ground: [HALL - 3.6, -4, HALL + 3.6, 4.4],
+            label: [HALL, 5, -4.4],
+            stands: STANDS.checks(HALL),
+        },
+        {
+            key: 'gate',
+            ground: [WAITING.west - 0.1, WAITING.north - 0.4, GATE + 2.2, 6.6],
+            label: [GATE, 6.6, 0],
+            stands: STANDS.gate(GATE),
+        },
     ];
 }
 
-/** The place at a point on the ground, if there is one. */
-export function areaAt(areas: Area[], x: number, z: number): PlaceKey | null {
-    const found = areas.find(
-        ({ ground: [west, north, east, south] }) => x >= west && x <= east && z >= north && z <= south,
-    );
-    return found?.key ?? null;
+/** The first thing a look into the picture meets: a building, or else the ground of a place. */
+export function pressed<Of extends Pick<Area, 'ground' | 'stands'>>(areas: Of[], ray: Ray): Of | null {
+    let [near, found]: [number, Of | null] = [Infinity, null];
+    for (const area of areas) {
+        for (const [west, north, east, south, high] of [[...area.ground, 0], ...(area.stands ?? [])]) {
+            const far = meets(ray, [west, 0, north], [east, high, south]);
+            if (far < near) [near, found] = [far, area];
+        }
+    }
+    return found;
 }

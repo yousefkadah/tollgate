@@ -109,7 +109,14 @@ The **project switcher** at the top of the menu narrows every page to one projec
 
 ### A run's page
 
-It draws the run on a map: where its agent is, what happened at each step, and beside it what its own rules set, such as the paths it never touches, the checks it must pass, who approves it and how many attempts it gets. Pick any step to go back to it, or play the run from its start. The page refreshes itself while the run is in progress.
+It draws the task as a road of its own (*next release*; 1.3 has a map). Everyone who works on it has a yard, in the order they work. Trucks carry the work from one to the next, under your rules and through your checks to your gate, and on to your code host. The page refreshes itself while the run is in progress.
+
+- **Press an agent** to see what it got, which files it may change, what it handed over and what it never sees.
+- **Pick any step** to go back to it, or press **Play from the start** to watch the run again.
+- **See how it will go** plays the rest of a run that is still under way.
+- **What if** plays what this run's rules would do: an agent changes a protected file, the code is wrong, you send it back, or a line changes after your yes.
+
+Beside the step you look at stands what the run's rules set, such as the paths it never touches, the checks it must pass, who approves it and how many attempts it gets. You approve further down, beside the exact change, never on the road.
 
 ### Ask AI on any page
 
@@ -162,7 +169,7 @@ Pick it when you start a run, or name it with `--agent`:
 One agent is best for a small task. For a big one that splits well, such as an API, its page and its docs, choose **A team** when you start a run.
 
 1. **The lead plans.** One agent reads the code and splits the task into parts. Each part has a task and the only files its agent may change. The lead can change nothing itself.
-2. **You start the plan.** Its page shows who would do what. Press **See how it will go** to watch it on the picture first. Change a part, take one out, add one, or let one agent do it all. Starting the plan approves no code. If you'd rather not be asked, choose **Start at once**.
+2. **You start the plan.** Its page shows who would do what. Press **See how it will go** to watch it play out first. Change a part, take one out, add one, or let one agent do it all. Starting the plan approves no code. If you'd rather not be asked, choose **Start at once**.
 3. **The agents work,** at the same time where the plan lets them, each in its own sealed copy with every other file locked. Agents of a later step see what the earlier ones made and what they said.
 4. **You approve one change.** Tollgate joins the parts itself, holds the whole change to your rules, runs every check on all of it, and asks you once.
 

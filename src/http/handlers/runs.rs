@@ -490,17 +490,20 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
     } else {
         (None, Vec::new(), None)
     };
-    let can_approve = awaiting
-        && user.can(AgentRunPolicy::approve, &agent_run).await?
-        && stages::may_approve(&agent_run, &user).await?;
-    let may_decide = awaiting && user.can(AgentRunPolicy::approve, &agent_run).await?;
-    let can_decline = may_decide;
+    let decides = user.can(AgentRunPolicy::approve, &agent_run).await?;
+    let can_approve = awaiting && decides && stages::may_approve(&agent_run, &user).await?;
+    let can_decline = awaiting && decides;
     let can_stop = stages::may_stop(agent_run.status) && user.can(AgentRunPolicy::stop, &agent_run).await?;
     // The page still shows a run whose rules no longer read; sending back checks them itself.
     let in_force = rules::for_run(&agent_run).await.ok();
+    // Whether the change comes to them, which the page says long before there is one.
+    let may_decide = decides
+        && in_force
+            .as_ref()
+            .is_some_and(|rules| stages::is_theirs(&agent_run, rules, &user));
     let review = in_force.as_ref().map(|rules| &rules.review);
     let attempt = u32::try_from(agent_run.attempt).unwrap_or(u32::MAX);
-    let can_send_back = may_decide && review.is_some_and(|review| review.may_send_back(attempt));
+    let can_send_back = can_decline && review.is_some_and(|review| review.may_send_back(attempt));
     let max = review.map_or(DEFAULT_ATTEMPTS, |review| review.attempts());
     // Why Tollgate didn't try this change again by itself, where the rules would have.
     let not_retried = events
@@ -605,6 +608,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             patch,
             before => attempt_before(&agent_run).await?,
             code,
+            mayDecide => may_decide,
             canApprove => can_approve,
             canDecline => can_decline,
             canStop => can_stop,

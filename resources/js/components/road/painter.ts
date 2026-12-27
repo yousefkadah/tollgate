@@ -8,9 +8,19 @@ import { CORNER, type Matrix, type Shape, type Vec, at, dot, look, multiply, nor
 const MOST_LAMPS = 12;
 const SHADOWS = 2048;
 const SUN = norm([-0.52, 0.92, 0.5]);
-const MIDDLE: Vec = [12.4, 0, 0];
-const SHADE = multiply(parallel(46, 34, 10, 170), look([MIDDLE[0] + SUN[0] * 85, SUN[1] * 85, SUN[2] * 85], MIDDLE));
 export const STILL = at(0, 0, 0);
+
+/** The part of the ground a road takes: its middle, and how far it reaches from there. */
+export interface Land {
+    x: number;
+    half: number;
+}
+
+/** The land as the sun sees it. */
+function shadeOf({ x, half }: Land): Matrix {
+    const [wide, high] = [Math.max(46, 0.7 * half + 12), Math.max(34, 0.57 * half + 9)];
+    return multiply(parallel(wide, high, 10, 170), look([x + SUN[0] * 85, SUN[1] * 85, SUN[2] * 85], [x, 0, 0]));
+}
 
 const SOLID = `#version 300 es
 layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec3 c; layout(location=3) in float m;
@@ -24,7 +34,7 @@ void main() {
 const SURFACE = `#version 300 es
 precision highp float; precision highp sampler2DShadow;
 in vec3 w, N, C; flat in int kind; in vec4 S; out vec4 o;
-uniform sampler2DShadow shade; uniform vec3 sun, back; uniform float night, time; uniform int lamps; uniform vec3 lamp[${MOST_LAMPS}];
+uniform sampler2DShadow shade; uniform vec3 sun, back, land; uniform float night, time; uniform int lamps; uniform vec3 lamp[${MOST_LAMPS}];
 vec3 lin(vec3 c) { return pow(c, vec3(2.2)); }
 float lit(vec3 n) {
     vec3 q = S.xyz / S.w * .5 + .5;
@@ -54,7 +64,7 @@ void main() {
     if (kind == 1) dark = mix(dark, lin(vec3(1., .84, .50)), .82);
     if (kind == 3) { day = base * 1.02; dark = base * 1.12; }
     vec3 c = mix(day, dark, night);
-    c = mix(c, back, smoothstep(48., 92., distance(w.xz, vec2(${MIDDLE[0]}, 0.))));
+    c = mix(c, back, smoothstep(land.y, land.z, distance(w.xz, vec2(land.x, 0.))));
     o = vec4(pow(c, vec3(1. / 2.2)), 1.);
 }`;
 
@@ -93,6 +103,7 @@ export interface Picture {
     /** From 0, day, to 1. */
     night: number;
     time: number;
+    land: Land;
     ground: string;
     lamps: [number, number][];
     things: Thing[];
@@ -213,6 +224,12 @@ export class Painter {
         this.gl.deleteBuffer(buffer);
     }
 
+    /** Takes a picture down, with the piece it is on. Two of them may share the picture. */
+    takeDown({ image, model }: Decal) {
+        this.gl.deleteTexture(image);
+        this.forget(model);
+    }
+
     /** A picture drawn on a canvas of its own. */
     image(width: number, height: number, draw: (paper: CanvasRenderingContext2D) => void): WebGLTexture {
         const { gl } = this;
@@ -252,8 +269,9 @@ export class Painter {
         gl.drawArrays(gl.TRIANGLES, 0, model.corners);
     }
 
-    draw({ view, night, time, ground, lamps, things, decals }: Picture) {
+    draw({ view, night, time, land, ground, lamps, things, decals }: Picture) {
         const { gl, solid, depth, flat, shadow } = this;
+        const shade = shadeOf(land);
         gl.enable(gl.DEPTH_TEST);
         gl.disable(gl.BLEND);
         gl.depthMask(true);
@@ -261,7 +279,7 @@ export class Painter {
         gl.viewport(0, 0, SHADOWS, SHADOWS);
         gl.clear(gl.DEPTH_BUFFER_BIT);
         depth.use();
-        gl.uniformMatrix4fv(depth.at('VP'), false, SHADE);
+        gl.uniformMatrix4fv(depth.at('VP'), false, shade);
         for (const thing of things) if (!thing.flat) this.put(depth, thing.model, thing.where);
 
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -272,9 +290,11 @@ export class Painter {
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         solid.use();
         gl.uniformMatrix4fv(solid.at('VP'), false, view);
-        gl.uniformMatrix4fv(solid.at('SP'), false, SHADE);
+        gl.uniformMatrix4fv(solid.at('SP'), false, shade);
         gl.uniform3fv(solid.at('sun'), SUN);
         gl.uniform3fv(solid.at('back'), back);
+        // Past the road everything fades into the ground's own color.
+        gl.uniform3f(solid.at('land'), land.x, land.half + 11, land.half + 55);
         gl.uniform1f(solid.at('night'), night);
         gl.uniform1f(solid.at('time'), time);
         const lit = lamps.slice(0, MOST_LAMPS);

@@ -3,23 +3,20 @@ import { useState } from 'react';
 import type { PlannedPart, TeamPlan } from '../../types';
 import { Icon } from '../icons';
 import { PathList } from '../rules/fields';
-import { coders, stepsOf, without } from './scenes';
+import { coders, stepsOf, without } from './plan';
 
 /** Changes who does what. The trust core reads the plan again before any agent starts. */
 export function PlanEditor({
     plan,
     onChange,
     most,
-    selected,
 }: {
     plan: TeamPlan;
     onChange: (plan: TeamPlan) => void;
     /** The most agents the rules let share a task. */
     most: number;
-    /** The part whose card is open to begin with. */
-    selected: number | null;
 }) {
-    const [open, setOpen] = useState<number>(selected ?? 0);
+    const [open, setOpen] = useState(0);
     const { parts } = plan;
     const change = (index: number, part: Partial<PlannedPart>) =>
         onChange({ ...plan, parts: parts.map((one, place) => (place === index ? { ...one, ...part } : one)) });

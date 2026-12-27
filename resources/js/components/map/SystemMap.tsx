@@ -1,6 +1,7 @@
 import { Link } from '@inertiajs/react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
+import { agentShort } from '../agents';
 import { Icon } from '../icons';
 import { ago } from '../progress';
 import { hostNames } from './LoopScene';
@@ -25,7 +26,6 @@ import {
     Tower,
     Way,
 } from './drawing';
-import { agentShort } from './story';
 import { type PlacedRun, type SystemMapData, type WaitingRef, MOST, doing } from './system';
 import { agentLogos } from '../logos';
 

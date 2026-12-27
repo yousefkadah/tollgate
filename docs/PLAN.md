@@ -918,11 +918,24 @@ Tollgate is stable since 1.0, and what people read first now says so. How the ag
 - [x] The README is short and shows the network at work, and the manual has a place of its own, [GUIDE.md](GUIDE.md), which every download brings along
 - [x] A new website with a simulator: one task goes through the network, and everyone in it shows what they get and what they never see
 - [x] It also shows what happens when an agent edits a test, when the fix is wrong, and when a line changes after the approval
-- [ ] The same in Tollgate itself, live, drawn from a person's own runs
+- [x] The same in Tollgate itself, live, drawn from a person's own runs: every run has a road, with a yard for everyone who works on its task, what each got and gave, and what would happen if something went wrong (0114)
+- [x] The website shows that road too, with a made-up task and Tollgate's own code
+- [ ] Tried by the person it is for, on their own run
+- [ ] A release with V42
 
 Acceptance tests:
 
 - [x] Every command and setting the guide names is there (`tests/promise.rs`)
+- [x] Everyone who works on a task, and nobody else, has a place on its road, in the order of the work (`resources/js/components/task/track.test.ts`, `resources/js/components/task/cast.test.ts`)
+- [x] A card says what an agent got, may change, handed over and never sees, and claims nothing the run doesn't say (`resources/js/components/task/cast.test.ts`)
+- [x] The road is where the run is, and every truck drives the whole way when it plays (`resources/js/components/task/moments.test.ts`)
+- [x] What could happen follows the run's own rules, and is never what did happen (`resources/js/components/task/whatif.test.ts`)
+- [x] What is left of a run, or of a plan that waits, plays up to the gate (`resources/js/components/task/whatif.test.ts`)
+- [x] No name covers another or a button, and the whole road is in view at every size (`resources/js/components/road/labels.test.ts`, `resources/js/components/task/models.test.ts`)
+- [x] On a phone the view stays with the trucks, and nothing moves for whoever asked for less motion (`resources/js/components/task/TaskStage.test.ts`)
+- [x] The page gets everyone the rules have read a change, in their order, and every list of theirs that limits where an agent may write (`tests/live_map.rs`, `tests/teams.rs`, `tests/test_writer.rs`)
+- [x] Nobody is told that a change comes to them who may not approve it (`resources/js/components/task/whatif.test.ts`, `tests/approvals.rs`)
+- [x] The website has words for every moment of its task (`resources/js/site/task.test.ts`)
 
 ## Open questions
 

@@ -312,6 +312,7 @@ async fn a_team_makes_one_change_with_one_approval(app: Application) -> laravel:
         .equals("part.title", "The readme")
         .equals("part.number", 2)
         .equals("part.of", 3)
+        .equals("loopRules.writable", json!([["README.md"]]))
         .equals("canApprove", false);
     Ok(())
 }
