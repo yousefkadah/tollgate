@@ -51,20 +51,9 @@ AI agents made writing code faster and trusting it slower. Reviews pile up, nobo
 
 ## How a change gets through
 
-[Follow one task through the network](https://yousefkadah.github.io/tollgate/#network) on the website: who works on it, what each one sees, and what stops it. In short:
+[![One task goes through the network. Tollgate stands in the middle, and every road leads to it: from you, the lead, the test writer, two coders, your checks, the security check and GitHub. The road to GitHub opens only when you approved one exact change.](site/network.svg)](https://yousefkadah.github.io/tollgate/#network)
 
-```mermaid
-flowchart LR
-    task([Your task]) --> seal[Seal the source<br>and the rules]
-    seal --> agent[Agent works<br>in a sandbox]
-    agent --> scope{Only what the<br>rules allow?}
-    scope -- no --> stopped([Stopped])
-    scope -- yes --> checks[Your checks, in<br>a fresh sandbox]
-    checks -- fail --> stopped
-    checks -- pass --> you{{You approve<br>one exact change}}
-    you -- "Send it back" --> agent
-    you --> request([Pull request])
-```
+*[Play it yourself](https://yousefkadah.github.io/tollgate/#network) on the website: see what each one gets and never sees, and what happens when an agent edits a test, the fix is wrong, or a line changes after your yes.*
 
 1. **Rules.** They come from the organization, the team and the project. A lower level can only tighten them.
 2. **Seal.** The exact source the agent starts from is recorded and hashed.

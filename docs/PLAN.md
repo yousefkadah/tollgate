@@ -915,7 +915,7 @@ Acceptance tests:
 
 Tollgate is stable since 1.0, and what people read first now says so. How the agents, the checks and the person work together is something to play with, not a wall of text.
 
-- [x] The README is short, and the manual has a place of its own, [GUIDE.md](GUIDE.md), which every download brings along
+- [x] The README is short and shows the network at work, and the manual has a place of its own, [GUIDE.md](GUIDE.md), which every download brings along
 - [x] A new website with a simulator: one task goes through the network, and everyone in it shows what they get and what they never see
 - [x] It also shows what happens when an agent edits a test, when the fix is wrong, and when a line changes after the approval
 - [ ] The same in Tollgate itself, live, drawn from a person's own runs
