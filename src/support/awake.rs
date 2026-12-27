@@ -1,6 +1,7 @@
 //! A computer that falls asleep stops whatever runs on it. A Mac does so by itself after a while
 //! without a person, so Tollgate keeps it from that while an agent or checks are at work on it.
-//! Nothing keeps a Mac awake whose lid is closed, so whoever waits is told to leave it open.
+//! Nothing keeps a Mac awake whose lid is closed or whose battery is empty, so whoever waits is told
+//! to leave it open and to plug it in.
 
 use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
@@ -52,12 +53,34 @@ pub fn is_kept() -> bool {
 /// Whether this is a Mac that sleeps once its lid is closed: one with a battery.
 pub fn has_lid() -> bool {
     static LID: OnceLock<bool> = OnceLock::new();
-    *LID.get_or_init(|| {
-        cfg!(target_os = "macos")
-            && Command::new(KNOWS_THE_BATTERY)
-                .args(["-g", "batt"])
-                .stdin(Stdio::null())
-                .output()
-                .is_ok_and(|told| String::from_utf8_lossy(&told.stdout).contains("InternalBattery"))
-    })
+    *LID.get_or_init(|| battery().contains("InternalBattery"))
+}
+
+/// How much is left in this Mac's battery, in percent, while nothing charges it. Checks are hard
+/// work, and a Mac that runs out of power stops them, awake or not.
+pub fn on_battery() -> Option<u8> {
+    has_lid().then(battery).as_deref().and_then(left_in)
+}
+
+/// The same, in what `pmset -g batt` says.
+pub fn left_in(told: &str) -> Option<u8> {
+    let (source, batteries) = told.split_once('\n')?;
+    if !source.contains("'Battery Power'") {
+        return None;
+    }
+    let (before, _) = batteries.split_once('%')?;
+    before.rsplit(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+}
+
+/// What this Mac says about its battery: nothing, anywhere else.
+fn battery() -> String {
+    if !cfg!(target_os = "macos") {
+        return String::new();
+    }
+    let told = Command::new(KNOWS_THE_BATTERY)
+        .args(["-g", "batt"])
+        .stdin(Stdio::null())
+        .output();
+    told.map(|told| String::from_utf8_lossy(&told.stdout).into_owned())
+        .unwrap_or_default()
 }

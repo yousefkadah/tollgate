@@ -52,7 +52,12 @@ async fn a_wrong_confirmation_code_is_rejected_and_a_correct_one_resumes_the_wor
         .form([("code", fixture.code.to_uppercase().as_str())])
         .await
         .assert_redirect()
-        .assert_valid(&["code"]);
+        .assert_valid(&["code"])
+        // The project is a folder, where nothing is delivered by itself.
+        .assert_session_has(
+            "status",
+            "Approved. What is left to do is below: the change isn't in the folder yet.",
+        );
 
     common::to_its_end(&workflow)
         .await

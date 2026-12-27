@@ -20,6 +20,7 @@ use app::models::{
     WorkerJob, WorkerLocation,
 };
 use app::support::artifacts::{StoredCheck, StoredReport};
+use app::support::awake;
 use app::workers::coordinator;
 use laravel::model::{create, update};
 use laravel::task;
@@ -215,7 +216,9 @@ async fn the_page_says_which_check_runs_and_how_long_is_left(app: Application) -
     assert_eq!(said["asleep_seconds"], 0);
     // Nothing keeps this computer awake here, so nobody is told about its lid.
     let page = app.get(format!("/runs/{}", run.id)).acting_as(&here.engineer).await;
-    page.assert_inertia().equals("lidOpen", false);
+    page.assert_inertia()
+        .equals("lidOpen", false)
+        .equals("battery", Value::Null);
 
     // The dashboard says it on the run, and so does Tollgate to the person's own Claude Code.
     let page = app.get("/dashboard").acting_as(&here.engineer).await;
@@ -647,6 +650,21 @@ async fn a_terminal_left_open_says_how_the_checks_went() -> laravel::Result<()> 
     drop(app);
     place.gone();
     Ok(())
+}
+
+// Run 8 took its Mac from 49% to 15%, and nothing said a word.
+#[test]
+fn a_mac_on_battery_is_told_apart() {
+    let on_battery = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=38338659)\t24%; discharging; 1:02 remaining present: true\n";
+    assert_eq!(awake::left_in(on_battery), Some(24));
+    // Plugged in, it is fine however little is left.
+    let charging =
+        "Now drawing from 'AC Power'\n -InternalBattery-0 (id=38338659)\t9%; charging; 0:34 remaining present: true\n";
+    assert_eq!(awake::left_in(charging), None);
+    // A Mac without a battery, and one whose answer is something else.
+    assert_eq!(awake::left_in("Now drawing from 'AC Power'\n"), None);
+    assert_eq!(awake::left_in("Now drawing from 'Battery Power'\n"), None);
+    assert_eq!(awake::left_in(""), None);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 
-import { type CheckSoFar, type Checking, headline, isFresh, left, shares, time } from './words';
+import { type CheckSoFar, type Checking, headline, isFresh, left, onBattery, shares, time } from './words';
 
 const check = (name: string, state: CheckSoFar['state'], more: Partial<CheckSoFar> = {}): CheckSoFar => ({
     name,
@@ -91,5 +91,15 @@ describe('how far the checks are', () => {
             worker: { name: 'build-1', seconds: 90 },
         });
         expect(shares(worker).map(({ done }) => done)).toEqual([1, 0.5]);
+    });
+});
+
+describe('a Mac on its battery', () => {
+    it('is told to be plugged in, and now when little is left', () => {
+        expect(onBattery(49, 'the checks stop')).toContain('at 49%');
+        expect(onBattery(49, 'the checks stop')).not.toContain('stop');
+        expect(onBattery(15, 'the checks stop')).toBe(
+            'Plug this Mac in. Its battery is at 15%, and the checks stop if it runs out.',
+        );
     });
 });

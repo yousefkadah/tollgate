@@ -6,6 +6,7 @@ import {
     type HomeKey,
     type Host,
     aboutForm,
+    aboutWhole,
     current,
     explain,
     headline,
@@ -28,6 +29,8 @@ const home = (done: number, keys: HomeKey[] = ['folder', 'committed', 'pushed', 
     host: 'github',
     unlike: [],
     next: null,
+    whole: null,
+    back: null,
     unread: null,
 });
 
@@ -107,4 +110,14 @@ test('the way turns off the main road and joins it where the change is merged', 
 test('many files are counted', () => {
     expect(named(['a', 'b'])).toBe('a, b');
     expect(named(['a', 'b', 'c', 'd', 'e', 'f'])).toBe('a, b, c, d and 2 more');
+});
+
+test('the one command says that it asks first, and what it does once the request is there', () => {
+    for (const done of [0, 1, 2]) expect(aboutWhole(home(done))).toContain('asks before');
+    expect(aboutWhole(home(3))).toContain('back to develop');
+    expect(aboutWhole(home(3))).toContain('asks GitHub');
+    // Without a remote nobody is there to ask.
+    expect(aboutWhole({ ...home(2, ['folder', 'committed', 'merged']), remote: null, host: null })).toContain(
+        'asks before',
+    );
 });

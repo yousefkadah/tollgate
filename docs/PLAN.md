@@ -808,7 +808,7 @@ Acceptance tests:
 - [x] On the code host it says what is left in three steps, because the open form was taken for the request itself (`resources/js/components/takeHome/way.test.ts`)
 - [x] Files that aren't as they were approved are named
 - [x] The map, the helper and the texts about a delivered change say the same
-- [ ] Tried by the person it is for, on their own run
+- [x] Tried by the person it is for, on their own run: from the approval to the merge on GitHub, on 27 December 2026
 - [x] A release with V37: [v1.3.0](https://github.com/yousefkadah/tollgate/releases/tag/v1.3.0)
 
 Acceptance tests:
@@ -828,7 +828,8 @@ Acceptance tests:
 - [x] After a change is handed over, the checks need no terminal
 - [x] A Mac stays awake while a run works on it, and its person is told to leave the lid open
 - [x] Checks that stand still, or stood still while the computer slept, say so
-- [ ] Tried by the person it is for, on their own run
+- [x] Tried by the person it is for, on their own run: 15 minutes of checks, with "about 14 min left" at the start, on 27 December 2026
+- [ ] A real run on a Mac that falls asleep or is closed meanwhile
 - [x] A release with V38: [v1.3.0](https://github.com/yousefkadah/tollgate/releases/tag/v1.3.0)
 
 Acceptance tests:
@@ -841,6 +842,26 @@ Acceptance tests:
 - [x] The checks go on after the terminal is closed or Ctrl+C is pressed, and one left open says how they went (`tests/while_checks_run.rs`)
 - [x] Checks that no program waits for any more end (`tests/while_checks_run.rs`)
 - [x] Nothing is guessed that can't be known, and the bar is never full before a check is done (`resources/js/components/checks/words.test.ts`)
+
+### V39 One command to the merge
+
+- [x] `tollgate:take-home` goes from the approval to the merge and asks before each step (0111)
+- [x] The terminal of `tollgate:claude` waits for the approval and goes on with it
+- [x] The folder goes back to the main branch at the end, and the page says so while it hasn't
+- [x] A Mac on battery is told to be plugged in while a run works on it
+- [ ] Tried by the person it is for, on their own run
+- [ ] A release with V39
+
+Acceptance tests:
+
+- [x] One command takes the change onto its branch, commits, merges and removes the branch, each after a yes (`tests/after_approval.rs`)
+- [x] It goes on where it was left, sees a merge on the code host after a fetch, and brings the folder back with what is new there (`tests/after_approval.rs`)
+- [x] Where nobody answers it does nothing, at any step (`tests/after_approval.rs`)
+- [x] It asks before it takes on files that nobody approved like that (`tests/after_approval.rs`)
+- [x] A repository's hook runs without Tollgate's secrets, and can stop it (`tests/after_approval.rs`)
+- [x] It waits for the approval, leaves on Ctrl+C, and takes nothing home that was declined (`tests/after_approval.rs`)
+- [x] A Mac on battery is told apart from one that charges and one without a battery (`tests/while_checks_run.rs`)
+- [x] What the page says about the command and the battery fits where the change is (`resources/js/components/takeHome/way.test.ts`, `resources/js/components/checks/words.test.ts`)
 
 ## Open questions
 

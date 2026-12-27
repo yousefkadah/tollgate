@@ -10,6 +10,7 @@ import {
     type Home,
     type HomeKey,
     aboutForm,
+    aboutWhole,
     current,
     explain,
     headline,
@@ -42,10 +43,22 @@ export function Looking() {
  * What is left after the approval: the way of the change from the folder to the merge, with the one
  * thing to do next. It ticks itself off when its owner comes back to the page.
  */
-export function WhatIsLeft({ home, owner, mine }: { home: Home; owner: string; mine: boolean }) {
+export function WhatIsLeft({
+    home,
+    owner,
+    mine,
+    terminal,
+}: {
+    home: Home;
+    owner: string;
+    mine: boolean;
+    /** Whether the change was handed over in this person's terminal, which goes on by itself. */
+    terminal: boolean;
+}) {
     const now = current(home);
     const [picked, setPicked] = useState<HomeKey | null>(null);
-    useLookAgain(now !== null, home.next?.command != null);
+    const { back } = home;
+    useLookAgain(now !== null || back !== null, home.next?.command != null || back !== null);
     // What was picked is a step to come, or one that is done: once the change moved on, so does the page.
     useEffect(() => setPicked(null), [now]);
 
@@ -103,7 +116,7 @@ export function WhatIsLeft({ home, owner, mine }: { home: Home; owner: string; m
                             {now === null ? 'Close' : 'Back to what is next'}
                         </button>
                     ) : home.next ? (
-                        <Next home={home} next={home.next} step={about} />
+                        <Next home={home} next={home.next} step={about} terminal={terminal} />
                     ) : (
                         !mine &&
                         !(about === 'merged' && home.remote) && (
@@ -112,9 +125,20 @@ export function WhatIsLeft({ home, owner, mine }: { home: Home; owner: string; m
                     )}
                 </div>
             )}
-            {now === null && shown === null && (
-                <p className="mt-4 text-sm text-muted">Nothing is left to do. Press a step to read what it did.</p>
-            )}
+            {now === null &&
+                shown === null &&
+                (back !== null ? (
+                    <div className="mt-5 rounded-lg bg-paper p-4 text-sm">
+                        <p className="mb-2 break-words">
+                            <span className="font-medium">Your folder is still on {home.branch}.</span> This takes it
+                            back to {home.target}, with what is new there, so your next work starts from the newest
+                            code.
+                        </p>
+                        <CommandBox command={back} />
+                    </div>
+                ) : (
+                    <p className="mt-4 text-sm text-muted">Nothing is left to do. Press a step to read what it did.</p>
+                ))}
         </section>
     );
 }
@@ -139,13 +163,42 @@ function useLookAgain(left: boolean, beside: boolean) {
     }, [left]);
 }
 
-function Next({ home, next, step }: { home: Home; next: NonNullable<Home['next']>; step: HomeKey }) {
+function Next({
+    home,
+    next,
+    step,
+    terminal,
+}: {
+    home: Home;
+    next: NonNullable<Home['next']>;
+    step: HomeKey;
+    terminal: boolean;
+}) {
+    if (step === 'merged' && home.remote !== null) {
+        return (
+            <>
+                <OnTheHost home={home} next={next} />
+                {next.merge && <Alone home={home} merge={next.merge} />}
+            </>
+        );
+    }
     return (
         <>
-            {step === 'merged' && home.remote !== null && <OnTheHost home={home} next={next} />}
-            {next.command && (
+            {home.whole && (
                 <>
+                    {step === 'folder' && terminal && (
+                        <p className="mt-3 flex items-start gap-2 font-medium">
+                            <Icon name="terminal" className="mt-0.5 size-4 shrink-0" />
+                            Is the terminal still open where you handed the change over? Then it already asks you there.
+                        </p>
+                    )}
                     <p className="mt-4 mb-2 font-medium">Run this in a terminal</p>
+                    <CommandBox command={home.whole} />
+                    <p className="mt-2 text-muted">{aboutWhole(home)}</p>
+                </>
+            )}
+            {next.command && (
+                <Instead title="Only this step, as a plain Git command">
                     <CommandBox command={next.command} />
                     {step === 'committed' && (
                         <p className="mt-2 text-muted">
@@ -153,21 +206,32 @@ function Next({ home, next, step }: { home: Home; next: NonNullable<Home['next']
                             <code className="font-mono text-ink">git diff --staged</code> there.
                         </p>
                     )}
-                </>
+                </Instead>
             )}
-            {next.merge && (
-                <details className="mt-4">
-                    <summary className="cursor-pointer font-medium text-sign">
-                        Working alone? Merge it in your folder instead
-                    </summary>
-                    <p className="mt-2 mb-2 text-muted">
-                        This takes it into {home.target} without a request
-                        {home.remote ? `. You push ${home.target} to ${pushesTo(home)} after that` : ''}.
-                    </p>
-                    <CommandBox command={next.merge} />
-                </details>
-            )}
+            {next.merge && <Alone home={home} merge={next.merge} />}
         </>
+    );
+}
+
+/** Another way to do the same, for those who want it. */
+function Instead({ title, children }: { title: string; children: ReactNode }) {
+    return (
+        <details className="mt-4">
+            <summary className="cursor-pointer font-medium text-sign">{title}</summary>
+            <div className="mt-2">{children}</div>
+        </details>
+    );
+}
+
+function Alone({ home, merge }: { home: Home; merge: string }) {
+    return (
+        <Instead title="Working alone? Merge it in your folder instead">
+            <p className="mb-2 text-muted">
+                This takes it into {home.target} without a request
+                {home.remote ? `. You push ${home.target} to ${pushesTo(home)} after that` : ''}.
+            </p>
+            <CommandBox command={merge} />
+        </Instead>
     );
 }
 
@@ -204,13 +268,15 @@ function OnTheHost({ home, next }: { home: Home; next: NonNullable<Home['next']>
                     merged.
                 </p>
             </Part>
-            {next.fetch && (
+            {home.whole && (
                 <Part number={3} title="Let your folder know">
-                    <CommandBox command={next.fetch} />
-                    <p className="mt-2 text-muted">
-                        Tollgate only looks in your folder, so it sees the merge after this. Before the merge it changes
-                        nothing here.
-                    </p>
+                    <CommandBox command={home.whole} />
+                    <p className="mt-2 text-muted">{aboutWhole(home)}</p>
+                    {next.fetch && (
+                        <Instead title="Only this step, as a plain Git command">
+                            <CommandBox command={next.fetch} />
+                        </Instead>
+                    )}
                 </Part>
             )}
         </ol>

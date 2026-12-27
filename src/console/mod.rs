@@ -13,6 +13,7 @@ mod security;
 mod server;
 mod setup;
 mod study;
+mod take_home;
 mod task_box;
 mod tollgate;
 
