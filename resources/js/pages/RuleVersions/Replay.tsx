@@ -56,8 +56,8 @@ export default function ReplayPage({
             </p>
             <h1 className="mt-1 text-2xl font-semibold">Replay against the last 30 days</h1>
             <p className="mt-1 mb-6 text-sm text-muted">
-                The changes of each run in the last 30 days that this rule set applies to, put through the scope check
-                again under this version. No agent runs again and nothing is changed.
+                Each run in the last 30 days that this rule set applies to, held to this version: whether its project’s
+                code may be worked on at all, and what it changed. No agent runs again and nothing is changed.
             </p>
 
             <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

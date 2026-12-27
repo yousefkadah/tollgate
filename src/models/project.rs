@@ -5,6 +5,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use tollgate_core::people;
+use tollgate_core::rules::DataClass;
 use tollgate_core::solo::Source;
 
 use crate::models::organization::{access, access_in};
@@ -130,6 +131,11 @@ impl Project {
         projects.retain(|project| starting.contains(&project.organization_id));
         projects.sort_by_key(|project| project.organization_id);
         Ok(projects)
+    }
+
+    /// How sensitive its code is. What can't be read counts as the most sensitive.
+    pub fn class(&self) -> DataClass {
+        DataClass::parse(&self.data_class).unwrap_or(DataClass::Restricted)
     }
 
     pub async fn load_organization(&self) -> laravel::Result<Organization> {

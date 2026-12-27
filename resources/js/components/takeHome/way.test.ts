@@ -28,6 +28,7 @@ const home = (done: number, keys: HomeKey[] = ['folder', 'committed', 'pushed', 
     remote: 'origin',
     host: 'github',
     unlike: [],
+    unstaged: false,
     next: null,
     whole: null,
     back: null,
@@ -64,6 +65,9 @@ test('merged in the folder first, the branch it went to is pushed', () => {
     expect(headline(alone, true)).toBe('It’s in develop. Push it');
     expect(explain(alone, 'pushed')).toContain('Sends develop to GitHub');
     expect(explain(home(2), 'pushed')).toContain('Sends the branch to GitHub');
+    expect(explain(home(1), 'committed')).toContain('Until then it is only staged');
+    // Edits saved in the folder are no commit yet, and not even staged for one.
+    expect(explain({ ...home(1), unstaged: true }, 'committed')).toContain('doesn’t have all of it staged yet');
 });
 
 test('the button promises a form, and beside it stands what creates the request', () => {

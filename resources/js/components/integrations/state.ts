@@ -28,8 +28,14 @@ export function inOrder(rows: IntegrationRow[], order: string[]): IntegrationRow
     return rows.toSorted((a, b) => rank(a) - rank(b));
 }
 
-/** What no longer works without `service`, and in which projects. */
-export function losses(service: string, uses: Uses): { ids: number[]; says: string }[] {
+/** Whether tickets are what it is connected for. A code host has them besides. */
+export const isTracker = (provider: string) => provider === 'jira' || provider === 'linear';
+
+/**
+ * What no longer works without `service`, and in which projects. Nobody can give a run a ticket of
+ * a `tracker` any more, also if no project lately did.
+ */
+export function losses(service: string, uses: Uses, tracker = false): { ids: number[]; says: string }[] {
     const using = (purpose: Uses['projects'][number]['for'][number]) =>
         uses.projects.filter((project) => project.for.includes(purpose)).map((project) => project.id);
     const said = [
@@ -38,8 +44,15 @@ export function losses(service: string, uses: Uses): { ids: number[]; says: stri
             says: `No run starts from the code on ${service}, and no approved change is delivered there.`,
         },
         { ids: using('tickets'), says: `Marked tickets on ${service} start no runs.` },
+        {
+            ids: using('given'),
+            says: `No run can be given a ticket from ${service}, and Tollgate writes nothing under the ones it was given.`,
+        },
         { ids: using('signals'), says: `${service} leads to no new proposals.` },
     ].filter(({ ids }) => ids.length > 0);
+    if (tracker && using('given').length === 0) {
+        said.push({ ids: [], says: `No run can be given a ticket from ${service}. None was in the last 90 days.` });
+    }
     if (uses.rules) {
         said.push({ ids: [], says: `Rules are no longer read from ${uses.rules}. Those in force stay in force.` });
     }

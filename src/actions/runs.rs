@@ -2,6 +2,7 @@
 //! run from the database and every artifact from disk, because steps may run on
 //! different workers, and every trust decision is the core's.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -39,7 +40,8 @@ use tollgate_core::verify::{self, Findings, Report};
 use crate::actions::agents::{Agent, Gateway};
 use crate::actions::checking::{self, Board};
 use crate::actions::{
-    budgets, evidence, journal, lessons, notifications, outside_checks, reviewers, rules, security, studies, teams,
+    budgets, evidence, journal, lessons, notifications, outside_checks, people, reviewers, rules, security, studies,
+    teams,
 };
 use crate::config::tollgate::Tollgate;
 use crate::integrations::code_host::{self, Earlier, Proposal};
@@ -2123,15 +2125,35 @@ async fn has_approved(run: &AgentRun, candidate: &str, user: &User) -> laravel::
     Ok(approvals > 0)
 }
 
-/// The approvals of `candidate` that count, oldest first, with who gave them. Someone
-/// who no longer approves changes in the organization, or whom the rules don't let
-/// approve this run, or who no longer sees its project, counts toward nothing. Roles are
-/// read as they are now, not as they were when the approval was given.
+/// The person `user_id`, who has `role` in the organization of `project`, as someone whose
+/// approval of `run` counts. Not someone who doesn't approve changes there, or whom `policy`
+/// doesn't let approve this run, or who doesn't see the project.
+async fn as_approver(
+    run: &AgentRun,
+    project: &Project,
+    policy: ApprovalPolicy,
+    user_id: u64,
+    role: Role,
+) -> laravel::Result<Option<Approver>> {
+    let id = user_identity(user_id);
+    let permitted = policy
+        .permits(&id, &requester_identity(run), &agent_identity(run))
+        .is_ok();
+    if role.counts_as().is_empty() || !permitted || !project.is_seen_by(user_id, role).await? {
+        return Ok(None);
+    }
+    let roles = role.counts_as().iter().map(|role| role.to_string()).collect();
+    Ok(Some(Approver { id, roles }))
+}
+
+/// The approvals of `candidate` that count, oldest first, each with the role of who gave it,
+/// and those people. Roles are read as they are now, not as they were when the approval was
+/// given.
 async fn counted_approvals(
     run: &AgentRun,
     candidate: &str,
     policy: ApprovalPolicy,
-) -> laravel::Result<(Vec<Approval>, Vec<Approver>)> {
+) -> laravel::Result<(Vec<(Approval, Role)>, Vec<Approver>)> {
     let project = Project::find_or_fail(run.project_id).await?;
     let approvals = Approval::query()
         .filter(Approval::agent_run_id.eq(run.id) & Approval::candidate_hash.eq(candidate))
@@ -2140,36 +2162,64 @@ async fn counted_approvals(
         .await?;
     let (mut counted, mut approvers) = (Vec::new(), Vec::new());
     for approval in approvals {
-        let identity = user_identity(approval.approver_id);
-        let role = Membership::role_of(project.organization_id, approval.approver_id).await?;
-        let sees = match role {
-            Some(role) => project.is_seen_by(approval.approver_id, role).await?,
-            None => false,
-        };
-        let roles = role.filter(|_| sees).map(Role::counts_as).unwrap_or_default();
-        let permitted = policy
-            .permits(&identity, &requester_identity(run), &agent_identity(run))
-            .is_ok();
-        if roles.is_empty() || !permitted {
+        let Some(role) = Membership::role_of(project.organization_id, approval.approver_id).await? else {
             continue;
+        };
+        if let Some(approver) = as_approver(run, &project, policy, approval.approver_id, role).await? {
+            approvers.push(approver);
+            counted.push((approval, role));
         }
-        approvers.push(Approver {
-            id: identity,
-            roles: roles.iter().map(|role| role.to_string()).collect(),
-        });
-        counted.push(approval);
     }
     Ok((counted, approvers))
 }
 
+/// A requirement the change doesn't meet yet, and whose approval would count toward it.
+#[derive(Debug, Serialize)]
+pub struct Needed {
+    #[serde(flatten)]
+    pub requirement: StoredRequirement,
+    pub people: Vec<serde_json::Value>,
+}
+
 /// The requirements this run's change doesn't meet yet, for the run page. Empty once it
 /// is no longer waiting for approval.
-pub async fn still_needed(run: &AgentRun, assessment: &Assessment) -> laravel::Result<Vec<Shortfall>> {
+pub async fn still_needed(run: &AgentRun, assessment: &Assessment) -> laravel::Result<Vec<Needed>> {
     let Some(hash) = run.candidate_hash.as_deref() else {
         return Ok(Vec::new());
     };
-    let (_, approvers) = counted_approvals(run, hash, approval_policy(run).await?).await?;
-    Ok(assessment.shortfalls(&approvers))
+    let policy = approval_policy(run).await?;
+    let (_, approvers) = counted_approvals(run, hash, policy).await?;
+    let shortfalls = assessment.shortfalls(&approvers);
+    let mut needed: Vec<Needed> = shortfalls
+        .iter()
+        .map(|shortfall| Needed {
+            requirement: StoredRequirement::from(shortfall),
+            people: Vec::new(),
+        })
+        .collect();
+    let project = Project::find_or_fail(run.project_id).await?;
+    let members = Membership::query()
+        .filter(Membership::organization_id.eq(project.organization_id))
+        .get()
+        .await?;
+    let mut able = BTreeMap::new();
+    for member in members {
+        if let Some(person) = as_approver(run, &project, policy, member.user_id, member.role).await? {
+            able.insert(member.user_id, person);
+        }
+    }
+    let mut users = User::query()
+        .filter(User::id.is_in(able.keys().copied().collect::<Vec<_>>()))
+        .get()
+        .await?;
+    users.sort_by_key(|user| user.name.to_lowercase());
+    for user in &users {
+        let lowered = assessment.lowered_by(&approvers, &able[&user.id]);
+        for (one, _) in needed.iter_mut().zip(lowered).filter(|(_, lowers)| *lowers) {
+            one.people.push(people::named(user));
+        }
+    }
+    Ok(needed)
 }
 
 /// What is still needed, in words: "1 more approval from a chief engineer, for changes
@@ -2184,7 +2234,10 @@ pub fn describe(shortfalls: &[Shortfall]) -> String {
             let from = requirement
                 .role
                 .as_deref()
-                .map(|role| format!(" from a {}", role.replace('_', " ")))
+                .map(|role| {
+                    let a = if role.starts_with(['a', 'e']) { "an" } else { "a" };
+                    format!(" from {a} {}", role.replace('_', " "))
+                })
                 .unwrap_or_default();
             format!("{more} more {approvals}{from}, for {}", requirement.reason)
         })
@@ -2557,10 +2610,10 @@ async fn replace(run: &AgentRun, earlier: u64, delivered: &DeliveryRecord) -> la
 
 /// Every approval of the current candidate, checked again by the core, once together
 /// they still meet the review rules: delivery doesn't take the approval step's word.
-async fn approvals_to_deliver(run: &AgentRun, change: &Assessed) -> laravel::Result<Vec<Approval>> {
+async fn approvals_to_deliver(run: &AgentRun, change: &Assessed) -> laravel::Result<Vec<(Approval, Role)>> {
     let hash = change.candidate.hash().to_hex();
     let (approvals, approvers) = counted_approvals(run, &hash, approval_policy(run).await?).await?;
-    for approval in &approvals {
+    for (approval, _) in &approvals {
         let grant = Grant {
             candidate: digest(&approval.candidate_hash, "approval")?,
             approver: user_identity(approval.approver_id),
@@ -2912,14 +2965,14 @@ async fn record_shadows(
         levels.push((shadow_set.clone(), shadow.clone()));
         levels.sort_by_key(|(set, _)| set.level);
 
-        let report = scope::check(&rules::combine_like(&levels, run)?.scope, changes);
+        let violations = rules::violations(&rules::combine_like(&levels, run)?, project, changes);
         journal::record(
             run,
             "shadow.checked",
             json!({
                 "rule_version": shadow.id,
-                "passed": report.passed(),
-                "violations": report.violations.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                "passed": violations.is_empty(),
+                "violations": violations,
             }),
         )
         .await?;

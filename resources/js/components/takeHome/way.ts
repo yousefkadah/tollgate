@@ -15,6 +15,8 @@ export interface Home {
     host: Host | null;
     /** The files that aren't as they were approved. */
     unlike: string[];
+    /** Whether it is in the folder's files and not, or not all of it, staged for a commit. */
+    unstaged: boolean;
     /** Null for anyone but whoever asked for the run, and once nothing is left. */
     next: {
         command: string | null;
@@ -180,8 +182,11 @@ export function explain(home: Home, key: HomeKey): string {
     const { branch, target } = home;
     switch (key) {
         case 'folder':
-            return `Puts exactly what was approved on a branch of its own, ${branch}, and stages it. Your other branches stay as they are.`;
+            return `Puts exactly what was approved on a branch of its own, ${branch}, and stages it. Your other branches stay as they are. If the same files have changes nobody committed, Git stops and leaves those as they are. Commit them first, or put them away with git stash.`;
         case 'committed':
+            if (home.unstaged && !isDone(home, key)) {
+                return 'It’s in the folder’s files, but Git doesn’t have all of it staged yet. This stages it as it was approved and makes it part of the project’s history. Later edits to those files stay in the folder.';
+            }
             return 'Makes it part of the project’s history, with a line that says what it does. Until then it is only staged.';
         case 'pushed':
             return isDone(home, 'merged')

@@ -863,6 +863,27 @@ Acceptance tests:
 - [x] A Mac on battery is told apart from one that charges and one without a battery (`tests/while_checks_run.rs`)
 - [x] What the page says about the command and the battery fits where the change is (`resources/js/components/takeHome/way.test.ts`, `resources/js/components/checks/words.test.ts`)
 
+### V40 No surprises after a yes
+
+A trial of the idea behind MiroFish let made-up people try three changes of this repository before their approval. It missed the three faults that people had found later, so it wasn't built. But it found six other things that were wrong, and these are fixed (0112).
+
+- [x] A version of the rules names the projects where it would stop every run, before anyone approves it
+- [x] The look in the folder sees the change in files that nobody staged
+- [x] Disconnecting a tracker counts the tickets people gave their runs
+- [x] The run's page names the people whose approval would still count
+- [x] The evidence has the role of everyone who approved
+- [x] The healthcare, payments and infrastructure packs know files by their name
+- [ ] A release with V40
+
+Acceptance tests:
+
+- [x] A version above no project's class says nothing, one that stops projects names them, and a replay counts their runs (`tests/rules.rs`, `tests/rule_packs.rs`)
+- [x] A change in unstaged files is found, committed exactly as approved, and starts none of the repository's programs (`crates/tollgate-core/tests/folder.rs`, `tests/after_approval.rs`)
+- [x] A ticket given by hand in the last 90 days counts as a use of its tracker, one that Tollgate took by itself doesn't (`tests/connect_services.rs`)
+- [x] The page names everyone whose approval would count and nobody else: not whoever approved, not the requester where the rules say so, not people who don't see the project (`tests/reviews.rs`)
+- [x] The evidence tells the chief engineer's approval from an engineer's (`tests/reviews.rs`)
+- [x] Each pack refuses such files wherever they are, and leaves words that only look alike (`tests/rule_packs.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

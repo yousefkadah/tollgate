@@ -106,11 +106,38 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
             ruleSets => &rule_sets,
             hiddenRuleSets => all - rule_sets.len(),
             standing,
-            packs => rule_packs::all()?,
+            packs => packs_for(&organizations, &user).await?,
             organizations,
             policyRepositories => policy_repositories,
         },
     ))
+}
+
+/// Every pack, with the projects each one would stop where this person could add it.
+async fn packs_for(organizations: &[&Organization], user: &User) -> laravel::Result<Vec<Value>> {
+    let mut packs = Vec::new();
+    for pack in rule_packs::all()? {
+        let mut stops = Vec::new();
+        for organization in organizations {
+            let Some(limit) = rules::limit_of(&pack.rules) else {
+                continue;
+            };
+            let seen = Project::kept_in(organization.id, user).await?;
+            let stopped: Vec<Value> = rules::stopped_by(limit, organization.id, seen)
+                .await?
+                .iter()
+                .filter(|project| project.stopped)
+                .map(|project| json!({ "id": project.id, "name": project.name }))
+                .collect();
+            if !stopped.is_empty() {
+                stops.push(json!({ "organization": organization.id, "projects": stopped }));
+            }
+        }
+        let mut pack = serde_json::to_value(pack)?;
+        pack["stops"] = json!(stops);
+        packs.push(pack);
+    }
+    Ok(packs)
 }
 
 /// An organization's policy repository as the rules page shows it: where it is, what the

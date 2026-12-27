@@ -17,7 +17,7 @@ use tollgate_core::review::Assessment;
 use crate::actions::runs::{RunDirs, run_url};
 use crate::actions::{journal, plans, security};
 use crate::config::tollgate::Tollgate;
-use crate::models::{AgentRun, Approval, ModelRoute, Project, RunEvent, User};
+use crate::models::{AgentRun, Approval, ModelRoute, Project, Role, RunEvent, User};
 
 /// A DSSE envelope, as stored on the run and served to whoever checks it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,7 +139,7 @@ pub fn open(envelope: &Envelope, public_key: &[u8]) -> Result<Value, String> {
 pub async fn issue(
     run_id: u64,
     approval: &Approval,
-    approvals: &[Approval],
+    approvals: &[(Approval, Role)],
     review: &Assessment,
 ) -> laravel::Result<()> {
     let mut run = AgentRun::find_or_fail(run_id).await?;
@@ -162,17 +162,18 @@ pub async fn issue(
 async fn statement(
     run: &AgentRun,
     approval: &Approval,
-    approvals: &[Approval],
+    approvals: &[(Approval, Role)],
     review: &Assessment,
 ) -> laravel::Result<Value> {
     let project = Project::find_or_fail(run.project_id).await?;
     let requester = User::find_or_fail(run.requested_by_id).await?;
     let approver = User::find_or_fail(approval.approver_id).await?;
     let mut approved = Vec::new();
-    for each in approvals {
+    for (each, role) in approvals {
         let by = User::find_or_fail(each.approver_id).await?;
         approved.push(json!({
             "by": { "id": by.id, "name": by.name },
+            "role": role,
             "at": each.created_at.map(|at| at.to_string()),
         }));
     }

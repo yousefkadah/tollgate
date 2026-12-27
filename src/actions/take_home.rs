@@ -36,6 +36,8 @@ pub struct Left {
     pub host: Option<CodeHost>,
     /// The files that aren't as they were approved.
     pub unlike: Vec<String>,
+    /// Whether it is in the folder's files and not, or not all of it, staged for a commit.
+    pub unstaged: bool,
     /// The next step, for whoever asked for the run. `None` once nothing is left.
     pub next: Option<Next>,
     /// One command that asks before each step that is left, for them as well.
@@ -164,6 +166,7 @@ pub async fn left(run: &AgentRun, project: &Project, mine: bool) -> laravel::Res
                 remote: None,
                 host: None,
                 unlike: Vec::new(),
+                unstaged: false,
                 next: Some(Next {
                     command: Some(command),
                     ..Next::default()
@@ -198,6 +201,7 @@ pub async fn left(run: &AgentRun, project: &Project, mine: bool) -> laravel::Res
             .map(|(host, _)| host),
         remote: standing.remote.map(|remote| remote.name),
         unlike: standing.unlike,
+        unstaged: !standing.unstaged.is_empty(),
         next,
         whole,
         back,
@@ -253,12 +257,17 @@ fn next(run: &AgentRun, project: &Project, standing: &Standing, step: &str) -> N
             ..Next::default()
         },
         "committed" => {
+            let first = [
+                branch
+                    .filter(|_| !standing.checked_out)
+                    .map(|branch| format!("git switch {}", name(branch))),
+                stage(run, standing),
+            ];
+            let first: Vec<String> = first.into_iter().flatten().collect();
             let commit = Commit {
-                command: match branch {
-                    Some(branch) if !standing.checked_out => {
-                        format!("cd {repo} && git switch {} && git commit", name(branch))
-                    }
-                    _ => format!("git -C {repo} commit"),
+                command: match first.is_empty() {
+                    true => format!("git -C {repo} commit"),
+                    false => format!("cd {repo} && {} && git commit", first.join(" && ")),
                 },
                 usual: subject(run),
             };
@@ -318,6 +327,20 @@ fn back(run: &AgentRun, project: &Project, standing: &Standing) -> Option<Back> 
             .then(|| format!("cd {repo} && git switch {target}{newest}")),
         remove: format!("git -C {repo} branch -d {own}"),
     })
+}
+
+/// What stages a change that is only in the folder's files. While nothing of it is staged that
+/// is the approved patch itself, so whatever else is in those files stays out of the commit.
+fn stage(run: &AgentRun, standing: &Standing) -> Option<String> {
+    if standing.unstaged.is_empty() {
+        return None;
+    }
+    let patch = RunDirs::delivered_patch(run.id);
+    if standing.place == Place::Unstaged && patch.is_file() {
+        return Some(format!("git apply --cached {}", word(&patch)));
+    }
+    let files = standing.unstaged.iter().map(|file| word(Path::new(&literal(file))));
+    Some(format!("git add -- {}", files.collect::<Vec<_>>().join(" ")))
 }
 
 fn own_branch(run: &AgentRun) -> String {

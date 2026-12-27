@@ -7,7 +7,7 @@ import { ago } from '../progress';
 import Disconnect from './Disconnect';
 import { Connect } from './GitHubCard';
 import { type IntegrationRow, families, services } from './services';
-import { problemOf, reached } from './state';
+import { problemOf, reached, isTracker } from './state';
 import { useConnect } from './useConnect';
 
 const NAMED = 6;
@@ -100,7 +100,11 @@ export default function Connected({
                     </>
                 ) : (
                     <span className="text-muted">
-                        {uses.rules ? `Your rules are read from ${uses.rules}.` : 'No project uses it yet.'}
+                        {uses.rules
+                            ? `Your rules are read from ${uses.rules}.`
+                            : isTracker(provider)
+                              ? 'No project had a ticket from it in the last 90 days.'
+                              : 'No project uses it yet.'}
                     </span>
                 )}
             </div>

@@ -2,6 +2,8 @@ import { Form, Link, usePage, usePoll } from '@inertiajs/react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import CommandBox from '../../components/CommandBox';
+import StillNeeded from '../../components/approval/StillNeeded';
+import { lastIsYours } from '../../components/approval/needed';
 import Changes from '../../components/changes/Changes';
 import ChangeSet, { type ChangeInSet } from '../../components/changes/ChangeSet';
 import { SeverityBadge, notesOf } from '../../components/changes/Findings';
@@ -18,6 +20,7 @@ import { ChecksUnderWay, LidOpen, OnBattery } from '../../components/checks/Chec
 import { type Checking, left } from '../../components/checks/words';
 import { RunMap } from '../../components/map/RunMap';
 import { Stepper, type StepperItem, groupOf, stepDetail, whereItIs } from '../../components/progress';
+import { type Role, aRole } from '../../components/people/roles';
 import { kindPaths } from '../../components/proposals';
 import { LessonsOnRun } from '../../components/lessons/OnRun';
 import type { RunLessons } from '../../components/lessons/types';
@@ -36,10 +39,10 @@ import type {
     GatewayRequest,
     GuidePlace,
     LoopRules,
+    NeededApproval,
     PartOf,
     Project,
     RequestAnswers,
-    Requirement,
     Review,
     Risk,
     RunEvent,
@@ -103,7 +106,7 @@ interface Props {
     /** Who declined the change and why, once someone has. */
     declined: { by: string | null; reason: string; at: string | null } | null;
     approvedByYou: boolean;
-    stillNeeded: Requirement[];
+    stillNeeded: NeededApproval[];
     gateway: GatewayRequest[];
     /** What the agent used of its requester's own plan, when that pays. */
     planTokens: number | null;
@@ -844,7 +847,7 @@ export default function Show({
 }
 
 /** How many approvals the change has of the ones it needs, once it is scored. */
-function approvalsOf(run: AgentRun, stillNeeded: Requirement[], given: number) {
+function approvalsOf(run: AgentRun, stillNeeded: NeededApproval[], given: number) {
     const needed = run.review?.risk?.requirements;
     if (!needed) return null;
     if (run.status !== 'awaiting_approval') return { have: given, need: given };
@@ -938,11 +941,11 @@ function ApprovalPanel({
     tested: boolean;
     /** What those tests prove. */
     proof: ReactNode;
-    stillNeeded: Requirement[];
+    stillNeeded: NeededApproval[];
     challenger: ChallengerDraw | null;
 }) {
-    const [last] = stillNeeded;
-    const delivers = stillNeeded.length === 1 && !last.role && last.approvals - (last.have ?? 0) === 1;
+    const you = usePage<SharedProps>().props.auth.user?.id;
+    const delivers = lastIsYours(stillNeeded, you);
     return (
         <section aria-labelledby="approve" className="mb-8 scroll-mt-20 rounded-lg border-2 border-amber bg-white p-5">
             <h2 id="approve" className="scroll-mt-26 text-lg font-semibold lg:scroll-mt-10">
@@ -962,18 +965,7 @@ function ApprovalPanel({
                 </p>
             )}
             {proof && <div className="mt-3">{proof}</div>}
-            {stillNeeded.length > 0 && (
-                <div className="mt-3 text-sm">
-                    <p className="font-medium">Still needed before delivery:</p>
-                    <ul className="mt-1 list-disc space-y-0.5 pl-5">
-                        {stillNeeded.map((requirement, index) => (
-                            <li key={index}>
-                                <NeededApprovals requirement={requirement} />
-                            </li>
-                        ))}
-                    </ul>
-                </div>
-            )}
+            <StillNeeded needed={stillNeeded} you={you} />
             {canApprove ? (
                 <Form action={`/runs/${runId}/approval`} method="post" className="mt-4 flex flex-wrap items-end gap-3">
                     {({ errors, processing }) => (
@@ -1642,23 +1634,6 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
     );
 }
 
-function roleName(role: string) {
-    return role.replace('_', ' ');
-}
-
-function NeededApprovals({ requirement }: { requirement: Requirement }) {
-    const more = requirement.approvals - (requirement.have ?? 0);
-    return (
-        <>
-            {more} more approval{more === 1 ? '' : 's'}
-            {requirement.role && <> from a {roleName(requirement.role)}</>}, for {requirement.reason}{' '}
-            <span className="text-muted">
-                ({requirement.have ?? 0} of {requirement.approvals}, {requirement.level} rules)
-            </span>
-        </>
-    );
-}
-
 const tierStyles: Record<Risk['tier'], string> = {
     low: 'bg-sign/10 text-sign-deep',
     medium: 'bg-amber/20 text-ink',
@@ -1757,7 +1732,7 @@ function RiskSection({ risk, goTo }: { risk: Risk; goTo: GoTo }) {
                     {risk.requirements.map((requirement, index) => (
                         <li key={index}>
                             {requirement.approvals} approval{requirement.approvals === 1 ? '' : 's'}
-                            {requirement.role && <> from a {roleName(requirement.role)}</>}, for {requirement.reason}{' '}
+                            {requirement.role && <> from {aRole(requirement.role as Role)}</>}, for {requirement.reason}{' '}
                             <span className="text-muted">({requirement.level} rules)</span>
                         </li>
                     ))}

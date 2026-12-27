@@ -151,6 +151,15 @@ impl Rules {
         }
     }
 
+    /// Why no run may start on `project`'s code under these rules, if it is too sensitive.
+    pub fn class_refusal(&self, project: &Project) -> Option<String> {
+        let class = project.class();
+        let limit = self.max_data_class.filter(|_| !class.within(self.max_data_class))?;
+        Some(format!(
+            "The rules allow runs on {limit} code at most, and this project is {class}."
+        ))
+    }
+
     /// Why nothing may run in `sandbox` under these rules, if it may not.
     pub fn sandbox_refusal(&self, sandbox: &str) -> Option<String> {
         if self.allows_sandbox(sandbox) {
@@ -317,7 +326,7 @@ fn combine_documents(
                     .collect(),
             });
         }
-        if let Some(class) = document.data_class.as_deref().and_then(DataClass::parse) {
+        if let Some(class) = limit_of(document) {
             max_data_class = Some(max_data_class.map_or(class, |current| current.min(class)));
         }
         if let Some(allowed) = document.requester_may_approve {
@@ -676,6 +685,84 @@ pub async fn activate(mut version: RuleVersion, approver: &User) -> laravel::Res
     Ok(version)
 }
 
+/// How far down a version's limit on the code's sensitivity reaches.
+#[derive(Debug, Serialize)]
+pub struct Reach {
+    /// The most sensitive code runs may handle under it.
+    pub limit: &'static str,
+    /// The projects it is for, by name.
+    pub projects: Vec<Classed>,
+}
+
+/// A project, and whether a limit would stop its runs.
+#[derive(Debug, Serialize)]
+pub struct Classed {
+    pub id: u64,
+    pub name: String,
+    pub data_class: &'static str,
+    pub stopped: bool,
+}
+
+/// The projects among `seen` that `version` is for, if its limit would stop the runs of any that
+/// may run today. That happens to a whole project at once, so whoever approves the version is
+/// told first.
+pub async fn reach(set: &RuleSet, version: &RuleVersion, seen: Vec<Project>) -> laravel::Result<Option<Reach>> {
+    let Some(limit) = limit_of(&version.document) else {
+        return Ok(None);
+    };
+    let reached = seen.into_iter().filter(|project| applies_to(set, project)).collect();
+    let projects = stopped_by(limit, set.organization_id, reached).await?;
+    Ok(projects.iter().any(|project| project.stopped).then(|| Reach {
+        limit: limit.as_str(),
+        projects,
+    }))
+}
+
+/// Which of `projects`, all of the organization, would have no more runs once `limit` holds for
+/// them too. One the rules in force stop already isn't stopped by this.
+pub async fn stopped_by(
+    limit: DataClass,
+    organization_id: u64,
+    projects: Vec<Project>,
+) -> laravel::Result<Vec<Classed>> {
+    let sets = RuleSet::query()
+        .filter(RuleSet::organization_id.eq(organization_id))
+        .get()
+        .await?;
+    let in_force = RuleVersion::query()
+        .filter(
+            RuleVersion::rule_set_id.is_in(sets.iter().map(|set| set.id).collect::<Vec<_>>())
+                & RuleVersion::status.eq(RuleStatus::Active),
+        )
+        .get()
+        .await?;
+    let limits: Vec<(&RuleSet, DataClass)> = in_force
+        .iter()
+        .filter_map(|version| {
+            let set = sets.iter().find(|set| set.id == version.rule_set_id)?;
+            Some((set, limit_of(&version.document)?))
+        })
+        .collect();
+    let stops = |project: &Project| {
+        let mut now = limits.iter().filter(|(set, _)| applies_to(set, project));
+        !project.class().within(Some(limit)) && now.all(|(_, limit)| project.class().within(Some(*limit)))
+    };
+    Ok(projects
+        .into_iter()
+        .map(|project| Classed {
+            id: project.id,
+            stopped: stops(&project),
+            data_class: project.class().as_str(),
+            name: project.name,
+        })
+        .collect())
+}
+
+/// The most sensitive code runs may handle, as far as `document` says.
+pub fn limit_of(document: &RuleDocument) -> Option<DataClass> {
+    document.data_class.as_deref().and_then(DataClass::parse)
+}
+
 /// What a draft rule would have decided for one recent run.
 #[derive(Debug, Serialize)]
 pub struct Replay {
@@ -687,7 +774,8 @@ pub struct Replay {
 }
 
 /// Replays `version` against the scope of every run in the last 30 days that it would
-/// apply to, alongside the other levels each run used. Only runs of the projects in `seen`:
+/// apply to, and against how sensitive its project's code is now, alongside the other levels
+/// each run used. Only runs of the projects in `seen`:
 /// what they were for and which files they changed is for those who see them.
 pub async fn replay(version: &RuleVersion, seen: &[u64]) -> laravel::Result<Vec<Replay>> {
     let set = RuleSet::find_or_fail(version.rule_set_id).await?;
@@ -720,18 +808,29 @@ pub async fn replay(version: &RuleVersion, seen: &[u64]) -> laravel::Result<Vec<
 
         let rules = combine_for(&levels, run.improvement)?;
         let changes = stored_changes(&run)?;
-        let report = scope::check(&rules.scope, &changes);
+        let violations = violations(&rules, &project, &changes);
 
         replays.push(Replay {
             run_id: run.id,
             ticket: run.ticket.clone(),
             passed_then: run.violations.as_ref().is_none_or(|v| v.is_empty()),
-            passes_now: report.passed(),
-            violations: report.violations.iter().map(ToString::to_string).collect(),
+            passes_now: violations.is_empty(),
+            violations,
         });
     }
 
     Ok(replays)
+}
+
+/// What `rules` have against a run on `project` that made `changes`: that it may not start at
+/// all, or what it changed.
+pub fn violations(rules: &Rules, project: &Project, changes: &[Change]) -> Vec<String> {
+    let report = scope::check(&rules.scope, changes);
+    rules
+        .class_refusal(project)
+        .into_iter()
+        .chain(report.violations.iter().map(ToString::to_string))
+        .collect()
 }
 
 /// The role `user` holds in the rule set's organization, if any.

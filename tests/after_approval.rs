@@ -329,6 +329,44 @@ async fn what_isnt_as_approved_is_named(app: Application) -> laravel::Result<()>
     Ok(())
 }
 
+// The change can lie in the folder's files without Git being told: a plain `git apply` does that,
+// and so does taking everything back out of the index. Putting it there again would fail.
+#[laravel::test(app = common::app)]
+async fn a_change_nobody_staged_is_found_and_committed_as_approved(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let approved = Approved::new(&mut scratch, "Fix add").await?;
+    approved.sh(command(&approved.left(&app).await));
+    git(&approved.repo, &["reset", "--quiet"]);
+
+    let home = approved.left(&app).await;
+    assert_eq!(steps(&home), "folder done, committed current, merged waiting");
+    assert_eq!((&home["unstaged"], &home["unlike"]), (&json!(true), &json!([])));
+    // It commits what was approved, whatever else is in the folder, and leaves that there.
+    fs::write(approved.repo.join("notes.txt"), "mine\n")?;
+    approved.sh(command(&home));
+    let home = approved.left(&app).await;
+    assert_eq!(steps(&home), "folder done, committed done, merged current");
+    assert_eq!((&home["unstaged"], &home["unlike"]), (&json!(false), &json!([])));
+    assert_eq!(git_output(&approved.repo, &["status", "--short"]), "?? notes.txt");
+
+    // The one command does the same.
+    let approved = Approved::new(&mut scratch, "Fix add").await?;
+    approved.sh(command(&approved.left(&app).await));
+    git(&approved.repo, &["reset", "--quiet"]);
+    app.command(&approved.take_home())
+        .expects_question(WORDS, "Make add add")
+        .expects_confirmation("Merge it into main?", true)
+        .expects_confirmation(
+            format!("Remove the branch {}? Its change is in main.", approved.branch()),
+            true,
+        )
+        .await
+        .assert_successful()
+        .assert_error_output_contains("not all of it is staged");
+    assert_eq!(git_output(&approved.repo, &["status", "--short"]), "");
+    Ok(())
+}
+
 // The branch is there and the change isn't: the patch didn't go on, or was put away again.
 #[laravel::test(app = common::app)]
 async fn a_branch_without_the_change_gets_it_again(app: Application) -> laravel::Result<()> {

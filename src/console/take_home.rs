@@ -142,6 +142,9 @@ fn so_far(left: &Left, step: Option<&str>) -> String {
     let into = || left.target.as_deref().map(|target| format!("It is in {target}."));
     match step {
         Some("folder") => "It isn't in your folder yet.".into(),
+        Some("committed") if left.unstaged => {
+            "It is in your folder, but not all of it is staged. The commit stages it as it was approved.".into()
+        }
         Some("committed") => format!("It is in your folder, on the branch {}.", left.branch),
         _ if done("merged") => into().unwrap_or_default(),
         _ if done("pushed") => format!("It is pushed to {}.", there(left)),

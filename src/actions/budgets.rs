@@ -42,16 +42,10 @@ pub fn current_month() -> String {
 
 /// The project's data class, refused if the rules don't allow runs on it.
 pub fn allowed_class(project: &Project, rules: &Rules) -> laravel::Result<DataClass> {
-    // A project whose class can't be read is treated as the most sensitive.
-    let data_class = DataClass::parse(&project.data_class).unwrap_or(DataClass::Restricted);
-    if data_class.within(rules.max_data_class) {
-        return Ok(data_class);
+    match rules.class_refusal(project) {
+        None => Ok(project.class()),
+        Some(refusal) => Err(laravel::abort_with(422, refusal)),
     }
-    let most = rules.max_data_class.map(|class| class.to_string()).unwrap_or_default();
-    Err(laravel::abort_with(
-        422,
-        format!("The rules allow runs on {most} code at most, and this project is {data_class}."),
-    ))
 }
 
 /// Chooses the cheapest route the rules allow for a run on `project` and reserves its
@@ -201,7 +195,7 @@ pub async fn challenger_route(
     provider: Option<&str>,
     sandbox: Option<&str>,
 ) -> laravel::Result<Result<ChallengerRoute, String>> {
-    let data_class = DataClass::parse(&project.data_class).unwrap_or(DataClass::Restricted);
+    let data_class = project.class();
     let routes = model_routes::in_force(project.organization_id)
         .order_by(ModelRoute::name.asc())
         .get()

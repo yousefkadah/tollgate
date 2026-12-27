@@ -5,8 +5,8 @@ mod common;
 
 use app::actions::runs::{self, approval_token};
 use app::models::{
-    AgentRun, Approval, HighRiskReview, Membership, PathReview, Project, ProjectPerson, ReviewDocument, Role,
-    RuleDocument, RunMode, RunStatus, User,
+    AgentRun, Approval, HighRiskReview, Membership, Organization, PathReview, Project, ProjectPerson, ReviewDocument,
+    Role, RuleDocument, RunMode, RunStatus, User,
 };
 use app::workflows::RunAgent;
 use laravel::model::{create, update};
@@ -68,6 +68,21 @@ fn still_needed(page: &Value) -> Vec<(u64, u64, Option<String>)> {
             )
         })
         .collect()
+}
+
+/// Who the run page names under each requirement.
+fn who_can(page: &Value) -> Vec<Vec<u64>> {
+    let people = |one: &Value| {
+        let mut ids: Vec<u64> = one["people"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|person| person["id"].as_u64().unwrap())
+            .collect();
+        ids.sort_unstable();
+        ids
+    };
+    page.as_array().unwrap().iter().map(people).collect()
 }
 
 // Rules that need two approvals keep the run waiting after the first; the same person
@@ -135,6 +150,7 @@ async fn a_change_that_needs_two_approvals_waits_for_the_second(app: Application
         .map(|approval| approval["by"]["id"].as_u64().unwrap())
         .collect();
     assert_eq!(approvers, [fixture.engineer.id, second.id]);
+    assert_eq!(statement["predicate"]["approvals"][1]["role"], json!("engineer"));
     assert_eq!(statement["predicate"]["review"]["score"], json!(2));
     assert_eq!(
         statement["predicate"]["review"]["requirements"][0]["approvals"],
@@ -182,6 +198,69 @@ async fn a_change_to_a_path_that_needs_a_chief_engineer_waits_for_one(app: Appli
         .assert_step_ran("deliver")
         .assert_completed();
     assert_eq!(status(&fixture).await?, RunStatus::Delivered);
+    // The evidence says which of them was the chief engineer it needed.
+    let run = AgentRun::find_or_fail(fixture.run.id).await?;
+    let statement = run.evidence.unwrap().0.statement().unwrap();
+    let approvals = statement["predicate"]["approvals"].as_array().unwrap().iter();
+    assert_eq!(
+        approvals.map(|one| one["role"].as_str().unwrap()).collect::<Vec<_>>(),
+        ["engineer", "engineer", "chief_engineer"]
+    );
+    Ok(())
+}
+
+// A role is no help to somebody who has to ask a person: the page names everyone whose
+// approval would count, and nobody else.
+#[laravel::test(app = common::app)]
+async fn the_page_names_who_can_still_approve(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let fixture = awaiting_approval_under(
+        &mut scratch,
+        RuleDocument {
+            requester_may_approve: None,
+            ..rules(ReviewDocument {
+                approvals: Some(2),
+                require: vec![PathReview {
+                    paths: vec!["src/**".into()],
+                    approvals: 1,
+                    role: Some(Role::ChiefEngineer),
+                }],
+                ..ReviewDocument::default()
+            })
+        },
+    )
+    .await?;
+    let _workflow = waiting!(app, fixture);
+    let engineer = member(&fixture.organization, Role::Engineer).await?;
+    member(&fixture.organization, Role::Viewer).await?;
+    let elsewhere = Organization::factory().create().await?;
+    member(&elsewhere, Role::ChiefEngineer).await?;
+    // The chief engineer who proposed the rules has gone on to other work.
+    let proposer = Membership::query()
+        .filter(Membership::organization_id.eq(fixture.organization.id) & Membership::role.eq(Role::ChiefEngineer));
+    assert_eq!(update!(proposer { role: Role::Viewer }).await?, 1);
+    let names = async |user: &User| {
+        let page = app.get(format!("/runs/{}", fixture.run.id)).acting_as(user).await;
+        who_can(page.assert_inertia().prop("stillNeeded").unwrap())
+    };
+
+    // Whoever started the run may not approve it here, and no chief engineer is around.
+    assert_eq!(names(&fixture.engineer).await, [vec![engineer.id], vec![]]);
+    let chief = member(&fixture.organization, Role::ChiefEngineer).await?;
+    assert_eq!(
+        names(&fixture.engineer).await,
+        [vec![engineer.id, chief.id], vec![chief.id]]
+    );
+
+    // Somebody who approved is not asked twice.
+    approve(&app, &fixture, &engineer).await.assert_redirect();
+    assert_eq!(names(&engineer).await, [vec![chief.id], vec![chief.id]]);
+
+    // Nor is somebody the project isn't shown to.
+    let mut project = Project::find_or_fail(fixture.run.project_id).await?;
+    update!(project { limited: true }).await?;
+    member(&fixture.organization, Role::Engineer).await?;
+    assert_eq!(names(&chief).await, [vec![chief.id], vec![chief.id]]);
     Ok(())
 }
 

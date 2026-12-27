@@ -2,6 +2,8 @@ import { Form, Link } from '@inertiajs/react';
 
 import Layout, { Hash, Section } from '../../components/Layout';
 import { Icon, type IconName } from '../../components/icons';
+import { WouldStop } from '../../components/rules/WouldStop';
+import { type Reach, counted } from '../../components/rules/reach';
 import { ChangeList, RulesSummary, changes as settingChanges } from '../../components/rules/summary';
 import type { RuleDocument, RuleSet, RuleStatus, RuleVersion } from '../../types';
 
@@ -24,6 +26,8 @@ interface Props {
     /** Whether one person is the whole organization, and so approves their own rules. */
     alone: boolean;
     approval: { by: string | null; self_approved: boolean; at: string | null } | null;
+    /** The projects it is for, if its limit on the code's sensitivity would stop the runs of any. */
+    reach: Reach | null;
     shadow: ShadowReport | null;
 }
 
@@ -44,6 +48,7 @@ export default function Show({
     canApprove,
     alone,
     approval,
+    reach,
     shadow,
 }: Props) {
     const changed = settingChanges(before, after);
@@ -155,6 +160,8 @@ export default function Show({
                 </Section>
             )}
 
+            {reach && <WouldStop reach={reach} inShadow={version.shadow} />}
+
             {canApprove && (
                 <Form
                     action={`/rule-versions/${version.id}/approval`}
@@ -181,7 +188,9 @@ export default function Show({
                                 className="flex items-center gap-1.5 rounded-lg bg-sign px-4 py-2 font-medium text-white hover:bg-sign-deep disabled:opacity-60"
                             >
                                 <Icon name="check" />
-                                Approve
+                                {reach && !version.shadow
+                                    ? `Approve and stop ${counted(reach.projects.filter((project) => project.stopped))}`
+                                    : 'Approve'}
                             </button>
                         </div>
                     )}

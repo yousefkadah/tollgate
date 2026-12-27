@@ -35,7 +35,7 @@ export interface IntegrationRow {
 
 /** What works only while a service is connected. */
 export interface Uses {
-    projects: { id: number; name: string; for: ('code' | 'tickets' | 'signals')[] }[];
+    projects: { id: number; name: string; for: ('code' | 'tickets' | 'given' | 'signals')[] }[];
     /** The repository the rules are read from. */
     rules: string | null;
 }

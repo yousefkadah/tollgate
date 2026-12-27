@@ -2,9 +2,14 @@
 //! is staged, committed, pushed and merged there, and whether it is still what was approved.
 //!
 //! A change for a folder on someone's computer is handed over as a patch, and everything after
-//! that is up to them. This only looks: Git reads the branches, the commits and the index, never
-//! the files in the work tree, starts nothing the repository names and reaches no server. What
-//! happened on a code host shows once its owner fetched.
+//! that is up to them. This only looks: Git reads the branches, the commits and the index, starts
+//! nothing the repository names and reaches no server. What happened on a code host shows once its
+//! owner fetched.
+//!
+//! In the work tree it reads only the files of the change, and only while the change is in no
+//! commit and not all of it in the index. Their bytes are compared as they are. Git would have a
+//! program of the repository's choice convert them first, so files that such a program converts
+//! are not recognized before they are staged.
 //!
 //! A change is known by what it does to each file, not by a commit: a squash, a rebase or a
 //! cherry-pick makes another commit of the same change, on newer code. Two changes to a file are
@@ -19,6 +24,7 @@ use std::path::Path;
 use crate::git;
 use crate::hash::{Digest, Sha256};
 use crate::patch::{Patch, parts_of};
+use crate::tree::is_executable;
 use crate::{Error, Result};
 
 /// The most commits that are searched for the change, newest first.
@@ -50,7 +56,9 @@ pub struct Asked<'a> {
 pub enum Place {
     /// Not in the repository, as far as Git can tell.
     Nowhere,
-    /// In the index, for the next commit.
+    /// In the files of the folder, and nothing of it in the index.
+    Unstaged,
+    /// In the index, for the next commit, or a part of it.
     Staged,
     /// In a commit.
     Committed,
@@ -78,6 +86,9 @@ pub struct Standing {
     /// The files that aren't as they were approved, changed besides or left out, in order.
     /// Empty for a merged change that Git can't tell apart from other work any more.
     pub unlike: Vec<String>,
+    /// The files that are as they were approved in the folder, but not in the index, in order.
+    /// Empty once the change is committed.
+    pub unstaged: Vec<String>,
     /// Where its owner pushes to, if anywhere.
     pub remote: Option<Remote>,
     /// Whether a remote had all of it when its owner last pushed or fetched.
@@ -93,7 +104,8 @@ pub struct Standing {
 impl Standing {
     /// Looks how far the change `asked` about has got.
     pub fn of(asked: &Asked<'_>) -> Result<Standing> {
-        let wanted = files(asked.patch.bytes());
+        let patch = asked.patch.bytes();
+        let wanted = files(patch);
         if wanted.is_empty() {
             return Err(refused("the change is empty"));
         }
@@ -103,7 +115,10 @@ impl Standing {
 
         let found = match folder.on_branch(asked.branch, &wanted, &ends)? {
             Some(found) => found,
-            None => folder.elsewhere(asked.branch, &wanted, &ends)?,
+            None => match folder.elsewhere(asked.branch, &wanted, &ends)? {
+                Some(found) => found,
+                None => folder.uncommitted(asked.branch, &wanted, patch)?,
+            },
         };
         let merged = match &found.commit {
             None => false,
@@ -118,6 +133,7 @@ impl Standing {
             checked_out: found.branch.is_some() && found.branch == folder.head,
             branch: found.branch,
             unlike: found.unlike,
+            unstaged: found.unstaged,
             remote: folder.remote(target.as_deref())?,
             pushed,
             target_here: target.as_deref().is_some_and(|name| folder.refs.contains(&local(name))),
@@ -135,6 +151,7 @@ struct Found {
     place: Place,
     branch: Option<String>,
     unlike: Vec<String>,
+    unstaged: Vec<String>,
     /// The commit that has it.
     commit: Option<String>,
     /// The last commit of the branch that has it, or that commit.
@@ -260,6 +277,7 @@ impl<'a> Folder<'a> {
                 true => unlike(wanted, &there),
                 false => Vec::new(),
             },
+            unstaged: Vec::new(),
             commit: Some(commit.unwrap_or_else(|| tip.clone())),
             tip: Some(tip),
         }))
@@ -282,8 +300,8 @@ impl<'a> Folder<'a> {
         Ok(nearest.map(|(_, at)| at))
     }
 
-    /// The change on a branch of another name, on the one it goes to, or in the index.
-    fn elsewhere(&self, own: &str, wanted: &Files, ends: &[String]) -> Result<Found> {
+    /// The change on a branch of another name, or on the one it goes to.
+    fn elsewhere(&self, own: &str, wanted: &Files, ends: &[String]) -> Result<Option<Found>> {
         let heads: Vec<String> = self
             .refs
             .iter()
@@ -306,35 +324,107 @@ impl<'a> Folder<'a> {
             if let Some(branch) = branch
                 && let Some(found) = self.committed_on(branch, wanted, ends)?
             {
-                return Ok(found);
+                return Ok(Some(found));
             }
-            return Ok(Found {
+            return Ok(Some(Found {
                 place: Place::Committed,
                 branch: None,
                 unlike: Vec::new(),
+                unstaged: Vec::new(),
                 tip: Some(commit.clone()),
                 commit: Some(commit),
-            });
+            }));
         }
+        Ok(None)
+    }
 
+    /// The change in the index, in the files of the folder, or in neither.
+    fn uncommitted(&self, own: &str, wanted: &Files, patch: &[u8]) -> Result<Found> {
         let staged = files(&self.git(&[&["diff-index", "--cached"], DIFF, &["HEAD"]].concat())?);
-        let here = self.head.as_deref() == Some(own);
-        let is_there = match here {
-            true => wanted.keys().any(|file| staged.contains_key(file)),
+        let is_staged = |file: &str| staged.get(file) == wanted.get(file);
+        let missing = wanted
+            .keys()
+            .map(String::as_str)
+            .filter(|file| !is_staged(file))
+            .collect();
+        let (mut unstaged, told) = self.as_approved(patch, &missing)?;
+        let begun = wanted.keys().any(|file| staged.contains_key(file));
+        let is_there = match self.head.as_deref() == Some(own) {
+            // A file that is only gone says nothing: a sparse checkout leaves files out.
+            true => begun || told,
             // Anywhere else, only the change itself is taken for it.
-            false => wanted.iter().all(|(file, what)| staged.get(file) == Some(what)),
+            false => unstaged.len() == missing.len(),
         };
+        if !is_there {
+            unstaged.clear();
+        }
         let own_branch = self.refs.contains(&local(own)).then(|| own.to_string());
         Ok(Found {
-            place: if is_there { Place::Staged } else { Place::Nowhere },
-            branch: own_branch.or_else(|| self.head.clone().filter(|_| is_there)),
-            unlike: match is_there {
-                true => unlike(wanted, &staged),
-                false => Vec::new(),
+            place: match (is_there, begun) {
+                (true, true) => Place::Staged,
+                (true, false) => Place::Unstaged,
+                (false, _) => Place::Nowhere,
             },
+            branch: own_branch.or_else(|| self.head.clone().filter(|_| is_there)),
+            unlike: match (is_there, begun) {
+                (true, true) => {
+                    let mut unlike = unlike(wanted, &staged);
+                    unlike.retain(|file| !unstaged.contains(file));
+                    unlike
+                }
+                // Staged for the next commit, which the change goes into as it was approved.
+                (true, false) => staged.into_keys().collect(),
+                (false, _) => Vec::new(),
+            },
+            unstaged,
             commit: None,
             tip: None,
         })
+    }
+
+    /// Those of `files` that lie in the folder exactly as `patch` leaves them, in order, and
+    /// whether any of them is more than a file that is gone.
+    fn as_approved(&self, patch: &[u8], files: &BTreeSet<&str>) -> Result<(Vec<String>, bool)> {
+        let ends: BTreeMap<String, End> = parts_of(patch, b"diff --git ")
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|part| Some((name_in(part), end_of(part, self.base.len())?)))
+            .filter(|(file, _)| files.contains(file.as_str()))
+            .collect();
+        // A bare repository has no files.
+        let Some(top) = self.lines(&["rev-parse", "--show-toplevel"]).unwrap_or_default().pop() else {
+            return Ok((Vec::new(), false));
+        };
+        let top = Path::new(&top);
+        // Git reads the names it hashes line by line.
+        let read: Vec<(&String, &str, String)> = ends
+            .iter()
+            .filter_map(|(file, end)| {
+                let End::File { id, executable } = end else { return None };
+                let path = plain_file(top, file, *executable)?;
+                (!path.contains('\n')).then_some((file, id.as_str(), path))
+            })
+            .collect();
+        let mut found: BTreeSet<&String> = BTreeSet::new();
+        if !read.is_empty() {
+            let paths: String = read.iter().map(|(_, _, path)| format!("{path}\n")).collect();
+            // One that is gone again, or that nobody may read, is no reason not to answer.
+            let ids = self
+                .fed(
+                    &["hash-object", "--no-filters", "--stdin-paths"],
+                    Some(paths.as_bytes()),
+                )
+                .unwrap_or_default();
+            let ids = String::from_utf8_lossy(&ids);
+            let same = read.iter().zip(ids.lines()).filter(|((_, id, _), there)| id == there);
+            found.extend(same.map(|((file, ..), _)| *file));
+        }
+        let told = !found.is_empty();
+        let gone = ends
+            .iter()
+            .filter(|(file, end)| **end == End::Gone && top.join(file).symlink_metadata().is_err());
+        found.extend(gone.map(|(file, _)| file));
+        Ok((found.into_iter().cloned().collect(), told))
     }
 
     /// The newest commit on `ends` after the base that makes the change, whatever else it
@@ -456,6 +546,70 @@ fn unlike(wanted: &Files, there: &Files) -> Vec<String> {
 fn files(patch: &[u8]) -> Files {
     let parts = parts_of(patch, b"diff --git ").unwrap_or_default();
     parts.into_iter().map(|part| (name_in(part), what(part))).collect()
+}
+
+/// What a patch leaves of a file.
+#[derive(Debug, PartialEq, Eq)]
+enum End {
+    Gone,
+    /// The object ID of its contents, and whether it may be started.
+    File {
+        id: String,
+        executable: bool,
+    },
+}
+
+/// What one file's part of a patch leaves. `None` if it doesn't say in IDs of `length`.
+fn end_of(part: &[u8], length: usize) -> Option<End> {
+    let (mut id, mut mode) = (None, None);
+    let (_, mut rest) = split_line(part);
+    while !rest.is_empty() {
+        let (line, after) = split_line(rest);
+        let line = std::str::from_utf8(line).ok()?.trim_end();
+        if line.starts_with("deleted file mode ") {
+            return Some(End::Gone);
+        } else if let Some(new) = line
+            .strip_prefix("new file mode ")
+            .or_else(|| line.strip_prefix("new mode "))
+        {
+            mode = Some(new);
+        } else if let Some(ids) = line.strip_prefix("index ") {
+            let (_, new) = ids.split_once("..")?;
+            let (new, kept) = new.split_once(' ').map_or((new, None), |(new, mode)| (new, Some(mode)));
+            id = Some(new);
+            mode = mode.or(kept);
+        } else if !line.starts_with("old mode ") {
+            break;
+        }
+        rest = after;
+    }
+    let id = id.filter(|id| id.len() == length)?.to_string();
+    Some(End::File {
+        id,
+        executable: mode == Some("100755"),
+    })
+}
+
+/// Where `file` lies under `top`, if it is a plain file there, through no link, and may be
+/// started or not as `executable` says.
+fn plain_file(top: &Path, file: &str, executable: bool) -> Option<String> {
+    let mut path = top.to_path_buf();
+    let mut parts = file.split('/').peekable();
+    while let Some(part) = parts.next() {
+        if matches!(part, "" | "." | "..") {
+            return None;
+        }
+        path.push(part);
+        let there = path.symlink_metadata().ok()?;
+        let fits = match parts.peek() {
+            Some(_) => there.is_dir(),
+            None => there.is_file() && is_executable(&there) == executable,
+        };
+        if !fits {
+            return None;
+        }
+    }
+    path.into_os_string().into_string().ok()
 }
 
 /// What one file's part of a patch does: every line but its first, without the object IDs and

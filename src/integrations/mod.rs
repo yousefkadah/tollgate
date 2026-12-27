@@ -275,6 +275,18 @@ pub struct TicketSource {
     pub internal_id: Option<String>,
 }
 
+impl TicketSource {
+    /// Where the service keeps it: the repository of `owner/name#7`, or the whole reference.
+    pub fn place(&self) -> &str {
+        place_of(&self.reference)
+    }
+}
+
+/// The part of a ticket's reference before its number.
+pub fn place_of(reference: &str) -> &str {
+    reference.trim().split('#').next().unwrap_or_default()
+}
+
 /// Who owns the changed paths and what the target branch requires, read before approval.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Review {

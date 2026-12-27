@@ -56,7 +56,7 @@ pub async fn authenticate(token: &str) -> laravel::Result<Option<Worker>> {
 
 /// Refuses a run no registered worker could ever take, before it starts.
 pub async fn require_worker(project: &Project) -> laravel::Result<()> {
-    let class = data_class(project);
+    let class = project.class();
     let workers = Worker::query()
         .filter(Worker::organization_id.eq(project.organization_id))
         .get()
@@ -216,7 +216,7 @@ async fn may_take(worker: &Worker, sandbox: &str, job: &WorkerJob, run: &AgentRu
         return Ok(false);
     }
     let project = Project::find_or_fail(run.project_id).await?;
-    if !worker.may_see(data_class(&project)) {
+    if !worker.may_see(project.class()) {
         return Ok(false);
     }
     if rules::for_run(run).await?.sandbox_refusal(sandbox).is_some() {
@@ -238,7 +238,7 @@ async fn may_take(worker: &Worker, sandbox: &str, job: &WorkerJob, run: &AgentRu
         return Ok(!agents.is_empty() && !made(worker.id));
     }
     // A team could use up every worker, and none would be left to check what it made.
-    let class = data_class(&project);
+    let class = project.class();
     let others = Worker::query()
         .filter(Worker::organization_id.eq(worker.organization_id) & Worker::id.ne(worker.id))
         .get()
@@ -648,9 +648,4 @@ fn not_held() -> laravel::Error {
         409,
         "This worker doesn't hold this job, or it is no longer waiting for an answer.",
     )
-}
-
-/// A project's data class. An unreadable one counts as the most sensitive.
-fn data_class(project: &Project) -> DataClass {
-    DataClass::parse(&project.data_class).unwrap_or(DataClass::Restricted)
 }

@@ -1687,3 +1687,25 @@ The second real run went from its task to its merge without trouble. But after t
 No dependency was added.
 
 **Trade-off:** after the form for a pull request is open, Tollgate still doesn't know what becomes of it without a sign-in on the code host. So the person says when it is merged, and the command asks Git whether it is.
+
+## 0112 Say what a yes does before it is given
+
+**Decided:** December 2026. Adds to 0019, 0038 and 0109.
+
+We tried an idea from MiroFish: before a person approves a change, made-up people with different jobs try it and say what would go wrong. The trial took three changes of this repository whose faults had come out later. The made-up people found none of the three, so the idea wasn't built. They did name other things, and we checked each in the code. Six were true, and most had one cause: someone says yes, and Tollgate already knows something they don't.
+
+**A version of the rules names the projects it would stop.** The levels' limits on the class of the code were combined and enforced correctly, but only when a run started. Tollgate now asks the same question of every project the reader may see while the version waits, and says it only where a project may have runs today and couldn't after. It is a warning, not a refusal: stopping work on sensitive code is what the limit is for. The replay asks it too.
+
+**The look in the folder reads files that nobody staged.** 0109 compared commits and the index only. The core now also compares the work tree, by the bytes of plain files. Git isn't asked for a difference of the work tree, because a filter that the repository names could run then. What is offered next stages the approved patch itself while nothing of the change is staged, so later edits in the same files stay out of the commit.
+
+**Disconnecting counts what people did, not only what is set up.** A tracker without a watched list is still in use if people give runs its tickets. Ninety days back count.
+
+**The page names people.** The trust core says whose approval would lower what is missing. The app gives it the members with a role that approves changes who see the project. If they are too few, the page says so. Everyone who sees the run sees these names, as they see who approved.
+
+**The evidence has the role each approval counted with.** It is a new field, so what reads the evidence today goes on working.
+
+**The packs match names, not only folders.** `consent` and `audit` are matched anywhere in a name. `phi` is three letters that are in "graphics" too, so it counts only as a word of its own, set off by a dot, a dash or an underscore. Whoever added a pack before keeps their version: a pack is only where rules start, and rules only change by a new version that is approved (0019).
+
+No dependency was added.
+
+**Trade-off:** a name in one word, such as `PhiExport.ts`, can't be told from "philosophy", since protected paths ignore letter case. A project with such names has to add its own paths.

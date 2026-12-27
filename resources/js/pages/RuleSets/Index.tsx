@@ -4,6 +4,7 @@ import Layout from '../../components/Layout';
 import { Icon } from '../../components/icons';
 import { Dot, StatTile } from '../../components/overview';
 import { type PolicyEntry, PolicyFlow, PolicyRepositoryPanel } from '../../components/rules/policy';
+import { PackStops } from '../../components/rules/WouldStop';
 import { RulesSummary } from '../../components/rules/summary';
 import { ProjectMark } from '../../components/projects/Mark';
 import { about, useChoice } from '../../components/projects/choice';
@@ -222,6 +223,18 @@ export default function Index({
                                 <RulesSummary document={pack.rules} compact />
                             </div>
                         </details>
+                        {pack.stops.map(({ organization, projects }) => (
+                            <PackStops
+                                key={organization}
+                                projects={projects}
+                                limit={pack.rules.data_class ?? ''}
+                                where={
+                                    organizations.length > 1
+                                        ? (organizations.find(({ id }) => id === organization)?.name ?? null)
+                                        : null
+                                }
+                            />
+                        ))}
                         <div className="mt-auto flex flex-wrap gap-2 pt-4">
                             {organizations.map((organization) => (
                                 <Form

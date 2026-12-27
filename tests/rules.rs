@@ -1,6 +1,9 @@
 mod common;
 
-use app::models::{AgentRun, Organization, Role, RuleLevel, RuleSet, RuleStatus, RuleVersion, RunMode, RunStatus};
+use app::models::{
+    AgentRun, Organization, Project, ProjectPerson, Role, RuleDocument, RuleLevel, RuleSet, RuleStatus, RuleVersion,
+    RunMode, RunStatus,
+};
 use app::support::artifacts::{StoredChange, StoredChangeKind, StoredEntry};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
@@ -200,11 +203,155 @@ async fn rule_pages_show_the_diff_and_replay_recent_runs(app: Application) -> la
     assert_eq!(replays.len(), 2);
     assert_eq!(blocked, ["Change migrations/0001.sql"]);
 
+    // Runs on code above the version's limit wouldn't have started.
+    let public = RuleDocument {
+        writable: Some(vec!["**".into()]),
+        ..up_to("public")
+    };
+    let public = app::actions::rules::propose(&set, &chief, public, false).await?;
+    let replays = app::actions::rules::replay(&public, &[project.id]).await?;
+    assert_eq!(replays.len(), 2);
+    for replay in replays {
+        assert!(replay.passed_then && !replay.passes_now);
+        assert_eq!(
+            replay.violations,
+            ["The rules allow runs on public code at most, and this project is internal."]
+        );
+    }
+
     let outsider = app::models::User::factory().create().await?;
     app.get(format!("/rule-versions/{}", version.id))
         .acting_as(&outsider)
         .await
         .assert_not_found();
+    Ok(())
+}
+
+/// A project of `organization` whose code is `data_class`.
+async fn classed(organization: &Organization, name: &str, data_class: &str) -> laravel::Result<Project> {
+    let mut project = common::project(organization, std::path::Path::new("/nonexistent"), &["true"]).await?;
+    update!(project {
+        name: name,
+        data_class: data_class,
+    })
+    .await?;
+    Ok(project)
+}
+
+fn up_to(data_class: &str) -> RuleDocument {
+    RuleDocument {
+        data_class: Some(data_class.into()),
+        ..RuleDocument::default()
+    }
+}
+
+// A limit on how sensitive the code may be refuses every run of a project above it, so whoever
+// approves one is told which projects those are, before and not after.
+#[laravel::test(app = common::app)]
+async fn a_version_names_the_projects_it_would_stop_before_anyone_approves_it(app: Application) -> laravel::Result<()> {
+    let organization = Organization::factory().create().await?;
+    let chief = member(&organization, Role::ChiefEngineer).await?;
+    let approver = member(&organization, Role::RuleApprover).await?;
+    let engineer = member(&organization, Role::Engineer).await?;
+    common::active_rules(&organization, common::org_rules()).await?;
+    let site = classed(&organization, "site", "public").await?;
+    let shop = classed(&organization, "shop", "internal").await?;
+    // Nobody can say what this is, so it counts as the most sensitive.
+    let vault = classed(&organization, "vault", "secret").await?;
+    let mut hidden = classed(&organization, "hidden", "internal").await?;
+    update!(hidden { limited: true }).await?;
+    create!(ProjectPerson {
+        project_id: hidden.id,
+        user_id: chief.id,
+    })
+    .await?;
+    let mut gone = classed(&organization, "gone", "internal").await?;
+    update!(gone {
+        removed_at: laravel::now()
+    })
+    .await?;
+    classed(&Organization::factory().create().await?, "elsewhere", "internal").await?;
+
+    let set = org_rule_set(&organization).await?;
+    let version = app::actions::rules::propose(&set, &chief, up_to("public"), false).await?;
+    let page = format!("/rule-versions/{}", version.id);
+    let of = |project: &Project, data_class: &str, stopped: bool| json!({ "id": project.id, "name": project.name, "data_class": data_class, "stopped": stopped });
+    app.get(&page).acting_as(&approver).await.assert_inertia().equals(
+        "reach",
+        json!({
+            "limit": "public",
+            "projects": [
+                of(&hidden, "internal", true),
+                of(&shop, "internal", true),
+                of(&site, "public", false),
+                of(&vault, "restricted", true),
+            ],
+        }),
+    );
+    // What someone doesn't see isn't named to them.
+    app.get(&page)
+        .acting_as(&engineer)
+        .await
+        .assert_dont_see("hidden")
+        .assert_see("shop");
+
+    // It says what then happens.
+    let refused = async |project: &Project| -> laravel::Result<bool> {
+        let rules = app::actions::rules::combine(&app::actions::rules::in_force(project).await?)?;
+        Ok(app::actions::budgets::allowed_class(project, &rules).is_err())
+    };
+    for project in [&site, &shop, &vault] {
+        assert!(!refused(project).await?, "{}", project.name);
+    }
+    app.post(format!("{page}/approval"))
+        .acting_as(&approver)
+        .await
+        .assert_redirect();
+    assert!(!refused(&site).await?);
+    assert!(refused(&shop).await? && refused(&vault).await?);
+
+    // Nothing is stopped twice: a next version with the same limit changes nothing for them.
+    let next = app::actions::rules::propose(&set, &chief, up_to("public"), false).await?;
+    app.get(format!("/rule-versions/{}", next.id))
+        .acting_as(&approver)
+        .await
+        .assert_inertia()
+        .equals("reach", json!(null));
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn a_limit_that_every_project_is_under_is_no_news(app: Application) -> laravel::Result<()> {
+    let organization = Organization::factory().create().await?;
+    let chief = member(&organization, Role::ChiefEngineer).await?;
+    classed(&organization, "shop", "internal").await?;
+    let vault = classed(&organization, "vault", "restricted").await?;
+    let set = create!(RuleSet {
+        organization_id: organization.id,
+        level: RuleLevel::Repo,
+        project_id: vault.id,
+        name: "The vault",
+    })
+    .await?;
+    for (document, reach) in [
+        (up_to("restricted"), json!(null)),
+        (RuleDocument::default(), json!(null)),
+        // Only the project the rules are for.
+        (
+            up_to("internal"),
+            json!({
+                "limit": "internal",
+                "projects": [{ "id": vault.id, "name": "vault", "data_class": "restricted", "stopped": true }],
+            }),
+        ),
+    ] {
+        let version = app::actions::rules::propose(&set, &chief, document, false).await?;
+        app.get(format!("/rule-versions/{}", version.id))
+            .acting_as(&chief)
+            .await
+            .assert_inertia()
+            .equals("reach", reach);
+    }
     Ok(())
 }
 

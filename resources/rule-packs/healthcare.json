@@ -1,14 +1,21 @@
 {
     "name": "Healthcare",
-    "summary": "For systems that hold health records. Agents never change PHI handling, consent or audit logging code, keys or migrations, and only work on projects classed internal or lower, so patient data stays out of model calls.",
+    "summary": "For systems that hold health records. Agents never change files or folders named for PHI, consent, audits or HIPAA, keys or migrations, and only work on projects classed internal or lower, so patient data stays out of model calls.",
     "rules": {
         "protected": [
             ".github/**",
             "**/CODEOWNERS",
             "**/migrations/**",
             "**/phi/**",
-            "**/consent/**",
-            "**/audit/**",
+            "**/phi.*",
+            "**/phi_*",
+            "**/phi-*",
+            "**/*_phi*",
+            "**/*-phi*",
+            "**/*.phi.*",
+            "**/*consent*",
+            "**/*audit*",
+            "**/*hipaa*",
             "**/secrets/**",
             "**/*.pem",
             "**/*.key"

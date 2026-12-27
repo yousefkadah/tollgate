@@ -20,7 +20,7 @@ use crate::models::{
     Project, ProjectPolicy, Provider, RuleSet, RuleSetPolicy, RuleVersion, RunEvent, RunMode, RunStatus, Suggestion,
     SuggestionPolicy, User,
 };
-use crate::support::artifacts::{StoredRequirement, StoredTopic};
+use crate::support::artifacts::StoredTopic;
 use crate::support::awake;
 use tollgate_core::own_computer::Window;
 use tollgate_core::review::DEFAULT_ATTEMPTS;
@@ -481,11 +481,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
     let awaiting = agent_run.status == RunStatus::AwaitingApproval;
     let (code, still_needed, assessment) = if awaiting {
         let change = stages::assess_for_page(&agent_run).await?;
-        let still_needed: Vec<StoredRequirement> = stages::still_needed(&agent_run, &change.assessment)
-            .await?
-            .iter()
-            .map(StoredRequirement::from)
-            .collect();
+        let still_needed = stages::still_needed(&agent_run, &change.assessment).await?;
         (
             Some(change.candidate.confirmation_code()),
             still_needed,

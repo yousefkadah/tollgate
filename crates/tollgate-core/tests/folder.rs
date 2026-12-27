@@ -167,6 +167,95 @@ fn it_goes_from_staged_to_committed() {
     assert!(!standing.checked_out);
 }
 
+// An editor saves files and stages nothing, and `git apply` without its options does the same.
+#[test]
+fn it_is_found_in_files_nobody_staged() {
+    let folder = Folder::new();
+    folder.git(&["switch", "-q", "-c", BRANCH, &folder.base]);
+    approved(&folder.repo());
+    let every = ["docs/é \"b\".md", "logo.bin", "old.md", "src/lib.rs", "src/new.py"];
+    let standing = folder.standing();
+    assert_eq!(standing.place, Place::Unstaged);
+    assert_eq!(standing.unstaged, every);
+    assert_eq!(standing.branch.as_deref(), Some(BRANCH));
+    assert!(standing.checked_out);
+    assert_eq!(standing.unlike, Vec::<String>::new());
+
+    // Some of it is staged, and some of that isn't what was approved.
+    folder.git(&["add", "src/lib.rs"]);
+    write(&folder.repo(), "src/new.py", "if ready:\n  go()\n");
+    let standing = folder.standing();
+    assert_eq!(standing.place, Place::Staged);
+    assert_eq!(standing.unstaged, ["docs/é \"b\".md", "logo.bin", "old.md"]);
+    assert_eq!(standing.unlike, ["src/new.py"]);
+
+    // Once it is staged, what lies in the files is nobody's question any more.
+    folder.git(&["add", "-A"]);
+    write(&folder.repo(), "src/lib.rs", "edited again\n");
+    let standing = folder.standing();
+    assert_eq!(standing.place, Place::Staged);
+    assert_eq!(standing.unstaged, Vec::<String>::new());
+    assert_eq!(standing.unlike, ["src/new.py"]);
+}
+
+#[test]
+fn files_elsewhere_count_only_with_the_whole_change_in_them() {
+    let folder = Folder::new();
+    approved(&folder.repo());
+    let standing = folder.standing();
+    assert_eq!(standing.place, Place::Unstaged);
+    assert_eq!(standing.branch.as_deref(), Some("main"));
+
+    // Something else that is staged would go along.
+    write(&folder.repo(), "src/other.rs", "nobody asked\n");
+    folder.git(&["add", "src/other.rs"]);
+    let standing = folder.standing();
+    assert_eq!(standing.place, Place::Unstaged);
+    assert_eq!(standing.unlike, ["src/other.rs"]);
+
+    // Half of it could be anybody's work.
+    write(&folder.repo(), "src/new.py", "another script\n");
+    let standing = folder.standing();
+    assert_eq!(standing.place, Place::Nowhere);
+    assert_eq!(standing.unstaged, Vec::<String>::new());
+    assert_eq!(standing.unlike, Vec::<String>::new());
+
+    // As could a file that is only gone, on the branch made for the change too.
+    let folder = Folder::new();
+    folder.git(&["switch", "-q", "-c", BRANCH, &folder.base]);
+    fs::remove_file(folder.repo().join("old.md")).unwrap();
+    assert_eq!(folder.standing().place, Place::Nowhere);
+}
+
+#[test]
+fn a_file_that_is_no_plain_file_is_not_read() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let folder = Folder::new();
+    folder.git(&["switch", "-q", "-c", BRANCH, &folder.base]);
+    approved(&folder.repo());
+    let repo = folder.repo();
+    // The right words behind a link, a folder that is one, and a pipe nobody writes to.
+    fs::rename(repo.join("src/new.py"), folder.dir.path().join("new.py")).unwrap();
+    symlink(folder.dir.path().join("new.py"), repo.join("src/new.py")).unwrap();
+    fs::rename(repo.join("docs"), folder.dir.path().join("docs")).unwrap();
+    symlink(folder.dir.path().join("docs"), repo.join("docs")).unwrap();
+    fs::remove_file(repo.join("logo.bin")).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(repo.join("logo.bin"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let standing = folder.standing();
+    assert_eq!(standing.place, Place::Unstaged);
+    assert_eq!(standing.unstaged, ["old.md", "src/lib.rs"]);
+
+    // Who may start it is part of what was approved.
+    fs::set_permissions(repo.join("src/lib.rs"), fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(folder.standing().place, Place::Nowhere);
+}
+
 // The page promises that exactly what was approved is on its way. What someone changed since is
 // theirs to do, and theirs to know.
 #[test]
@@ -489,6 +578,20 @@ fn reading_starts_no_program_of_the_repository_and_changes_nothing() {
         fs::metadata(&index).unwrap().modified().unwrap(),
     );
     assert!(before == after, "the index was written");
+
+    // Nor do they run for files that wait to be staged, whose attributes may stand beside them.
+    let other = Folder::new();
+    other.git(&["switch", "-q", "-c", BRANCH, &other.base]);
+    approved(&other.repo());
+    let sprung_there = trap(&other);
+    fs::create_dir_all(other.repo().join(".git/info")).unwrap();
+    fs::write(other.repo().join(".git/info/attributes"), "* filter=trap\n").unwrap();
+    let _ = fs::remove_file(&sprung_there);
+    let index = other.repo().join(".git/index");
+    let before = fs::read(&index).unwrap();
+    assert_eq!(other.standing().place, Place::Unstaged);
+    assert!(!sprung_there.exists(), "a program of the repository ran for a file");
+    assert!(before == fs::read(&index).unwrap(), "the index was written");
 
     // Nor does it fetch what a partial clone never got.
     fs::remove_file(

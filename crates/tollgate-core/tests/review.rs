@@ -280,6 +280,16 @@ fn approvals_count_once_per_person_and_roles_count_only_their_holders() {
     assert_eq!(short(&[ana.clone(), ben]), [(1, 0)]);
     let chief = approver("user:3", &["chief_engineer", "engineer"]);
     assert!(short(&[ana.clone(), chief.clone()]).is_empty());
+    // Who is worth asking: one approval may help more than one requirement, and somebody's
+    // second helps none.
+    let given = std::slice::from_ref(&ana);
+    assert_eq!(
+        assessment.lowered_by(given, &approver("user:2", &["engineer"])),
+        [true, false]
+    );
+    assert_eq!(assessment.lowered_by(given, &chief), [true, true]);
+    assert_eq!(assessment.lowered_by(given, &ana), [false, false]);
+    assert_eq!(assessment.lowered_by(given, &approver("user:4", &[])), [true, false]);
     assert!(assessment.met(&[ana, chief]));
     assert!(!assessment.met(&[
         approver("", &["chief_engineer"]),

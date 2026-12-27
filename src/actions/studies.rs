@@ -21,7 +21,7 @@ use laravel::time::Timestamp;
 use serde_json::{Value, json};
 use tollgate_core::guide::Place;
 use tollgate_core::review::Severity;
-use tollgate_core::rules::{DataClass, EffectiveScope};
+use tollgate_core::rules::EffectiveScope;
 use tollgate_core::seal::Seal;
 use tollgate_core::security::{self, Answers, Said, SetAside, State, Topic};
 use tollgate_core::structure::{Earlier, MAX_PROJECTS, Structure, Studied, kept_from_agents, structure_task};
@@ -132,9 +132,7 @@ pub async fn start(
     }
     // It is a run of the most sensitive project, so nothing sees them all that may not see
     // that one: not a model route and not a worker.
-    let class = |project: &Project| DataClass::parse(&project.data_class).unwrap_or(DataClass::Restricted);
-    let most = projects.iter().map(class).max();
-    let Some(project) = projects.iter().find(|project| Some(class(project)) == most) else {
+    let Some(project) = projects.iter().rev().max_by_key(|project| project.class()) else {
         return Err(laravel::Error::msg("a study reads at least one project"));
     };
     let Some(named) = rules::combine(&rules::in_force(project).await?)?.study else {

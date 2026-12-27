@@ -13,7 +13,10 @@ use std::sync::{Arc, Mutex};
 
 use app::actions::restorations;
 use app::integrations::Connection;
-use app::models::{CodeHost, Integration, Organization, PolicyRepository, Project, Provider, Role, TicketWatch, User};
+use app::models::{
+    AgentRun, ByItself, CodeHost, Integration, Organization, PolicyRepository, Project, Provider, Role, RunMode,
+    RunStatus, TicketWatch, User,
+};
 use laravel::http::client::{self, FakeResponse, HttpFake, Request};
 use laravel::model::{create, update};
 use laravel::testing::TestResponse;
@@ -498,6 +501,67 @@ async fn each_connection_names_what_stops_without_it(app: Application) -> larave
             json!({ "projects": [{ "id": api.id, "name": "api", "for": ["signals"] }], "rules": null }),
         )
         .equals("integrations.3.uses", json!({ "projects": [], "rules": null }));
+    Ok(())
+}
+
+// Whoever loads tickets into runs by hand needs the tracker too, although nothing watches it.
+#[laravel::test(app = common::app)]
+async fn a_ticket_given_by_hand_counts_as_a_use(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    for provider in [Provider::Jira, Provider::Linear, Provider::Github] {
+        connected(&organization, provider, json!({})).await?;
+    }
+    let project = common::project(&organization, std::path::Path::new("/nonexistent"), &["true"]).await?;
+    let from = |provider, reference: &str| app::integrations::TicketSource {
+        provider,
+        reference: reference.into(),
+        url: "https://tickets.example.com/1".into(),
+        title: "Fix it".into(),
+        author: None,
+        hidden: Vec::new(),
+        acceptance_criteria: Vec::new(),
+        digest: "0".repeat(64),
+        internal_id: None,
+    };
+    let started = async |source, by_itself: Option<ByItself>, days: i64| {
+        create!(AgentRun {
+            project_id: project.id,
+            requested_by_id: person.id,
+            ticket: "Fix it",
+            mode: RunMode::Build,
+            status: RunStatus::Delivered,
+            rule_version_ids: Vec::<u64>::new(),
+            agent: "command",
+            base_ref: "main",
+            ticket_source: Some(laravel::db::Json(source)),
+            by_itself,
+            created_at: laravel::now() - days.days(),
+        })
+        .await
+    };
+    started(from(Provider::Jira, "SHOP-12"), None, 3).await?;
+    started(from(Provider::Jira, "SHOP-13"), None, 2).await?;
+    // Long ago, and one Tollgate took by itself from a list nobody marks tickets for any more.
+    started(from(Provider::Linear, "ENG-1"), None, 120).await?;
+    started(from(Provider::Github, "acme/web#7"), Some(ByItself::MarkedTicket), 1).await?;
+
+    app.get("/integrations")
+        .acting_as(&person)
+        .await
+        .assert_inertia()
+        .equals(
+            "integrations.0.uses",
+            json!({ "projects": [{ "id": project.id, "name": "demo", "for": ["given"] }], "rules": null }),
+        )
+        .equals("integrations.1.uses", json!({ "projects": [], "rules": null }))
+        .equals("integrations.2.uses", json!({ "projects": [], "rules": null }));
+
+    started(from(Provider::Github, "acme/web#8"), None, 1).await?;
+    app.get("/integrations")
+        .acting_as(&person)
+        .await
+        .assert_inertia()
+        .equals("integrations.2.uses.projects.0.for", json!(["given"]));
     Ok(())
 }
 
