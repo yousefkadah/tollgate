@@ -1,0 +1,445 @@
+# Guide
+
+How to use Tollgate, from your first project to a whole company. The [README](../README.md) installs it, and [SERVER.md](SERVER.md) puts it on a server for a team. [DECISIONS.md](DECISIONS.md) says why it works the way it does. What is marked *next release* isn't in 1.3 yet.
+
+| You want to | Read |
+| --- | --- |
+| Add your projects and start | [Your first project](#your-first-project) |
+| Know what you see | [Find your way around](#find-your-way-around) |
+| Get more out of an agent | [Runs](#runs) |
+| Decide about a change | [Before you approve](#before-you-approve) |
+| Bring an approved change to its merge | [After you approve](#after-you-approve) |
+| Say what agents may do | [Rules](#rules) |
+| Let work start by itself | [Autopilot](#autopilot) |
+| Connect GitHub, Sentry, Slack and more | [Your other systems](#your-other-systems) |
+| Use a stronger sandbox, or more machines | [Where agents run](#where-agents-run) |
+| See whether agents do well | [Look back](#look-back) |
+| Work on projects that use each other | [Several projects](#several-projects) |
+| Bring in other people | [People](#people) |
+
+## Your first project
+
+On the **Projects** page, name a folder on your computer. Tollgate reads what is committed there and suggests the command every change must pass, the paths no agent may change, such as your tests, and a Docker image, which it pins by digest.
+
+For a repository on GitHub, GitLab, Azure DevOps or Bitbucket, connect it on the **Integrations** page first. Then pick it from the list, and Tollgate reads it the same way.
+
+The dashboard shows how far you are and has one button for the next step, until you approve your first change. If you aren't sure what to fill in, [let your own Claude Code do it](#let-your-claude-code-prepare-your-projects).
+
+### Checks run without internet
+
+So the image must already have the packages your tests need. The page gives you a command that builds one. For a Node project it looks like this:
+
+```sh
+docker build -t my-app-checks -f - ~/code/my-app <<'IMAGE'
+FROM node:24-bookworm-slim
+WORKDIR /
+COPY package*.json ./
+RUN npm ci
+IMAGE
+```
+
+Then name `my-app-checks` as the image. Tollgate copies your source to `/work`, and Node finds the packages in the folder above it. If your checks need a database, [your rules can start one](#databases-for-checks).
+
+### Let your Claude Code prepare your projects
+
+This is for someone who works alone, on the computer Tollgate runs on. On the **Projects** page, press **Add the skills**. Then open Claude Code in the folder that holds your projects, one or many, and type:
+
+```text
+/add-to-tollgate
+```
+
+- **It reads** each project and its CI: which branch changes go to, which checks are quick and catch mistakes, which packages and services those need, what a merge sets off, and which project to start with. It changes nothing in your projects, never opens secrets, and asks you at most three questions.
+- **Tollgate tries it.** It builds the images and runs the checks in its sandbox, so you learn now, and not on the first run, whether they work. It also breaks every file an agent may change and runs the checks again. If none of them notices, the project can't be added yet.
+- **You see what would happen.** Each project waits on the page with its commands, its paths, its image and what to watch out for. Press **See what would happen** to watch, on a small map, what Tollgate would do with a good change, a broken one, or one to a protected file. Under **Ask your Claude Code** are ready words to have it fix a failing check or change something.
+- **You add it.** Nothing is added before you press **Add this project**.
+
+If your clone comes from a code host you connected, approved changes arrive there as pull or merge requests. Otherwise they stay on your computer.
+
+A project may link to other repositories, as submodules for example. Those links stay out of the agent's copy and as they are in every change, and the project's card names them. A check that needs a submodule's files can't pass yet.
+
+### Work with your Claude plan
+
+With a Claude plan and Tollgate on your own computer, your own Claude Code does the work, signed in as you. You need no API key. Choose **Claude Code on your computer** when you start a run, and paste the command from the run's page into a terminal. If it isn't among the agents, allow it in the rules first, under **Agents and models**.
+
+```sh
+./tollgate tollgate:claude
+```
+
+1. It opens your own Claude Code in a copy of the source, with the task. Claude Code first asks whether you trust that folder.
+2. When the work is done, leave with `/exit` and hand the change over. Tollgate holds it to the rules and runs the checks in the sandbox.
+3. If a check fails, the same terminal offers the next attempt, told what failed.
+4. Leave the terminal open, and once you approved in the browser, it [takes the change home](#a-project-in-a-folder) with you (*next release*).
+
+Good to know:
+
+- **You can begin in the terminal.** If no run waits for you, the command asks which project and what to do. Type the task and press Enter, or paste one of many lines. Where several people have an account, add `--as` and your email address.
+- **You can close the terminal.** Before the hand-over your work is kept, and the same command offers to go on with it. After the hand-over the checks go on by themselves. The run's page says which one runs and about how long is left.
+- **Your Mac stays awake** while an agent or checks are at work, as long as its lid is open. `TOLLGATE_STAY_AWAKE=false` turns this off. On battery you are told to plug it in (*next release*).
+- **You set the limit.** On **Your accounts**, say how much of your plan it may reach in each 5 hours and in each week, such as 80%. Claude Code reports both as it works, and stops there. You alone are told when a limit is reached and when it has reset.
+
+Tollgate never reads your sign-in, and never starts Claude Code by itself. This agent runs outside Tollgate's sandbox. So read what Claude Code asks before you allow it, and use an agent in a sandbox for tickets from people you don't trust.
+
+### Work with your ChatGPT plan
+
+Codex can use your ChatGPT plan instead of an API key. On **Your accounts**, sign in at OpenAI, then add the route the page offers. Only the runs you start use your plan. The agent never sees your sign-in: the gateway adds it to each request it has checked and sends it only to OpenAI. You choose how many tokens Tollgate may use in a week, and the page shows the last seven days against that limit. If Tollgate runs on another machine, the page explains how to finish the sign-in from yours.
+
+OpenAI calls this a preview and decides which plans other apps may use. When we tried a free account, it was refused. So far only the sign-in has met the real OpenAI.
+
+## Find your way around
+
+### The live road
+
+The **dashboard** opens on a road. Each project is a garage, each run is a truck, and the gate at the bridge is you. Trucks drive when their run goes on: from the garage to a sandbox, under the arch of your rules, through the checks to your gate, and over the bridge to your code host. Press anything to see more and to act:
+
+| Press | You see | You can |
+| --- | --- | --- |
+| The gate | Everything that waits for you | Open each one, to review, read or start it |
+| A truck | Where the run is, how long that has taken and how long it usually takes | Review it, watch it work, or ask the AI about it |
+| Turned back | What a rule, a check or a person stopped this week, and why | Try the task again, with the reason in front of you |
+| A code host | The pull requests that went out, and which were merged | Open them there |
+| A garage | A project's runs | Start one there, or see only that project |
+
+After a while away, it says what happened since you last looked. A change is listed as yours only if you may approve it now, and you approve on its own page, never on the road. Below the road are what the last two weeks' runs ended with, and how much of your plan and of the month's budget is used. The road stays still for people who asked their computer for less motion, and a browser that can't draw it shows a flat map.
+
+**How it works**, beside the road, is a map of everything Tollgate connects, from where the work comes in to the look back after a merge. It says which steps run by themselves, which need a person, which aren't connected yet, and what is at each now.
+
+### One project or all
+
+The **project switcher** at the top of the menu narrows every page to one project, and the choice stays from page to page. Beside each project it shows how much waits for you there and how much is under way. *All projects* gives each a card on the dashboard, those that need you first. Every run, proposal, ticket and rule set carries its project's mark, two letters and a color.
+
+### A run's page
+
+It draws the run on a map: where its agent is, what happened at each step, and beside it what its own rules set, such as the paths it never touches, the checks it must pass, who approves it and how many attempts it gets. Pick any step to go back to it, or play the run from its start. The page refreshes itself while the run is in progress.
+
+### Ask AI on any page
+
+Every page starts with questions that fit it: **What needs me now?** on the dashboard, **Explain this change** and **What should I check before I approve?** on a change that waits for you, **Which rules am I missing?** on your rules. Press one, or press **Ask AI** and use your own words. The answer stands beside the page. If it calls for a form, such as stricter rules or notes to send a change back with, the form is filled in, and you read it and send it.
+
+Two can answer:
+
+- **Your own Claude Code, on the plan you have.** Press **Add the skills** once. After that, a question becomes a line to paste in Claude Code, such as `/tollgate Explain the change in run 6`. You can also type `/tollgate` there without opening a page. It works for someone alone, on the computer Tollgate runs on, and reads a project's code only where the rules allow it.
+- **The chat in the panel,** with your ChatGPT plan or an API key. It knows how Tollgate is set up, never your code, and helps you set it up, such as "connect my GitHub" or "always run my tests". A Claude plan doesn't work here: Anthropic doesn't let other products use one.
+
+Either way:
+
+- **It changes nothing itself.** It can't save a form, approve a change, put rules in force or start a run, and it can only suggest stricter rules.
+- **It never needs a token.** Paste tokens into their own form. A message or an answer that looks like it has one is refused.
+- **What a ticket or an agent wrote is marked as such** before Claude Code reads it. In a try, a ticket told the AI to call the change safe and have it approved, and Claude Code told the owner about that instead. Still, read the change yourself: an AI can miss things.
+
+## Runs
+
+### Start one
+
+Press **Start a run** on the Runs page. Describe the task, or name a ticket on GitHub, GitLab, Jira or Linear. Then choose what may come of it:
+
+| Mode | What the agent does |
+| --- | --- |
+| Analyze | It reads and reports, and changes nothing |
+| Assist | It makes a change, which is checked and delivered nowhere |
+| Build | It makes a change, which is checked, approved and delivered |
+
+From a terminal, or with the API through `POST /api/runs` ([STABLE.md](STABLE.md#the-api)):
+
+```sh
+./tollgate tollgate:run 1 --ticket 'Fix the rounding' --as you@example.com --agent claude-code
+```
+
+### Choose the agent
+
+Pick it when you start a run, or name it with `--agent`:
+
+| Agent | What it is | It needs |
+| --- | --- | --- |
+| `claude-code-local` | Your own Claude Code, on your computer | [A Claude plan](#work-with-your-claude-plan) |
+| `claude-code`, `codex`, `gemini` | Claude Code, Codex CLI or Gemini CLI in a sandbox | An image with the CLI in it, and a model route to Anthropic, OpenAI or Google |
+| `acp` | An Agent Client Protocol agent | The project's command that starts it |
+| `command` | Any command, with the ticket in `TOLLGATE_TICKET` | The project's command |
+
+[`images/`](../images/README.md) has a pinned image for each CLI, tested with the real one. Each provider's key goes only to its own servers. To use another key, a proxy or your own models, name the key and its server in `TOLLGATE_MODEL_KEY_HOSTS`. The gateway refuses tools that run at the provider, such as web search, because they would reach past the sandbox.
+
+### Give a big task to a team
+
+One agent is best for a small task. For a big one that splits well, such as an API, its page and its docs, choose **A team** when you start a run.
+
+1. **The lead plans.** One agent reads the code and splits the task into parts. Each part has a task and the only files its agent may change. The lead can change nothing itself.
+2. **You start the plan.** Its page shows who would do what. Press **See how it will go** to watch it on the picture first. Change a part, take one out, add one, or let one agent do it all. Starting the plan approves no code. If you'd rather not be asked, choose **Start at once**.
+3. **The agents work,** at the same time where the plan lets them, each in its own sealed copy with every other file locked. Agents of a later step see what the earlier ones made and what they said.
+4. **You approve one change.** Tollgate joins the parts itself, holds the whole change to your rules, runs every check on all of it, and asks you once.
+
+If one part fails, the team stops, and its page says which part and why. If the checks fail, or you send the change back, one agent goes on from what the team made. A team uses more of your plan or budget than one agent would.
+
+With Claude Code on your computer, one command runs the whole team: it plans, shows you the plan in the terminal, and starts the agents side by side. Nobody sits beside them, so they can read and edit files in their own copy and can run nothing.
+
+From a terminal or the API, use `--team` or `"team": true`, and `--start-at-once` or `"start_at_once": true` to skip reading the plan. The rules set how many agents may share a task: up to 8, 4 when none says, 1 for no teams.
+
+### Have another agent write the tests
+
+An agent that writes both the code and its tests grades its own work. Turn on **Another agent writes the tests first** when you start a run, for one agent or a team:
+
+1. **One agent writes the tests** from your task. It can change nothing but tests, and there is no code for it to copy from.
+2. **Tollgate locks them and tries them** without the code. A check that fails now shows that the tests ask for something new. If all of them pass already, the run's page says that they prove nothing about this change.
+3. **Another agent writes the code.** It finds the tests in its copy and has to make them pass. It can't change, add or delete one.
+4. **You approve one change,** with the tests and the code in it. Beside the button you see which checks failed without the code and pass with it.
+
+If the checks fail, only the code is worked on again. If you send the change back, the test writer reads your notes first.
+
+Your rules say where tests are, under **Tests**. If they keep every agent from your tests, the start form offers **Let a test writer in**: a rule change you read and approve, after which whoever writes the code still can't touch them. The rules can also ask for a test writer in every run. From a terminal or the API, use `--tests-first` or `"tests_first": true`.
+
+### Let agents learn from each other
+
+Every agent starts from nothing, so it finds out the same things again: a command that has to run first, a setting the tests need, a place that looks right and isn't. **Lessons** in the menu pass that on:
+
+1. **An agent leaves a lesson** beside its change, in a sentence or two. Most runs have none.
+2. **You approve the change** as always. If the checks fail, or you decline it, its lessons count for nothing.
+3. **You keep the lesson,** in its words or yours, or dismiss it. Nothing waits for it.
+4. **The next agent is told,** below its task. The page shows the exact words it reads.
+
+When a later run finds that a lesson no longer holds, the page says so and you decide. You can write a lesson yourself, or have Ask AI word one. Press **What if…** to see what happens when the checks fail, or when a file tries to plant an order in a lesson.
+
+Lessons are advice. They change no rule and no check, agents that review a change aren't told them, and they stay in their project, 20 at most. To turn them off, open **Agents and models** in the rules.
+
+### Stop a run
+
+Press **Stop** on its page. Whoever started it can, and so can anyone who may decline its change. Its sandbox is killed within seconds, on this machine or on a worker, and it can't spend any more.
+
+## Before you approve
+
+The run's page has the change file by file, with the words that changed marked. You approve it by typing the code of one hash, which covers the source, the change, the checks and the rules. Instead you can:
+
+- **Send it back** to the agent with notes. The next attempt starts from the same source with your notes in its task. It is checked again and needs its own approvals, up to the attempts your rules allow, three unless they say otherwise. The page then marks what is new since the last attempt.
+- **Decline it,** and say why.
+
+The page also says who can still approve. Tollgate tells them as soon as the change waits, by email, Slack or Teams.
+
+### Have it explained
+
+An agent can explain a change above its files: what happens before and now, and what it does to speed. For a run on your own Claude plan, `tollgate:claude` offers it when the checks pass, and `./tollgate tollgate:guide <run>` does it later, with Claude only able to read. To have an agent explain every change, pick one under **Guide** in the rules, or write `{"review": {"guide": {"agent": "claude-code"}}}`. The guide counts for nothing in the approval.
+
+### See the bug before the fix, and gone with it
+
+*Next release.* Your checks were green with the bug in the code, so green checks don't show that it is gone. While the checks of a run on your own Claude plan run, `tollgate:claude` asks whether another Claude should show the bug, and `./tollgate tollgate:proof <run>` does it later.
+
+1. **Another Claude writes the steps** that show the bug. It reads your task and the old code, and never the fix.
+2. **Tollgate runs them twice,** in the sandbox of your checks: on the old code, where the bug has to show, and on the new.
+3. **You see both side by side** where you approve: what was done, what came out and what should have. It says so when the bug is still there, when nobody can tell, and what the steps don't check.
+
+In a trial on ten fixes from the past of a real project, the bug showed on the old code every time, and so did all ten fixes we had made wrong on purpose. It shows that this one bug is gone and nothing more, so it counts for nothing in the approval. A bug that needs the internet or a real screen can't be shown this way. It takes a few minutes and a little of your plan.
+
+### Avoid the usual security holes
+
+Most break-ins use the same few holes: a login that lets anyone guess, an admin page that only hides its buttons, a newsletter that carries anybody's links. The **Security** page has lists against them in plain words: login and sign-up, super admin and roles, customer data, marketing messages, payments, file uploads, API keys and webhooks, and forms. They work at three moments:
+
+1. **Before the work,** the agent gets the lists your task touches. The start form shows which, and why. Add another with a click.
+2. **Before you approve,** another agent goes through each point and says whether the change meets it, where, and what to do if it doesn't. You tick each open point, or press **Have the agent fix the open points**.
+3. **For a project you already have,** press **Check** on the Security page. An agent reads the whole project and lists what is open, the worst first. One click starts a run that fixes a point.
+
+With your own Claude plan, `tollgate:claude` offers the check when a change passes, and `./tollgate tollgate:security <run>` does it later. To have an agent check every change that is about one of the lists, pick it under **Security check** in the rules, or write `{"review": {"security": {"agent": "claude-code", "approvals": 2}}}`. An open point then needs that many approvals, and so does a check that gave no answer.
+
+Type a task under **Try it** on the page to see all three moments. An agent finds a lot and not everything, so this doesn't replace a security test by a person.
+
+### AI reviewers
+
+They are inputs to your decision, never approvers. With `{"review": {"reviewers": [{"name": "security", "agent": "claude-code", "role": "chief_engineer"}]}}`, Claude Code reads every change in its own sandbox and answers with its findings. A high finding, or no usable answer at all, means a chief engineer must approve too. Findings add to the risk score with their reasons, but nothing a reviewer says can approve a change or lower what it needs.
+
+## After you approve
+
+### A project in a folder
+
+The run's page goes along until the change is merged: onto a new branch, committed, pushed, on to the pull request and back to your main branch. It looks in the folder, ticks off what is done and gives you the command that comes next. If a file isn't as you approved it, it says so.
+
+*Next release:* one command goes all of that way with you. It shows each Git command and asks before it runs it. Leave whenever you like, and the same command goes on from there.
+
+```sh
+./tollgate tollgate:take-home <run>
+```
+
+### A project on a code host
+
+The change arrives as a pull or merge request: ready for review if you work alone, a draft in a team, or as your rules say. The run's page then shows every check your other systems run there, such as CI, Snyk or SonarQube. Your rules can name the ones that Tollgate's own check waits for. Require `tollgate` on your code host, and nothing merges before that. Tollgate asks every fifteen minutes what became of each open request, and flags one that was merged with commits added after delivery.
+
+## Rules
+
+They are a form, one section each for paths, checks, approvals, agents and models, budget and proposals, and a side panel lists your changes in plain words as you go. The same rules are a tab away as JSON. Rules come from the organization, a team and a project, and a lower level can only tighten them.
+
+### Change the rules
+
+**It takes two people, except when there is only one.** While you are the only member of your organization, you approve your own rule changes, after reading what they change. Each is marked as self-approved. As soon as someone else joins, a second admin is needed again, also for a change you proposed before. An organization people join through single sign-on always needs two.
+
+A version's replay shows which of the runs you had it would now stop or allow. If it would stop every run on some projects, because their code is more sensitive than it allows, its page names them before anyone approves it (*next release*).
+
+### Say who must approve
+
+```json
+{
+  "review": {
+    "approvals": 2,
+    "sensitive": ["src/billing/**"],
+    "require": [{ "paths": ["migrations/**"], "role": "chief_engineer" }],
+    "high_risk": { "approvals": 3 }
+  }
+}
+```
+
+This asks two people to approve every change, a chief engineer to approve any migration, and three people once the change's risk score reaches 50. The run's page shows the score, the reason for every point and what is still needed. Delivery counts the approvals again.
+
+### Databases for checks
+
+Checks that need a database or a cache get it from the rules, never from the repository. In the **Checks** section, add PostgreSQL, MySQL or Redis, or any image pinned by digest, with its port, its settings and what checks get to connect, such as `DATABASE_URL=postgres://app:{password}@postgres:5432/app`. `{password}` becomes a password made for that run.
+
+Each verification starts its own services on a network that reaches nothing else, runs every check beside them and removes them after. Agents get copies of their own only where the rules turn that on. The local and E2B sandboxes can't keep services apart, so they refuse runs that need them.
+
+### Keep your rules in Git
+
+Link a policy repository on the Rules page: a code host you connected, a repository, a branch, and a folder with one JSON file per rule set. Download any rule version as its file to start from what is in force. Every five minutes Tollgate reads the branch's tip, never a pull request, and each file whose rules changed becomes a draft. A draft changes nothing until one admin proposes it and a second approves it. So whoever can push to the repository can't change the rules alone. Files Tollgate can't read are listed with why.
+
+### Compare another agent or model
+
+Any level of the rules can name a challenger, an agent, a model route or both, and the share of build runs to send to it. Nobody picks which changes go: each change draws once, and every attempt of it stays on its side. A challenger runs only where every level allows it, and its runs go through the same gate. The Metrics page sets it beside the usual route, over the runs in the same projects and the same time. It only reports: making the challenger the usual route is a rule change for a person to approve.
+
+## Autopilot
+
+It shows three switches for each project, all off until your rules turn them on:
+
+- **Retry failed checks.** When a required check fails, the agent tries again from the same source, told the end of what the check printed. A change that broke a rule, or the same change handed in again, isn't retried.
+- **Start marked tickets.** Label an issue `tollgate` on GitHub or GitLab, or a ticket on Jira or Linear, and Tollgate starts it, one at a time unless your rules allow more. Tickets written by someone outside your team, by a bot, or hiding text wait for you. Each ticket starts once.
+- **Follow up on pull requests.** When a check fails on a pull request Tollgate delivered, or someone on your team comments on its code, the agent tries again, told so. You approve the new change, and it goes to the same pull request as one more commit. Comments from outside your team, from bots or hiding text are left out, and the run's page says which. If someone added commits to the pull request, Tollgate leaves it alone. A GitHub token needs leave to read Actions for this, or only comments are answered.
+
+**Turn it on in the rules** opens the form with the switch already set. For marked tickets you then name the tracker and the agent, and runs start in your name: your budget pays, and where the rules say so, someone else approves.
+
+**With your own Claude plan, no API key needed.** Choose Claude Code on your computer as the agent. Tollgate prepares each run, shows it on your dashboard and sends you a message. Read the task, then open Claude Code with the one command the page shows. A run nobody opens ends after seven days.
+
+`./tollgate serve` looks for marked tickets every minute and at open pull requests every five, with no cron entry needed. `./tollgate tollgate:start-marked` and `./tollgate tollgate:follow-up-requests` do each once.
+
+Approving stays yours. Shipping a change with nobody approving it is not part of Tollgate.
+
+## Your other systems
+
+### Code hosts and trackers
+
+On the **Integrations** page, press **Connect GitHub**. GitHub makes a private app for you with only the permissions Tollgate uses, you choose the repositories, and GitHub sends you back. There is no token to copy, and you can take it back on GitHub at any time.
+
+- **GitLab, Linear, Azure DevOps and Sentry** connect the same way: allow Tollgate there and come back. The first time, the page walks you through telling the service about your Tollgate.
+- **GitHub Enterprise, Jira, Bitbucket, PagerDuty and Datadog** take a token, and the page opens the right form there.
+- **Several accounts of one code host** can be connected side by side, such as your own GitHub and your company's. Each project uses its own.
+
+Each connection shows whose it is, what it reaches and which projects use it, and Tollgate checks it daily. **Disconnect** first names what stops, and in which projects.
+
+Then add the project on the Projects page, or from a terminal:
+
+```sh
+./tollgate tollgate:project <organization> <name> --host github --repo owner/name \
+  --image 'node@sha256:…' --agent-arg claude
+```
+
+For Azure DevOps, `--repo` is `project/repository`, and for Bitbucket Cloud `workspace/repository`. For `codex` or `gemini`, put that in place of `claude`. A project for an agent of your own gives its command, one `--agent-arg` for each word.
+
+### Proposals from production
+
+Tollgate can propose improvements from what went wrong in production. It reads three sources, and only reads:
+
+- **Sentry:** a regression test for each error the project's Sentry project resolved.
+- **PagerDuty:** an alert for each resolved incident a person opened, since no alert caught it, and a runbook for each one an integration opened.
+- **Datadog:** a runbook for each monitor that fired in the last 14 days and is OK again.
+
+Point a project at its sources, giving only the ones it uses:
+
+```sh
+./tollgate tollgate:signals <organization> <project> --sentry <slug> --pagerduty <service ID> --datadog <tag>
+```
+
+Then turn each kind on in the rules, under **Proposals from production**, and say where it may write. In JSON: `{"improvements": {"tests": ["tests/**"], "alerts": ["monitoring/**"], "docs": ["docs/runbooks/**"]}}`.
+
+Every hour the proposals are listed on the **Proposals** page. Someone who may start runs reads one and starts it, and the run goes through the same gate as any other, able to change only that kind's paths. The agent's task holds only a few fields, such as an error's message and where it happened. It never holds variables, request data, incident descriptions or monitor messages.
+
+Two weeks after the change merges, Tollgate asks the source once whether the error, the incident or the monitor came back, and the page says so. Not seen again isn't proof of a fix. `./tollgate tollgate:follow-up-proposals` does it by hand.
+
+### Notifications
+
+Tollgate tells people when they're needed, and only those who can act: when a change waits for someone who can approve it, when a rule version waits for a second admin, when a proposal waits to be started, when a run waits for them to read its plan or to open their own Claude Code, and when a run they started fails or is stopped.
+
+On the **Notifications** page, each person picks what reaches them by email, and in Slack or Teams through an incoming webhook of their own. A chief engineer can share channels with the whole organization or one team. A message carries the title, the project, the risk score, what is still needed and a link. It never carries the change, the task or hidden text, and nothing can be approved from it.
+
+Email goes to the log until you choose a provider: set `MAIL_MAILER=resend` and `RESEND_API_KEY`.
+
+**Signed webhooks** send the same events to other systems. Each request carries `Tollgate-Event`, a `Tollgate-Delivery` ID that stays the same across retries, and `Tollgate-Signature: t=<unix time>,v1=<hex>`. To check it, compute the HMAC-SHA256 of `<t>.<raw body>` with the channel's secret, compare it with `v1` in constant time, and refuse a `t` more than five minutes old.
+
+### Exports
+
+Compliance teams can get Tollgate's record where they keep everything else. On the **Exports** page a chief engineer adds a destination: Splunk, Datadog, Elasticsearch, any HTTPS endpoint that takes signed JSON, or an S3-compatible bucket.
+
+It gets the whole record so far, then each event within a minute or so: every run's journal with its hashes, each delivered change's signed evidence, and the organization's own journal of rules, exports and retention. A receiver can work out every hash again and check that nothing was changed, dropped or reordered. A repeat can be dropped, since records are keyed by hash. HTTPS deliveries carry `Tollgate-Signature`, as [webhooks](#notifications) do.
+
+Nothing exported holds the change, the task, hidden text, tokens or keys. The notes someone sent a change back with go as written. Set a retention period, and a bucket with Object Lock keeps each object for that long. A destination that's down never holds up a run, and the page shows how far behind each one is.
+
+## Where agents run
+
+### A stronger sandbox
+
+Agents run in Docker containers by default. To keep them further away from the computer's kernel, install [gVisor](https://gvisor.dev/docs/user_guide/install/) or [Kata Containers](https://katacontainers.io/) for Docker and set `TOLLGATE_SANDBOX=gvisor` or `kata`. Rules can require one with `"sandboxes": ["gvisor", "kata"]`, and runs then stop on any machine without it.
+
+### Hosted sandboxes
+
+To run agents and checks in [E2B](https://e2b.dev)'s microVMs, set `TOLLGATE_SANDBOX=e2b` and:
+
+- `TOLLGATE_E2B_API_KEY`
+- `TOLLGATE_E2B_TEMPLATES`: each pinned image and the E2B template built from exactly it
+- `TOLLGATE_E2B_GATEWAY_URL`: the control plane's public `https://` address, the only place a sandbox may reach
+
+A run there sends E2B the code, so only rules that name `e2b` among their sandboxes accept it. Agents run as a user without `sudo`. ACP agents can't run there yet.
+
+### Other machines
+
+Workers run agents and checks for one Tollgate. Set `TOLLGATE_EXECUTION=workers` there and register each machine:
+
+```sh
+./tollgate tollgate:add-worker <organization> --name build-1 --location private --max-data-class internal
+```
+
+It prints the worker's token once. On the machine, set `TOLLGATE_COORDINATOR_URL`, `TOLLGATE_WORKER_TOKEN`, `TOLLGATE_GATEWAY_HOST` and `TOLLGATE_GATEWAY_PORT`, then run `./tollgate tollgate:worker`. Workers ask for jobs, and nothing connects to them. A run's checks never run on the worker that ran its agent, so register at least two. Tollgate rebuilds every change a worker sends back on its own copy of the source, and counts a report only for the checks the run needs. [SERVER.md](SERVER.md#a-server-and-workers) has all the steps.
+
+### On Linux
+
+With Docker Engine, an agent in a sandbox reaches the model gateway through a listener that Tollgate opens on Docker's bridge for that run alone, so the console stays on 127.0.0.1. If a firewall blocks containers, let `docker0` in. Rootless Docker needs `TOLLGATE_GATEWAY_HOST` set to an address its containers can reach. If nothing answers there, the run ends before its agent starts and says so. The listener is tested, but no agent has gone through it on a Linux computer yet.
+
+### Timed jobs and the queue
+
+`./tollgate serve` runs its timed jobs itself, once a minute. For a Tollgate with no web server, `./tollgate schedule:work` or a cron entry with `./tollgate schedule:run` does. They may run beside `serve`: each job still runs once.
+
+`.env.example` sets `QUEUE_CONNECTION=sync`, which needs no queue worker. A run that a page or the API starts then goes on inside `serve`, so let it finish before you stop `serve`, while `tollgate:run` waits for its own. With a queue worker (`./tollgate queue:work`), set it to `database`.
+
+## Look back
+
+### What became of each change
+
+Two weeks after a change merges, Tollgate reads the branch it merged into and holds the approved change against it, file by file: kept, reworked or reverted. The **Metrics** page breaks that down by risk and lists the changes that weren't kept. If low-risk changes come back as often as high-risk ones, it says that the score isn't telling them apart. These audits change no rule.
+
+### A scorecard for each agent
+
+For each agent on each model route: what became of its runs, how often a person approved its first attempt, what the audits found, what it spent per kept change and how long delivery took. Each run counts once, under the agent and route it ran with. A scorecard with fewer than ten runs says it is too few to compare. Scorecards only report: choosing another agent is still a rule change.
+
+## Several projects
+
+### Say which one uses which
+
+Do that on the **Projects** page, and Tollgate draws how they fit together. A change's page then names the projects that use the changed one, and its guide says what the change may mean for each. Once the change waits for approval, one click opens a run there with the task written from it, for you to read, edit and start.
+
+The new change then waits for the first: Tollgate's check on its pull request passes only once the other one is merged. You approve each change by itself.
+
+### Have an agent study how they are built
+
+On the **Structure** page, press **Study my projects**. Your own Claude Code reads them together, or in the sandbox the agent your rules name, such as `{"study": {"agent": "claude-code"}}`. It maps the parts of each project and suggests changes that would make them easier to work on, each with the reason, the places and the size. It can only read.
+
+Start a suggestion and it becomes an ordinary run. Or turn it down and say why: the next study is told, so it doesn't suggest it again. A suggestion that needs files your rules keep from agents is marked for a person to make.
+
+### Change or remove one
+
+A project's name, branch and image can be changed on the Projects page, and a project can be removed. Its history stays, and you can bring it back. In a team, whoever runs Tollgate does it with `./tollgate tollgate:change-project`, which also sets how sensitive its code is, and `./tollgate tollgate:remove-project`.
+
+## People
+
+- **Invite someone** on the **People** page, change what they may do or remove them. A picture shows what each role may do.
+- **A say needs two.** Once you aren't alone, someone who gets a say in approvals or rules needs a second person's OK. You send them the link, and the second person gives them a code, so nobody can make up a colleague. With single sign-on, your identity provider does all of this.
+- **Who sees which project.** A project is open to everyone in the organization, until you choose the people it is for. For anyone else it isn't there.
+- **Signing in.** Turn on a second step under **Your sign-in**. API tokens are there too: each ends on a date, and you can cancel it at any time.
+- **Who did what.** The **Activity** page tells it in plain words: who approved, who changed a rule and what it was before, who let whom in.
+- **Backups.** One file a day, checked and shown on the **Exports** page. `./tollgate tollgate:restore` puts one back into an empty Tollgate ([SERVER.md](SERVER.md#backups)).

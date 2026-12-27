@@ -225,6 +225,7 @@ fn a_rule_document_reads_and_hashes_the_same() {
 async fn the_commands_and_settings_the_guides_name_are_there(app: Application) -> laravel::Result<()> {
     let guides = [
         include_str!("../README.md"),
+        include_str!("../docs/GUIDE.md"),
         include_str!("../docs/SERVER.md"),
         include_str!("../docs/STABLE.md"),
         include_str!("../docs/EVIDENCE.md"),

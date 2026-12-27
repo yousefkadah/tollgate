@@ -911,6 +911,19 @@ Acceptance tests:
 - [x] The journal and the signed evidence have it, and only its person gets the command (`tests/proofs.rs`)
 - [x] The page says the same in every state, and puts what was tried on both side by side (`resources/js/components/proof/words.test.ts`)
 
+### V42 The network, to look at
+
+Tollgate is stable since 1.0, and what people read first now says so. How the agents, the checks and the person work together is something to play with, not a wall of text.
+
+- [x] The README is short, and the manual has a place of its own, [GUIDE.md](GUIDE.md), which every download brings along
+- [x] A new website with a simulator: one task goes through the network, and everyone in it shows what they get and what they never see
+- [x] It also shows what happens when an agent edits a test, when the fix is wrong, and when a line changes after the approval
+- [ ] The same in Tollgate itself, live, drawn from a person's own runs
+
+Acceptance tests:
+
+- [x] Every command and setting the guide names is there (`tests/promise.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).
