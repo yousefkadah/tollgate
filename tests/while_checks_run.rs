@@ -6,10 +6,7 @@ mod common;
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use app::actions::checking::{self, Kept, KeptCheck, State};
@@ -30,6 +27,7 @@ use serde_json::{Value, json};
 use tollgate_core::rules::DataClass;
 
 use common::place::{KEY, Place};
+use common::terminal::{self, Held, Terminal, beside, until};
 use common::{IMAGE, Scratch, active_rules, demo_repo, launched, member, org_rules, unique_dir};
 
 const FIX: &str = "printf 'pub fn add(a: i32, b: i32) -> i32 { a + b }\\n' > src/lib.rs";
@@ -40,35 +38,6 @@ fn local_app() -> Application {
         .with_env("TOLLGATE_WORK_DIR", unique_dir("work").display().to_string())
         .with_env("TOLLGATE_SANDBOX", "local")
         .create()
-}
-
-/// Something that waits until it is let go, for twenty seconds at most.
-struct Held(PathBuf);
-
-impl Held {
-    fn new(scratch: &mut Scratch) -> Held {
-        let folder = scratch.keep(unique_dir("held"));
-        fs::create_dir_all(&folder).unwrap();
-        Held(folder)
-    }
-
-    fn command(&self, then: &str) -> Vec<String> {
-        let (began, go) = (self.0.join("began"), self.0.join("go"));
-        let script = format!(
-            "touch '{}'; n=0; while [ ! -e '{}' ] && [ $n -lt 400 ]; do sleep 0.05; n=$((n+1)); done; {then}",
-            began.display(),
-            go.display()
-        );
-        vec!["sh".into(), "-c".into(), script]
-    }
-
-    fn began(&self) -> bool {
-        self.0.join("began").exists()
-    }
-
-    fn let_go(&self) {
-        fs::write(self.0.join("go"), "").unwrap();
-    }
 }
 
 fn check(name: &str, command: Vec<String>) -> CheckSpec {
@@ -87,7 +56,7 @@ fn three(first: Vec<String>, held: &Held, then: &str) -> RuleDocument {
     RuleDocument {
         checks: vec![
             check("build", first),
-            check("lint", held.command(then)),
+            held.check("lint", then),
             check(
                 "tests",
                 vec!["sh".into(), "-c".into(), "grep -q 'a + b' src/lib.rs".into()],
@@ -466,35 +435,11 @@ async fn checks_nobody_waits_for_any_more_end(_app: Application) -> laravel::Res
     Ok(())
 }
 
-/// Tollgate's own program in a terminal: a group of processes that a closed terminal hangs up on.
-struct Terminal {
-    program: Child,
-    says: PathBuf,
-}
-
-impl Terminal {
-    fn send(&self, signal: &str) {
-        let group = format!("-{}", self.program.id());
-        common::place::did(Command::new("kill").args(["-s", signal, "--", &group]));
-    }
-
-    fn ends(&mut self) {
-        let began = Instant::now();
-        while self.program.try_wait().unwrap().is_none() {
-            assert!(began.elapsed() < Duration::from_secs(20), "the terminal is still busy");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-
-    fn said(&self) -> String {
-        fs::read_to_string(&self.says).unwrap()
-    }
-}
-
-/// A run whose agent is the person's own Claude Code.
+/// A run whose agent is the person's own Claude Code. Its task is no bug, so nobody asks about a
+/// proof.
 fn by_hand() -> NewRun {
     NewRun {
-        ticket: "Fix add".into(),
+        ticket: "Write add".into(),
         mode: RunMode::Build,
         agent: "claude-code-local".into(),
         base_ref: None,
@@ -507,60 +452,9 @@ fn by_hand() -> NewRun {
     }
 }
 
-/// Everything the program and this test agree on: one database, and the folders runs use.
-fn shared(place: &Place) -> Vec<(&'static str, String)> {
-    let folder = |name: &str| place.work.join(name).display().to_string();
-    vec![
-        ("DATABASE_URL", place.url.clone()),
-        ("APP_KEY", KEY.into()),
-        ("WORKFLOW_STORE", "database".into()),
-        ("CACHE_STORE", "database".into()),
-        ("QUEUE_CONNECTION", "sync".into()),
-        ("TOLLGATE_SANDBOX", "local".into()),
-        ("TOLLGATE_STAY_AWAKE", "false".into()),
-        ("TOLLGATE_WORK_DIR", folder("work")),
-        ("TOLLGATE_CLAUDE", folder("claude")),
-        ("TOLLGATE_OWN_COMPUTER_DIR", folder("runs")),
-    ]
-}
-
-/// This test's own Tollgate on the same.
-fn beside(place: &Place) -> Application {
-    let start = app::testing::on_its_own_database();
-    let settings = shared(place).into_iter();
-    settings
-        .fold(start, |app, (name, value)| app.with_env(name, value))
-        .create()
-}
-
 fn hand_over_in_a_terminal(place: &Place, run: u64) -> Terminal {
-    let claude = place.work.join("claude");
-    fs::write(
-        &claude,
-        format!("#!/bin/sh\n[ \"$1\" = --version ] && {{ echo '2.1.353 (Claude Code)'; exit 0; }}\n{FIX}\n"),
-    )
-    .unwrap();
-    fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
-    let says = place.work.join(format!("said-{run}"));
-    let out = fs::File::create(&says).unwrap();
-    let program = Command::new(env!("CARGO_BIN_EXE_tollgate"))
-        .args(["tollgate:claude", &run.to_string()])
-        .current_dir(&place.work)
-        .env_clear()
-        .envs(
-            ["PATH", "HOME", "TMPDIR"]
-                .into_iter()
-                .filter_map(|name| Some((name, std::env::var(name).ok()?))),
-        )
-        .envs([("APP_ENV", "local"), ("LOG_CHANNEL", "stderr")])
-        .envs(shared(place))
-        .stdin(Stdio::null())
-        .stdout(out.try_clone().unwrap())
-        .stderr(out)
-        .process_group(0)
-        .spawn()
-        .unwrap();
-    Terminal { program, says }
+    terminal::claude(place, FIX);
+    Terminal::types(place, &["tollgate:claude", &run.to_string()])
 }
 
 /// With the `sync` queue nothing else goes on with a run, so closing the terminal used to end
@@ -582,11 +476,10 @@ async fn the_checks_go_on_without_the_terminal() -> laravel::Result<()> {
             let here = here(&mut scratch, rules).await?;
             let run = runs::submit(&here.project, &here.engineer, by_hand()).await?;
             let mut terminal = hand_over_in_a_terminal(&place, run.id);
-            let began = Instant::now();
-            while !held.began() || !terminal.said().contains("close this terminal") {
-                assert!(began.elapsed() < Duration::from_secs(30), "{}", terminal.said());
-                task::sleep(Duration::from_millis(20)).await;
-            }
+            until("it never waited for the checks", async || {
+                held.began() && terminal.said().contains("close this terminal")
+            })
+            .await;
             // The page knows how far they are, although another program runs them.
             assert!(checking::of(&AgentRun::find_or_fail(run.id).await?).await?.is_some());
 
@@ -597,15 +490,12 @@ async fn the_checks_go_on_without_the_terminal() -> laravel::Result<()> {
                 "they were held up"
             );
             held.let_go();
-            let began = Instant::now();
-            let run = loop {
-                let run = AgentRun::find_or_fail(run.id).await?;
-                if run.report.is_some() {
-                    break run;
-                }
-                assert!(began.elapsed() < Duration::from_secs(30), "{signal} ended the checks");
-                task::sleep(Duration::from_millis(50)).await;
-            };
+            until("the checks ended with the terminal", async || {
+                let run = AgentRun::find_or_fail(run.id).await.unwrap();
+                run.report.is_some()
+            })
+            .await;
+            let run = AgentRun::find_or_fail(run.id).await?;
             let names: BTreeSet<_> = run
                 .report
                 .as_ref()

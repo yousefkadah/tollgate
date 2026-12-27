@@ -884,6 +884,33 @@ Acceptance tests:
 - [x] The evidence tells the chief engineer's approval from an engineer's (`tests/reviews.rs`)
 - [x] Each pack refuses such files wherever they are, and leaves words that only look alike (`tests/rule_packs.rs`)
 
+### V41 Before and after
+
+A bug is shown on the old code and on the fixed code before anyone approves the fix (0113). A trial on ten past fixes came first.
+
+- [x] Another Claude Code writes steps that show the bug, from the task and the old code alone
+- [x] Tollgate runs the same steps on the old code and on the new, and the core says what they mean together
+- [x] The run's page shows both beside each other where a person approves, with what the steps don't check
+- [x] The terminal offers it while the checks run, and `tollgate:proof` does it later
+- [x] The journal, the evidence and Ask AI know it
+- [ ] Tried by the person it is for, on their own run
+- [ ] For agents in the sandbox, for workers and marked tickets, and for rules to ask for
+- [ ] A release with V41
+
+Acceptance tests:
+
+- [x] Right, the bug shows and can't tell are kept apart, whatever the steps end with or print (`crates/tollgate-core/tests/proof.rs`)
+- [x] The steps get a fresh copy each time, no network, a database of their own, and nothing of them stays (`crates/tollgate-core/tests/proof.rs`)
+- [x] The writer gets the task and the old code, can only read, and never sees the change or a note about it (`crates/tollgate-core/tests/proof.rs`, `tests/proofs.rs`)
+- [x] The page shows what came out before and after, and that the bug is gone or still there (`tests/proofs.rs`)
+- [x] A bug that doesn't show gets one more try, and then nothing is said about the change (`tests/proofs.rs`)
+- [x] The approval needs the same with a proof and without one (`tests/proofs.rs`)
+- [x] The terminal offers it while the checks run, and says what became of it (`tests/proofs.rs`)
+- [x] A run that is decided ends its proof, and closing the terminal doesn't (`tests/proofs.rs`)
+- [x] Every proof stays, and where two say the opposite the page has both (`tests/proofs.rs`)
+- [x] The journal and the signed evidence have it, and only its person gets the command (`tests/proofs.rs`)
+- [x] The page says the same in every state, and puts what was tried on both side by side (`resources/js/components/proof/words.test.ts`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

@@ -16,7 +16,7 @@ use std::time::Duration;
 use crate::hash::{Digest, FieldHasher, sha256};
 use crate::patch::Patch;
 use crate::rules::EffectiveScope;
-use crate::sandbox::{Exit, Image, Network, RunSpec, Sandbox, ServiceUsed, Services};
+use crate::sandbox::{Exit, Image, Network, Outcome, RunSpec, RunningServices, Sandbox, ServiceUsed, Services};
 use crate::scope::submodule_violation;
 use crate::seal::Seal;
 use crate::tree::EntryKind;
@@ -194,7 +194,7 @@ fn end_of(text: &str, length: usize, room: usize) -> String {
 
 /// Output as a reader would see it: no escape sequences, control characters or invisible
 /// ones, and one kind of line break.
-fn plain(output: &[u8]) -> String {
+pub(crate) fn plain(output: &[u8]) -> String {
     let text = String::from_utf8_lossy(output)
         .replace("\r\n", "\n")
         .replace('\r', "\n");
@@ -312,7 +312,7 @@ impl Report {
     }
 }
 
-fn exit_text(exit: Exit) -> String {
+pub(crate) fn exit_text(exit: Exit) -> String {
     match exit {
         Exit::Code(code) => format!("code:{code}"),
         Exit::Signal => "signal".to_string(),
@@ -376,14 +376,7 @@ fn run_checks(
     let mut results = Vec::new();
     for check in checks.iter() {
         let command: Vec<&str> = check.command.iter().map(String::as_str).collect();
-        let mut spec = RunSpec::new(image.clone(), dest, &command);
-        spec.network = Network::None;
-        spec.timeout = timeout;
-        spec.discard_changes = true;
-        if let Some(running) = &running {
-            running.apply(&mut spec)?;
-        }
-        let outcome = sandbox.run(&spec)?;
+        let outcome = offline(sandbox, image, &command, running.as_ref(), dest, timeout)?;
         results.push(CheckResult {
             name: check.name.clone(),
             command: check.command.clone(),
@@ -401,6 +394,44 @@ fn run_checks(
 
     let used = running.map(|running| running.used().to_vec()).unwrap_or_default();
     Ok((results, used))
+}
+
+/// Runs `command` on what is in `dest`, with no network but the one of `services`. Nobody has a
+/// use for what it leaves in `dest`.
+pub(crate) fn offline(
+    sandbox: &dyn Sandbox,
+    image: &Image,
+    command: &[&str],
+    services: Option<&RunningServices>,
+    dest: &Path,
+    timeout: Duration,
+) -> Result<Outcome> {
+    let mut spec = RunSpec::new(image.clone(), dest, command);
+    spec.network = Network::None;
+    spec.timeout = timeout;
+    spec.discard_changes = true;
+    if let Some(services) = services {
+        services.apply(&mut spec)?;
+    }
+    sandbox.run(&spec)
+}
+
+/// A command as someone would type it.
+pub(crate) fn shown(command: &[String]) -> String {
+    let plain = |arg: &String| {
+        !arg.is_empty()
+            && arg
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_./:=@%+,".contains(c))
+    };
+    command
+        .iter()
+        .map(|arg| match plain(arg) {
+            true => arg.clone(),
+            false => format!("'{}'", arg.replace('\'', "'\\''")),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// What [`pass_on_broken_code`] puts in place of code: brackets nobody closes, outside and

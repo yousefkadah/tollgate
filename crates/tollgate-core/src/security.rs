@@ -19,6 +19,7 @@
 mod lists;
 mod words;
 
+pub(crate) use words::words as words_of;
 pub use words::{Found, found_in_change, found_in_task};
 
 use crate::guide::{Place, list, members, place, text};

@@ -5,6 +5,7 @@ import CommandBox from '../CommandBox';
 import { Icon } from '../icons';
 import { Logo } from '../logos';
 import { Stepper } from '../progress';
+import { useWhenBack } from '../whenBack';
 import { Picture } from './Picture';
 import {
     type Home,
@@ -151,16 +152,7 @@ function useLookAgain(left: boolean, beside: boolean) {
         else stop();
         return stop;
     }, [beside, start, stop]);
-    useEffect(() => {
-        if (!left) return;
-        const look = () => document.visibilityState === 'visible' && router.reload(only);
-        window.addEventListener('focus', look);
-        document.addEventListener('visibilitychange', look);
-        return () => {
-            window.removeEventListener('focus', look);
-            document.removeEventListener('visibilitychange', look);
-        };
-    }, [left]);
+    useWhenBack(left, only);
 }
 
 function Next({

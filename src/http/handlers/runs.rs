@@ -11,8 +11,8 @@ use crate::actions::live_map::LoopRules;
 use crate::actions::project_choice::Choice;
 use crate::actions::runs::{self as stages, NewRun};
 use crate::actions::{
-    change_sets, checking, guides, lessons, own_computer, plans, progress, project_uses, rules, security, studies,
-    take_home, teams,
+    change_sets, checking, guides, lessons, own_computer, plans, progress, project_uses, proofs, rules, security,
+    studies, take_home, teams,
 };
 use crate::integrations::{Connection, TicketSource, tickets};
 use crate::models::{
@@ -553,6 +553,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
         false => None,
     };
     let guide = guides::shown(&agent_run, &user).await?;
+    let proof = proofs::shown(&agent_run, &user).await?;
     let security = security::shown(&agent_run, &user, assessment.as_ref()).await?;
     // Only a change that is there to read says anything about the projects that use it.
     let mut used_by = Vec::new();
@@ -621,6 +622,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             home => home,
             // Not `guide`: every page gets the setup guide by that name.
             changeGuide => guide,
+            proof,
             security,
             usedBy => used_by,
             changeSet => change_sets::of(&agent_run, &user).await?,

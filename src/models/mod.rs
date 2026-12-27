@@ -18,6 +18,7 @@ mod policy_repository;
 pub mod project;
 mod project_suggestion;
 mod project_use;
+mod proof;
 mod restoration;
 mod reviewer_run;
 mod rule;
@@ -51,6 +52,7 @@ pub use policy_repository::{PolicyProblem, PolicyRepository};
 pub use project::{CodeHost, Project, ProjectFactory, ProjectPerson, ProjectPolicy};
 pub use project_suggestion::{CameTo, ProjectSuggestion, SuggestedUse, Trial, TrialStep, TriedCheck};
 pub use project_use::{ProjectUse, ProjectUsePolicy};
+pub use proof::Proof;
 pub use restoration::{Restoration, RestorationPolicy};
 pub use reviewer_run::ReviewerRun;
 pub use rule::{

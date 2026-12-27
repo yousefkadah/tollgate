@@ -21,6 +21,8 @@ import { type Checking, left } from '../../components/checks/words';
 import { RunMap } from '../../components/map/RunMap';
 import { Stepper, type StepperItem, groupOf, stepDetail, whereItIs } from '../../components/progress';
 import { type Role, aRole } from '../../components/people/roles';
+import { BeforeAndAfter } from '../../components/proof/BeforeAndAfter';
+import type { RunProof } from '../../components/proof/words';
 import { kindPaths } from '../../components/proposals';
 import { LessonsOnRun } from '../../components/lessons/OnRun';
 import type { RunLessons } from '../../components/lessons/types';
@@ -126,6 +128,8 @@ interface Props {
     before: AttemptBefore | null;
     /** An agent's explanation of the change, or how to get one. */
     changeGuide: ShownGuide | null;
+    /** The bug its task tells of on the old code and on the new, or how to see that. */
+    proof: RunProof | null;
     usedBy: UsingProject[];
     changeSet: ChangeInSet[];
     mayLetGo: boolean;
@@ -183,6 +187,7 @@ export default function Show({
     home,
     before,
     changeGuide,
+    proof,
     usedBy,
     changeSet,
     mayLetGo,
@@ -200,6 +205,7 @@ export default function Show({
     const details = rest.join('\n').trim();
     const next = attempts.list.find((attempt) => attempt.number === run.attempt + 1);
     const live = groupOf[run.status] === 'in_progress';
+    const beforeAndAfter = proof && <BeforeAndAfter proof={proof} live={live} />;
     const [stopping, setStopping] = useState(false);
     const files = useMemo(() => (patch ? readPatch(patch) : []), [patch]);
     const reviews = run.review?.risk?.reviews;
@@ -382,6 +388,8 @@ export default function Show({
                     </ul>
                 )
             )}
+
+            {live && beforeAndAfter && <div className="mb-6">{beforeAndAfter}</div>}
 
             {ownComputer && (
                 <OnTheirComputer
@@ -583,7 +591,7 @@ export default function Show({
                 over={!live && run.status !== 'awaiting_approval'}
             />
 
-            {run.status === 'awaiting_approval' && code && (
+            {run.status === 'awaiting_approval' && code ? (
                 <ApprovalPanel
                     security={security}
                     runId={run.id}
@@ -595,10 +603,13 @@ export default function Show({
                     approvedByYou={approvedByYou}
                     team={run.team || run.carries_on}
                     tested={run.tests_first}
-                    proof={team?.tests && <TestsProof tests={team.tests} report={run.report} />}
+                    tests={team?.tests && <TestsProof tests={team.tests} report={run.report} />}
+                    proof={beforeAndAfter}
                     stillNeeded={stillNeeded}
                     challenger={run.challenger && challengerRan(run.challenger) ? run.challenger : null}
                 />
+            ) : (
+                !live && beforeAndAfter && <Section title="Before and after">{beforeAndAfter}</Section>
             )}
 
             <LessonsOnRun lessons={lessons} run={run} />
@@ -923,6 +934,7 @@ function ApprovalPanel({
     approvedByYou,
     team,
     tested,
+    tests,
     proof,
     stillNeeded,
     challenger,
@@ -940,6 +952,8 @@ function ApprovalPanel({
     /** Whether another agent wrote the tests. */
     tested: boolean;
     /** What those tests prove. */
+    tests: ReactNode;
+    /** Whether the bug the task tells of is gone. */
     proof: ReactNode;
     stillNeeded: NeededApproval[];
     challenger: ChallengerDraw | null;
@@ -964,6 +978,7 @@ function ApprovalPanel({
                     </span>
                 </p>
             )}
+            {tests && <div className="mt-3">{tests}</div>}
             {proof && <div className="mt-3">{proof}</div>}
             <StillNeeded needed={stillNeeded} you={you} />
             {canApprove ? (

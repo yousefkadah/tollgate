@@ -3,23 +3,17 @@
 //! report, which alone decides anything.
 
 use std::collections::BTreeMap;
-use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use laravel::cache;
-use laravel::task;
 use laravel::time::{Timestamp, ToSpan};
 use serde::{Deserialize, Serialize};
 use tollgate_core::verify::Checks;
 
 use crate::actions::rules;
 use crate::models::{AgentRun, JobKind, JobStatus, RunStatus, Worker, WorkerJob};
-
-/// How often the checks are looked at while they run, and how often that is told when nothing
-/// changed.
-const LOOKS: Duration = Duration::from_secs(1);
-const TELLS: Duration = Duration::from_secs(10);
+use crate::support::meanwhile::{self, since};
 
 /// How long nothing is heard before the page says so, and how long a check counts on without.
 const SILENT_SECONDS: u64 = 60;
@@ -107,6 +101,7 @@ impl Checking {
         };
         let which = format!("Check {} of {} runs: {}.", self.done + 1, self.checks.len(), now.name);
         match self.left_seconds {
+            Some(0..30) => format!("{which} Any moment now."),
             Some(left) => format!("{which} About {} left.", lasting(left)),
             None if now.late => format!("{which} It takes longer than usual."),
             None => which,
@@ -114,10 +109,9 @@ impl Checking {
     }
 }
 
-/// A length of time in the fewest words, such as `4 min` or `2 h 10 min`.
+/// Half a minute or more in the fewest words, such as `4 min` or `2 h 10 min`.
 fn lasting(seconds: u64) -> String {
     match (seconds + 30) / 60 {
-        0 => "a few seconds".into(),
         minutes if minutes < 60 => format!("{minutes} min"),
         minutes if minutes % 60 == 0 => format!("{} h", minutes / 60),
         minutes => format!("{} h {} min", minutes / 60, minutes % 60),
@@ -215,11 +209,6 @@ async fn on_worker(run: &AgentRun, job: &WorkerJob) -> laravel::Result<Checking>
         asleep_seconds: 0,
         worker: Some(OnWorker { name, seconds: taken }),
     })
-}
-
-fn since(at: Timestamp) -> u64 {
-    let now = laravel::now().timestamp().as_second();
-    u64::try_from(now - at.as_second()).unwrap_or(0)
 }
 
 /// `checks` before any of them ran, each with how long it usually takes to pass in the run's
@@ -349,30 +338,7 @@ pub fn asleep(passed: Duration, awake: Duration) -> Duration {
 
 /// Waits for `working`, the checks that `board` watches, and tells how far they are.
 pub async fn followed<T>(board: &Board, working: impl Future<Output = T>) -> T {
-    let mut working = pin!(working);
-    let mut told: Option<(Vec<State>, Instant)> = None;
-    loop {
-        let states = board.states();
-        if told
-            .as_ref()
-            .is_none_or(|(before, at)| *before != states || at.elapsed() >= TELLS)
-        {
-            // Whoever waits sees less without it. The checks don't need it.
-            if let Err(error) = keep(board.run_id, &board.told()).await {
-                tracing::warn!(%error, run = board.run_id, "could not tell how far the checks are");
-            }
-            told = Some((states, Instant::now()));
-        }
-        task::select! {
-            done = &mut working => {
-                if let Err(error) = cache::forget(&key(board.run_id)).await {
-                    tracing::warn!(%error, run = board.run_id, "could not forget how far the checks were");
-                }
-                return done;
-            }
-            () = task::sleep(LOOKS) => {}
-        }
-    }
+    meanwhile::told(&key(board.run_id), || board.states(), || board.told(), working).await
 }
 
 pub async fn keep(run_id: u64, kept: &Kept) -> laravel::Result<()> {

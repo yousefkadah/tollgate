@@ -76,7 +76,7 @@ export function time({ state, seconds, usually_seconds: usually }: CheckSoFar): 
 const isDone = ({ state }: CheckSoFar) => state === 'passed' || state === 'failed';
 
 /** A length of time, to the second while it is short. */
-function brief(seconds: number): string {
+export function brief(seconds: number): string {
     return seconds < 90 ? `${seconds} s` : lasting(seconds);
 }
 

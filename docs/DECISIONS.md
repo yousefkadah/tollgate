@@ -1709,3 +1709,39 @@ We tried an idea from MiroFish: before a person approves a change, made-up peopl
 No dependency was added.
 
 **Trade-off:** a name in one word, such as `PhiExport.ts`, can't be told from "philosophy", since protected paths ignore letter case. A project with such names has to add its own paths.
+
+## 0113 A bug is shown before its fix and after it
+
+**Decided:** December 2026. Adds to 0059, 0072 and 0089.
+
+Whoever approves a bug fix reads it, sees green checks and believes that the bug is gone. Nobody has shown them. The checks were green while the bug was in the code, so they can't tell. A test by the agent that made the fix asks for what that agent made.
+
+We tried something else on ten bug fixes from the past of a real project. An agent that had only the report and the old code wrote steps that show the bug. A program ran the same steps on the old code, on the real fix, and on a fix that we had made wrong on purpose. The bug showed on the old code all ten times, and on the wrong fixes all ten times. Nine of the real fixes came out right, and the tenth had really left out two cases of its report. It took about four minutes for each, less than the project's checks.
+
+**Whoever writes the steps never sees the fix.** It is a new Claude Code with the task and the code as it was before. It can only read, like the one that writes a guide (0072). It isn't told a person's notes on earlier attempts either, because they may describe the fix. So its steps ask for what the task says, not for what was made.
+
+**A program runs them, twice.** Each time on a fresh copy, once of the old code and once with the change, in the sandbox of the checks: the same image and limits, no network, and services started for that try alone. Nothing is prepared for them. The writer is told the commands of the checks, which show how the project gets ready.
+
+**The bug has to show first.** Steps that find no bug in the old code say nothing about the new code, so that one isn't tried. The writer gets one more try and is told what came out on the old code, and only that.
+
+**Three ends that can't be mixed up.** The steps end with 0 if everything came out as the task says, with 20 if the bug shows, and with anything else if they didn't work. For each thing they try, they print what they did, what came out, what should have, and whether that is right. The trust core reads both. A crash, a time limit, or an end that doesn't fit what was printed is "can't tell", and never "gone".
+
+**It counts for nothing in the approval.** Like a guide, it is in no score, requirement or candidate. The steps run code that the change brings, and that code could answer them alone. The page shows both results beside each other where a person approves, and what the steps don't check.
+
+**For now it is for a run on a person's own Claude plan.** `tollgate:claude` asks once, while the checks run, if the task reads like a bug. `tollgate:proof` does it later. Like the checks (0110), it goes on when the terminal is closed. A run that is decided meanwhile ends its proof.
+
+**A later try hides nothing.** Every proof stays. One that came to nothing never takes the place of one that says something, and where two say the opposite, the page shows both.
+
+**The writer may say that it can't.** A bug that needs the internet, a real screen or another company's system doesn't show in a closed box. Then the page says so and why, and no steps are made up.
+
+We decided against:
+
+- **Rules that ask for it,** until it has shown its worth on real runs. The same goes for agents in the sandbox, for workers and for marked tickets.
+- **Keeping the steps as a test of the project.** They would be a change nobody asked for. A test that stays is the test writer's to write (0089).
+- **Stopping a change whose bug still shows.** The steps can be wrong, and the person sees both results.
+
+No dependency was added.
+
+**Trade-off:** it shows that one bug is gone, and nothing about what else the change does. It takes a little of a plan, and the computer has more to do while the checks run.
+
+See THREAT-MODEL.md, T63.

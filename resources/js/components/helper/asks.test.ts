@@ -36,6 +36,14 @@ test('one agent of a team is asked about its part and the whole change', () => {
     expect(part.map((ask) => ask.typed)).toEqual(['Explain what run 6 changed', 'Explain what run 5 does']);
 });
 
+test('a proof is asked about once there is one', () => {
+    const asks = (proof: unknown) =>
+        asksOn('Runs/Show', { run: props('awaiting_approval').run, proof }, true).map((ask) => ask.says);
+    expect(asks({ stands: { verdict: 'gone' } })).toContain('Is the bug really gone?');
+    expect(asks({ stands: null, command: 'tollgate:proof 6' })).not.toContain('Is the bug really gone?');
+    expect(asks(null)).toContain('Write what to send back');
+});
+
 test('every page has something to ask, and no more than a line of it', () => {
     expect(components.length).toBeGreaterThan(15);
     for (const component of components) {

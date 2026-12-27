@@ -1,16 +1,16 @@
 //! `tollgate:claude` for a task that a team of agents shares: one command has Claude Code
 //! plan, asks about the plan, and then works on the parts of each step at the same time.
 
-use std::process::Child;
 use std::time::{Duration, Instant};
 
 use laravel::console::{Choice, Console, PromptError};
 use laravel::task;
 use tollgate_core::sandbox::Exit;
 
-use super::claude::{PULSE, ended, go_on, report, show, take_on as take_on_one};
-use super::{guide, handing_over, security};
-use crate::actions::own_computer::{self, Decided, Made, Session, Turn};
+use super::claude::{PULSE, ended, follow, show, take_on as take_on_one};
+use super::handing_over;
+use super::proof::Proving;
+use crate::actions::own_computer::{self, Decided, Made, Running, Session, Turn};
 use crate::actions::{runs, teams};
 use crate::models::{AgentRun, TeamPlan, User};
 
@@ -32,19 +32,10 @@ struct Working {
     since: Instant,
 }
 
-/// A Claude Code that never outlives this command.
-struct Running(Child);
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
 /// Works on the run `id` with its team until its agents are done, or its person leaves it.
 pub(super) async fn take_on(console: &mut Console, id: u64, version: &str) -> laravel::Result<u8> {
     let mut waited: Option<Instant> = None;
+    let mut proof = Proving::default();
     loop {
         let run = AgentRun::find_or_fail(id).await?;
         let turn = own_computer::turn(&run).await?;
@@ -52,9 +43,9 @@ pub(super) async fn take_on(console: &mut Console, id: u64, version: &str) -> la
             waited = None;
         }
         let left = match turn {
-            Turn::Lead => plan(console, &run, version).await?,
+            Turn::Lead => plan(console, &run, version, &mut proof).await?,
             Turn::Decide(team) => decide(console, &run, *team).await?,
-            Turn::Work(parts) => work(console, &run, parts, version).await?,
+            Turn::Work(parts) => work(console, &run, parts, version, &mut proof).await?,
             Turn::Wait => {
                 if waited.get_or_insert_with(Instant::now).elapsed() > STAYS {
                     console.info(format!(
@@ -67,12 +58,7 @@ pub(super) async fn take_on(console: &mut Console, id: u64, version: &str) -> la
                     None
                 }
             }
-            Turn::Done => {
-                let code = report(console, &run);
-                security::offer(console, &run, version).await?;
-                guide::offer(console, &run, version).await?;
-                Some(go_on(console, run, code).await?)
-            }
+            Turn::Done => Some(follow(console, run, version, &mut proof).await?),
         };
         if let Some(code) = left {
             return Ok(code);
@@ -91,7 +77,12 @@ async fn open(console: &mut Console, run: &AgentRun, version: &str) -> laravel::
 }
 
 /// Has Claude Code read the code and split the task.
-async fn plan(console: &mut Console, run: &AgentRun, version: &str) -> laravel::Result<Option<u8>> {
+async fn plan(
+    console: &mut Console,
+    run: &AgentRun,
+    version: &str,
+    proof: &mut Proving,
+) -> laravel::Result<Option<u8>> {
     let Some(session) = open(console, run, version).await? else {
         return Ok(Some(1));
     };
@@ -109,7 +100,7 @@ async fn plan(console: &mut Console, run: &AgentRun, version: &str) -> laravel::
             let handed = session
                 .hand_over(made, Exit::Code(0), started.elapsed(), Some(answer))
                 .await?;
-            handing_over::wait(console, handed).await?;
+            handing_over::wait(console, handed, version, proof).await?;
             Ok(None)
         }
         Err(why) => {
@@ -189,6 +180,7 @@ async fn work(
     run: &AgentRun,
     parts: Vec<AgentRun>,
     version: &str,
+    proof: &mut Proving,
 ) -> laravel::Result<Option<u8>> {
     if let [only] = &parts[..]
         && !teams::unattended(only).await?
@@ -241,7 +233,7 @@ async fn work(
                     continue;
                 }
             };
-            failed |= !finish(console, one, exit).await?;
+            failed |= !finish(console, one, exit, version, proof).await?;
         }
         working = still;
         if looked.elapsed() > Duration::from_secs(1) {
@@ -263,7 +255,13 @@ async fn work(
 
 /// Takes what one part's Claude Code made, unless it stopped early or did what the rules or
 /// its part don't allow.
-async fn finish(console: &mut Console, one: Working, exit: Exit) -> laravel::Result<bool> {
+async fn finish(
+    console: &mut Console,
+    one: Working,
+    exit: Exit,
+    version: &str,
+    proof: &mut Proving,
+) -> laravel::Result<bool> {
     drop(one.claude);
     let made: Made = one.session.made().await?;
     let title = one.title;
@@ -286,7 +284,7 @@ async fn finish(console: &mut Console, one: Working, exit: Exit) -> laravel::Res
     ));
     let said = one.session.said();
     let handed = one.session.hand_over(made, exit, one.since.elapsed(), said).await?;
-    handing_over::wait(console, handed).await?;
+    handing_over::wait(console, handed, version, proof).await?;
     Ok(true)
 }
 

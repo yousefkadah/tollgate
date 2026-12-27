@@ -7,8 +7,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tollgate_core::audit::Audit;
 use tollgate_core::hash::Digest;
+use tollgate_core::proof::{Proof, Steps, Thing, Tried};
 use tollgate_core::review::{Assessment, Requirement, Severity, Shortfall, Verdict};
-use tollgate_core::sandbox::Exit;
+use tollgate_core::sandbox::{Exit, ServiceUsed};
 use tollgate_core::security::{Found, Point, Topic};
 use tollgate_core::tree::{Change, ChangeKind, Entry, EntryKind};
 use tollgate_core::verify::{self, CheckResult, Report};
@@ -73,6 +74,46 @@ pub struct StoredCheck {
     /// The end of what a failed check printed. Absent from reports made before it was kept.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub printed: String,
+}
+
+/// Steps that show a bug, and what came out of them on the code before a change and with it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredProof {
+    pub seal: String,
+    pub patch: String,
+    pub tree: String,
+    pub image: String,
+    pub sandbox: String,
+    pub isolated: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub services: Vec<StoredService>,
+    pub script: String,
+    pub shows: String,
+    pub not_checked: String,
+    pub before: StoredTry,
+    /// `None` where the bug didn't show before the change, so nobody tried them with it.
+    pub after: Option<StoredTry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredTry {
+    /// As a check's.
+    pub exit: String,
+    pub duration_ms: u64,
+    pub stdout: String,
+    pub stderr: String,
+    pub truncated: bool,
+    pub things: Vec<StoredThing>,
+    pub left_out: usize,
+    pub printed: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredThing {
+    pub did: String,
+    pub got: String,
+    pub should: String,
+    pub right: Option<bool>,
 }
 
 /// A change's risk score and what its approval needs, kept for the run page. Never read
@@ -444,14 +485,7 @@ impl From<&Report> for StoredReport {
             sandbox: report.sandbox.clone(),
             isolated: report.isolated,
             checks: report.checks.iter().map(StoredCheck::from).collect(),
-            services: report
-                .services
-                .iter()
-                .map(|service| StoredService {
-                    name: service.name.clone(),
-                    image: service.image.clone(),
-                })
-                .collect(),
+            services: report.services.iter().map(StoredService::from).collect(),
         }
     }
 }
@@ -472,14 +506,7 @@ impl TryFrom<&StoredReport> for Report {
                 .iter()
                 .map(CheckResult::try_from)
                 .collect::<Result<_, _>>()?,
-            services: stored
-                .services
-                .iter()
-                .map(|service| tollgate_core::sandbox::ServiceUsed {
-                    name: service.name.clone(),
-                    image: service.image.clone(),
-                })
-                .collect(),
+            services: stored.services.iter().map(ServiceUsed::from).collect(),
         })
     }
 }
@@ -522,6 +549,120 @@ impl TryFrom<&StoredCheck> for CheckResult {
     }
 }
 
+impl From<&ServiceUsed> for StoredService {
+    fn from(service: &ServiceUsed) -> Self {
+        StoredService {
+            name: service.name.clone(),
+            image: service.image.clone(),
+        }
+    }
+}
+
+impl From<&StoredService> for ServiceUsed {
+    fn from(stored: &StoredService) -> Self {
+        ServiceUsed {
+            name: stored.name.clone(),
+            image: stored.image.clone(),
+        }
+    }
+}
+
+impl From<&Proof> for StoredProof {
+    fn from(proof: &Proof) -> Self {
+        StoredProof {
+            seal: proof.seal.to_hex(),
+            patch: proof.patch.to_hex(),
+            tree: proof.tree.to_hex(),
+            image: proof.image.clone(),
+            sandbox: proof.sandbox.clone(),
+            isolated: proof.isolated,
+            services: proof.services.iter().map(StoredService::from).collect(),
+            script: proof.steps.script.clone(),
+            shows: proof.steps.shows.clone(),
+            not_checked: proof.steps.not_checked.clone(),
+            before: StoredTry::from(&proof.before),
+            after: proof.after.as_ref().map(StoredTry::from),
+        }
+    }
+}
+
+impl TryFrom<&StoredProof> for Proof {
+    type Error = Malformed;
+
+    fn try_from(stored: &StoredProof) -> Result<Self, Malformed> {
+        Ok(Proof {
+            seal: digest(&stored.seal, "proof seal")?,
+            patch: digest(&stored.patch, "proof patch")?,
+            tree: digest(&stored.tree, "proof tree")?,
+            image: stored.image.clone(),
+            sandbox: stored.sandbox.clone(),
+            isolated: stored.isolated,
+            services: stored.services.iter().map(ServiceUsed::from).collect(),
+            steps: Steps {
+                script: stored.script.clone(),
+                shows: stored.shows.clone(),
+                not_checked: stored.not_checked.clone(),
+            },
+            before: Tried::try_from(&stored.before)?,
+            after: stored.after.as_ref().map(Tried::try_from).transpose()?,
+        })
+    }
+}
+
+impl From<&Tried> for StoredTry {
+    fn from(tried: &Tried) -> Self {
+        StoredTry {
+            exit: exit_code(tried.exit),
+            duration_ms: u64::try_from(tried.duration.as_millis()).unwrap_or(u64::MAX),
+            stdout: tried.stdout.to_hex(),
+            stderr: tried.stderr.to_hex(),
+            truncated: tried.truncated,
+            things: tried.things.iter().map(StoredThing::from).collect(),
+            left_out: tried.left_out,
+            printed: tried.printed.clone(),
+        }
+    }
+}
+
+impl TryFrom<&StoredTry> for Tried {
+    type Error = Malformed;
+
+    fn try_from(stored: &StoredTry) -> Result<Self, Malformed> {
+        Ok(Tried {
+            exit: parse_exit(&stored.exit).ok_or(Malformed("proof exit"))?,
+            duration: Duration::from_millis(stored.duration_ms),
+            stdout: digest(&stored.stdout, "proof output digest")?,
+            stderr: digest(&stored.stderr, "proof output digest")?,
+            truncated: stored.truncated,
+            things: stored.things.iter().map(Thing::from).collect(),
+            left_out: stored.left_out,
+            printed: stored.printed.clone(),
+        })
+    }
+}
+
+impl From<&Thing> for StoredThing {
+    fn from(thing: &Thing) -> Self {
+        StoredThing {
+            did: thing.did.clone(),
+            got: thing.got.clone(),
+            should: thing.should.clone(),
+            right: thing.right,
+        }
+    }
+}
+
+impl From<&StoredThing> for Thing {
+    fn from(stored: &StoredThing) -> Self {
+        Thing {
+            did: stored.did.clone(),
+            got: stored.got.clone(),
+            should: stored.should.clone(),
+            right: stored.right,
+        }
+    }
+}
+
 /// An exit as it is stored: `code:N`, `signal`, `timed_out` or `stopped`.
 pub fn exit_code(exit: Exit) -> String {
     match exit {
@@ -549,6 +690,7 @@ pub fn digest(hex: &str, what: &'static str) -> Result<Digest, Malformed> {
 #[cfg(test)]
 mod tests {
     use tollgate_core::hash::sha256;
+    use tollgate_core::proof::Verdict;
 
     use super::*;
 
@@ -594,7 +736,7 @@ mod tests {
         assert_eq!(Report::try_from(&stored).unwrap().hash(), report.hash());
 
         let beside = Report {
-            services: vec![tollgate_core::sandbox::ServiceUsed {
+            services: vec![ServiceUsed {
                 name: "postgres".into(),
                 image: "postgres@sha256:00".into(),
             }],
@@ -603,6 +745,57 @@ mod tests {
         let json = serde_json::to_string(&StoredReport::from(&beside)).unwrap();
         let stored: StoredReport = serde_json::from_str(&json).unwrap();
         assert_eq!(Report::try_from(&stored).unwrap(), beside);
+    }
+
+    #[test]
+    fn proofs_survive_storage_with_the_same_verdict() {
+        let tried = |code: i32, right: bool| Tried {
+            exit: Exit::Code(code),
+            duration: Duration::from_millis(1234),
+            stdout: sha256(b"out"),
+            stderr: sha256(b"err"),
+            truncated: false,
+            things: vec![Thing {
+                did: "added 3 and 2".into(),
+                got: "1".into(),
+                should: "5".into(),
+                right: Some(right),
+            }],
+            left_out: 0,
+            printed: "DID: added 3 and 2".into(),
+        };
+        let proof = Proof {
+            seal: sha256(b"seal"),
+            patch: sha256(b"patch"),
+            tree: sha256(b"tree"),
+            image: "busybox@sha256:00".into(),
+            sandbox: "docker".into(),
+            isolated: true,
+            services: vec![ServiceUsed {
+                name: "postgres".into(),
+                image: "postgres@sha256:00".into(),
+            }],
+            steps: Steps {
+                script: "exit 20".into(),
+                shows: "Adding takes away.".into(),
+                not_checked: "Nothing.".into(),
+            },
+            before: tried(20, false),
+            after: Some(tried(0, true)),
+        };
+        assert_eq!(proof.verdict(), Verdict::Gone);
+        let cut = Tried {
+            truncated: true,
+            left_out: 2,
+            ..tried(0, true)
+        };
+        for after in [Some(tried(0, true)), Some(cut), None] {
+            let proof = Proof { after, ..proof.clone() };
+            let json = serde_json::to_string(&StoredProof::from(&proof)).unwrap();
+            let stored: StoredProof = serde_json::from_str(&json).unwrap();
+            let read = Proof::try_from(&stored).unwrap();
+            assert_eq!((&read, read.hash()), (&proof, proof.hash()));
+        }
     }
 
     #[test]

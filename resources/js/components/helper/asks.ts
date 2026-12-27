@@ -1,4 +1,5 @@
 import type { AgentRun, RunStatus } from '../../types';
+import type { RunProof } from '../proof/words';
 
 /** Something to ask on a page, in words a person would use. */
 export interface Ask {
@@ -123,7 +124,7 @@ const pages: Record<string, (props: Record<string, unknown>) => Ask[]> = {
         },
         { says: 'What should an agent do next?', reads: true },
     ],
-    'Runs/Show': ({ run }) => {
+    'Runs/Show': ({ run, proof }) => {
         const { id, status, team_run_id, tests_first } = run as AgentRun;
         if (status === 'completed' && team_run_id) {
             return [
@@ -134,6 +135,10 @@ const pages: Record<string, (props: Record<string, unknown>) => Ask[]> = {
         if (status === 'awaiting_approval' && tests_first) {
             const prove = `What do the new tests in run ${id} prove, and what do they miss?`;
             return [...after[status](id).slice(0, 2), { says: 'What do the tests prove?', typed: prove, reads: true }];
+        }
+        if (status === 'awaiting_approval' && (proof as RunProof | null)?.stands?.verdict) {
+            const gone = `Is the bug of run ${id} gone, and what do the steps that show it leave out?`;
+            return [...after[status](id).slice(0, 2), { says: 'Is the bug really gone?', typed: gone, reads: true }];
         }
         return after[status](id);
     },
