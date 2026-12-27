@@ -15,7 +15,7 @@ use super::instructions;
 use crate::actions::notifications::app_url;
 use crate::actions::runs::run_url;
 use crate::actions::waiting::{self, Kind};
-use crate::actions::{checking, lessons, metrics, own_computer, progress, rules, studies, take_home, teams};
+use crate::actions::{checking, lessons, metrics, own_computer, progress, proofs, rules, studies, take_home, teams};
 use crate::models::{
     AgentRun, AgentRunPolicy, Improvement, ImprovementState, LessonState, Organization, OrganizationPolicy, Project,
     RuleSet, RuleVersion, RuleVersionPolicy, RunEvent, RunStatus, StudyKind, User,
@@ -240,6 +240,7 @@ async fn run(organization: &Organization, user: &User, id: u64) -> laravel::Resu
     let risk = run.review.as_ref().and_then(|review| review.risk.as_ref());
     let checks = run.report.as_ref().map_or(&[][..], |report| &report.checks);
     let changes = run.changes.as_ref().map_or(&[][..], |changes| &changes.0);
+    let proof = proofs::explained(&run).await?;
     let facts = json!({
         "run": run.id,
         "page": run_url(run.id),
@@ -264,6 +265,10 @@ async fn run(organization: &Organization, user: &User, id: u64) -> laravel::Resu
         })).collect::<Vec<_>>(),
         // While they run: about how long is left, and whether they stand still.
         "checks_running": checking::of(&run).await?,
+        // The same steps ran on the code before the change and with it. It counts for nothing in
+        // the approval.
+        "proof_that_the_bug_is_gone": proof.verdict,
+        "another_proof_of_the_same_change": proof.another,
         "risk": risk.map(|risk| json!({
             "tier": risk.tier,
             "score": risk.score,
@@ -363,6 +368,11 @@ async fn run(organization: &Organization, user: &User, id: u64) -> laravel::Resu
             TASK,
         ),
         Part::of("What AI reviewers found", Some(&findings.join("\n")), TASK),
+        Part::of(
+            "The steps that show the bug, and what they printed",
+            proof.said.as_deref(),
+            PRINTED,
+        ),
         Part::of("Checks other services ran", Some(&elsewhere.join("\n")), PRINTED),
     ];
     parts.extend(checks.iter().filter(|check| !check.passed).map(|check| {

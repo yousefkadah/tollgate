@@ -4,6 +4,14 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 ## Not released yet
 
+**See the bug before the fix, and gone with it**
+
+- **For a bug fix, the run's page shows the bug on the old code and on the new,** side by side where you approve: what was done, what came out and what should have. Until now you saw a change and green checks, and the checks had been green with the bug in the code.
+- **Another Claude writes the steps, and never sees the fix.** It reads your task and the old code and can change nothing. Tollgate runs its steps on both in the sandbox of your checks, without a network and with a database of their own if your rules name one. If the bug doesn't show on the old code, the steps say nothing about the fix, and Claude gets one more try.
+- **It says so when the bug is still there,** and when nobody can tell. Steps that crash or stop halfway never count as a fix. What the steps don't check stands beside them.
+- **It takes a few minutes and a little of your plan,** and only if you say yes. `tollgate:claude` asks once, while the checks run. `tollgate:proof` and the run's number does it later. You can close the terminal meanwhile.
+- **It counts for nothing in the approval.** You read both results and decide. The journal and the signed evidence keep it, in a new field, `proof`. So far it is for runs on your own Claude plan. A bug that needs the internet or a real screen can't be shown.
+
 **One command after you approve**
 
 - **`tollgate:take-home` goes all the way with you,** for a project in a folder: onto a branch, committed, pushed, on to the pull request, and once that is merged, back to your main branch with the newest code. It used to take five commands from the run's page. It shows each Git command and asks before it runs it. Leave whenever you like, and the same command goes on from there.
@@ -24,6 +32,8 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 - **A Mac on battery is told to be plugged in** while an agent or checks work on it, on the run's page and in the terminal. Below 30% the page says so more clearly.
 - After you approve a change to a project in a folder, the page no longer says that Tollgate is delivering it. It says that the change isn't in the folder yet.
+- While the last seconds of the checks run, the terminal says "Any moment now", as the page does.
+- The database gets a new table, so run `./tollgate migrate` when you upgrade.
 
 ## 1.3.0 (December 2026)
 

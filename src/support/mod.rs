@@ -4,6 +4,7 @@ pub mod awake;
 pub mod diff;
 pub mod docker;
 pub mod e2b;
+pub mod meanwhile;
 pub mod postgres;
 
 use std::path::{Path, PathBuf};

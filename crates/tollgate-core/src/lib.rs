@@ -16,6 +16,8 @@
 //! - [`bundle`]: a sealed tree carried to a worker, and an agent's changes carried back,
 //!   checked as they are unpacked.
 //! - [`verify`]: required checks rerun on the patched seal in a fresh, offline sandbox.
+//! - [`proof`]: the same steps on the code before a change and with it, to see that a bug is
+//!   gone, written by an agent that never sees the change.
 //! - [`scope`]: checks a set of changes against the effective scope rules.
 //! - [`candidate`]: binds an approval to the exact sealed source, diff, checks and rules.
 //! - [`review`]: how many people must approve a change and who, with its risk score and
@@ -91,6 +93,7 @@ pub mod patch;
 pub mod people;
 pub mod plan;
 pub mod policy;
+pub mod proof;
 pub mod request;
 pub mod review;
 pub mod routing;

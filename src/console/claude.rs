@@ -7,6 +7,7 @@ use laravel::task;
 use tollgate_core::sandbox::Exit;
 use tollgate_core::tree::ChangeKind;
 
+use super::proof::Proving;
 use super::{claude_start, claude_team, guide, handing_over, security, take_home};
 use crate::actions::own_computer::{self, Made, Next, Session};
 use crate::actions::runs;
@@ -143,19 +144,38 @@ pub(super) async fn take_on(console: &mut Console, id: u64, version: &str) -> la
             Next::HandOver => {
                 console.info("Handing the change over. Tollgate checks it now.");
                 let handed = session.hand_over(made, exit, worked, None).await?;
-                let run = handing_over::wait(console, handed).await?;
-                let code = report(console, &run);
-                security::offer(console, &run, version).await?;
-                guide::offer(console, &run, version).await?;
-                return go_on(console, run, code).await;
+                let mut proof = Proving::default();
+                let run = handing_over::wait(console, handed, version, &mut proof).await?;
+                return follow(console, run, version, &mut proof).await;
             }
         }
     }
 }
 
+/// Says how the run stands once its change is handed over, has Claude look at the change as far
+/// as whoever sits here wants it to, and goes on once they approved it.
+pub(super) async fn follow(
+    console: &mut Console,
+    run: AgentRun,
+    version: &str,
+    proof: &mut Proving,
+) -> laravel::Result<u8> {
+    let code = report(console, &run);
+    // The checks may have been too quick to ask before.
+    if run.status == RunStatus::AwaitingApproval {
+        proof.offer(console, &run, version).await?;
+    }
+    proof.finish(console, &run).await?;
+    // Whoever approves in the browser meanwhile is asked nothing more about the change.
+    let now = async || AgentRun::find_or_fail(run.id).await;
+    security::offer(console, &now().await?, version).await?;
+    guide::offer(console, &now().await?, version).await?;
+    go_on(console, run, code).await
+}
+
 /// Goes on once the change is approved, if it is for a folder here and someone sits here who can
 /// leave. Otherwise `code` is the end of it.
-pub(super) async fn go_on(console: &mut Console, run: AgentRun, code: u8) -> laravel::Result<u8> {
+async fn go_on(console: &mut Console, run: AgentRun, code: u8) -> laravel::Result<u8> {
     let project = Project::find_or_fail(run.project_id).await?;
     if run.status == RunStatus::AwaitingApproval && project.code_host == CodeHost::Local && console.is_interactive() {
         return take_home::follow(console, run, &project).await;

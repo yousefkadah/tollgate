@@ -4,6 +4,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
 /// How long the log may get before it starts over.
@@ -29,8 +30,13 @@ pub fn start(command: &[&str]) -> io::Result<Child> {
         .spawn()
 }
 
+/// Where that work logs what goes wrong.
+pub fn log_path() -> PathBuf {
+    laravel::config().app.storage_path("logs/apart.log")
+}
+
 fn log() -> io::Result<File> {
-    let path = laravel::config().app.storage_path("logs/apart.log");
+    let path = log_path();
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
     }

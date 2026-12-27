@@ -34,7 +34,7 @@ use tollgate_core::tree::{Manifest, remove_tree};
 
 use crate::actions::agents::Agent;
 use crate::actions::runs::{self, AgentRan, RunDirs};
-use crate::actions::{guides, journal, lessons, notifications, rules, teams};
+use crate::actions::{guides, journal, lessons, notifications, proofs, rules, teams};
 use crate::models::{
     AgentRun, ByItself, ClaudeAccount, JobKind, JobStatus, ModelRoute, Project, RunStatus, Study, TeamPlan, User,
     WorkerJob, resets_in,
@@ -625,6 +625,16 @@ impl HandedOver {
     }
 }
 
+/// A Claude Code that never outlives whoever waits for it.
+pub struct Running(pub Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// Stops a run whose agent runs on its person's computer, and removes it from this one.
 pub async fn give_up(run: &AgentRun, by: &User) -> laravel::Result<()> {
     runs::stop(run, by).await?;
@@ -656,11 +666,17 @@ pub async fn tidy() -> laravel::Result<()> {
         // Another Tollgate on this computer may have a run with the same number.
         let Some(run) = AgentRun::find(id).await? else { continue };
         // These are there only while they are read, before the change is decided on.
-        let read = [GUIDE, CHECK]
-            .iter()
-            .any(|what| reading_folder(&run, what).is_ok_and(|folder| folder == item.path()));
-        if run.status != RunStatus::AwaitingApproval && read {
-            remove_tree(&item.path())?;
+        let read = [GUIDE, CHECK, PROOF]
+            .into_iter()
+            .find(|what| reading_folder(&run, what).is_ok_and(|folder| folder == item.path()));
+        if let Some(what) = read {
+            let being_read = match what {
+                PROOF => proofs::is_open(run.status),
+                _ => run.status == RunStatus::AwaitingApproval,
+            };
+            if !being_read {
+                remove_tree(&item.path())?;
+            }
             continue;
         }
         if folder_name(&run).is_ok_and(|expected| expected == name) && coordinator::persons_job(&run).await?.is_none() {
@@ -710,12 +726,13 @@ pub fn program_line() -> laravel::Result<String> {
     Ok(format!("cd {} && {program}", word(&here)))
 }
 
-/// What the person's Claude Code reads a change for: to explain it, and to check it against
-/// its security lists.
+/// What the person's Claude Code reads a run's source for: to explain the change, to check it
+/// against its security lists, and to show the bug it fixes.
 pub const GUIDE: &str = "guide";
 pub const CHECK: &str = "security";
+pub const PROOF: &str = "proof";
 
-/// Where the source with the change applied is while Claude Code reads it, `what` for.
+/// Where the source is while Claude Code reads it, `what` for.
 pub fn reading_folder(run: &AgentRun, what: &str) -> laravel::Result<PathBuf> {
     Ok(own_dir()?.join(format!("{}-{what}", folder_name(run)?)))
 }

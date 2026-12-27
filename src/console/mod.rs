@@ -8,6 +8,7 @@ mod guide;
 mod handing_over;
 mod people;
 mod projects;
+mod proof;
 mod quickstart;
 mod security;
 mod server;

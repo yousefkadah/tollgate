@@ -480,6 +480,102 @@
                     border-left: 3px solid var(--sign);
                 }
             }
+            .both {
+                width: 100%;
+                margin: 1.75rem 0 2.5rem;
+                padding: 1.1rem 1.25rem;
+                background: var(--white);
+                border: 1px solid var(--rule);
+                border-radius: 14px;
+                border-spacing: 0.4rem;
+                table-layout: fixed;
+                line-height: 1.35;
+                text-align: left;
+            }
+            .both caption {
+                caption-side: bottom;
+                padding-top: 0.6rem;
+                color: var(--muted);
+                font-size: 0.85rem;
+                text-align: left;
+            }
+            .both thead td {
+                width: 36%;
+            }
+            .both th {
+                vertical-align: top;
+            }
+            .both tbody th {
+                padding: 0.6rem 0.8rem 0.6rem 0;
+                border-top: 1px solid var(--rule);
+            }
+            .both small {
+                display: block;
+                color: var(--muted);
+                font-size: 0.85rem;
+                font-weight: 400;
+            }
+            .both em {
+                display: inline-block;
+                margin-left: 0.35rem;
+                padding: 0.1rem 0.6rem;
+                color: var(--white);
+                background: var(--sign);
+                border-radius: 999px;
+                font-size: 0.8rem;
+                font-style: normal;
+                font-weight: 600;
+            }
+            .both em.bug {
+                background: var(--stop);
+            }
+            .both tbody td {
+                padding: 0.6rem 0.8rem;
+                vertical-align: top;
+                background: #e8effd;
+                border-radius: 10px;
+            }
+            .both tbody td.bug {
+                background: #f6e9e7;
+            }
+            .both tbody td::before {
+                content: '✓';
+                margin-right: 0.5rem;
+                color: var(--sign);
+                font-weight: 800;
+            }
+            .both tbody td.bug::before {
+                content: '✕';
+                color: var(--stop);
+            }
+            @media (max-width: 640px) {
+                .both,
+                .both caption,
+                .both thead,
+                .both tbody {
+                    display: block;
+                }
+                .both tr {
+                    display: grid;
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                    gap: 0.4rem;
+                }
+                .both caption {
+                    padding: 0 0 1rem;
+                }
+                .both thead td {
+                    display: none;
+                }
+                .both em {
+                    display: table;
+                    margin: 0.2rem 0 0;
+                }
+                .both tbody th {
+                    grid-column: 1 / -1;
+                    margin-top: 0.4rem;
+                    padding-bottom: 0;
+                }
+            }
             .solo {
                 list-style: none;
                 margin: 0;
@@ -1207,6 +1303,43 @@
                     <li><b>Your checks</b><small>Pass with the code</small></li>
                     <li class="you"><b>You</b><small>Approve once</small></li>
                 </ol>
+                <p class="lede">
+                    Your checks were green with the bug in the code. So in the next release you see the bug itself
+                    before you approve its fix. Another agent, which never sees the fix, writes steps that show the bug.
+                    Tollgate runs them on the old code and on the new, and puts both beside each other. It starts with
+                    work done on your own Claude plan.
+                </p>
+                <table class="both">
+                    <caption>
+                        A made-up shop, whose month report left out the last day. If the bug is still there, you see
+                        that too.
+                    </caption>
+                    <thead>
+                        <tr>
+                            <td></td>
+                            <th scope="col">Old code <em class="bug">The bug shows</em></th>
+                            <th scope="col">New code <em>All right</em></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <th scope="row">
+                                Ordered on 31 January, then opened January’s report
+                                <small>Should be: 2 orders, $35</small>
+                            </th>
+                            <td class="bug">1 order, $10</td>
+                            <td>2 orders, $35</td>
+                        </tr>
+                        <tr>
+                            <th scope="row">
+                                Opened February’s report
+                                <small>Should be: 1 order, $5</small>
+                            </th>
+                            <td>1 order, $5</td>
+                            <td>1 order, $5</td>
+                        </tr>
+                    </tbody>
+                </table>
                 <figure class="live-map">
                     <picture>
                         <source media="(max-width: 640px)" srcset="live-road-narrow.jpg" width="629" height="833" />
@@ -1976,7 +2109,8 @@
                             ><span class="desc"
                                 >Which check runs and about how long is left, with the terminal closed if you like.
                                 After your approval, the one step that comes next until the change is merged. In the
-                                next release, one command goes all the way with you</span
+                                next release, one command goes all the way with you, and a bug fix shows the bug before
+                                and after</span
                             ></span
                         >
                     </li>

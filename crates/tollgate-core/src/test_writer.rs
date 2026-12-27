@@ -24,7 +24,7 @@ use crate::seal::Seal;
 use crate::structure::limits;
 use crate::team::Standing;
 use crate::tree::{Change, EntryKind, Manifest, clear, copy_file, place, remove_tree};
-use crate::verify::{Checks, Report};
+use crate::verify::{Checks, Report, shown};
 use crate::{Error, Result};
 
 /// The names of folders that hold tests.
@@ -409,22 +409,4 @@ pub(crate) fn lead_note(places: &TestPlaces) -> String {
         "Another agent writes the tests for the whole task before any part starts, in {}. No part can change those, so ask none of them for tests.",
         places.all().join(", "),
     )
-}
-
-/// A command as someone would type it.
-fn shown(command: &[String]) -> String {
-    let plain = |arg: &String| {
-        !arg.is_empty()
-            && arg
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "-_./:=@%+,".contains(c))
-    };
-    command
-        .iter()
-        .map(|arg| match plain(arg) {
-            true => arg.clone(),
-            false => format!("'{}'", arg.replace('\'', "'\\''")),
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
 }

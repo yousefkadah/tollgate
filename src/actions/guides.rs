@@ -11,7 +11,7 @@
 
 use std::fs::{self, File};
 use std::os::unix::fs::DirBuilderExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -25,12 +25,13 @@ use tollgate_core::review::MAX_ANSWER;
 use tollgate_core::tree::remove_tree;
 
 use crate::actions::agents::Agent;
+use crate::actions::own_computer::Running;
 use crate::actions::runs::{self, RunDirs};
 use crate::actions::{journal, own_computer, project_uses, reviewers, rules};
 use crate::models::{AgentRun, ProjectPolicy, ReviewerRun, RunStatus, User};
 
 /// The longest Claude Code may take.
-const PATIENCE: Duration = Duration::from_secs(600);
+pub const PATIENCE: Duration = Duration::from_secs(600);
 const PULSE: Duration = Duration::from_millis(250);
 
 /// What Claude Code is started with: to print one answer, with nothing but reading inside
@@ -122,21 +123,8 @@ impl Answered {
 /// Lays the source of `run` out in `root` with its change, `patch`, applied, and has the
 /// person's Claude Code answer `task` about it. Nothing stays in `root`.
 pub async fn read_change(run: &AgentRun, patch: Patch, root: &Path, task: String) -> laravel::Result<Answered> {
-    let sealed = runs::sealed(run)?;
-    let dirs = RunDirs::of(run.id);
-    let source = root.join("source");
-    {
-        let (root, source) = (root.to_path_buf(), source.clone());
-        task::spawn_blocking(move || -> laravel::Result<()> {
-            remove_tree(&root)?;
-            // Source code, so for this person's eyes only.
-            fs::DirBuilder::new().recursive(true).mode(0o700).create(&root)?;
-            patch.apply(&runs::load_seal(&dirs, &sealed)?, &source)?;
-            fs::write(root.join("task"), task)?;
-            Ok(())
-        })
-        .await??;
-    }
+    let source = lay_out(run, Some(patch), root).await?;
+    fs::write(root.join("task"), task)?;
     let started = Instant::now();
     let answered = ask(root, &source, PATIENCE).await;
     remove_tree(root)?;
@@ -144,6 +132,23 @@ pub async fn read_change(run: &AgentRun, patch: Patch, root: &Path, task: String
         answer: answered?,
         took: started.elapsed(),
     })
+}
+
+/// Lays the source of `run` out in a fresh `root`, for its person alone to read: as it was
+/// sealed, or with `patch` applied. Returns the folder it is in.
+pub async fn lay_out(run: &AgentRun, patch: Option<Patch>, root: &Path) -> laravel::Result<PathBuf> {
+    let (sealed, dirs, root) = (runs::sealed(run)?, RunDirs::of(run.id), root.to_path_buf());
+    task::spawn_blocking(move || {
+        remove_tree(&root)?;
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(&root)?;
+        let (seal, source) = (runs::load_seal(&dirs, &sealed)?, root.join("source"));
+        match patch {
+            Some(patch) => patch.apply(&seal, &source).map(drop)?,
+            None => seal.restore(&source)?,
+        }
+        Ok(source)
+    })
+    .await?
 }
 
 /// Has the person's Claude Code answer the task in `root/task`, in the folder `source`,
@@ -172,22 +177,18 @@ pub async fn ask(root: &Path, source: &Path, patience: Duration) -> laravel::Res
 /// Runs `command` to its end, or says why it didn't get there.
 async fn wait(mut command: Command, patience: Duration) -> laravel::Result<Option<String>> {
     let started = Instant::now();
-    let mut claude = command.spawn()?;
-    loop {
-        if let Some(status) = claude.try_wait()? {
+    let mut claude = Running(command.spawn()?);
+    while started.elapsed() <= patience {
+        if let Some(status) = claude.0.try_wait()? {
             return Ok((!status.success())
                 .then(|| "Claude Code stopped with an error. Sign in to it, update it, and try again".to_string()));
         }
-        if started.elapsed() > patience {
-            claude.kill()?;
-            claude.wait()?;
-            return Ok(Some(format!(
-                "Claude Code took longer than {} minutes",
-                patience.as_secs() / 60
-            )));
-        }
         task::sleep(PULSE).await;
     }
+    Ok(Some(format!(
+        "Claude Code took longer than {} minutes",
+        patience.as_secs() / 60
+    )))
 }
 
 /// `run`'s guide for its page, or how `user` can have one written.

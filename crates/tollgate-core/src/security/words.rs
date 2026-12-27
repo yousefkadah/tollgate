@@ -392,7 +392,7 @@ fn begins_with(said: &[String], phrase: &str) -> bool {
 }
 
 /// The words of `text` in lower case. `signUp`, `sign_up` and `sign-up` are two words each.
-fn words(text: &str) -> Vec<String> {
+pub(crate) fn words(text: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut word = String::new();
     let mut before: Option<char> = None;

@@ -1453,6 +1453,10 @@ async fn failed_checks_offer_the_next_attempt_in_the_same_terminal(app: Applicat
         .expects_confirmation("Open it now?", true)
         .expects_choice("What next?", Next::HandOver)
         .expects_confirmation(
+            "This reads like a bug. Have Claude show it on the old code and on the new? It uses a little of your plan.",
+            false,
+        )
+        .expects_confirmation(
             "Have Claude explain the change on its page? It uses a little of your plan.",
             false,
         )

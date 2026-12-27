@@ -11,6 +11,7 @@ pub mod place;
 pub mod sentry;
 pub mod signals;
 pub mod spans;
+pub mod terminal;
 
 use std::fs;
 use std::path::{Path, PathBuf};

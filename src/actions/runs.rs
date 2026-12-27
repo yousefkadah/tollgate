@@ -2859,6 +2859,16 @@ pub(crate) async fn is_over(run_id: u64) -> laravel::Result<bool> {
 /// stays awake meanwhile, if it can be kept so. It asks `stop` as well when nobody waits any
 /// more, because another program went on with a run that slept here.
 pub(crate) async fn until_over<T>(run_id: u64, stop: &Stop, working: impl Future<Output = T>) -> T {
+    until(is_finished, run_id, stop, working).await
+}
+
+/// The same, for work that is worth nothing once the run is `past` it.
+pub(crate) async fn until<T>(
+    past: fn(RunStatus) -> bool,
+    run_id: u64,
+    stop: &Stop,
+    working: impl Future<Output = T>,
+) -> T {
     let _awake = Awake::hold();
     let mut left = StopsOnceLeft(Some(stop));
     let mut working = std::pin::pin!(working);
@@ -2870,7 +2880,7 @@ pub(crate) async fn until_over<T>(run_id: u64, stop: &Stop, working: impl Future
             }
             () = task::sleep(LOOK_AGAIN_SECONDS.seconds()) => {
                 match AgentRun::find(run_id).await {
-                    Ok(Some(run)) if is_finished(run.status) => stop.ask(),
+                    Ok(Some(run)) if past(run.status) => stop.ask(),
                     Ok(_) => {}
                     Err(error) => tracing::warn!(%error, run = run_id, "could not look whether a run was stopped"),
                 }
