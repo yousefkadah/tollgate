@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vite-plus/test';
 
+import type { RunProof } from '../proof/words';
 import { Fleet, wayBetween } from '../road/traffic';
 import { type Cast, castOf } from './cast';
-import { type Moment, type Tale, played, statesAt, taleOf, trackFor } from './moments';
-import { TEAM_STEPS, event, fiveParts, stepsTo, team, told } from './madeUp';
+import { type Moment, type Tale, momentOf, played, statesAt, taleOf, trackFor } from './moments';
+import { TEAM_STEPS, event, fiveParts, part, stepsTo, team, told } from './madeUp';
 import { type Track, spotOf } from './track';
 
 type Given = Parameters<typeof told>[0];
@@ -24,6 +25,12 @@ const ends = (given: Given) => {
     return moments[at].frames.at(-1)!.map((load) => load.at);
 };
 const readers = [{ does: 'review' as const, name: 'style', agent: 'codex' }];
+const guides = [{ does: 'guide' as const, name: null, agent: 'claude-code' }];
+/** A proof that the bug is gone. */
+const proof = {
+    stands: { by: 'claude-code-local', verdict: 'gone', no_proof: null, trouble: null },
+    making: null,
+} as unknown as RunProof;
 const crowd: Given = {
     run: { team: true, tests_first: true },
     steps: stepsTo('merged', 'current', TEAM_STEPS),
@@ -74,6 +81,86 @@ describe('a run’s story', () => {
         const { moments } = tale(crowd).tale;
         const steps = [...new Set(moments.map((moment) => TEAM_STEPS[moment.step]))];
         expect(steps).toEqual(TEAM_STEPS);
+    });
+
+    it('has a moment for every step, also while the lead still plans', () => {
+        const planning = tale({
+            run: { team: true, tests_first: true },
+            steps: stepsTo('plan', 'current', TEAM_STEPS),
+            more: { team: team(null) },
+        }).tale;
+        expect(new Set(planning.moments.map((moment) => moment.step)).size).toBe(TEAM_STEPS.length);
+        expect(planning.moments[planning.here].key).toBe('lead');
+    });
+
+    it('has one moment for tests that stay as they were, and nobody writes them again', () => {
+        const { moments } = tale({
+            ...crowd,
+            more: { team: team(fiveParts(['kept', 'done', 'done', 'done']), { joined_steps: 3 }) },
+        }).tale;
+        const tests = moments.filter((moment) => TEAM_STEPS[moment.step] === 'tests');
+        expect(tests.map((moment) => moment.frames.flat().map((load) => load.at))).toEqual([['lock']]);
+        expect(tests[0].about).toBe('lock');
+    });
+
+    it('has nobody read the change who only shows the bug, or only explains it', () => {
+        const alone = tale({ steps: stepsTo('merged', 'done'), more: { proof } }).tale;
+        expect(keys(alone.moments)).not.toContain('read');
+        const both = tale({ steps: stepsTo('merged', 'done'), rules: { readers }, more: { proof } }).tale;
+        expect(both.moments.find((moment) => moment.key === 'read')!.busy).toEqual(['reader:style']);
+        const explained = tale({ steps: stepsTo('merged', 'done'), rules: { readers: guides } }).tale;
+        const { words } = explained.moments.find((moment) => moment.key === 'read')!;
+        expect(`${words!.title} ${words!.text}`).not.toMatch(/find|care/);
+    });
+});
+
+describe('a step somebody picks', () => {
+    const given: Record<string, Given> = {
+        'one agent': { steps: stepsTo('merged', 'done'), rules: { readers }, more: { proof } },
+        everyone: crowd,
+        'tests that were kept': {
+            ...crowd,
+            more: { team: team(fiveParts(['kept', 'done', 'done', 'done']), { joined_steps: 3 }) },
+        },
+        'a lead that found one agent enough': {
+            run: { team: true },
+            steps: stepsTo(
+                'merged',
+                'done',
+                TEAM_STEPS.filter((key) => key !== 'tests'),
+            ),
+            more: { team: team([part('all of it', 1, { state: 'done' })], { joined_steps: 1 }) },
+        },
+    };
+
+    it('shows how it ended, which the page says itself', () => {
+        for (const [name, one] of Object.entries(given)) {
+            const { tale: whole } = tale(one);
+            for (const step of new Set(whole.moments.map((moment) => moment.step))) {
+                const shown = whole.moments[momentOf(whole, { step })!];
+                // Words of its own would hide what came of it.
+                expect(shown.words, `${name}: ${shown.key}`).toBeNull();
+            }
+        }
+    });
+
+    it('shows where it is now while it is under way', () => {
+        const reading = tale({ steps: stepsTo('approved', 'current'), rules: { readers } }).tale;
+        expect(reading.moments[momentOf(reading, { step: 4 })!].key).toBe('read');
+        const working = tale({
+            run: { team: true, tests_first: true },
+            steps: stepsTo('agent', 'current', TEAM_STEPS),
+            more: { team: team(fiveParts(['done', 'working', 'working']), { joined_steps: 1 }) },
+        }).tale;
+        expect(working.moments[momentOf(working, { step: 3 })!].key).toBe('crew:1');
+    });
+
+    it('is another thing than a place, which shows what happened there first', () => {
+        const { tale: whole } = tale({ steps: stepsTo('merged', 'done') });
+        expect(whole.moments[momentOf(whole, { about: 'host' })!].key).toBe('merged');
+        const under = tale({ steps: stepsTo('approved', 'current') }).tale;
+        expect(under.moments[momentOf(under, { about: 'host' })!].key).toBe('delivered');
+        expect(momentOf(under, { about: 'plan' })).toBeNull();
     });
 });
 
@@ -128,6 +215,24 @@ describe('where the story is now', () => {
         expect(ends({ run: { status: 'failed' }, steps: stepsTo('verified', 'failed') })).toEqual(['back']);
         expect(ends({ run: { status: 'declined' }, steps: stepsTo('approved', 'failed') })).toEqual(['back']);
         expect(ends({ run: { status: 'blocked' }, steps: stepsTo('delivered', 'failed') })).toEqual(['back']);
+    });
+
+    it('is there for what really turned it back', () => {
+        const says = (given: Given) => {
+            const { moments, here: at } = tale(given).tale;
+            return moments[at].frames.at(-1)![0].carries;
+        };
+        const report = { checks: [], passed: false } as never;
+        const [gate, rule, check] = ['approved', 'scope', 'verified'].map((step) => stepsTo(step, 'failed'));
+        expect(says({ run: { status: 'rejected' }, steps: rule })).toBe('Refused');
+        expect(says({ run: { status: 'failed', report }, steps: check })).toBe('Checks failed');
+        expect(says({ run: { status: 'declined' }, steps: gate })).toBe('Declined');
+        // Something else went wrong there: no rule refused it, no check failed and nobody declined.
+        for (const steps of [rule, check, gate]) {
+            expect(says({ run: { status: 'failed' }, steps })).toBe('Stopped');
+            expect(says({ run: { status: 'stopped' }, steps })).toBe('Stopped');
+        }
+        expect(says({ run: { status: 'failed', report }, steps: gate })).toBe('Stopped');
     });
 
     it('is still the agent’s own place when it didn’t work out', () => {
@@ -212,6 +317,14 @@ describe('how everyone stands while it plays', () => {
             'part:1': 'done',
             'part:2': 'working',
         });
+    });
+
+    it('has the proof’s writer there from the gate on, for nothing on the road waits for it', () => {
+        const shown = tale({ steps: stepsTo('merged', 'done'), rules: { readers }, more: { proof } });
+        const stands = (key: string) =>
+            statesAt(shown.cast, shown.tale, keys(shown.tale.moments).indexOf(key))['proof'];
+        expect(['sealed', 'crew:0', 'verified', 'read'].map(stands)).toEqual(['ahead', 'ahead', 'ahead', 'ahead']);
+        expect(['gate', 'delivered', 'merged'].map(stands)).toEqual(['done', 'done', 'done']);
     });
 
     it('keeps what became of those who had no answer', () => {

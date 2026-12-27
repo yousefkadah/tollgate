@@ -49,6 +49,9 @@ export const everyone = ({ lead, crews, readers }: Cast): Member[] => [
 
 export const testWriter = (cast: Cast) => cast.crews.flat().find((member) => member.role === 'tests');
 
+/** Those who read the change. Whoever shows the bug never sees it, and nothing waits for them. */
+export const reading = (cast: Cast) => cast.readers.filter((member) => member.role !== 'proof');
+
 /** Whoever goes on with the code after an attempt that didn't pass. */
 export const firstCoder = (cast: Cast) => cast.crews.flat().find((member) => member.role === 'coder');
 
@@ -108,7 +111,8 @@ function alone(told: Told): Member {
 
 function lead(told: Told): Member {
     const { run, team } = told;
-    const answered = team?.plan ? 'done' : team?.failure ? 'nothing' : null;
+    // Without an answer of its own, the plan is one a person wrote.
+    const answered = team?.failure ? 'nothing' : team?.plan ? 'done' : null;
     const state = answered ?? atStep(told, 'plan');
     return {
         ...nobody,
@@ -212,12 +216,11 @@ function readersOf(told: Told): Member[] {
     );
 }
 
-/** Something a card says of an agent. */
+/** Something a card says of an agent: the paths it names, and then what there is to say of it. */
 export interface Row {
     label: string;
+    paths: string[];
     items: string[];
-    /** Whether they are paths. */
-    paths?: boolean;
 }
 
 /** What one agent has to do with the task: what it got, what it may change and what it gave back. */
@@ -247,11 +250,14 @@ const count = (value: number, one: string, more = `${one}s`) => `${value} ${valu
 const listed = (names: string[]) =>
     names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 
-/** How an agent stands, in a few words. */
-export function says({ state, took, part }: Member): string {
+/** Whether nothing more comes of a task: whoever wasn't there yet won't be. */
+export const isOver = ({ steps }: Told) => steps.some((step) => step.state === 'failed');
+
+/** How an agent stands, in a few words, while the task goes on or once it is `over`. */
+export function says({ role, state, took, part }: Member, over = false): string {
     switch (state) {
         case 'ahead':
-            return 'Not yet';
+            return over ? 'Not reached' : 'Not yet';
         case 'waiting':
             return 'Waits';
         case 'working':
@@ -265,55 +271,90 @@ export function says({ state, took, part }: Member): string {
         case 'stopped':
             return 'Stopped';
         case 'nothing':
-            return 'Gave no answer';
+            return role === 'lead' ? 'Gave no plan' : 'Gave no answer';
     }
 }
 
-export function cardOf(member: Member, told: Told, cast: Cast): Card {
-    const { role, part, state } = member;
-    const reads = !['tests', 'coder'].includes(role);
+/** Whether an agent writes. The others only read. */
+const writes = ({ role }: Member) => role === 'coder' || role === 'tests';
+
+/** What the card of an agent says, while the task goes on or once it is `over`. */
+export function cardOf(member: Member, told: Told, cast: Cast, over = isOver(told)): Card {
+    const { part, state } = member;
     const row = (label: string, ...items: (string | false | null | undefined)[]): Row => ({
         label,
+        paths: [],
         items: items.filter((item): item is string => !!item),
     });
-    const may: Row = part
-        ? { label: 'May change', items: part.paths, paths: true }
-        : row('May change', ...(reads ? ['Nothing.'] : mayChange(told)));
-    const gave = state === 'nothing' || state === 'failed' ? member.why : handedOver(member, told, cast);
+    const wrong = state === 'nothing' || state === 'failed';
     return {
-        does: told.run.mode === 'analyze' && role === 'coder' ? 'Reads the code and says what it found' : does[role],
-        says: says(member),
+        does: doesHere(member, told),
+        says: says(member, over),
         rows: [
-            row('Got', ...got(member, told, cast)),
-            may,
-            row('Handed over', gave),
-            row('Never sees', neverSees(member, cast)),
+            row(state === 'ahead' || state === 'waiting' ? 'Gets' : 'Got', ...got(member, told, cast)),
+            { label: 'May change', ...mayChange(member, told, cast) },
+            wrong ? row('Why', member.why) : row('Handed over', handedOver(member, told, cast)),
+            row('Never sees', neverSees(member, told, cast)),
             row(
                 'Where',
                 member.agent !== OWN_COMPUTER
                     ? 'In a sandbox of its own, without internet.'
-                    : reads
-                      ? 'On a person’s own computer, with their own Claude plan.'
-                      : 'On a person’s own computer. So Tollgate rebuilds its change itself, and trusts nothing else.',
+                    : writes(member)
+                      ? 'On a person’s own computer. So Tollgate rebuilds its change itself, and trusts nothing else.'
+                      : 'On a person’s own computer, with their own Claude plan.',
             ),
-        ].filter((one) => one.items.length > 0),
+        ].filter((one) => one.paths.length + one.items.length > 0),
         asked: part && !part.tests ? part.task : null,
         said: part?.said ?? null,
         link: linkOf(member, told),
     };
 }
 
-function mayChange({ run, loopRules }: Told): string[] {
-    if (run.mode === 'analyze') return ['Nothing. It only reads.'];
-    const most = loopRules?.max_changed_files;
-    return [
-        'Everything but the files your rules protect.',
-        ...(most === null || most === undefined ? [] : [`At most ${count(most, 'file')}.`]),
-    ];
+/** What an agent is there for. On the page of one part of a task, that is its part. */
+function doesHere({ role }: Member, { run, part: own }: Told): string {
+    if (role !== 'coder') return does[role];
+    if (own) return own.tests ? does.tests : 'Does its part of the task';
+    return run.mode === 'analyze' ? 'Reads the code and says what it found' : does.coder;
+}
+
+/** How many paths a card names. It counts the others. */
+const NAMED = 6;
+
+/** What its part and the rules let an agent change. */
+function mayChange(member: Member, told: Told, cast: Cast): Omit<Row, 'label'> {
+    const { run, loopRules, part: own } = told;
+    const only = (said: string) => ({ paths: [], items: [said] });
+    if (!writes(member)) return only('Nothing.');
+    if (run.mode === 'analyze') return only('Nothing. It only reads.');
+    if (!member.part && !loopRules) return only('This run’s rules can’t be read any more, so nobody can say.');
+    // A path needs a place in every list, and the last one is the closest to this agent.
+    const limits = member.part
+        ? [member.part.paths].filter((paths) => !paths.includes('**'))
+        : (loopRules?.writable ?? null);
+    if (limits === null) return only('Nothing. Your rules leave it no file to change.');
+    const paths = limits[limits.length - 1] ?? [];
+    const more = Math.max(0, paths.length - NAMED);
+    const most = loopRules?.max_changed_files ?? null;
+    const locked = !!own?.tested || !!testWriter(cast);
+    return {
+        paths: paths.slice(0, paths.length - more),
+        items: [
+            ...(more > 0 ? [`and ${more} more`] : []),
+            member.role === 'tests' || own?.tests
+                ? 'Nothing but tests.'
+                : paths.length === 0
+                  ? `Everything but ${locked ? 'the tests and ' : ''}the files your rules protect.`
+                  : locked
+                    ? 'None of the tests, and none that your rules protect.'
+                    : 'None that your rules protect.',
+            ...(limits.length > 1 ? ['Only what every level of your rules allows.'] : []),
+            ...(most === null || member.part ? [] : [`At most ${count(most, 'file')}.`]),
+        ],
+    };
 }
 
 function got(member: Member, told: Told, cast: Cast): (string | false)[] {
-    const { run, security, lessons, usedBy, team } = told;
+    const { run, security, lessons, usedBy, team, part: own } = told;
     const lists = security?.topics ?? [];
     const again = run.attempt > 1;
     const earlier = again && !!run.notes && 'The notes on the attempt before.';
@@ -323,6 +364,15 @@ function got(member: Member, told: Told, cast: Cast): (string | false)[] {
         case 'tests':
             return ['The task.', earlier, 'A sealed copy of the code as it was.'];
         case 'coder': {
+            if (own?.tests) return ['The task.', earlier, 'A sealed copy of the code as it was.'];
+            if (own) {
+                return [
+                    'The whole task, and its own part of it.',
+                    earlier,
+                    'A sealed copy of the code so far.',
+                    own.tested && 'The tests, locked.',
+                ];
+            }
             const mine = cast.crews.findIndex((crew) => crew.some(({ key }) => key === member.key));
             const before = cast.crews.slice(0, mine).some((crew) => crew.some(({ role }) => role === 'coder'));
             const shared = cast.crews.flat().filter(({ role }) => role === 'coder').length > 1;
@@ -386,15 +436,17 @@ function handedOver({ role, state, part, found }: Member, { run, team, security,
         case 'guide':
             return 'A guide to the change. It counts for nothing in the approval.';
         case 'proof':
-            return proof?.stands ? `Steps that show the bug. ${verdict(proof.stands).title}.` : null;
+            return proof?.stands ? `${verdict(proof.stands).title}.` : null;
     }
 }
 
-function neverSees({ key, role }: Member, { crews, readers }: Cast): string | null {
+function neverSees({ key, role }: Member, { part: own }: Told, cast: Cast): string | null {
+    const { crews } = cast;
     switch (role) {
         case 'tests':
             return 'The code the others write.';
         case 'coder': {
+            if (own?.tests) return 'The code the others write.';
             const beside = crews.find((crew) => crew.some((one) => one.key === key))?.filter((one) => one.key !== key);
             return beside?.length ? `What is made beside it: ${listed(beside.map((one) => one.name))}.` : null;
         }
@@ -403,13 +455,13 @@ function neverSees({ key, role }: Member, { crews, readers }: Cast): string | nu
         case 'reviewer':
         case 'security':
         case 'guide':
-            return readers.length > 1 ? 'What the others say of the change.' : null;
+            return reading(cast).length > 1 ? 'What the others say of the change.' : null;
         default:
             return null;
     }
 }
 
-/** Where what it made can be read. */
+/** Where what it made can be read, if this page or another one has a place for it. */
 function linkOf({ role, state, part }: Member, { run }: Told): Card['link'] {
     if (part?.run) return { href: `/runs/${part.run}`, says: 'Everything this agent did' };
     if (state !== 'done') return null;
@@ -417,13 +469,13 @@ function linkOf({ role, state, part }: Member, { run }: Told): Card['link'] {
         case 'lead':
             return { href: '#team', says: 'Read its plan' };
         case 'coder':
-            return run.changes?.length ? { href: '#changes', says: 'Read its change' } : null;
+            return run.patch_hash ? { href: '#changes', says: 'Read its change' } : null;
         case 'reviewer':
-            return { href: '#risk', says: 'What the reviewers found' };
+            return run.review?.risk ? { href: '#risk', says: 'What the reviewers found' } : null;
         case 'security':
             return { href: '#security', says: 'See every point' };
         case 'guide':
-            return { href: '#changes', says: 'Read the guide' };
+            return run.patch_hash ? { href: '#changes', says: 'Read the guide' } : null;
         case 'proof':
             return { href: '#proof', says: 'See what it tried' };
         default:

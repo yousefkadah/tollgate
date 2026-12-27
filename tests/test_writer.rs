@@ -552,6 +552,16 @@ async fn in_a_team_the_test_writer_goes_first(app: Application) -> laravel::Resu
     let parts = teams::parts(run.id).await?;
     assert_eq!(parts.len(), 3);
     assert!(parts[1].ticket.contains("split into 2 parts") && parts[1].ticket.contains("| the test wants a sum"));
+
+    // Each one's page says where it may write.
+    for (part, writable) in parts.iter().zip(["tests/**", "src/**", "README.md"]) {
+        let page = app.get(format!("/runs/{}", part.id)).acting_as(&place.engineer).await;
+        page.assert_inertia()
+            .equals("part.tests", part.id == parts[0].id)
+            .equals("part.tested", true)
+            .equals("loopRules.writable", json!([[writable]]))
+            .equals("loopRules.test_writer", true);
+    }
     Ok(())
 }
 

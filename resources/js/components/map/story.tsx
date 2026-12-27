@@ -2,7 +2,17 @@ import { Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 import { agentName } from '../agents';
-import type { AgentRun, GatewayRequest, LoopRules, Project, RunEvent, RunStep, ShownGuide, Team } from '../../types';
+import type {
+    AgentRun,
+    GatewayRequest,
+    LoopRules,
+    PartOf,
+    Project,
+    RunEvent,
+    RunStep,
+    ShownGuide,
+    Team,
+} from '../../types';
 import { Hash } from '../Layout';
 import type { UsingProject } from '../changes/UsedBy';
 import { readPatch } from '../changes/patch';
@@ -35,6 +45,8 @@ export interface Told {
     requester: { name: string; you: boolean };
     /** Who approved the change, in the order they did. */
     approvers: string[];
+    /** Whether the change comes to the person reading this once it is ready. */
+    mayDecide: boolean;
     canApprove: boolean;
     approvedByYou: boolean;
     /** How many approvals the change has, of how many it needs. Unknown until it is scored. */
@@ -42,6 +54,8 @@ export interface Told {
     declinedFor: string | null;
     /** The agents that share the task, when several do. */
     team: Team | null;
+    /** Which part of a team's task this is, on the page of one of its agents. */
+    part: PartOf | null;
     /** The attempt that answers the notes this one was sent back with. */
     next: { id: number; number: number } | null;
     /** The most model calls the page is sent. */

@@ -933,7 +933,8 @@ Acceptance tests:
 - [x] What is left of a run, or of a plan that waits, plays up to the gate (`resources/js/components/task/whatif.test.ts`)
 - [x] No name covers another or a button, and the whole road is in view at every size (`resources/js/components/road/labels.test.ts`, `resources/js/components/task/models.test.ts`)
 - [x] On a phone the view stays with the trucks, and nothing moves for whoever asked for less motion (`resources/js/components/task/TaskStage.test.ts`)
-- [x] The page gets everyone the rules have read a change, in their order (`tests/live_map.rs`)
+- [x] The page gets everyone the rules have read a change, in their order, and every list of theirs that limits where an agent may write (`tests/live_map.rs`, `tests/teams.rs`, `tests/test_writer.rs`)
+- [x] Nobody is told that a change comes to them who may not approve it (`resources/js/components/task/whatif.test.ts`, `tests/approvals.rs`)
 - [x] The website has words for every moment of its task (`resources/js/site/task.test.ts`)
 
 ## Open questions

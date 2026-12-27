@@ -39,6 +39,7 @@ use tollgate_core::verify::{self, Findings, Report};
 
 use crate::actions::agents::{Agent, Gateway};
 use crate::actions::checking::{self, Board};
+use crate::actions::rules::Rules;
 use crate::actions::{
     budgets, evidence, journal, lessons, notifications, outside_checks, people, reviewers, rules, security, studies,
     teams,
@@ -2097,20 +2098,29 @@ pub async fn may_approve(run: &AgentRun, user: &User) -> laravel::Result<bool> {
     {
         return Ok(false);
     }
-    Ok(approval_policy(run)
-        .await?
+    Ok(is_theirs(run, &rules::for_run(run).await?, user))
+}
+
+/// Whether the core would let `user` approve what comes of a run under `rules`, its own,
+/// however far it is.
+pub fn is_theirs(run: &AgentRun, rules: &Rules, user: &User) -> bool {
+    policy_of(rules)
         .permits(
             &user_identity(user.id),
             &user_identity(run.requested_by_id),
             &agent_identity(run),
         )
-        .is_ok())
+        .is_ok()
 }
 
 async fn approval_policy(run: &AgentRun) -> laravel::Result<ApprovalPolicy> {
-    Ok(ApprovalPolicy {
-        requester_may_approve: rules::for_run(run).await?.requester_may_approve,
-    })
+    rules::for_run(run).await.map(|rules| policy_of(&rules))
+}
+
+fn policy_of(rules: &Rules) -> ApprovalPolicy {
+    ApprovalPolicy {
+        requester_may_approve: rules.requester_may_approve,
+    }
 }
 
 async fn has_approved(run: &AgentRun, candidate: &str, user: &User) -> laravel::Result<bool> {

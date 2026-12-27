@@ -76,12 +76,8 @@ export function useRoad<S extends Scene>(make: (paper: Paper) => S): Road<S> {
             made.look((camera) => camera.zoomBy(Math.exp(-event.deltaY * 0.004)));
         };
         around.addEventListener('wheel', zoom, { passive: false });
-        const lost = (event: Event) => {
-            event.preventDefault();
-            if (stage.current === made) setFailed(true);
-        };
-        canvas.addEventListener('webglcontextlost', lost);
-        return () => {
+        const end = () => {
+            if (stage.current !== made) return;
             stage.current = null;
             canvas.removeEventListener('webglcontextlost', lost);
             around.removeEventListener('wheel', zoom);
@@ -90,6 +86,13 @@ export function useRoad<S extends Scene>(make: (paper: Paper) => S): Road<S> {
             made.close();
             canvas.remove();
         };
+        // Without its road the page goes on, and waits for no truck that can't arrive any more.
+        const lost = () => {
+            end();
+            setFailed(true);
+        };
+        canvas.addEventListener('webglcontextlost', lost);
+        return end;
     }, []);
 
     // A name that is new hangs in its place before anyone sees it, whenever the next picture comes.

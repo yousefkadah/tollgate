@@ -245,7 +245,8 @@ async fn the_requester_cannot_approve_their_own_change_unless_the_rules_allow_it
         .acting_as(&fixture.engineer)
         .await
         .assert_inertia()
-        .equals("canApprove", false);
+        .equals("canApprove", false)
+        .equals("mayDecide", false);
     app.post(format!("/runs/{}/approval", fixture.run.id))
         .acting_as(&fixture.engineer)
         .form([("code", fixture.code.as_str())])
@@ -257,7 +258,22 @@ async fn the_requester_cannot_approve_their_own_change_unless_the_rules_allow_it
         .acting_as(&colleague)
         .await
         .assert_inertia()
-        .equals("canApprove", true);
+        .equals("canApprove", true)
+        .equals("mayDecide", true);
     workflow.assert_waiting_for(approval_token(fixture.run.id, &fixture.candidate));
+
+    // Whose change it will be is known before there is one, and a viewer decides on none.
+    let viewer = common::member(&fixture.organization, app::models::Role::Viewer).await?;
+    let mut run = fixture.run;
+    laravel::model::update!(run {
+        status: RunStatus::Running
+    })
+    .await?;
+    for (person, theirs) in [(&colleague, true), (&fixture.engineer, false), (&viewer, false)] {
+        let page = app.get(format!("/runs/{}", run.id)).acting_as(person).await;
+        page.assert_inertia()
+            .equals("canApprove", false)
+            .equals("mayDecide", theirs);
+    }
     Ok(())
 }

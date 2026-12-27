@@ -1756,7 +1756,7 @@ A run's page drew Tollgate in the middle and everything else around it. The owne
 
 **It shows what happened.** Where the trucks are, and how everyone stands, comes from the run's journal, its plan and the rules it started under. The trucks drive on when a step is done, and a person can go back to any step or play the run from its start.
 
-**Press an agent, and its card says what went through its hands:** what it got, which files it may change, what it handed over, where it worked and what it never sees. That last line is why one agent's word on another's work counts for something. The one that writes the tests never sees the code they are for, and no reader sees what another one said.
+**Press an agent, and its card says what went through its hands:** what it got, which files it may change, what it handed over, where it worked and what it never sees. That last line is why one agent's word on another's work counts for something. The one that writes the tests never sees the code they are for, and no reader sees what another one said. The files it may change are the lists the server holds it to: one for each level of the rules that names any, and one for its part of a plan.
 
 **"What if" follows the run's own rules.** The agent changes a protected file, a test, or another agent's file. The code is wrong. The person sends it back. A line changes after the approval. The road plays what these rules do then, and says "This didn't happen" the whole time. It offers only what they have an answer for, and never what did happen. For a run that is still under way, **See how it will go** plays the rest of the way. While a team's plan waits, that follows every change a person makes to it.
 

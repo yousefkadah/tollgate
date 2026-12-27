@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vite-plus/test';
 
 import type { RunProof } from '../proof/words';
 import type { RunSecurity } from '../security/types';
+import type { AgentRun } from '../../types';
 import { type Cast, cardOf, castOf, everyone } from './cast';
-import { TEAM_STEPS, event, fiveParts, part, stepsTo, team, told } from './madeUp';
+import { PART_STEPS, TEAM_STEPS, event, fiveParts, part, partOf, stepsTo, team, told } from './madeUp';
 
 const keys = (cast: Cast) => everyone(cast).map((member) => member.key);
 const states = (cast: Cast) => Object.fromEntries(everyone(cast).map(({ key, state }) => [key, state]));
@@ -28,12 +29,20 @@ const proof = (more: Partial<RunProof>): RunProof => ({
     ...more,
 });
 
-/** What a card says under `label`. */
+/** What a proof came to. */
+const stood = (verdict: 'gone' | 'still_there' | 'not_shown' | null, more = {}) =>
+    proof({ stands: { by: 'claude-code-local', verdict, no_proof: null, trouble: null, ...more } as never });
+
+const card = (cast: Cast, key: string, record = told()) =>
+    cardOf(
+        everyone(cast).find((one) => one.key === key)!,
+        record,
+        cast,
+    );
+/** What a card says under `label`: the paths first, then the words. */
 const row = (cast: Cast, key: string, label: string, record = told()) => {
-    const member = everyone(cast).find((one) => one.key === key)!;
-    return cardOf(member, record, cast)
-        .rows.find((one) => one.label === label)
-        ?.items.join(' ');
+    const found = card(cast, key, record).rows.find((one) => one.label === label);
+    return found && [...found.paths, ...found.items].join(' ');
 };
 
 describe('who takes part in a task', () => {
@@ -133,6 +142,12 @@ describe('how they stand', () => {
         expect(states(castOf(planning)).lead).toBe('working');
         const unplanned = { ...planning, team: team(null, { failure: 'It named no paths.' }) };
         expect(castOf(unplanned).lead).toMatchObject({ state: 'nothing', why: 'It named no paths.' });
+        // The plan that a person wrote in its place isn't its work.
+        const written = { ...planning, team: team(fiveParts(), { failure: 'It named no paths.', changed: true }) };
+        expect(castOf(written).lead).toMatchObject({ state: 'nothing', why: 'It named no paths.' });
+        expect(card(castOf(written), 'lead', written).says).toBe('Gave no plan');
+        expect(row(castOf(written), 'lead', 'Why', written)).toBe('It named no paths.');
+        expect(row(castOf(written), 'lead', 'Handed over', written)).toBeUndefined();
     });
 
     it('is one reader after the other, with what the journal says of each', () => {
@@ -182,8 +197,8 @@ describe('what a card says', () => {
         for (const key of ['lead', 'reader:style', 'security', 'guide', 'proof']) {
             expect(says(key, 'May change'), key).toMatch(/^Nothing/);
         }
-        expect(says('part:1', 'May change')).toBe('api/**');
-        expect(says('part:0', 'May change')).toBe('tests/**');
+        expect(says('part:1', 'May change')).toBe('api/** None of the tests, and none that your rules protect.');
+        expect(says('part:0', 'May change')).toBe('tests/** Nothing but tests.');
     });
 
     it('names what an agent never sees', () => {
@@ -196,9 +211,14 @@ describe('what a card says', () => {
     });
 
     it('says what came with the task', () => {
-        expect(says('part:1', 'Got')).toMatch(/tests, locked/);
-        expect(says('part:1', 'Got')).not.toMatch(/agents before/);
-        expect(says('part:3', 'Got')).toMatch(/agents before/);
+        const halfway = told({ more: { team: team(fiveParts(['done', 'working', 'working', 'later'])) } });
+        const got = (key: string, label: string) => row(castOf(halfway), key, label, halfway);
+        expect(got('part:0', 'Got')).toMatch(/code as it was/);
+        expect(got('part:1', 'Got')).toMatch(/tests, locked/);
+        expect(got('part:1', 'Got')).not.toMatch(/agents before/);
+        // Nobody has given anything yet to an agent whose turn is still to come.
+        expect(got('part:3', 'Gets')).toMatch(/agents before/);
+        expect(got('part:3', 'Got')).toBeUndefined();
         const again = told({ run: { attempt: 2, notes: 'Think of February', failed_checks: 'tests: 1 failed' } });
         expect(row(castOf(again), 'agent', 'Got', again)).toMatch(/notes/);
         expect(row(castOf(again), 'agent', 'Got', again)).toMatch(/failed/);
@@ -226,7 +246,7 @@ describe('what a card says', () => {
             rules: { readers },
             more: { events: [event('reviewed', { reviewer: 'style', no_verdict: 'it timed out' })] },
         });
-        expect(row(castOf(silent), 'reader:style', 'Handed over', silent)).toMatch(/it timed out/);
+        expect(row(castOf(silent), 'reader:style', 'Why', silent)).toMatch(/it timed out/);
     });
 
     it('counts how long somebody works only while they do', () => {
@@ -244,5 +264,123 @@ describe('what a card says', () => {
     it('says that an analysis changes nothing', () => {
         const reads = told({ run: { mode: 'analyze' } });
         expect(row(castOf(reads), 'agent', 'May change', reads)).toMatch(/^Nothing/);
+    });
+
+    it('says “not yet” only while the task goes on', () => {
+        const one = (state: 'current' | 'failed') => {
+            const record = told({ steps: stepsTo('scope', state), rules: { readers } });
+            return card(castOf(record), 'reader:style', record).says;
+        };
+        expect(one('current')).toBe('Not yet');
+        expect(one('failed')).toBe('Not reached');
+    });
+});
+
+describe('what the one agent may change', () => {
+    const may = (record: ReturnType<typeof told>) => row(castOf(record), 'agent', 'May change', record);
+
+    it('is everything the rules don’t protect, where no level names paths', () => {
+        expect(may(told())).toBe('Everything but the files your rules protect.');
+        expect(may(told({ rules: { max_changed_files: 20 } }))).toMatch(/protect\. At most 20 files\.$/);
+    });
+
+    it('is what the rules name, and no more than every level allows', () => {
+        expect(may(told({ rules: { writable: [['src/**', 'docs/**']] } }))).toMatch(/^src\/\*\* docs\/\*\* None/);
+        const both = may(told({ rules: { writable: [['src/**'], ['src/api/**', 'lib/**']] } }));
+        expect(both).toMatch(/^src\/api\/\*\* lib\/\*\*/);
+        expect(both).toMatch(/every level/);
+        expect(both).not.toMatch(/Everything/);
+    });
+
+    it('is nothing where no level names any, and unknown once the rules can’t be read', () => {
+        expect(may(told({ rules: { writable: null } }))).toMatch(/^Nothing/);
+        expect(may(told({ more: { loopRules: null } }))).toMatch(/can’t be read/);
+    });
+
+    it('names a few of many paths, and counts the others', () => {
+        const many = Array.from({ length: 12 }, (_, index) => `src/${index}/**`);
+        const said = may(told({ rules: { writable: [many] } }))!;
+        expect(said).toContain('src/0/**');
+        expect(said).not.toContain('src/11/**');
+        expect(said).toMatch(/and \d more/);
+    });
+});
+
+describe('the card of one agent of a team on its own page', () => {
+    const own = (more = {}) =>
+        told({
+            run: { team_run_id: 3 },
+            steps: stepsTo('agent', 'current', PART_STEPS),
+            rules: { writable: [['**/tests/**', '**/*.test.*']] },
+            more: { part: partOf(more) },
+        });
+    const shows = (record: ReturnType<typeof told>) => {
+        const cast = castOf(record);
+        return { ...card(cast, 'agent', record), at: (label: string) => row(cast, 'agent', label, record) };
+    };
+
+    it('is about its part, not about the whole task', () => {
+        const coder = shows({ ...own(), loopRules: { ...told().loopRules!, writable: [['src/**'], ['api/**']] } });
+        expect(coder.does).toBe('Does its part of the task');
+        expect(coder.at('Got')).toMatch(/whole task, and its own part/);
+        expect(coder.at('Got')).not.toMatch(/tests/);
+        expect(coder.at('May change')).toMatch(/^api\/\*\*/);
+        expect(coder.at('May change')).not.toMatch(/Everything/);
+    });
+
+    it('says that the tests are locked for whoever writes the code beside a test writer', () => {
+        expect(shows(own({ tested: true })).at('Got')).toMatch(/tests, locked/);
+        expect(shows(own({ tested: true })).at('May change')).toMatch(/None of the tests/);
+    });
+
+    it('is a test writer’s when it writes the tests', () => {
+        const writer = shows(own({ tests: true, tested: true, title: 'The tests', paths: null }));
+        expect(writer.does).toBe('Writes the tests before there is any code');
+        expect(writer.at('Never sees')).toMatch(/code/);
+        expect(writer.at('May change')).toMatch(/Nothing but tests/);
+        expect(writer.at('Got')).not.toMatch(/locked/);
+    });
+});
+
+describe('a card about a proof', () => {
+    const says = (label: string, kind: Parameters<typeof stood>[0], more = {}) => {
+        const record = told({ steps: stepsTo('approved', 'current'), more: { proof: stood(kind, more) } });
+        return row(castOf(record), 'proof', label, record);
+    };
+
+    it('says what came of it, and no more', () => {
+        expect(says('Handed over', 'gone')).toBe('The bug is gone.');
+        // Steps that didn't show the bug aren't steps that show it.
+        expect(says('Handed over', 'not_shown')).toBe('The steps didn’t show the bug.');
+        expect(says('Why', null, { no_proof: 'it was no bug' })).toMatch(/it was no bug/);
+    });
+
+    it('is no answer about the change that a reviewer could have seen', () => {
+        const record = told({ rules: { readers: readers.slice(0, 1) }, more: { proof: stood('gone') } });
+        expect(row(castOf(record), 'reader:style', 'Never sees', record)).toBeUndefined();
+    });
+});
+
+describe('where a card leads', () => {
+    const leads = (key: string, run: Partial<AgentRun>, more = {}) => {
+        const record = told({ run, steps: stepsTo('merged', 'done'), rules: { readers }, more });
+        return card(castOf(record), key, record).link?.href ?? null;
+    };
+    const changes = [{ path: 'a', kind: 'modified' }] as never;
+    const read = { events: [event('reviewed', { reviewer: 'style', findings: 1 })] };
+    const guided = { guide: { by: 'claude-code', at: null, guide: {}, why_not: null, command: null } };
+
+    it('is a place the page has', () => {
+        expect(leads('agent', { changes, patch_hash: 'ab' })).toBe('#changes');
+        expect(leads('guide', { patch_hash: 'ab' }, guided)).toBe('#changes');
+        expect(leads('reader:style', { review: { risk: {} } as never }, read)).toBe('#risk');
+    });
+
+    it('is nowhere when the page has no such place', () => {
+        // A change that a rule refused has files, but no patch to read.
+        expect(leads('agent', { changes })).toBeNull();
+        expect(leads('guide', {}, guided)).toBeNull();
+        expect(leads('reader:style', {}, read)).toBeNull();
+        expect(leads('reader:style', { review: { risk: null } as never }, read)).toBeNull();
     });
 });

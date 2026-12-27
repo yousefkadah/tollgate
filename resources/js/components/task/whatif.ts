@@ -1,6 +1,6 @@
 import type { TeamPart } from '../../types';
 import type { Told } from '../map/story';
-import { type Cast, type Member, type State, everyone, firstCoder, testWriter } from './cast';
+import { type Cast, type Member, type State, everyone, firstCoder, reading, testWriter } from './cast';
 import { type Load, type Moment, endOf, statesAt, taleOf, trackFor, wayOf } from './moments';
 import { type At, type Track, trackOf } from './track';
 
@@ -49,18 +49,23 @@ export function whatIfs(told: Told, cast: Cast): WhatIf[] {
         (part || beside.length > 0) && leavesPart(cast, coder, beside, part, story),
         run.mode !== 'analyze' && !part && loopRules.checks.length > 0 && fails(told, cast, coder, story),
         builds && again && sentBack(told, cast, coder, story),
-        builds && changedLate(cast, story),
-        builds && told.team === null && asTeam(told, cast),
+        builds && changedLate(told, cast, story),
+        builds && told.team === null && loopRules.team_size > 1 && asTeam(told, cast),
     ];
     const happened = own(told);
     return stories.filter((one): one is WhatIf => one !== false && !happened.includes(one.key));
 }
 
 /** What did happen to a run. The run shows that itself. */
-function own({ run, steps }: Told): WhatIf['key'][] {
+function own({ run, steps, team }: Told): WhatIf['key'][] {
+    const refused: WhatIf['key'][] = ['protected', 'test', 'beside'];
     switch (steps.find((step) => step.state === 'failed')?.key) {
+        case 'tests':
+        case 'agent':
+            // The rules may have refused that part. Its own page says why it didn’t work out.
+            return team?.plan?.parts.some((part) => part.state === 'failed') ? refused : [];
         case 'scope':
-            return ['protected', 'test', 'beside'];
+            return refused;
         case 'verified':
             return ['wrong'];
         case 'approved':
@@ -106,7 +111,7 @@ function standing(cast: Cast, now: string[], as: State = 'working', more: Record
 const written = (cast: Cast) =>
     standing(
         cast,
-        cast.readers.slice(0, 1).map(({ key }) => key),
+        cast.readers.map(({ key }) => key),
         'ahead',
     );
 
@@ -233,9 +238,17 @@ function stray(
     );
 }
 
-function fails({ run, loopRules }: Told, cast: Cast, coder: Member, story: Tell): WhatIf {
+/** What the next attempt after failed checks begins with. */
+function goesOnFrom({ run, team }: Told, cast: Cast): string {
+    if (testWriter(cast)) return 'The tests stay as they are. An agent works on the code again.';
+    if (team) return 'One agent goes on from what the team made.';
+    return run.carries_on ? 'It goes on from the change so far.' : 'It starts from the same sealed code.';
+}
+
+function fails(told: Told, cast: Cast, coder: Member, story: Tell): WhatIf {
+    const { run, loopRules, requester } = told;
     const { checks, retries_checks: retries, attempts } = loopRules!;
-    const again = retries && run.attempt < attempts && run.mode === 'build';
+    const again = retries && run.attempt < attempts;
     const lot = load('back', 'Checks failed', 'bad');
     const next: Moment = again
         ? moment(
@@ -244,11 +257,7 @@ function fails({ run, loopRules }: Told, cast: Cast, coder: Member, story: Tell)
               [[lot, { ...load(`yard:${coder.key}`, 'What failed', undefined, 'inside'), id: NEXT }]],
               [
                   'Tollgate tries again by itself',
-                  `Attempt ${run.attempt + 1} of ${attempts} is told what failed. ${
-                      testWriter(cast)
-                          ? 'The tests stay as they are. An agent works on the code again.'
-                          : 'It starts from the same sealed code.'
-                  }`,
+                  `Attempt ${run.attempt + 1} of ${attempts} is told what failed. ${goesOnFrom(told, cast)}`,
               ],
               standing(cast, [coder.key]),
           )
@@ -256,10 +265,15 @@ function fails({ run, loopRules }: Told, cast: Cast, coder: Member, story: Tell)
               'ends',
               'back',
               [[lot]],
-              [
-                  'The run ends, and you hear why',
-                  'Nobody is asked to read it. You see what the check printed, and can try the task again with that in front of you.',
-              ],
+              requester.you
+                  ? [
+                        'The run ends, and you hear why',
+                        'Nobody is asked to read it. You see what the check printed, and can try the task again with that in front of you.',
+                    ]
+                  : [
+                        `The run ends, and ${requester.name} hears why`,
+                        'Nobody is asked to read it. This page shows what the check printed, for whoever tries the task again.',
+                    ],
               written(cast),
           );
     return story(
@@ -280,31 +294,36 @@ function fails({ run, loopRules }: Told, cast: Cast, coder: Member, story: Tell)
     );
 }
 
-function sentBack({ run, loopRules }: Told, cast: Cast, coder: Member, story: Tell): WhatIf {
+function sentBack({ run, loopRules, mayDecide: yours }: Told, cast: Cast, coder: Member, story: Tell): WhatIf {
     const writer = testWriter(cast);
     const first = writer ?? coder;
+    const says = yours ? 'You say what is missing' : 'They say what is missing';
+    const notes = yours ? 'Your notes' : 'The notes';
     const team = cast.crews.flat().length > 1;
     const attempt = `${run.attempt + 1} of ${loopRules!.attempts}`;
     const goesOn = moment(
         'goes-on',
         `yard:${coder.key}`,
         [...(writer ? [[load('lock', 'The tests')]] : []), [load(`yard:${coder.key}`, 'Notes and change')]],
-        ['Then one agent goes on with the code', 'It starts from the change so far, and has your notes.'],
+        [
+            'Then one agent goes on with the code',
+            `It starts from the change so far, and has ${yours ? 'your' : 'their'} notes.`,
+        ],
         standing(cast, [coder.key]),
     );
     return story(
         'back',
-        'You send it back',
+        yours ? 'You send it back' : 'Someone sends it back',
         'gate',
         moment(
             'notes',
             `yard:${first.key}`,
-            [[load('gate', 'Your notes', 'you')], [load(`yard:${first.key}`, 'Your notes', 'you')]],
+            [[load('gate', notes, 'you')], [load(`yard:${first.key}`, notes, 'you')]],
             [
-                writer ? 'You say what is missing, and the test writer reads it first' : 'You say what is missing',
+                writer ? `${says}, and the test writer reads it first` : says,
                 writer
                     ? 'It adds a test for it, if that can be tested. Nothing has reached your code.'
-                    : 'The agent gets your notes and works on it again. Nothing has reached your code.',
+                    : `The agent gets ${yours ? 'your' : 'their'} notes and works on it again. Nothing has reached your code.`,
             ],
             standing(cast, [first.key]),
         ),
@@ -314,7 +333,7 @@ function sentBack({ run, loopRules }: Told, cast: Cast, coder: Member, story: Te
             'gate',
             [[load('arch', 'The change')], [load('hall', 'The change')], [load('gate', 'The change', 'you')]],
             [
-                `Attempt ${attempt} comes to you`,
+                `Attempt ${attempt} ${yours ? 'comes to you' : 'waits for a person'}`,
                 'Your rules and your checks looked at all of it again, from the start.',
             ],
             standing(cast, []),
@@ -322,28 +341,28 @@ function sentBack({ run, loopRules }: Told, cast: Cast, coder: Member, story: Te
     );
 }
 
-const changedLate = (cast: Cast, story: Tell): WhatIf =>
+const changedLate = ({ mayDecide: yours }: Told, cast: Cast, story: Tell): WhatIf =>
     story(
         'late',
-        'A line changes after your yes',
-        cast.readers.length > 0 ? 'desks' : 'hall',
+        yours ? 'A line changes after your yes' : 'A line changes after the yes',
+        reading(cast).length > 0 ? 'desks' : 'hall',
         moment(
             'yes',
             'gate',
             [[load('gate', 'The change', 'you')]],
             [
-                'You approve one exact change',
-                'Your yes holds for its hash: a short number worked out from every byte of it.',
+                yours ? 'You approve one exact change' : 'Someone approves one exact change',
+                `${yours ? 'Your' : 'Their'} yes holds for its hash: a short number worked out from every byte of it.`,
             ],
             standing(cast, []),
         ),
         moment(
             'refused',
             'back',
-            [[load('back', 'Not what you read', 'bad')]],
+            [[load('back', yours ? 'Not what you read' : 'Not what they read', 'bad')]],
             [
                 'Then one line changes, and nothing ships',
-                'Before anything goes out, Tollgate works out the hash once more. It isn’t the one you approved.',
+                `Before anything goes out, Tollgate works out the hash once more. It isn’t the one ${yours ? 'you' : 'they'} approved.`,
             ],
             standing(cast, []),
         ),
@@ -365,9 +384,10 @@ const example = (title: string, step: number, tests = false): TeamPart => ({
     spent_cents: null,
 });
 
-/** The same task with a lead, a test writer and two agents for the code. */
+/** The same task with a lead, two agents for the code and a test writer, where the rules leave room for one. */
 function asTeam(told: Told, cast: Cast): WhatIf {
-    const parts = [example('The tests', 1, true), example('Part one', 2), example('Part two', 2)];
+    const tested = told.loopRules!.test_writer;
+    const parts = [...(tested ? [example('The tests', 1, true)] : []), example('Part one', 2), example('Part two', 2)];
     const member = (part: TeamPart, place: number): Member => ({
         ...cast.crews[0][0],
         key: `part:${place}`,
@@ -378,13 +398,13 @@ function asTeam(told: Told, cast: Cast): WhatIf {
         why: null,
         part,
     });
-    const [tests, one, two] = parts.map(member);
+    const members = parts.map(member);
     const team: Cast = {
         lead: { ...cast.crews[0][0], key: 'lead', role: 'lead', name: 'Lead', state: 'ahead', took: null, why: null },
-        crews: [[tests], [one, two]],
-        readers: cast.readers.map((reader) => ({ ...reader, state: 'ahead' })),
+        crews: [...(tested ? [members.slice(0, 1)] : []), members.slice(-2)],
+        readers: reading(cast).map((reader) => ({ ...reader, state: 'ahead' })),
     };
-    const keys = ['sealed', 'plan', 'tests', 'agent', 'scope', 'verified', 'approved'];
+    const keys = ['sealed', 'plan', ...(tested ? ['tests'] : []), 'agent', 'scope', 'verified', 'approved'];
     const way = wayOf(team, keys, { task: 'The task', change: 'One change', out: '' });
     return {
         key: 'team',
@@ -433,17 +453,49 @@ function allWell(told: Told, cast: Cast, moments: Moment[]): Moment[] {
     });
 }
 
+/** Who starts a plan, or that nobody has to. */
+function planStarts({ team, requester }: Told): Say {
+    if (team?.see_first === false) {
+        return ['The plan starts by itself', 'Nobody asked to read it first. It allows no more than your rules do.'];
+    }
+    return requester.you
+        ? ['You read the plan and start it', 'You can change it first. Starting it approves no code.']
+        : [`${requester.name} reads the plan and starts it`, 'It can be changed first. Starting it approves no code.'];
+}
+
+/** The change before whoever decides about it. */
+function atTheGate(several: boolean, yours: boolean): Say {
+    if (yours) {
+        return several
+            ? ['You approve once', 'One change, however many agents worked on it.']
+            : ['It comes to you', 'You read it and approve this exact change, send it back or decline it.'];
+    }
+    return [
+        several ? 'One change waits for a person' : 'It waits for a person',
+        'They read it and approve this exact change, send it back or decline it.',
+    ];
+}
+
 /** What is said of the moments the road itself has no words for. */
-function goingWell({ run, loopRules }: Told, { crews }: Cast): Record<string, Say> {
+function goingWell(told: Told, { crews }: Cast): Record<string, Say> {
+    const { run, loopRules, requester, mayDecide } = told;
     const several = crews.flat().length > 1;
     return {
         sealed: ['Your code is sealed', 'The agents work on a copy of it, never on your real code.'],
-        plan: ['You read the plan and start it', 'You can change it first. Starting it approves no code.'],
+        plan: planStarts(told),
         ...(several
             ? {}
             : {
                   'crew:0': ['The agent works', 'It has the task and a sealed copy of the code, never your real code.'],
               }),
+        ...(crews[0]?.[0].state === 'kept'
+            ? {
+                  'crew:0': [
+                      'The tests stay as they were',
+                      'The last attempt’s tests hold for this one too, so only the code is worked on again.',
+                  ],
+              }
+            : {}),
         lock: [
             'The tests are locked',
             'Whoever writes the code can’t change them. Meanwhile your checks try them without the code: they should fail.',
@@ -462,12 +514,13 @@ function goingWell({ run, loopRules }: Told, { crews }: Cast): Record<string, Sa
                       several ? 'Your checks run on the whole change' : 'Your checks run on the change',
                       'In a fresh sandbox no agent touched.',
                   ],
-        gate: several
-            ? ['You approve once', 'One change, however many agents worked on it.']
-            : ['It comes to you', 'You read it and approve this exact change, send it back or decline it.'],
+        gate: atTheGate(several, mayDecide),
         finished:
             run.team_run_id !== null
                 ? ['It joins the others', 'Tollgate puts it together with what the other agents made.']
-                : ['You read what it found', 'Nothing is delivered from a run like this.'],
+                : [
+                      requester.you ? 'You read what it found' : `${requester.name} reads what it found`,
+                      'Nothing is delivered from a run like this.',
+                  ],
     };
 }

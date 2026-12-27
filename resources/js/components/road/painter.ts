@@ -224,6 +224,12 @@ export class Painter {
         this.gl.deleteBuffer(buffer);
     }
 
+    /** Takes a picture down, with the piece it is on. Two of them may share the picture. */
+    takeDown({ image, model }: Decal) {
+        this.gl.deleteTexture(image);
+        this.forget(model);
+    }
+
     /** A picture drawn on a canvas of its own. */
     image(width: number, height: number, draw: (paper: CanvasRenderingContext2D) => void): WebGLTexture {
         const { gl } = this;

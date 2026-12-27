@@ -91,6 +91,10 @@ export function LiveRoad(props: Props) {
         // Where the runs are now matters only when something else is picked.
     }, [picked, JSON.stringify(subject)]);
 
+    // A flat map needs no window of its own.
+    useEffect(() => {
+        if (road.failed) onBig(false);
+    }, [road.failed]);
     if (road.failed) return <>{instead}</>;
 
     const now = Date.now();

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use laravel::time::{Timestamp, ToSpan};
 use serde::Serialize;
-use tollgate_core::rules::ALWAYS_PROTECTED;
+use tollgate_core::rules::{ALWAYS_PROTECTED, EffectiveScope};
 
 use crate::actions::checking::{self, Checking};
 use crate::actions::progress::{self, Step, StepState};
@@ -47,6 +47,9 @@ const SOURCES: [Provider; 7] = [
 pub struct LoopRules {
     /// The paths no change may touch: the rules' own, then the ones Tollgate always protects.
     pub protected: Vec<String>,
+    /// Where the run's agent may write, one list for each level that limits it. A path needs a
+    /// place in every list. `None` when they leave it nowhere.
+    pub writable: Option<Vec<Vec<String>>>,
     pub max_changed_files: Option<u32>,
     /// The checks every change must pass, by name.
     pub checks: Vec<String>,
@@ -59,6 +62,10 @@ pub struct LoopRules {
     pub attempts: u32,
     /// Whether a change whose required checks failed is tried again by itself.
     pub retries_checks: bool,
+    /// How many agents may share a task.
+    pub team_size: usize,
+    /// Whether they leave a test writer somewhere to write.
+    pub test_writer: bool,
 }
 
 /// An agent that reads changes, by the name a run gives one.
@@ -97,6 +104,7 @@ impl LoopRules {
         protected.sort_by_key(|pattern| ALWAYS_PROTECTED.contains(&pattern.as_str()));
         LoopRules {
             protected,
+            writable: writable(&rules.scope),
             max_changed_files: rules.scope.max_changed_files(),
             checks: rules.checks.iter().map(|check| check.name.clone()).collect(),
             reviewers: rules.review.reviewers().into_iter().map(str::to_string).collect(),
@@ -104,8 +112,25 @@ impl LoopRules {
             requester_may_approve: rules.requester_may_approve,
             attempts: rules.review.attempts(),
             retries_checks: rules.automatic.retries_checks(),
+            team_size: rules.team_size,
+            test_writer: rules.test_writer_refusal().is_none(),
         }
     }
+}
+
+/// The lists that limit where an agent may write. One that lets it write everywhere is none.
+fn writable(scope: &EffectiveScope) -> Option<Vec<Vec<String>>> {
+    let levels: Vec<Vec<String>> = scope
+        .writable()
+        .map(|patterns| patterns.iter().map(|pattern| pattern.as_str().to_string()).collect())
+        .collect();
+    if levels.is_empty() || levels.iter().any(Vec::is_empty) {
+        return None;
+    }
+    let limits = levels
+        .into_iter()
+        .filter(|paths| !paths.iter().any(|path| path == "**"));
+    Some(distinct(limits))
 }
 
 /// Every run where it is now, and the systems around it.

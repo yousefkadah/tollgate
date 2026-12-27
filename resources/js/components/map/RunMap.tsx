@@ -11,8 +11,8 @@ import { OWN_COMPUTER, dollars } from '../rules/summary';
 import { current } from '../takeHome/way';
 import { TaskRoad } from '../task/TaskRoad';
 import { Who } from '../task/Who';
-import { type Card, castOf } from '../task/cast';
-import { type Moment, endOf, taleOf } from '../task/moments';
+import { type Card, castOf, isOver } from '../task/cast';
+import { type Tale, endOf, taleOf } from '../task/moments';
 import { useInSight, usePlay } from '../task/play';
 import { type WhatIf, goesWell, whatIfs } from '../task/whatif';
 import { tokens } from '../tokens';
@@ -61,13 +61,14 @@ export function RunMap({
         cast,
         tale,
         stories: well ? [...stories, well] : stories,
-        tell: (story, index) =>
-            story ? whatItSays(story, index) : saysAt(told, patch, tale.moments, index, tale.here),
+        tell: (story, index) => (story ? whatItSays(told, story, index) : saysAt(told, patch, tale, index)),
     });
-    const { story, moments, moment, index, last, words, playing, paused, member } = shown;
+    const { story, moments, moment, index, last, words, playing, paused, over, member } = shown;
+    const at = tale.moments[tale.here].step;
+    /** The step the flat map shows. It knows no stories. */
+    const flat = story ? at : moment.step;
     const pickStep = (step: number) => {
-        // Whoever reads a change stands before the gate, but the step is about the gate.
-        shown.goTo((one) => one.step === step && one.key !== 'read');
+        shown.goTo({ step });
         // On a phone the steps are a column under the road.
         const box = top.current?.getBoundingClientRect();
         if (box && box.top < 0) top.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -85,9 +86,7 @@ export function RunMap({
                 big
                     ? 'fixed inset-0 z-50 flex flex-col lg:grid lg:grid-cols-2 lg:grid-rows-[auto_minmax(0,1fr)_auto]'
                     : `mb-6 scroll-mt-20 rounded-2xl border shadow-sm ${
-                          steps[tale.moments[tale.here].step].state === 'failed' && run.status !== 'sent_back'
-                              ? 'border-stop/40'
-                              : 'border-rule'
+                          steps[at].state === 'failed' && run.status !== 'sent_back' ? 'border-stop/40' : 'border-rule'
                       }`
             }`}
         >
@@ -136,9 +135,11 @@ export function RunMap({
                     color: mark(project.id)?.color ?? '#4b5678',
                     host: project.code_host,
                     own: run.agent === OWN_COMPUTER,
+                    gate: told.mayDecide ? 'Your gate' : 'The gate',
                 }}
                 doing={shown.doing}
                 showing={shown.showing}
+                over={over}
                 picked={member?.key ?? null}
                 onPick={shown.press}
                 onRest={shown.rests}
@@ -146,14 +147,7 @@ export function RunMap({
                 note={story && (story === well ? 'What comes next' : 'This didn’t happen')}
                 big={big}
                 onBig={setBig}
-                instead={
-                    <FlatMap
-                        told={told}
-                        story={tell(steps[tale.moments[tale.here].step], told, patch)}
-                        index={tale.moments[tale.here].step}
-                        here={tale.moments[tale.here].step}
-                    />
-                }
+                instead={<FlatMap told={told} story={tell(steps[flat], told, patch)} index={flat} here={at} />}
             />
             <div
                 className={`flex flex-col gap-x-6 gap-y-3 border-b border-rule px-4 py-3 sm:px-5 @4xl:flex-row ${
@@ -229,8 +223,8 @@ export function RunMap({
                     print={
                         story &&
                         (story === well
-                            ? 'None of this has happened yet. It shows how your run goes on if nothing goes wrong.'
-                            : 'None of this happened to your run. It shows what its rules would do.')
+                            ? 'None of this has happened yet. It shows how this run goes on if nothing goes wrong.'
+                            : 'None of this happened. It shows what this run’s rules would do.')
                     }
                     brief={big}
                 />
@@ -249,8 +243,10 @@ export function RunMap({
                             state={shown.doing.states[member.key] ?? member.state}
                             told={told}
                             cast={shown.cast}
+                            over={over}
                             onClose={shown.close}
-                            onward={(link) => <Onward {...link} />}
+                            // What a story tells of an agent can be read nowhere.
+                            onward={story ? undefined : (link) => <Onward {...link} />}
                         />
                     ) : (
                         <YourLoop told={told} on={words.rules} bad={words.tone === 'bad'} />
@@ -265,7 +261,7 @@ export function RunMap({
 }
 
 /** What the page says of a moment of the run: of an earlier one, what happened then. */
-function saysAt(told: Told, patch: string | null, moments: Moment[], index: number, here: number): Story {
+function saysAt(told: Told, patch: string | null, { moments, here }: Tale, index: number): Story {
     const { step, words } = moments[index];
     const story = tell(told.steps[step], told, patch);
     if (index === here || !words) return story;
@@ -273,7 +269,7 @@ function saysAt(told: Told, patch: string | null, moments: Moment[], index: numb
     return {
         ...story,
         ...words,
-        tag: past ? 'Done' : 'Not yet',
+        tag: past ? 'Done' : isOver(told) ? 'Not reached' : 'Not yet',
         tone: past ? 'done' : 'now',
         facts: [],
         note: undefined,
@@ -282,16 +278,22 @@ function saysAt(told: Told, patch: string | null, moments: Moment[], index: numb
 }
 
 /** What a story says of one of its moments. */
-function whatItSays({ key, moments }: WhatIf, index: number): Story {
+function whatItSays({ mayDecide }: Told, { key, moments }: WhatIf, index: number): Story {
     const moment = moments[index];
     const tones = endOf(moment).map((load) => load.tone);
     const tone: Tone = tones.includes('bad') ? 'bad' : tones.includes('you') ? 'you' : 'now';
+    const tags: Record<Tone, string> = {
+        bad: 'Turned back',
+        you: mayDecide ? 'Your turn' : 'A person’s turn',
+        now: key === 'well' ? 'Not yet' : 'What if',
+        done: '',
+    };
     return {
         at: 'agent',
         title: '',
         text: '',
         ...moment.words,
-        tag: { bad: 'Turned back', you: 'Your turn', now: key === 'well' ? 'Not yet' : 'What if', done: '' }[tone],
+        tag: tags[tone],
         tone,
         facts: [],
         moving: [],

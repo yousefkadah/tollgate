@@ -88,6 +88,7 @@ export function Sample() {
                         color: '#3f57d9',
                         host: 'github',
                         own: false,
+                        gate: 'Your gate',
                     }}
                     doing={shown.doing}
                     showing={shown.showing}
@@ -153,6 +154,7 @@ export function Sample() {
                             state={shown.doing.states[member.key] ?? member.state}
                             told={task}
                             cast={shown.cast}
+                            over={shown.over}
                             onClose={shown.close}
                         />
                     </div>

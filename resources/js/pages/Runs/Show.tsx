@@ -103,6 +103,8 @@ interface Props {
     rules: RuleRef[];
     patch: string | null;
     code: string | null;
+    /** Whether the change comes to this person once it is ready. */
+    mayDecide: boolean;
     canApprove: boolean;
     canDecline: boolean;
     canSendBack: boolean;
@@ -189,6 +191,7 @@ export default function Show({
     rules,
     patch,
     code,
+    mayDecide,
     canApprove,
     canDecline,
     canSendBack,
@@ -226,8 +229,9 @@ export default function Show({
     const live = groupOf[run.status] === 'in_progress';
     const beforeAndAfter = proof && <BeforeAndAfter proof={proof} live={live} />;
     const [stopping, setStopping] = useState(false);
-    // The road shows the plan as this person changes it.
+    // The road shows the plan as this person changes it, until somebody starts one.
     const [draft, setDraft] = useState<TeamPlan | null>(null);
+    const changedPlan = run.status === 'awaiting_plan' && team?.can_start ? draft : null;
     const files = useMemo(() => (patch ? readPatch(patch) : []), [patch]);
     const reviews = run.review?.risk?.reviews;
     const notes = useMemo(() => notesOf(reviews ?? []), [reviews]);
@@ -353,11 +357,13 @@ export default function Show({
                                 ? [approval.approver.id === auth.user?.id ? 'you' : approval.approver.name]
                                 : [],
                         ),
+                    mayDecide,
                     canApprove,
                     approvedByYou,
                     approvals: approvalsOf(run, stillNeeded, approvals.length),
                     declinedFor: declined?.reason ?? null,
-                    team: team && asDrafted(team, draft),
+                    team: team && asDrafted(team, changedPlan),
+                    part,
                     next: next ? { id: next.id, number: next.number } : null,
                     mostCalls: MOST_CALLS,
                     checksSecurity: security !== null && security.wanted && security.check === null,
@@ -393,7 +399,7 @@ export default function Show({
                 })}
             />
 
-            {team && <TeamCard run={run} team={team} draft={draft} onDraft={setDraft} />}
+            {team && <TeamCard run={run} team={team} draft={changedPlan} onDraft={setDraft} />}
 
             {checking ? (
                 <ChecksUnderWay checking={checking} terminal={handedOverHere} lidOpen={lidOpen} battery={battery} />

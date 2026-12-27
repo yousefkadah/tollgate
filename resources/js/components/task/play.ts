@@ -2,8 +2,8 @@ import { type RefObject, useEffect, useRef, useState } from 'react';
 
 import type { Told } from '../map/story';
 import type { Doing, Showing } from './TaskStage';
-import { type Cast, everyone } from './cast';
-import { type Moment, type Tale, endOf, statesAt, trackFor } from './moments';
+import { type Cast, everyone, isOver } from './cast';
+import { type Tale, endOf, momentOf, statesAt, trackFor } from './moments';
 import { type WhatIf, trackIn } from './whatif';
 
 /** How long a moment stays while it plays, from its start: as long as its words take to read. */
@@ -123,16 +123,15 @@ export function usePlay<Words extends { text: string }>({
             round: was.round + 1,
         }));
     };
-    /** Goes to the task's own moment that is about a step, or about a place on the road. */
-    const goTo = (about: (one: Moment) => boolean) => {
-        const at = tale.moments.findIndex(about);
-        if (at === -1) return;
-        const here = tale.moments[tale.here];
+    /** Goes to the task's own moment for a step, or for a place on the road. */
+    const goTo = (what: Parameters<typeof momentOf>[1]) => {
+        const at = momentOf(tale, what);
+        if (at === null) return;
         setWho(null);
         setView((was) => ({
             ...was,
             story: null,
-            at: about(here) ? null : tale.moments[at].key,
+            at: at === tale.here ? null : tale.moments[at].key,
             playing: false,
             jumped: true,
         }));
@@ -151,7 +150,7 @@ export function usePlay<Words extends { text: string }>({
             const refused = stories.find((one) => one.moments.some(({ about }) => about === 'back'));
             if (refused) play(refused.key);
         } else if (!story) {
-            goTo((one) => one.about === key);
+            goTo({ about: key });
         }
     };
 
@@ -169,6 +168,8 @@ export function usePlay<Words extends { text: string }>({
         track: story ? trackIn(told, story) : trackFor(told, cast),
         doing,
         showing,
+        /** Whether nothing more comes of what is shown: whoever wasn't there yet won't be. */
+        over: !story && isOver(told),
         /** The agent whose card is open. */
         member: members.find((one) => one.key === who) ?? null,
         press,

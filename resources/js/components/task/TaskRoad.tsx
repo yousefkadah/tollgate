@@ -46,7 +46,6 @@ const places: Record<string, string> = {
     rules: 'Your rules',
     checks: 'Your checks',
     back: 'Turned back',
-    gate: 'Your gate',
 };
 
 /** The task as a road: a yard for everyone who works on it, and trucks that carry the work from one to the next. */
@@ -54,6 +53,7 @@ export function TaskRoad({
     world,
     doing,
     showing,
+    over = false,
     picked,
     onPick,
     onRest,
@@ -66,6 +66,8 @@ export function TaskRoad({
     world: World;
     doing: Doing;
     showing: Showing;
+    /** Whether nothing more comes of what it shows. */
+    over?: boolean;
     /** The agent or the place that is picked. */
     picked: string | null;
     onPick: (key: string) => void;
@@ -142,6 +144,10 @@ export function TaskRoad({
         first.current = false;
     }, [picked, stage]);
 
+    // A flat map needs no window of its own.
+    useEffect(() => {
+        if (road.failed) onBig(false);
+    }, [road.failed]);
     if (road.failed) return <>{instead}</>;
 
     const members = everyone(cast);
@@ -185,7 +191,7 @@ export function TaskRoad({
                             data-first=""
                             data-hangs={way}
                             aria-pressed={on}
-                            aria-label={`${name}: ${spoken[state]}. ${on ? 'Hide' : 'Show'} what it got and gave`}
+                            aria-label={`${name}: ${over && state === 'ahead' ? 'not reached' : spoken[state]}. ${on ? 'Hide' : 'Show'} what it got and gave`}
                             onClick={() => onPick(key)}
                             onPointerEnter={() => setPointed(key)}
                             onPointerLeave={() => setPointed(null)}
@@ -234,7 +240,9 @@ export function TaskRoad({
                                 ? 'Put together by Tollgate'
                                 : aimed === 'garage'
                                   ? world.name
-                                  : (hostNames[world.host] ?? 'Where it goes'))}
+                                  : aimed === 'gate'
+                                    ? world.gate
+                                    : (hostNames[world.host] ?? 'Where it goes'))}
                     </span>
                 )}
             </RoadBox>

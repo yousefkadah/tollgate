@@ -1,6 +1,6 @@
 import type { RunStep } from '../../types';
 import type { Told } from '../map/story';
-import { type Cast, type Member, type State, everyone, firstCoder, testWriter } from './cast';
+import { type Cast, type Member, type State, everyone, firstCoder, reading, testWriter } from './cast';
 import { type At, type Ends, type PlaceKey, type Track, trackOf } from './track';
 
 /** What one truck carries, and where to. */
@@ -88,11 +88,16 @@ export function wayOf(cast: Cast, keys: string[], carries: { task: string; chang
         const about = `yard:${members[0].key}` as const;
         const busy = members.map((member) => member.key);
         const tests = members[0].role === 'tests';
+        const alone = cast.crews.flat().length === 1;
+        if (members[0].state === 'kept') {
+            // An earlier attempt’s tests stay where they are locked, and nobody writes them again.
+            return add(`crew:${index}`, step, { about: 'lock', busy, frames: [[one('lock', 'The tests')]] });
+        }
         if (members.length === 1) {
             const [member] = members;
             const what = tests || !member.part ? carries.task : member.name;
-            const frames = member.state === 'kept' ? [[one('lock', 'The tests')]] : [[one(`yard:${member.key}`, what)]];
-            add(`crew:${index}`, step, { about, busy, frames, words: member.part && crewSays(cast, index) });
+            const words = alone ? null : crewSays(cast, index);
+            add(`crew:${index}`, step, { about, busy, frames: [[one(`yard:${member.key}`, what)]], words });
         } else {
             const start = from;
             whole = false;
@@ -105,7 +110,7 @@ export function wayOf(cast: Cast, keys: string[], carries: { task: string; chang
         }
         if (tests) return add('lock', step, { about: 'lock', frames: [[one('lock', 'The tests')]] });
         // One agent's change needs no putting together.
-        if (cast.crews.flat().length === 1) return;
+        if (alone) return;
         const at = `join:${index}` as const;
         const last = index === cast.crews.length - 1;
         const driven = whole ? [one(at, made(members[0]))] : members.map((one, place) => part(place, at, made(one)));
@@ -135,19 +140,23 @@ export function wayOf(cast: Cast, keys: string[], carries: { task: string; chang
             });
             add('plan', step, { about: 'plan', frames: [[one('plan', 'The plan')]] });
         } else if (key === 'tests' || key === 'agent') {
+            const before = moments.length;
             cast.crews.forEach((members, index) => {
                 if ((key === 'tests') === (members[0].role === 'tests')) crew(index, step);
             });
+            // Before there is a plan, nobody is known who could work.
+            if (moments.length === before) {
+                const at = cast.lead ? 'plan' : 'garage';
+                add(key, step, { about: at, frames: [[one(at, carries.task)]] });
+            }
         } else if (key === 'approved') {
-            if (cast.readers.length > 0) {
+            const readers = reading(cast);
+            if (readers.length > 0) {
                 add('read', step, {
                     about: 'desks',
-                    busy: cast.readers.map((member) => member.key),
+                    busy: readers.map((member) => member.key),
                     frames: [[one('desks', carries.change)]],
-                    words: {
-                        title: cast.readers.length === 1 ? 'Another agent reads it' : 'Other agents read it',
-                        text: 'The checks passed. What they find can ask for more care from whoever approves, never for less.',
-                    },
+                    words: readersSay(readers),
                 });
             }
             add('gate', step, { about: 'gate', frames: [[one('gate', carries.change)]] });
@@ -168,6 +177,20 @@ const part = (place: number, at: At, carries: string, from?: At): Load => ({
     carries,
     ...(from ? { from } : {}),
 });
+
+/** What is said while the change is read, before a person is asked. */
+function readersSay(readers: Member[]): Moment['words'] {
+    if (readers.every(({ role }) => role === 'guide')) {
+        return {
+            title: 'Another agent explains it',
+            text: 'It writes a guide to the change for whoever reads it. That counts for nothing in the approval.',
+        };
+    }
+    return {
+        title: readers.length === 1 ? 'Another agent reads it' : 'Other agents read it',
+        text: 'The checks passed. What they find can ask for more care from whoever approves, never for less.',
+    };
+}
 
 function crewSays({ crews }: Cast, index: number): Moment['words'] {
     const members = crews[index];
@@ -234,29 +257,37 @@ const waitsForPerson = ({ run, ownComputer }: Told): boolean =>
 function hereIn(moments: Moment[], { run, steps, team }: Told, cast: Cast): number {
     const stopped = steps.findIndex((step) => step.state === 'current' || step.state === 'failed');
     const at = stopped === -1 ? steps.length - 1 : stopped;
-    const find = (key: string) => moments.findIndex((moment) => moment.key === key);
     const step: RunStep = steps[at];
     const last = moments.findLastIndex((moment) => moment.step === at);
+    const find = (key: string) => {
+        const found = moments.findIndex((moment) => moment.key === key);
+        return found === -1 ? last : found;
+    };
     if (step.state === 'done') return last;
     switch (step.key) {
         case 'plan':
             return team?.plan || team?.failure ? find('plan') : find('lead');
         case 'tests':
             return find('crew:0');
-        case 'agent': {
-            const crew = Math.min(team?.joined_steps ?? 0, cast.crews.length - 1);
-            // Before there is a plan, nobody is known who could work.
-            return crew < 0 ? moments.findLastIndex((moment) => moment.step < at) : find(`crew:${crew}`);
-        }
+        case 'agent':
+            return find(`crew:${Math.min(team?.joined_steps ?? 0, cast.crews.length - 1)}`);
         case 'approved': {
-            const reading = find('read');
             const waits = run.status !== 'running' && !['failed', 'stopped'].includes(run.status);
-            const unread = cast.readers.some(({ state }) => state === 'ahead' || state === 'working');
-            return reading !== -1 && !waits && (run.status === 'running' || unread) ? reading : last;
+            const unread = reading(cast).some(({ state }) => state === 'ahead' || state === 'working');
+            return !waits && (run.status === 'running' || unread) ? find('read') : last;
         }
         default:
             return last;
     }
+}
+
+/** The moment to show for a step or a place that somebody picks: where the task is, if that is there. */
+export function momentOf({ moments, here }: Tale, what: { step: number } | { about: string }): number | null {
+    const is = (one: Moment) => ('step' in what ? one.step === what.step : one.about === what.about);
+    if (is(moments[here])) return here;
+    // A step is about how it ended, and a place about what happened there first.
+    const found = 'step' in what ? moments.findLastIndex(is) : moments.findIndex(is);
+    return found === -1 ? null : found;
 }
 
 /** A moment the change didn't get past: it goes to the lot, or back to whoever goes on with it. */
@@ -271,8 +302,14 @@ function turnedBack(moment: Moment, { run }: Told, cast: Cast): Moment {
         if (!next) return moment;
         return { ...moment, frames: [first, [{ id: WHOLE, at: `yard:${next.key}`, carries: 'Notes', tone: 'you' }]] };
     }
-    const why = { rules: 'Refused', checks: 'Checks failed', gate: 'Declined' }[moment.about as string] ?? 'Stopped';
-    return back(moment, [first], run.status === 'stopped' ? 'Stopped' : why);
+    return back(moment, [first], turnedBackBy(moment, run));
+}
+
+/** What the truck of a change says that was turned back, if a rule, a check or a person did that. */
+function turnedBackBy({ about }: Moment, { status, report }: Told['run']): string {
+    if (status === 'rejected') return 'Refused';
+    if (status === 'declined') return 'Declined';
+    return about === 'checks' && status === 'failed' && report ? 'Checks failed' : 'Stopped';
 }
 
 const back = (moment: Moment, before: Load[][], carries: string): Moment => ({
@@ -288,11 +325,13 @@ export function statesAt(cast: Cast, { moments, here }: Tale, index: number): Re
     const own = moments[index].states;
     if (own) return own;
     return Object.fromEntries(
-        everyone(cast).map(({ key, state }): [string, State] => {
+        everyone(cast).map(({ key, role, state }): [string, State] => {
             if (index >= here) return [key, state];
-            const at = moments.findIndex((moment) => moment.busy.includes(key));
+            // A person asks for a proof once there is something to decide, and nothing waits for it.
+            const proves = role === 'proof';
+            const at = moments.findIndex((moment) => (proves ? moment.key === 'gate' : moment.busy.includes(key)));
             if (at === -1 || at > index) return [key, 'ahead'];
-            if (at === index) return [key, state === 'kept' ? state : 'working'];
+            if (at === index && !proves) return [key, state === 'kept' ? state : 'working'];
             return [key, over.includes(state) ? state : 'done'];
         }),
     );

@@ -47,6 +47,20 @@ describe('what could happen to a task', () => {
         expect(keys({ ...withTeam, steps: stepsTo('scope', 'failed', TEAM_STEPS) })).toEqual(['wrong', 'back', 'late']);
     });
 
+    it('is no agent leaving its part once a part didn’t work out', () => {
+        const over = (step: string, states: Parameters<typeof fiveParts>[0]) =>
+            keys({
+                ...withTeam,
+                run: { ...withTeam!.run, status: 'failed' },
+                steps: stepsTo(step, 'failed', TEAM_STEPS),
+                more: { team: team(fiveParts(states), { joined_steps: 1 }) },
+            });
+        expect(over('agent', ['done', 'failed', 'stopped'])).toEqual(['wrong', 'back', 'late']);
+        expect(over('tests', ['failed'])).toEqual(['wrong', 'back', 'late']);
+        // Nobody’s part failed when a person stopped them.
+        expect(over('agent', ['done', 'stopped', 'stopped'])).toContain('beside');
+    });
+
     it('stops a protected file at the rules, and names what protects it', () => {
         const one = story('protected');
         expect(ends(one)).toEqual(['back']);
@@ -72,6 +86,27 @@ describe('what could happen to a task', () => {
         // The tests stay as they are, so only the code is worked on again.
         const tested = { ...withTeam, rules: { retries_checks: true } };
         expect(ends(story('wrong', tested))).toEqual(['back', 'yard:part:1']);
+        // A run that isn't delivered is tried again as well.
+        expect(ends(story('wrong', { ...again, run: { mode: 'assist' } }))).toEqual(['back', 'yard:agent']);
+    });
+
+    it('says what the next attempt starts from', () => {
+        const again = { rules: { retries_checks: true } };
+        const untested = { team: team([part('api', 1), part('screens', 1)]) };
+        expect(says(story('wrong', again))).toMatch(/same sealed code/);
+        expect(says(story('wrong', { ...again, run: { team: true }, more: untested }))).toMatch(
+            /One agent goes on from what the team made/,
+        );
+        // This one went on from a team's change itself.
+        expect(says(story('wrong', { ...again, run: { carries_on: true, attempt: 2 } }))).toMatch(
+            /goes on from the change so far/,
+        );
+        for (const given of [
+            { ...again, more: untested },
+            { ...again, run: { carries_on: true } },
+        ]) {
+            expect(says(story('wrong', given))).not.toMatch(/same sealed code/);
+        }
     });
 
     it('lets a change come back to its person, unless no attempt is left', () => {
@@ -99,6 +134,38 @@ describe('what could happen to a task', () => {
         expect(
             keys({ run: { tests_first: true }, more: { team: team([part('t', 1), part('c', 2)], { led: false }) } }),
         ).not.toContain('team');
+    });
+
+    it('has a team only where the rules allow one, and a test writer only where it may write', () => {
+        expect(keys({ rules: { team_size: 1 } })).not.toContain('team');
+        const roles = (given: Given) => everyone(story('team', given).cast).map((member) => member.role);
+        expect(roles({ rules: { test_writer: false } })).toEqual(['lead', 'coder', 'coder']);
+        // No more of them than the rules allow.
+        expect(roles({ rules: { team_size: 2 } }).filter((role) => role === 'coder')).toHaveLength(2);
+    });
+
+    it('is about “you” only for somebody who may decide', () => {
+        const theirs = /\b(comes to you|you approve|you send|you say|you read|your yes|your notes|you hear)\b/i;
+        const all_of = (given: Given) => {
+            const record = told(given);
+            const own = castOf(record);
+            const well = goesWell(record, own);
+            return [...whatIfs(record, own), ...(well ? [well] : [])]
+                .map(
+                    (one) =>
+                        `${one.ask} ${says(one)} ${one.moments.flatMap((m) => m.frames.flat().map((l) => l.carries)).join(' ')}`,
+                )
+                .join(' ');
+        };
+        const others = { mayDecide: false, requester: { name: 'Sam', you: false } };
+        expect(all_of({})).toMatch(theirs);
+        for (const given of [{}, withTeam, { run: { mode: 'analyze' as const } }]) {
+            expect(all_of({ ...given, more: { ...given!.more, ...others } })).not.toMatch(theirs);
+        }
+        // Whoever asked for the run may still not approve it.
+        const asked = { ...others, requester: { name: 'Sam', you: true } };
+        expect(all_of({ more: asked })).not.toMatch(/comes to you|you approve|you send|your yes/i);
+        expect(all_of({ more: asked })).toMatch(/you hear/i);
     });
 
     it('has words for every moment, and a road on which all of it can stand', () => {
@@ -176,6 +243,33 @@ describe('how a task will go', () => {
         expect(way({ run: { status: 'awaiting_approval' }, steps: stepsTo('approved', 'current') })).toBeNull();
         expect(way({ run: { status: 'failed' }, steps: stepsTo('verified', 'failed') })).toBeNull();
         expect(way({ run: { status: 'delivered' }, steps: stepsTo('merged', 'current') })).toBeNull();
+    });
+
+    it('says who starts the plan, or that it starts by itself', () => {
+        const planning: Given = {
+            run: { team: true, tests_first: true },
+            steps: stepsTo('plan', 'current', TEAM_STEPS),
+        };
+        const plan = (more: Parameters<typeof team>[1], requester = { name: 'Sam', you: true }) => {
+            const record = told({ ...planning, more: { team: team(fiveParts(), more), requester } });
+            const own = castOf(record);
+            const [one] = [goesWell({ ...record, steps: stepsTo('sealed', 'current', TEAM_STEPS) }, own)!];
+            const { words } = one.moments.find((moment) => moment.key === 'plan')!;
+            return `${words!.title} ${words!.text}`;
+        };
+        expect(plan({})).toMatch(/^You read the plan and start it/);
+        expect(plan({}, { name: 'Sam', you: false })).toMatch(/^Sam reads the plan and starts it/);
+        expect(plan({ see_first: false })).toMatch(/starts by itself/);
+    });
+
+    it('says that kept tests stay, and that nobody writes them again', () => {
+        const kept: Given = {
+            run: { team: true, tests_first: true, attempt: 2 },
+            steps: stepsTo('sealed', 'current', TEAM_STEPS),
+            more: { team: team(fiveParts(['kept']), { joined_steps: 0 }) },
+        };
+        const one = well(kept)!.moments.filter((moment) => TEAM_STEPS[moment.step] === 'tests');
+        expect(one.map(({ words }) => words!.title)).toEqual(['The tests stay as they were']);
     });
 
     it('waits for a plan before it says who works', () => {

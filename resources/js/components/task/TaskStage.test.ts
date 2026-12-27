@@ -49,7 +49,8 @@ const phone = (calm = false) => {
     const paper = { canvas: {}, painter, logo: () => null, calm, drawn() {} } as unknown as Paper;
     const stage = new TaskStage(paper, () => {});
     stage.resize(343, 320);
-    stage.build({ track, cast, name: 'app', agent: 'claude-code', color: '#1b2cc1', host: 'github', own: false });
+    const looks = { color: '#1b2cc1', host: 'github', own: false } as const;
+    stage.build({ track, cast, name: 'app', agent: 'claude-code', gate: 'Your gate', ...looks });
     return stage;
 };
 const at = (index: number): Showing => ({ story: 'run', moments, index, on: true });

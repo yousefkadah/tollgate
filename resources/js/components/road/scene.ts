@@ -240,7 +240,7 @@ export abstract class Scene {
         for (const model of [land, ...[...outlines.values()].flatMap(({ hover, picked }) => [hover, picked])]) {
             this.painter.forget(model);
         }
-        for (const { model } of signs) this.painter.forget(model);
+        for (const sign of signs) this.painter.takeDown(sign);
     }
 
     private words(text: string, color: string): { image: WebGLTexture; wide: number } {

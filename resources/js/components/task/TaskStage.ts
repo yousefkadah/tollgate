@@ -17,6 +17,8 @@ export interface World extends Look {
     name: string;
     /** Who made the change, for the logo on its truck. */
     agent: string;
+    /** What stands on the gate: whether it is that of whoever looks at it. */
+    gate: string;
 }
 
 /** How everyone stands at a moment. */
@@ -99,10 +101,13 @@ export class TaskStage extends Scene {
     build(world: World): boolean {
         const { track, cast, name, color, host, own } = world;
         this.world = world;
-        const key = JSON.stringify([track, name, color, host, own, cast.readers.map(({ agent }) => agent)]);
+        const key = JSON.stringify([track, name, color, host, own, world.gate, cast.readers.map(({ agent }) => agent)]);
         void this.badge(world.agent);
         if (this.built?.key === key) return false;
-        if (this.built) this.clear(this.built);
+        if (this.built) {
+            this.clear(this.built);
+            if (this.built.plan) this.painter.takeDown(this.built.plan);
+        }
         const areas = areasOf(track);
         const { plan, lock, arch, joins, whole, hall, gate, lot, garage } = track;
         const houses = [...joins, whole].filter((x) => x !== null);
@@ -116,10 +121,7 @@ export class TaskStage extends Scene {
             ...(hall === null ? [] : [this.front('Checks', hall, 4.35, EDGE + 0.92, 3)]),
             ...(gate === null
                 ? []
-                : [
-                      this.over('Your gate', gate - 1.83, 5.5, 4.4),
-                      this.front('Your gate', gate, 5.5, EDGE + 1.52, 3.4),
-                  ]),
+                : [this.over(world.gate, gate - 1.83, 5.5, 4.4), this.front(world.gate, gate, 5.5, EDGE + 1.52, 3.4)]),
         ];
         const lead = track.yards.find((yard) => yard.key === 'lead');
         const built: Built = {

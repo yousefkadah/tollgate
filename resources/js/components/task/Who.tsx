@@ -33,6 +33,7 @@ export function Who({
     state,
     told,
     cast,
+    over,
     onClose,
     onward,
 }: {
@@ -41,12 +42,14 @@ export function Who({
     state: State;
     told: Told;
     cast: Cast;
+    /** Whether nothing more comes of what the road shows. */
+    over: boolean;
     onClose: () => void;
     /** What leads to where its work can be read, on a page that has such a place. */
     onward?: (link: NonNullable<Card['link']>) => ReactNode;
 }) {
     const shown = state === member.state ? member : { ...member, state, took: null, found: null, why: null };
-    const card = cardOf(shown, told, cast);
+    const card = cardOf(shown, told, cast, over);
     return (
         <div className="p-4 sm:p-5">
             <div className="flex items-start gap-3">
@@ -76,28 +79,27 @@ export function Who({
                 )}
             </p>
             <dl className="mt-3 text-sm">
-                {card.rows.map(({ label, items, paths }) => (
+                {card.rows.map(({ label, paths, items }) => (
                     <div
                         key={label}
                         className="grid gap-x-3 gap-y-0.5 border-t border-rule py-2 @sm:grid-cols-[6.5rem_1fr]"
                     >
                         <dt className="font-medium">{label}</dt>
-                        <dd className="min-w-0 break-words">
-                            {paths ? (
+                        <dd className="min-w-0 space-y-1 break-words">
+                            {paths.length > 0 && (
                                 <ul className="flex flex-wrap gap-1.5">
-                                    {items.map((path) => (
+                                    {paths.map((path) => (
                                         <li key={path} className="rounded-md bg-paper px-2 py-0.5 font-mono text-xs">
                                             {path}
                                         </li>
                                     ))}
                                 </ul>
-                            ) : (
-                                <ul className="space-y-0.5">
-                                    {items.map((item) => (
-                                        <li key={item}>{item}</li>
-                                    ))}
-                                </ul>
                             )}
+                            <ul className="space-y-0.5">
+                                {items.map((item) => (
+                                    <li key={item}>{item}</li>
+                                ))}
+                            </ul>
                         </dd>
                     </div>
                 ))}
