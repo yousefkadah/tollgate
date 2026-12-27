@@ -33,6 +33,7 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - **A Mac on battery is told to be plugged in** while an agent or checks work on it, on the run's page and in the terminal. Below 30% the page says so more clearly.
 - After you approve a change to a project in a folder, the page no longer says that Tollgate is delivering it. It says that the change isn't in the folder yet.
 - While the last seconds of the checks run, the terminal says "Any moment now", as the page does.
+- How to use Tollgate has a guide of its own, [docs/GUIDE.md](docs/GUIDE.md), in the order you need it. It used to fill the README. Every download brings the guides along, in `docs`.
 - The database gets a new table, so run `./tollgate migrate` when you upgrade.
 
 ## 1.3.0 (December 2026)
