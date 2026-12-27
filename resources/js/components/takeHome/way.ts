@@ -22,6 +22,10 @@ export interface Home {
         fetch: string | null;
         merge: string | null;
     } | null;
+    /** One command that asks before each step that is left. Null when `next` is. */
+    whole: string | null;
+    /** Takes the folder from the run's branch back to `target`, once the change is there. */
+    back: string | null;
     unread: string | null;
 }
 
@@ -188,6 +192,14 @@ export function explain(home: Home, key: HomeKey): string {
                 ? `Takes the branch into ${target}, once whoever looks after the project agrees.`
                 : `Takes the branch into ${target}. After that nothing is left.`;
     }
+}
+
+/** What the one command does from here on. */
+export function aboutWhole(home: Home): string {
+    if (current(home) === 'merged' && home.remote) {
+        return `It asks ${pushesTo(home)} whether the change is merged, and once it is, offers to take your folder back to ${home.target}. Before the merge it changes nothing.`;
+    }
+    return 'It goes all the way with you: it shows each Git command and asks before it runs it. Leave whenever you like, and the same command goes on from there.';
 }
 
 /** The first of the files that aren't as approved, and how many more there are. */

@@ -1,17 +1,18 @@
 //! What is left once a change for a folder on this computer was approved: it goes on a branch
 //! there, is committed, pushed if there is a remote, and merged. All of that is its owner's to
-//! do. Tollgate looks how far it is, with the trust core, and gives them the next step.
+//! do. Tollgate looks how far it is, with the trust core, and gives them the next step, or goes
+//! all of the way with them in `tollgate:take-home`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use laravel::task;
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use tollgate_core::folder::{Asked, Place, Standing};
 use tollgate_core::glob::fold_path;
 use tollgate_core::ticket;
 
-use crate::actions::own_computer::{literal, word};
+use crate::actions::own_computer::{self, literal, word};
 use crate::actions::progress::StepState;
 use crate::actions::runs::{RunDirs, stored_patch};
 use crate::actions::{projects, waiting};
@@ -37,6 +38,11 @@ pub struct Left {
     pub unlike: Vec<String>,
     /// The next step, for whoever asked for the run. `None` once nothing is left.
     pub next: Option<Next>,
+    /// One command that asks before each step that is left, for them as well.
+    pub whole: Option<String>,
+    /// How the folder gets from the run's branch back to where the work goes on, once the change
+    /// is there.
+    pub back: Option<Back>,
     /// Why the folder can't be read, in Git's words.
     pub unread: Option<String>,
 }
@@ -51,6 +57,9 @@ pub struct Step {
 #[derive(Debug, Default, Serialize)]
 pub struct Next {
     pub command: Option<String>,
+    /// The commit in `command`, for someone who is asked for its words.
+    #[serde(skip)]
+    pub commit: Option<Commit>,
     /// Where they open a request on the code host.
     pub open: Option<Page>,
     /// How the folder hears of a merge on the code host.
@@ -63,6 +72,50 @@ pub struct Next {
 pub struct Page {
     pub host: CodeHost,
     pub url: String,
+}
+
+/// A commit without its first line.
+#[derive(Debug)]
+pub struct Commit {
+    command: String,
+    /// The run's task, which the line is unless its owner has better words.
+    pub usual: String,
+}
+
+impl Commit {
+    /// The command that commits with `words`, whatever is in them.
+    pub fn saying(&self, words: &str) -> String {
+        format!("{} -m {}", self.command, word(Path::new(words)))
+    }
+}
+
+/// The way back, as two commands: Git may keep a branch it isn't sure about, and the folder is
+/// back all the same.
+#[derive(Debug)]
+pub struct Back {
+    /// `None` if the folder is there already.
+    pub switch: Option<String>,
+    pub remove: String,
+}
+
+impl Serialize for Back {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // The page has the first one to show. A branch left behind is in nobody's way.
+        self.switch.serialize(serializer)
+    }
+}
+
+/// Where a change goes from its commit, as its owner chooses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    Push,
+    /// Into the branch it is for, in the folder.
+    MergeHere,
+    /// The form for a request on the code host.
+    Open,
+    /// Fetch, and see whether it is merged there.
+    Look,
+    Later,
 }
 
 /// Whether the change of `run` was approved for its owner to take home.
@@ -115,6 +168,8 @@ pub async fn left(run: &AgentRun, project: &Project, mine: bool) -> laravel::Res
                     command: Some(command),
                     ..Next::default()
                 }),
+                whole: None,
+                back: None,
                 unread: Some(error.to_string()),
             }));
         }
@@ -125,6 +180,13 @@ pub async fn left(run: &AgentRun, project: &Project, mine: bool) -> laravel::Res
         .find(|step| step.state == StepState::Current)
         .filter(|_| mine)
         .map(|step| next(run, project, &standing, step.key));
+    let whole = match next {
+        Some(_) => Some(own_computer::typed("tollgate:take-home", run)?),
+        None => None,
+    };
+    let back = (mine && next.is_none())
+        .then(|| back(run, project, &standing))
+        .flatten();
     Ok(Some(Left {
         steps,
         branch: standing.branch.unwrap_or(own),
@@ -137,6 +199,8 @@ pub async fn left(run: &AgentRun, project: &Project, mine: bool) -> laravel::Res
         remote: standing.remote.map(|remote| remote.name),
         unlike: standing.unlike,
         next,
+        whole,
+        back,
         unread: None,
     }))
 }
@@ -189,14 +253,18 @@ fn next(run: &AgentRun, project: &Project, standing: &Standing, step: &str) -> N
             ..Next::default()
         },
         "committed" => {
-            let message = name(&subject(run));
-            Next {
-                command: Some(match branch {
+            let commit = Commit {
+                command: match branch {
                     Some(branch) if !standing.checked_out => {
-                        format!("cd {repo} && git switch {} && git commit -m {message}", name(branch))
+                        format!("cd {repo} && git switch {} && git commit", name(branch))
                     }
-                    _ => format!("git -C {repo} commit -m {message}"),
-                }),
+                    _ => format!("git -C {repo} commit"),
+                },
+                usual: subject(run),
+            };
+            Next {
+                command: Some(commit.saying(&commit.usual)),
+                commit: Some(commit),
                 ..Next::default()
             }
         }
@@ -219,7 +287,7 @@ fn next(run: &AgentRun, project: &Project, standing: &Standing, step: &str) -> N
                     .map(|(host, url)| Page { host, url }),
                 fetch: Some(format!("git -C {repo} fetch {}", name(&remote.name))),
                 merge,
-                command: None,
+                ..Next::default()
             },
             _ => Next {
                 command: merge,
@@ -227,6 +295,29 @@ fn next(run: &AgentRun, project: &Project, standing: &Standing, step: &str) -> N
             },
         },
     }
+}
+
+/// From the run's own branch to the one its change is on now, with what others did there since.
+/// Only the branch Tollgate named is taken away, and only by Git's careful way of doing so.
+/// `None` if the folder left that branch and removed it.
+fn back(run: &AgentRun, project: &Project, standing: &Standing) -> Option<Back> {
+    let own = own_branch(run);
+    let target = standing.target.as_deref().filter(|target| !target.starts_with('-'))?;
+    if standing.branch.as_ref() != Some(&own) || standing.place != Place::Committed {
+        return None;
+    }
+    let repo = word(Path::new(&project.repo));
+    let remote = standing.remote.as_ref().filter(|remote| !remote.name.starts_with('-'));
+    let target = word(Path::new(target));
+    let newest = remote.map_or(String::new(), |remote| {
+        format!(" && git pull --ff-only {} {target}", word(Path::new(&remote.name)))
+    });
+    Some(Back {
+        switch: standing
+            .checked_out
+            .then(|| format!("cd {repo} && git switch {target}{newest}")),
+        remove: format!("git -C {repo} branch -d {own}"),
+    })
 }
 
 fn own_branch(run: &AgentRun) -> String {

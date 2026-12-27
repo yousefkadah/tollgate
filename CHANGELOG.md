@@ -2,6 +2,20 @@
 
 What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](docs/DECISIONS.md) says why.
 
+## Not released yet
+
+**One command after you approve**
+
+- **`tollgate:take-home` goes all the way with you,** for a project in a folder: onto a branch, committed, pushed, on to the pull request, and once that is merged, back to your main branch with the newest code. It used to take five commands from the run's page. It shows each Git command and asks before it runs it. Leave whenever you like, and the same command goes on from there.
+- **The terminal can wait for your approval.** After `tollgate:claude` hands a change over and its checks pass, it goes on with the same steps as soon as you approve in the browser. Ctrl+C leaves, and approving stays in the browser.
+- **It does nothing nobody said yes to.** Without a person at the terminal it changes nothing. If a file isn't as you approved it, it names the file and asks first. A hook of your repository runs as it does for you, but doesn't see Tollgate's keys.
+- The run's page shows this one command first, and each step's own Git command below it. Once the change is merged, it says if your folder is still on the run's branch, and how to get back.
+
+**Also new**
+
+- **A Mac on battery is told to be plugged in** while an agent or checks work on it, on the run's page and in the terminal. Below 30% the page says so more clearly.
+- After you approve a change to a project in a folder, the page no longer says that Tollgate is delivering it. It says that the change isn't in the folder yet.
+
 ## 1.3.0 (December 2026)
 
 A run's page goes along from the checks to the merge. It says how long the checks still take, and after you approve, the one step that comes next. The checks no longer need your terminal, and a Mac stays awake for them. A person still approves every change.

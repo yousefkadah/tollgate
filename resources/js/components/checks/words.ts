@@ -44,6 +44,18 @@ export function left({ checks, left_seconds, silent_seconds, worker }: Checking)
     return isFresh({ checks }) ? 'No estimate yet' : 'Longer than usual';
 }
 
+/** Below this many percent, a battery may well be empty before the work is done. */
+const LOW = 30;
+
+export const isLow = (percent: number) => percent < LOW;
+
+/** What someone does about a Mac that works on its battery. `what` stops when that is empty. */
+export function onBattery(percent: number, what: string): string {
+    return isLow(percent)
+        ? `Plug this Mac in. Its battery is at ${percent}%, and ${what} if it runs out.`
+        : `This Mac runs on its battery, at ${percent}%. This is hard work for it, so plug it in if you can.`;
+}
+
 /** Whether one still to be done never passed here, so that nobody knows how long it takes. */
 export function isFresh({ checks }: Pick<Checking, 'checks'>): boolean {
     return checks.some((check) => check.usually_seconds === null && !isDone(check));

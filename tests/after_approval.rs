@@ -1,17 +1,26 @@
 //! Acceptance (V37): once a change for a folder is approved, the run's page looks in that folder
 //! and says what is left: put it on a branch, commit it, push it, merge it. It gives one step at
 //! a time, ticks off what is done by itself, and never says it waits for someone who is done.
+//!
+//! Acceptance (V39): `tollgate:take-home` goes all of that way in one command. It asks before each
+//! step, runs what the page shows, does nothing where nobody answers, and ends with the folder
+//! back on the branch the work goes on from.
 
 mod common;
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::Duration;
 
 use app::actions::helper::look::{self, Look};
 use app::actions::runs;
+use app::actions::take_home::Way;
 use app::models::{AgentRun, Approval, CodeHost, Organization, Project, Role, RuleDocument, RunMode, RunStatus, User};
+use laravel::console::Signal;
 use laravel::model::{create, update};
+use laravel::task;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
@@ -30,9 +39,26 @@ struct Approved {
 
 impl Approved {
     async fn new(scratch: &mut Scratch, task: &str) -> laravel::Result<Approved> {
+        let mut approved = Approved::not_yet(scratch, task).await?;
+        approve(&approved.run, &approved.person).await?;
+        approved.run = AgentRun::find_or_fail(approved.run.id).await?;
+        Ok(approved)
+    }
+
+    /// The same, before they approved it.
+    async fn not_yet(scratch: &mut Scratch, task: &str) -> laravel::Result<Approved> {
         let organization = Organization::factory().create().await?;
         let person = member(&organization, Role::Engineer).await?;
         let repo = demo_repo(scratch);
+        // What Tollgate runs in the folder commits as whoever set Git up there.
+        for (name, value) in [
+            ("user.name", "Sam"),
+            ("user.email", "sam@example.com"),
+            ("commit.gpgSign", "false"),
+            ("core.hooksPath", ".git/hooks"),
+        ] {
+            git(&repo, &["config", name, value]);
+        }
         let project = common::project(&organization, &repo, &["true"]).await?;
         let rules = RuleDocument {
             own_computer: Some(true),
@@ -51,14 +77,7 @@ impl Approved {
         })
         .await?;
         let run = common::verify_fix(run.id).await?;
-        let approval = create!(Approval {
-            agent_run_id: run.id,
-            approver_id: person.id,
-            candidate_hash: runs::propose_candidate(run.id).await?,
-            created_at: laravel::now(),
-        })
-        .await?;
-        assert!(runs::deliver(run.id, approval.id).await?);
+        runs::propose_candidate(run.id).await?;
         Ok(Approved {
             organization,
             person,
@@ -120,7 +139,42 @@ impl Approved {
     fn branch(&self) -> String {
         format!("tollgate/run-{}", self.run.id)
     }
+
+    fn take_home(&self) -> String {
+        format!("tollgate:take-home {}", self.run.id)
+    }
+
+    /// The first question of `tollgate:take-home`.
+    fn first(&self) -> String {
+        format!("Put the change in your folder, on the branch {}?", self.branch())
+    }
+
+    fn last(&self, target: &str) -> String {
+        format!(
+            "Take the folder back to {target} and remove the branch {}?",
+            self.branch()
+        )
+    }
+
+    fn head(&self) -> String {
+        git_output(&self.repo, &["branch", "--show-current"])
+    }
 }
+
+/// `person` approves the change of `run`, and Tollgate hands it out.
+async fn approve(run: &AgentRun, person: &User) -> laravel::Result<()> {
+    let approval = create!(Approval {
+        agent_run_id: run.id,
+        approver_id: person.id,
+        candidate_hash: run.candidate_hash.clone().expect("a change that waits for approval"),
+        created_at: laravel::now(),
+    })
+    .await?;
+    assert!(runs::deliver(run.id, approval.id).await?);
+    Ok(())
+}
+
+const WORDS: &str = "What does the change do? This is its line in the project's history.";
 
 /// Each step and how far it is, such as `folder done, committed current, merged waiting`.
 fn steps(home: &Value) -> String {
@@ -309,6 +363,7 @@ async fn others_see_how_far_it_is_and_nothing_to_run(app: Application) -> larave
         let theirs = approved.left_for(&app, &viewer).await;
         assert_eq!(steps(&theirs), expected);
         assert_eq!(theirs["next"], Value::Null);
+        assert_eq!((&theirs["whole"], &theirs["back"]), (&Value::Null, &Value::Null));
         assert!(!theirs.to_string().contains(approved.repo.to_str().unwrap()));
         let mine = approved.left(&app).await;
         if let Some(command) = mine["next"]["command"].as_str() {
@@ -404,5 +459,298 @@ async fn their_claude_code_knows_what_is_left(app: Application) -> laravel::Resu
     assert_eq!(left["files_not_as_approved"], json!(1));
     assert!(read.contains("| src/extra.rs"));
     assert!(!facts.to_string().contains("git -C"));
+    Ok(())
+}
+
+// Run 8, the second of a real project, took five commands in five trips between the browser and
+// the terminal. One was run too early, and the folder stayed on the run's branch.
+#[laravel::test(app = common::app)]
+async fn one_command_takes_the_change_all_the_way(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let approved = Approved::new(&mut scratch, "Fix add, it's wrong").await?;
+    // The page offers it beside the command for the next step alone.
+    let whole = approved.left(&app).await["whole"].as_str().unwrap().to_string();
+    assert!(whole.ends_with(&approved.take_home()), "{whole}");
+
+    app.command(&approved.take_home())
+        .expects_confirmation(approved.first(), true)
+        .expects_question(WORDS, "Make add add, it's $(touch sprung)")
+        .expects_confirmation("Merge it into main?", true)
+        // The merge left the folder on main already.
+        .expects_confirmation(
+            format!("Remove the branch {}? Its change is in main.", approved.branch()),
+            true,
+        )
+        .await
+        .assert_successful()
+        // It says what it runs.
+        .assert_output_contains("git switch -c")
+        .assert_output_contains("commit -m 'Make add add, it")
+        .assert_error_output_contains("Nothing is left to do.");
+    assert_eq!(git_output(&approved.repo, &["branch", "--list"]), "* main");
+    assert_eq!(
+        git_output(&approved.repo, &["log", "-1", "--format=%s by %an"]),
+        "Make add add, it's $(touch sprung) by Sam"
+    );
+    assert!(fs::read_to_string(approved.repo.join("src/lib.rs"))?.contains("a + b"));
+    let home = approved.left(&app).await;
+    assert_eq!(steps(&home), "folder done, committed done, merged done");
+    assert_eq!((&home["whole"], &home["back"]), (&Value::Null, &Value::Null));
+
+    // Once more has nothing to ask.
+    app.command(&approved.take_home())
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Nothing is left to do.");
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn it_goes_on_where_it_was_left_and_after_the_merge(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let approved = Approved::new(&mut scratch, "Fix add").await?;
+    let host = scratch.keep(unique_dir("host"));
+    git(
+        &approved.repo,
+        &["clone", "--quiet", "--bare", ".", host.to_str().unwrap()],
+    );
+    git(&approved.repo, &["remote", "add", "origin", host.to_str().unwrap()]);
+    git(&approved.repo, &["fetch", "--quiet", "origin"]);
+    let branch = approved.branch();
+
+    app.command(&approved.take_home())
+        .expects_confirmation(approved.first(), true)
+        .expects_question(WORDS, "Fix add")
+        .expects_choice("What next?", Way::Later)
+        .await
+        .assert_successful();
+    assert_eq!(
+        steps(&approved.left(&app).await),
+        "folder done, committed done, pushed current, merged waiting"
+    );
+
+    app.command(&approved.take_home())
+        .expects_choice("What next?", Way::Push)
+        .expects_choice("What next?", Way::Later)
+        .await
+        .assert_successful();
+    assert_eq!(
+        git_output(&host, &["rev-parse", &branch]),
+        git_output(&approved.repo, &["rev-parse", "HEAD"])
+    );
+
+    // It asks the code host only when its person says so, and says what it heard.
+    app.command(&approved.take_home())
+        .expects_choice("What next?", Way::Look)
+        .await
+        .assert_successful()
+        .assert_error_output_contains("It isn't merged yet");
+
+    // Someone merges it there, and other work after it.
+    let other = scratch.keep(unique_dir("other"));
+    git(
+        &approved.repo,
+        &["clone", "--quiet", host.to_str().unwrap(), other.to_str().unwrap()],
+    );
+    git(&other, &["merge", "--quiet", "--ff-only", &format!("origin/{branch}")]);
+    fs::write(other.join("NEWS.md"), "newer\n")?;
+    git(&other, &["add", "--all"]);
+    git(&other, &["commit", "--quiet", "-m", "newer"]);
+    git(&other, &["push", "--quiet", "origin", "main"]);
+
+    app.command(&approved.take_home())
+        .expects_choice("What next?", Way::Look)
+        .expects_confirmation(approved.last("main"), false)
+        .await
+        .assert_successful();
+    // The page says so as well, with the command for it.
+    let home = approved.left(&app).await;
+    assert_eq!(steps(&home), "folder done, committed done, pushed done, merged done");
+    assert_eq!(approved.head(), branch);
+    let back = home["back"].as_str().expect("the folder is still on the run's branch");
+    assert!(
+        back.contains("git switch main") && back.contains("pull --ff-only"),
+        "{back}"
+    );
+
+    app.command(&approved.take_home())
+        .expects_confirmation(approved.last("main"), true)
+        .await
+        .assert_successful();
+    assert_eq!(git_output(&approved.repo, &["branch", "--list"]), "* main");
+    // The next run starts from the newest code.
+    assert!(approved.repo.join("NEWS.md").exists());
+    assert_eq!(approved.left(&app).await["back"], Value::Null);
+    Ok(())
+}
+
+// Someone who works alone needs no request, and pushes the branch it went to.
+#[laravel::test(app = common::app)]
+async fn it_merges_in_the_folder_first_and_pushes_that(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let approved = Approved::new(&mut scratch, "Fix add").await?;
+    let host = scratch.keep(unique_dir("host"));
+    let host = host.to_str().unwrap();
+    git(&approved.repo, &["clone", "--quiet", "--bare", ".", host]);
+    git(&approved.repo, &["remote", "add", "origin", host]);
+    git(&approved.repo, &["fetch", "--quiet", "origin"]);
+    app.command(&approved.take_home())
+        .expects_confirmation(approved.first(), true)
+        .expects_question(WORDS, "Fix add")
+        .expects_choice("What next?", Way::MergeHere)
+        .expects_confirmation("Push main to origin?", true)
+        .expects_confirmation(
+            format!("Remove the branch {}? Its change is in main.", approved.branch()),
+            true,
+        )
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Nothing is left to do.");
+    assert_eq!(
+        git_output(std::path::Path::new(host), &["log", "-1", "--format=%s", "main"]),
+        "Fix add"
+    );
+    assert_eq!(git_output(&approved.repo, &["branch", "--list"]), "* main");
+    Ok(())
+}
+
+// What opens is a form, so it says that there is no request yet, and stays for what comes next.
+#[laravel::test(app = common::app)]
+async fn it_takes_its_person_to_the_form(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let approved = Approved::cloned_from(&mut scratch, "git@github.com:acme/api.git").await?;
+    for _ in 0..3 {
+        approved.sh(command(&approved.left(&app).await));
+    }
+    app.command(&approved.take_home())
+        .expects_choice("What next?", Way::Open)
+        .expects_choice("What next?", Way::Later)
+        .await
+        .assert_successful()
+        .assert_error_output_contains(&format!(
+            "Create the pull request here: https://github.com/acme/api/compare/main...{}?expand=1",
+            approved.branch()
+        ));
+    Ok(())
+}
+
+// `--no-interaction`, a script, or an agent that runs it: nobody said yes to anything.
+#[laravel::test(app = common::app)]
+async fn it_does_nothing_when_nobody_answers(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let approved = Approved::new(&mut scratch, "Fix add").await?;
+    app.command(&approved.take_home())
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Nothing was changed.");
+    assert_eq!(git_output(&approved.repo, &["branch", "--list"]), "* main");
+
+    // Halfway it is the same.
+    approved.sh(command(&approved.left(&app).await));
+    app.command(&approved.take_home()).await.assert_successful();
+    assert_eq!(
+        steps(&approved.left(&app).await),
+        "folder done, committed current, merged waiting"
+    );
+    app.command(&approved.take_home())
+        .expects_question(WORDS, "Fix add")
+        .expects_confirmation("Merge it into main?", false)
+        .await
+        .assert_successful();
+    app.command(&approved.take_home()).await.assert_successful();
+    assert_eq!(
+        steps(&approved.left(&app).await),
+        "folder done, committed done, merged current"
+    );
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn it_asks_before_it_takes_on_what_nobody_approved(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let approved = Approved::new(&mut scratch, "Fix add").await?;
+    approved.sh(command(&approved.left(&app).await));
+    fs::write(approved.repo.join("src/extra.rs"), "nobody read this\n")?;
+    git(&approved.repo, &["add", "--all"]);
+    app.command(&approved.take_home())
+        .expects_confirmation("Go on with them as they are?", false)
+        .await
+        .assert_successful()
+        .assert_error_output_contains("src/extra.rs");
+    assert_eq!(
+        steps(&approved.left(&app).await),
+        "folder done, committed current, merged waiting"
+    );
+    Ok(())
+}
+
+// A commit runs the repository's own hooks, as it does for whoever types it. They are programs
+// of the repository, and Tollgate's keys are none of their business.
+#[laravel::test(app = common::app)]
+async fn a_hook_runs_without_tollgates_secrets_and_may_refuse(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let approved = Approved::new(&mut scratch, "Fix add").await?;
+    let hook = approved.repo.join(".git/hooks/pre-commit");
+    fs::create_dir_all(hook.parent().unwrap())?;
+    fs::write(&hook, "#!/bin/sh\nenv > .git/seen\necho 'not today' >&2\nexit 1\n")?;
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))?;
+
+    app.command(&approved.take_home())
+        .expects_confirmation(approved.first(), true)
+        .expects_question(WORDS, "Fix add")
+        .await
+        .assert_failed()
+        .assert_output_contains("not today")
+        .assert_error_output_contains("Git stopped");
+    let seen = fs::read_to_string(approved.repo.join(".git/seen"))?;
+    assert!(seen.contains("PATH="));
+    for secret in ["APP_KEY=", "DATABASE_URL=", "TOLLGATE_"] {
+        assert!(!seen.contains(secret), "the hook saw {secret}");
+    }
+    assert_eq!(
+        steps(&approved.left(&app).await),
+        "folder done, committed current, merged waiting"
+    );
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn it_waits_for_the_approval(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let approved = Approved::not_yet(&mut scratch, "Fix add").await?;
+    let command = app
+        .command(&approved.take_home())
+        .expects_confirmation(approved.first(), false);
+    let (told, given) = task::join!(command, async {
+        task::sleep(Duration::from_millis(300)).await;
+        approve(&approved.run, &approved.person).await
+    });
+    given?;
+    told.assert_successful().assert_error_output_contains("approve it");
+
+    // Whoever leaves with Ctrl+C is told how to go on, and nothing was approved by that.
+    let later = Approved::not_yet(&mut scratch, "Fix add").await?;
+    app.command(&later.take_home())
+        .sends_signal(Signal::Interrupt)
+        .await
+        .assert_successful()
+        .assert_error_output_contains(&later.take_home());
+    assert_eq!(
+        AgentRun::find_or_fail(later.run.id).await?.status,
+        RunStatus::AwaitingApproval
+    );
+
+    // A change that was declined goes nowhere.
+    let mut run = AgentRun::find_or_fail(later.run.id).await?;
+    update!(run {
+        status: RunStatus::Declined
+    })
+    .await?;
+    app.command(&later.take_home())
+        .await
+        .assert_failed()
+        .assert_error_output_contains("declined");
+    assert_eq!(git_output(&later.repo, &["branch", "--list"]), "* main");
+    app.command("tollgate:take-home 4242").await.assert_failed();
     Ok(())
 }

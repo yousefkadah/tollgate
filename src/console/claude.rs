@@ -7,10 +7,10 @@ use laravel::task;
 use tollgate_core::sandbox::Exit;
 use tollgate_core::tree::ChangeKind;
 
-use super::{claude_start, claude_team, guide, handing_over, security};
+use super::{claude_start, claude_team, guide, handing_over, security, take_home};
 use crate::actions::own_computer::{self, Made, Next, Session};
 use crate::actions::runs;
-use crate::models::{AgentRun, ByItself, RunStatus, User};
+use crate::models::{AgentRun, ByItself, CodeHost, Project, RunStatus, User};
 
 /// How often a session reads what Claude Code reported.
 pub(super) const PULSE: Duration = Duration::from_millis(250);
@@ -147,10 +147,20 @@ pub(super) async fn take_on(console: &mut Console, id: u64, version: &str) -> la
                 let code = report(console, &run);
                 security::offer(console, &run, version).await?;
                 guide::offer(console, &run, version).await?;
-                return Ok(code);
+                return go_on(console, run, code).await;
             }
         }
     }
+}
+
+/// Goes on once the change is approved, if it is for a folder here and someone sits here who can
+/// leave. Otherwise `code` is the end of it.
+pub(super) async fn go_on(console: &mut Console, run: AgentRun, code: u8) -> laravel::Result<u8> {
+    let project = Project::find_or_fail(run.project_id).await?;
+    if run.status == RunStatus::AwaitingApproval && project.code_host == CodeHost::Local && console.is_interactive() {
+        return take_home::follow(console, run, &project).await;
+    }
+    Ok(code)
 }
 
 /// Says that this computer has no Claude Code.

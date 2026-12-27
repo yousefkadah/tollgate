@@ -42,6 +42,11 @@ pub(super) async fn wait(console: &mut Console, mut handed: HandedOver) -> larav
             "Leave the lid open, though. A closed Mac sleeps, and the checks stand still until you open it again.",
         );
     }
+    if let Some(percent) = awake::on_battery() {
+        console.warn(format!(
+            "This Mac runs on its battery, at {percent}%. Plug it in: the checks are hard work, and they stop if it runs out."
+        ));
+    }
     let mut shown = console.spinner(first.says())?;
     let mut looked = Instant::now();
     while !handed.is_done().await? {

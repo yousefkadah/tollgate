@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 import { Icon, type IconName } from '../icons';
 import { lasting } from '../road/runs';
-import { type CheckSoFar, type Checking, headline, isFresh, left, shares, time } from './words';
+import { type CheckSoFar, type Checking, headline, isFresh, isLow, left, onBattery, shares, time } from './words';
 
 const looks: Record<CheckSoFar['state'], { icon: IconName | null; circle: string; fill: string }> = {
     passed: { icon: 'check', circle: 'bg-sign text-white', fill: 'bg-sign' },
@@ -16,11 +16,13 @@ export function ChecksUnderWay({
     checking,
     terminal,
     lidOpen,
+    battery,
 }: {
     checking: Checking;
     /** Whether the change was handed over in this person's terminal, which isn't needed any more. */
     terminal: boolean;
     lidOpen: boolean;
+    battery: number | null;
 }) {
     const parts = shares(checking);
     const still = checking.silent_seconds !== null;
@@ -55,7 +57,7 @@ export function ChecksUnderWay({
                     <Row key={check.name} check={check} still={still} />
                 ))}
             </ul>
-            <Notes checking={checking} terminal={terminal} lidOpen={lidOpen} />
+            <Notes checking={checking} terminal={terminal} lidOpen={lidOpen} battery={battery} />
         </section>
     );
 }
@@ -89,7 +91,17 @@ function Row({ check, still }: { check: CheckSoFar; still: boolean }) {
     );
 }
 
-function Notes({ checking, terminal, lidOpen }: { checking: Checking; terminal: boolean; lidOpen: boolean }) {
+function Notes({
+    checking,
+    terminal,
+    lidOpen,
+    battery,
+}: {
+    checking: Checking;
+    terminal: boolean;
+    lidOpen: boolean;
+    battery: number | null;
+}) {
     const { silent_seconds: silent, asleep_seconds: asleep, worker } = checking;
     const here = worker === null;
     const fresh = isFresh(checking);
@@ -107,6 +119,7 @@ function Notes({ checking, terminal, lidOpen }: { checking: Checking; terminal: 
                     The computer slept for {lasting(asleep)}, and the checks stood still. They go on now.
                 </NoteLine>
             )}
+            {here && battery !== null && <OnBattery percent={battery} what="the checks stop" />}
             {fresh && (
                 <NoteLine icon="clock">
                     Once each check has passed here one time, Tollgate can say how long is left.
@@ -129,6 +142,28 @@ export function LidOpen({ what }: { what: string }) {
             Tollgate keeps its Mac awake meanwhile. Leave the lid open: a closed Mac sleeps, and {what} still until you
             open it.
         </NoteLine>
+    );
+}
+
+/** The same for its battery, drawn as full as it is. */
+export function OnBattery({ percent, what }: { percent: number; what: string }) {
+    const low = isLow(percent);
+    return (
+        <li className="flex gap-2.5">
+            <svg viewBox="0 0 24 24" className="mt-0.5 size-4 shrink-0 text-ink" aria-hidden="true">
+                <rect x="1" y="6" width="19" height="12" rx="3" fill="none" stroke="currentColor" strokeWidth="2" />
+                <path d="M23 10v4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                <rect
+                    x="3.5"
+                    y="8.5"
+                    width={Math.max(1.5, (14 * percent) / 100)}
+                    height="7"
+                    rx="1"
+                    className={low ? 'fill-stop' : 'fill-sign'}
+                />
+            </svg>
+            <span className={low ? 'font-medium' : 'text-muted'}>{onBattery(percent, what)}</span>
+        </li>
     );
 }
 

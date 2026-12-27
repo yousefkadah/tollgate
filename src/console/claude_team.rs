@@ -8,7 +8,7 @@ use laravel::console::{Choice, Console, PromptError};
 use laravel::task;
 use tollgate_core::sandbox::Exit;
 
-use super::claude::{PULSE, ended, report, show, take_on as take_on_one};
+use super::claude::{PULSE, ended, go_on, report, show, take_on as take_on_one};
 use super::{guide, handing_over, security};
 use crate::actions::own_computer::{self, Decided, Made, Session, Turn};
 use crate::actions::{runs, teams};
@@ -71,7 +71,7 @@ pub(super) async fn take_on(console: &mut Console, id: u64, version: &str) -> la
                 let code = report(console, &run);
                 security::offer(console, &run, version).await?;
                 guide::offer(console, &run, version).await?;
-                Some(code)
+                Some(go_on(console, run, code).await?)
             }
         };
         if let Some(code) = left {

@@ -621,6 +621,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             ownComputer => own_computer,
             checking => checking::of(&agent_run).await?,
             lidOpen => lid_open,
+            battery => lid_open.then(awake::on_battery).flatten(),
             home => home,
             // Not `guide`: every page gets the setup guide by that name.
             changeGuide => guide,

@@ -1665,3 +1665,25 @@ On the first real run, the checks were a quarter of an hour of work. Its person 
 No dependency was added.
 
 **Trade-off:** a check that suddenly takes three times as long makes the time left wrong until it counts as late, at twice its usual time. And while a run is at work, a Mac on battery uses more of it than one asleep.
+
+## 0111 One command goes from the approval to the merge
+
+**Decided:** December 2026. Adds to 0109: Tollgate still only looks, and a person can have it do the steps with them.
+
+The second real run went from its task to its merge without trouble. But after the approval its person made five trips between the browser and the terminal, one for each command. They pressed "done" before one of them had run, and in the end the folder stayed on the run's branch, ten commits behind the one the next run starts from. The Mac went from 49% to 15% of its battery meanwhile, and nothing had said a word.
+
+**`tollgate:take-home` asks and then runs what the page shows.** There is one source for each command, so what the page's tests prove is what it runs. It is printed before it runs. A step that is done isn't asked for again, because the command looks in the folder like the page does. So leaving at any point is fine, and it is the same command for every step.
+
+**It is the person, not the server.** 0109 keeps Tollgate from changing the folder and from using anyone's sign-in unasked. This command runs in the person's own terminal and asks before each step, with their Git, their hooks and their sign-in, as if they had typed it. The server never runs it, and no button on the page does. A button would have been shorter, but then whoever reaches the page could push with the sign-in of whoever started Tollgate.
+
+**Nobody there is a no.** The console's prompts take their default when there is no terminal. Here they have none, so a script or an agent that runs the command changes nothing. It can't approve either: it waits for that, and approving stays in the browser (T62).
+
+**Tollgate's keys stay with Tollgate.** A commit runs the repository's hooks, which are programs of the repository. Git gets the environment without what `.env` added and without the model routes' keys, like Claude Code does (0059).
+
+**The end of a run is the folder back where the next one starts.** Once the change is merged, the folder goes to the main branch with `git pull --ff-only`, and the run's branch goes with `git branch -d`. Neither can lose work: where they aren't sure they refuse, and the command says so. The page shows the way back as well.
+
+**A battery is part of the checks' weather.** The page and the terminal say how full it is while a run works on a Mac that isn't plugged in, and more clearly below 30%. Tollgate doesn't stop or slow a run for it.
+
+No dependency was added.
+
+**Trade-off:** after the form for a pull request is open, Tollgate still doesn't know what becomes of it without a sign-in on the code host. So the person says when it is merged, and the command asks Git whether it is.

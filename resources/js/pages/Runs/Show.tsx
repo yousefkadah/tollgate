@@ -14,7 +14,7 @@ import { hostNames } from '../../components/map/LoopScene';
 import DraftNote from '../../components/helper/DraftNote';
 import { draftSent, useDraft } from '../../components/helper/store';
 import Layout, { Badge, Hash, Section } from '../../components/Layout';
-import { ChecksUnderWay, LidOpen } from '../../components/checks/ChecksUnderWay';
+import { ChecksUnderWay, LidOpen, OnBattery } from '../../components/checks/ChecksUnderWay';
 import { type Checking, left } from '../../components/checks/words';
 import { RunMap } from '../../components/map/RunMap';
 import { Stepper, type StepperItem, groupOf, stepDetail, whereItIs } from '../../components/progress';
@@ -113,6 +113,8 @@ interface Props {
     checking: Checking | null;
     /** Whether the run works on a Mac whose lid has to stay open meanwhile. */
     lidOpen: boolean;
+    /** How full this computer's battery is, in percent, while the run works here on it. */
+    battery: number | null;
     /** Whether the run studied how projects are built. */
     study: boolean;
     /** How far a delivered change is in the folder it was made for. Missing while Git looks there. */
@@ -174,6 +176,7 @@ export default function Show({
     ownComputer,
     checking,
     lidOpen,
+    battery,
     home,
     before,
     changeGuide,
@@ -200,6 +203,7 @@ export default function Show({
     const notes = useMemo(() => notesOf(reviews ?? []), [reviews]);
     const [place, setPlace] = useState<{ at: GuidePlace } | null>(null);
     const goTo = (at: GuidePlace) => (files.some((file) => file.path === at.path) ? () => setPlace({ at }) : null);
+    const handedOverHere = run.agent === OWN_COMPUTER && requester.id === auth.user?.id;
     const { start, stop } = usePoll(REFRESH_MS, {}, { autoStart: false });
     useEffect(() => {
         if (live) start();
@@ -366,14 +370,11 @@ export default function Show({
             />
 
             {checking ? (
-                <ChecksUnderWay
-                    checking={checking}
-                    terminal={run.agent === OWN_COMPUTER && requester.id === auth.user?.id}
-                    lidOpen={lidOpen}
-                />
+                <ChecksUnderWay checking={checking} terminal={handedOverHere} lidOpen={lidOpen} battery={battery} />
             ) : (
                 lidOpen && (
-                    <ul className="mb-6 rounded-xl border border-rule bg-white px-4 py-3 text-sm shadow-sm sm:px-5">
+                    <ul className="mb-6 space-y-2 rounded-xl border border-rule bg-white px-4 py-3 text-sm shadow-sm sm:px-5">
+                        {battery !== null && <OnBattery percent={battery} what="the run stops" />}
                         <LidOpen what="the run stands" />
                     </ul>
                 )
@@ -472,7 +473,14 @@ export default function Show({
             {home === undefined ? (
                 <Looking />
             ) : (
-                home && <WhatIsLeft home={home} owner={requester.name} mine={requester.id === auth.user?.id} />
+                home && (
+                    <WhatIsLeft
+                        home={home}
+                        owner={requester.name}
+                        mine={requester.id === auth.user?.id}
+                        terminal={handedOverHere}
+                    />
+                )
             )}
 
             {run.delivery && (
