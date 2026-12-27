@@ -9,7 +9,7 @@
 use serde_json::Value;
 use tollgate_core::connect::{self, Account, Mismatch, Repository};
 
-use super::Connection;
+use super::{Connection, place_of};
 use crate::models::{CodeHost, Integration, PolicyRepository, Project, Provider};
 
 /// Whose account a connection's `settings` are for, once its service said so.
@@ -305,9 +305,8 @@ impl Connection {
     /// is the ticket, or the place its tracker keeps it in.
     pub async fn for_ticket(project: &Project, provider: Provider, reference: &str) -> laravel::Result<Connection> {
         let connected = of_organization(project.organization_id).await?;
-        let place = reference.trim().split('#').next().unwrap_or_default();
-        let account =
-            for_ticket(&connected, provider, project, place).map_err(|problem| laravel::abort_with(422, problem))?;
+        let account = for_ticket(&connected, provider, project, place_of(reference))
+            .map_err(|problem| laravel::abort_with(422, problem))?;
         Connection::of(account).await
     }
 }

@@ -279,6 +279,12 @@ export interface Requirement {
     have?: number;
 }
 
+/** A requirement the change doesn't meet yet. */
+export interface NeededApproval extends Requirement {
+    /** Everyone whose approval would count toward it now. */
+    people: { id: number; name: string }[];
+}
+
 export interface Delivery {
     provider: Provider;
     branch: string;
@@ -550,6 +556,8 @@ export interface RulePack {
     name: string;
     summary: string;
     rules: Partial<RuleDocument>;
+    /** The projects whose runs it would stop, in each organization this person could add it to. */
+    stops: { organization: number; projects: { id: number; name: string }[] }[];
 }
 
 export interface CheckSpec {

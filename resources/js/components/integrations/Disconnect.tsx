@@ -5,7 +5,7 @@ import { Icon } from '../icons';
 import { Logo, TollgateLogo } from '../logos';
 import { ProjectName } from '../projects/Mark';
 import { type IntegrationRow, services } from './services';
-import { losses } from './state';
+import { isTracker, losses } from './state';
 
 /** Forgets a connection, once the person saw what stops without it. */
 export default function Disconnect({ row, beside }: { row: IntegrationRow; beside: boolean }) {
@@ -35,7 +35,7 @@ function Sure({ row, beside, close }: { row: IntegrationRow; beside: boolean; cl
     const service = services[row.provider].name;
     const name = nameOf(row, beside);
     const dialog = useRef<HTMLDialogElement>(null);
-    const stops = losses(service, row.uses);
+    const stops = losses(service, row.uses, isTracker(row.provider));
     useEffect(() => {
         const shown = dialog.current;
         shown?.showModal();

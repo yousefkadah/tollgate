@@ -59,4 +59,16 @@ test('names each thing that stops, with the projects it stops in', () => {
         { ids: [], says: 'Rules are no longer read from acme/policy. Those in force stay in force.' },
     ]);
     expect(losses('GitHub', { projects: [], rules: null })).toEqual([]);
+
+    // A tracker is there for people to give tickets to runs, so that stops in any case.
+    const given: IntegrationRow['uses'] = { projects: [{ id: 3, name: 'shop', for: ['given'] }], rules: null };
+    expect(losses('Jira', given, true)).toEqual([
+        {
+            ids: [3],
+            says: 'No run can be given a ticket from Jira, and Tollgate writes nothing under the ones it was given.',
+        },
+    ]);
+    expect(losses('Jira', { projects: [], rules: null }, true)).toEqual([
+        { ids: [], says: 'No run can be given a ticket from Jira. None was in the last 90 days.' },
+    ]);
 });

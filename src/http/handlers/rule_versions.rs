@@ -126,6 +126,13 @@ pub async fn show(user: Authenticated<User>, rule_version: RuleVersion) -> larav
         })),
         None => None,
     };
+    let reach = match rule_version.status {
+        RuleStatus::Pending | RuleStatus::Shadow => {
+            let seen = Project::kept_in(rule_set.organization_id, &user).await?;
+            rules::reach(&rule_set, &rule_version, seen).await?
+        }
+        RuleStatus::Active | RuleStatus::Retired => None,
+    };
     let shadow = match rule_version.status {
         RuleStatus::Shadow => Some(metrics::shadow_report(&rule_version, &Project::ids_seen_by(&user).await?).await?),
         _ => None,
@@ -144,6 +151,7 @@ pub async fn show(user: Authenticated<User>, rule_version: RuleVersion) -> larav
             canApprove => can_approve,
             alone => alone(&rule_set).await?,
             approval,
+            reach,
             shadow,
         },
     ))

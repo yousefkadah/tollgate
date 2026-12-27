@@ -8,7 +8,7 @@
 //! others: it takes the place of another only on the same account, or where a person said
 //! so, because every project keeps going through the account it had.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use laravel::model::{create, update};
 use laravel::time::{Timestamp, ToSpan};
@@ -20,8 +20,10 @@ use crate::actions::{github_connection, journal, people, policy_repository, proj
 use crate::integrations::accounts::{self, account_in, listed, together};
 use crate::integrations::reach::{self, About, Problem, Reach};
 use crate::integrations::sign_in::{self, Service, Tokens};
-use crate::integrations::{Connection, sentry};
-use crate::models::{CodeHost, Integration, Organization, PolicyRepository, Project, Provider, TicketWatch, User};
+use crate::integrations::{Connection, TicketSource, sentry};
+use crate::models::{
+    AgentRun, CodeHost, Integration, Organization, PolicyRepository, Project, Provider, TicketWatch, User,
+};
 
 /// What one round of checks found.
 #[derive(Debug, Default)]
@@ -54,9 +56,14 @@ pub enum Purpose {
     Code,
     /// Marked tickets there start its runs.
     Tickets,
+    /// People, or programs with their token, lately gave its runs a ticket from there.
+    Given,
     /// What goes wrong in production there proposes improvements.
     Signals,
 }
+
+/// How far back a run counts as a use of the service its ticket is from.
+const LATELY_DAYS: i64 = 90;
 
 /// What in `organization` uses each of the connections it has, in their order.
 pub async fn uses(organization: &Organization, connected: &[Integration]) -> laravel::Result<Vec<Uses>> {
@@ -73,7 +80,14 @@ pub async fn uses(organization: &Organization, connected: &[Integration]) -> lar
         .map(|watch| (watch.project_id, watch))
         .collect();
     let rules = PolicyRepository::first_where(PolicyRepository::organization_id.eq(organization.id)).await?;
+    let given = given_tickets(&projects).await?;
     let purposes = |project: &Project, account: &Integration| {
+        let gave = given.get(&project.id).is_some_and(|sources| {
+            sources.iter().any(|source| {
+                accounts::for_ticket(connected, source.provider, project, source.place())
+                    .is_ok_and(|read_with| read_with.id == account.id)
+            })
+        });
         let tickets = watched.get(&project.id).is_some_and(|watch| {
             accounts::for_ticket(connected, watch.provider, project, &watch.place)
                 .is_ok_and(|read_with| read_with.id == account.id)
@@ -87,6 +101,7 @@ pub async fn uses(organization: &Organization, connected: &[Integration]) -> lar
         [
             (project.integration_id == Some(account.id), Purpose::Code),
             (tickets, Purpose::Tickets),
+            (gave, Purpose::Given),
             (signals, Purpose::Signals),
         ]
         .into_iter()
@@ -111,6 +126,29 @@ pub async fn uses(organization: &Organization, connected: &[Integration]) -> lar
                 .map(|kept| kept.repo.clone()),
         })
         .collect())
+}
+
+/// The tickets each of `projects` had runs started from lately, by a person or over the API.
+async fn given_tickets(projects: &[Project]) -> laravel::Result<BTreeMap<u64, Vec<TicketSource>>> {
+    let started = AgentRun::whole()
+        .filter(AgentRun::ticket_source.is_not_null() & AgentRun::created_at.ge(laravel::now() - LATELY_DAYS.days()))
+        // Not those Tollgate started from a marked ticket, or from what went wrong in production.
+        .filter(AgentRun::by_itself.is_null() & AgentRun::improvement.is_null() & AgentRun::previous_run_id.is_null());
+    let having = started
+        .clone()
+        .filter(AgentRun::project_id.is_in(projects.iter().map(|project| project.id).collect::<Vec<_>>()))
+        .pluck(AgentRun::project_id)
+        .await?;
+    let mut given = BTreeMap::new();
+    for project in having.into_iter().collect::<BTreeSet<_>>() {
+        let sources = started
+            .clone()
+            .filter(AgentRun::project_id.eq(project))
+            .pluck(AgentRun::ticket_source)
+            .await?;
+        given.insert(project, sources.into_iter().flatten().map(|source| source.0).collect());
+    }
+    Ok(given)
 }
 
 /// Puts what the service said into a connection's settings, for the page.

@@ -728,6 +728,18 @@ impl Assessment {
             .collect()
     }
 
+    /// Which of the [`shortfalls`](Self::shortfalls) of `approvers` one more approval, from
+    /// `person`, would make smaller, in their order.
+    pub fn lowered_by(&self, approvers: &[Approver], person: &Approver) -> Vec<bool> {
+        let mut with = approvers.to_vec();
+        with.push(person.clone());
+        let after = self.shortfalls(&with);
+        self.shortfalls(approvers)
+            .iter()
+            .map(|before| !after.contains(before))
+            .collect()
+    }
+
     /// Whether `approvers` meet every requirement.
     pub fn met(&self, approvers: &[Approver]) -> bool {
         self.shortfalls(approvers).is_empty()

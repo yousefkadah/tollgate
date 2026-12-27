@@ -11,6 +11,15 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - **It does nothing nobody said yes to.** Without a person at the terminal it changes nothing. If a file isn't as you approved it, it names the file and asks first. A hook of your repository runs as it does for you, but doesn't see Tollgate's keys.
 - The run's page shows this one command first, and each step's own Git command below it. Once the change is merged, it says if your folder is still on the run's branch, and how to get back.
 
+**Six things that surprised people**
+
+- **Rules say which projects they would stop, before you approve them.** Rules can name the most sensitive code agents may work on. On a project above that, no run starts any more, and nothing said so until the first one failed. Now the version's page names those projects in a picture, the button says "Approve and stop …", a ready rule pack says it on its card, and a replay counts it.
+- **The folder check also looks at files nobody staged.** If the change is in your folder and Git doesn't have it staged, the page used to offer the same command again, which failed. Now it sees the change there and stages exactly what was approved. Later edits of yours stay in the files.
+- **Disconnecting Jira or Linear says what stops.** It said "Nothing" if no list was watched for marked tickets, although people gave their runs tickets from there. Now it names the projects that had one in the last 90 days, and says that no run can be given one any more.
+- **The run's page names the people who can still approve.** It used to name only a role, such as a chief engineer. If nobody is left who can, it says so and what to do.
+- **The signed evidence has the role of everyone who approved,** in a new field, `role`. Nothing that was there changed.
+- **The ready rule packs know files by their name.** The healthcare pack protected only folders named exactly `phi`, `consent` and `audit`, so `consent.rs` or `audit_log/` was open. It now covers files and folders with these words in their names. The payments pack does the same for ledgers, settlements and PCI, and the infrastructure pack for production and IAM files, such as `iam.tf`. If you added one of these packs before, its rules stay as they are: compare them with the pack and propose the paths you want.
+
 **Also new**
 
 - **A Mac on battery is told to be plugged in** while an agent or checks work on it, on the run's page and in the terminal. Below 30% the page says so more clearly.
