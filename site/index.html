@@ -49,6 +49,9 @@
             }
             html {
                 -webkit-text-size-adjust: 100%;
+            }
+            /* Only for clicks within the page: a link from elsewhere goes straight to its place. */
+            html:focus-within {
                 scroll-behavior: smooth;
             }
             body {
@@ -1376,7 +1379,7 @@
                 }
             }
             @media (prefers-reduced-motion: reduce) {
-                html {
+                html:focus-within {
                     scroll-behavior: auto;
                 }
                 .arm,
