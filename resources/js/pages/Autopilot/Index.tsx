@@ -68,12 +68,14 @@ interface Props {
     projects: ProjectAutopilot[];
     started: Started[];
     steps: Record<number, RunStep[]>;
+    /** The runs on people's own computers that wait for them. */
+    leftAlone: number[];
 }
 
 const turnOn = (project: ProjectAutopilot, what: 'retry_checks' | 'start_marked' | 'follow_requests') =>
     project.rule_set === null ? null : `/rule-sets/${project.rule_set}/versions/create?turn_on=${what}`;
 
-export default function Index({ projects, started, steps }: Props) {
+export default function Index({ projects, started, steps, leftAlone }: Props) {
     const anyMarked = projects.some((project) => project.marked !== null && project.watch !== null);
     const anyRetries = projects.some((project) => project.retries);
     const anyFollows = projects.some((project) => project.follows && project.on_host !== null);
@@ -139,7 +141,9 @@ export default function Index({ projects, started, steps }: Props) {
                                         </span>
                                         <span className="flex flex-col gap-1.5 pl-5.5 sm:items-end sm:pl-0">
                                             <StepStrip steps={runSteps} />
-                                            <span className="text-xs font-medium">{whereItIs(run, runSteps)}</span>
+                                            <span className="text-xs font-medium">
+                                                {whereItIs(run, runSteps, leftAlone.includes(run.id))}
+                                            </span>
                                         </span>
                                     </Link>
                                 </li>

@@ -251,6 +251,10 @@ function HowItRuns({ waits }: { waits: string | null }) {
     return (
         <div className="mt-2 grid gap-2 rounded-xl bg-paper p-3 sm:grid-cols-2">
             {alone && <input type="hidden" name="alone" value="1" />}
+            <p className="flex items-center gap-2 text-sm font-medium sm:col-span-2">
+                <Logo service="claude" name="Claude Code" bare size="size-4" />
+                Claude Code on your computer
+            </p>
             {ways.map(({ by, icon, label, note }) => (
                 <button
                     key={label}
@@ -563,7 +567,7 @@ export default function Create({
             </p>
             <h1 className="mt-1 text-2xl font-semibold">Start a run</h1>
             <p className="mt-1 mb-6 text-sm text-muted">
-                Give the agent a ticket or a task. It runs in a sandbox under your rules, Tollgate checks the result
+                Give the agent a ticket or a task. It works on a copy under your rules, Tollgate checks the result
                 itself, and nothing is delivered until a person approves the exact change.
             </p>
 

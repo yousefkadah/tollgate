@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::actions::agents::Agent;
 use crate::actions::project_choice::Choice;
 use crate::actions::rules::{self, Rules};
-use crate::actions::{progress, waiting};
+use crate::actions::{own_computer, progress, waiting};
 use crate::integrations::marked;
 use crate::models::{
     AgentRun, CodeHost, Integration, MarkedTicket, Membership, Project, ProjectPolicy, Provider, RuleLevel, RuleSet,
@@ -55,7 +55,11 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
         })
         .collect();
 
-    Ok(inertia::render("Autopilot/Index", props! { projects, started, steps }))
+    let left_alone = own_computer::left_alone_among(&runs).await?;
+    Ok(inertia::render(
+        "Autopilot/Index",
+        props! { projects, started, steps, leftAlone => left_alone },
+    ))
 }
 
 /// The trackers each organization connected whose tickets can be listed.

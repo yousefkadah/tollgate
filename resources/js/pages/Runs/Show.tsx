@@ -27,7 +27,7 @@ import { kindPaths } from '../../components/proposals';
 import { LessonsOnRun } from '../../components/lessons/OnRun';
 import type { RunLessons } from '../../components/lessons/types';
 import { OnTheirComputer } from '../../components/ownComputer/OnTheirComputer';
-import { type OwnComputer, isOpen } from '../../components/ownComputer/words';
+import type { OwnComputer } from '../../components/ownComputer/words';
 import { Looks, SecurityOnRun, lookAt } from '../../components/security/OnRun';
 import { type Point, type RunSecurity, fixes } from '../../components/security/types';
 import { Looking, WhatIsLeft } from '../../components/takeHome/WhatIsLeft';
@@ -120,6 +120,8 @@ interface Props {
     planTokens: number | null;
     /** Set while the run waits for its requester to run Claude Code themselves. */
     ownComputer: OwnComputer | null;
+    /** Whether its Claude Code was started from this page, so that no terminal belongs to it. */
+    fromPage: boolean;
     /** How far the required checks are, while they run. */
     checking: Checking | null;
     /** Whether the run works on a Mac whose lid has to stay open meanwhile. */
@@ -197,6 +199,7 @@ export default function Show({
     gateway,
     planTokens,
     ownComputer,
+    fromPage,
     checking,
     lidOpen,
     battery,
@@ -231,7 +234,7 @@ export default function Show({
     const notes = useMemo(() => notesOf(reviews ?? []), [reviews]);
     const [place, setPlace] = useState<{ at: GuidePlace } | null>(null);
     const goTo = (at: GuidePlace) => (files.some((file) => file.path === at.path) ? () => setPlace({ at }) : null);
-    const handedOverHere = run.agent === OWN_COMPUTER && requester.id === auth.user?.id;
+    const handedOverHere = run.agent === OWN_COMPUTER && !fromPage && requester.id === auth.user?.id;
     const { start, stop } = usePoll(REFRESH_MS, {}, { autoStart: false });
     useEffect(() => {
         if (live) start();
@@ -341,7 +344,7 @@ export default function Show({
                     week,
                     ownComputer: ownComputer && {
                         yours: ownComputer.command !== null,
-                        opened: isOpen(ownComputer),
+                        opened: !ownComputer.left_alone,
                         begun: ownComputer.opened_at !== null,
                         claude: ownComputer.claude,
                     },
@@ -374,7 +377,7 @@ export default function Show({
                 patch={patch}
                 attempts={attempts}
                 live={live}
-                heading={whereItIs(run, steps)}
+                heading={whereItIs(run, steps, ownComputer?.left_alone)}
                 items={steps.map((step) => {
                     // Sending back ends this attempt without failing it: the change goes on.
                     const sentBack = step.state === 'failed' && run.status === 'sent_back';
@@ -450,12 +453,15 @@ export default function Show({
                                     : team
                                       ? 'One agent goes on from what the team made. It was told what failed.'
                                       : 'The next attempt was told what failed, and starts from the same source.'}
-                                {run.agent === OWN_COMPUTER && ' It waits for whoever started this one to open it.'}
+                                {run.agent === OWN_COMPUTER &&
+                                    (fromPage
+                                        ? ' Claude Code goes on with it by itself.'
+                                        : ' It waits for whoever started this one.')}
                             </p>
                         ) : next.by_itself === 'answered_request' ? (
                             <p className="mt-0.5">
                                 The next attempt was told how. Once approved, it goes to the same pull request.
-                                {run.agent === OWN_COMPUTER && ' It waits for whoever started this one to open it.'}
+                                {run.agent === OWN_COMPUTER && ' It waits for whoever started this one.'}
                             </p>
                         ) : (
                             next.notes && <p className="mt-0.5 whitespace-pre-wrap">{next.notes}</p>

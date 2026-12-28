@@ -175,6 +175,13 @@ pub async fn left_alone(runs: Builder<AgentRun>) -> laravel::Result<Vec<AgentRun
     Ok(alone)
 }
 
+/// The IDs of those among `runs`.
+pub async fn left_alone_among(runs: &[AgentRun]) -> laravel::Result<Vec<u64>> {
+    let ids: Vec<u64> = runs.iter().map(|run| run.id).collect();
+    let alone = left_alone(AgentRun::query().filter(AgentRun::id.is_in(ids))).await?;
+    Ok(alone.iter().map(|run| run.id).collect())
+}
+
 async fn waiting_in(runs: Builder<AgentRun>) -> laravel::Result<Vec<AgentRun>> {
     let jobs = WorkerJob::query()
         .filter(WorkerJob::kind.eq(JobKind::Person) & WorkerJob::status.is_in([JobStatus::Queued, JobStatus::Claimed]))
@@ -884,6 +891,7 @@ pub async fn standing(run: &AgentRun) -> laravel::Result<Option<Value>> {
         "command": typed_for("tollgate:claude", run.team_run_id.unwrap_or(run.id))?,
         "opened_at": job.claimed_at,
         "waits_until": job.created_at + coordinator::patience(JobKind::Person),
+        "left_alone": claude_sessions::at_work(&claude_sessions::whole(run).await?).await?.is_none(),
     })))
 }
 

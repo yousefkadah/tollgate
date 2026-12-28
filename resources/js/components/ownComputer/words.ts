@@ -68,6 +68,8 @@ export interface OwnComputer {
     command: string | null;
     opened_at: string | null;
     waits_until: string;
+    /** Whether nobody's Claude Code is at work on it. */
+    left_alone: boolean;
     /** Null for anyone but the requester. */
     claude: Claude | null;
 }
@@ -81,20 +83,19 @@ export function stateOf({ claude, opened_at }: OwnComputer): State {
     return opened_at === null ? 'new' : 'left';
 }
 
-/** Whether nobody has to do anything about it now. What others see of it is only that it was opened. */
-export function isOpen(standing: OwnComputer): boolean {
-    if (!standing.claude) return standing.opened_at !== null;
-    return standing.claude.at_work !== null;
-}
-
 /** Who has it, or what its person can do now. `team` says whether the run is one of a team. */
 export function heading(standing: OwnComputer, requester: string, team: boolean): { title: string; text: string } {
     const { command, claude } = standing;
     if (command === null) {
-        return {
-            title: `Waiting for ${requester}`,
-            text: 'They run Claude Code on their own computer and hand the change over.',
-        };
+        return standing.left_alone
+            ? {
+                  title: `Waiting for ${requester}`,
+                  text: 'Their own Claude Code does the work on their computer, once they start it.',
+              }
+            : {
+                  title: `At work on ${requester}’s computer`,
+                  text: 'Their own Claude Code has it. The change comes here once it is done.',
+              };
     }
     const can = claude?.may_start ?? false;
     switch (stateOf(standing)) {

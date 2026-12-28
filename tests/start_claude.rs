@@ -1062,7 +1062,7 @@ async fn a_new_run_can_start_it_at_once(app: Application) -> laravel::Result<()>
 // What waits for a person is what they have to do something about.
 #[laravel::test]
 async fn a_run_at_work_waits_for_nobody() -> laravel::Result<()> {
-    on_its_own(async |place, _app, scratch| {
+    on_its_own(async |place, app, scratch| {
         let here = here(scratch, rules()).await?;
         let run = runs::submit(&here.project, &here.person, asked("Fix add")).await?;
         let organizations = std::collections::BTreeMap::from([(here.organization.id, here.organization.name.clone())]);
@@ -1073,15 +1073,27 @@ async fn a_run_at_work_waits_for_nobody() -> laravel::Result<()> {
                 .for_you
                 .len())
         };
+        let listed = async |waits: &[u64]| {
+            let runs = app.get("/runs").acting_as(&here.person).await;
+            runs.assert_inertia().equals("leftAlone", waits);
+            let page = app.get(format!("/runs/{}", run.id)).acting_as(&here.person).await;
+            page.assert_inertia()
+                .equals("ownComputer.left_alone", !waits.is_empty())
+                .prop("fromPage")
+                .cloned()
+        };
         assert_eq!(count().await?, 1);
+        assert_eq!(listed(&[run.id]).await, Some(json!(false)));
         let held = Held::new(scratch);
         claude(place, &format!("{}\nends 'What do you mean?'", held.script("true")));
         let (_, mut program) = press(place, &run, Asked::default()).await?;
         until("it never began", async || held.began()).await;
         assert_eq!(count().await?, 0);
+        assert_eq!(listed(&[]).await, Some(json!(true)));
         held.let_go();
         program.ends();
         assert_eq!(count().await?, 1, "it stopped with a question");
+        assert_eq!(listed(&[run.id]).await, Some(json!(true)));
         assert!(RunDirs::of(run.id).root.exists());
         Ok(())
     })

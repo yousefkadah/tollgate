@@ -8,7 +8,6 @@ import {
     type Working,
     doesNow,
     heading,
-    isOpen,
     placeOf,
     soFar,
     stateOf,
@@ -47,6 +46,7 @@ const standing = (claude: Partial<Claude> | null = {}, more: Partial<OwnComputer
     command: './tollgate tollgate:claude 7',
     opened_at: null,
     waits_until: '2027-01-04T10:00:00Z',
+    left_alone: !claude?.at_work,
     claude: claude && { may_start: true, why_not: null, at_work: null, stopped: null, ...claude },
     ...more,
 });
@@ -65,15 +65,6 @@ describe('how a run stands with the Claude Code of whoever started it', () => {
         expect(stateOf(standing({ stopped: stopped('asked'), at_work: atWork('page') }, opened))).toBe('working');
     });
 
-    it('waits for them once Claude Code has ended, though the run was opened', () => {
-        expect(isOpen(standing({}, opened))).toBe(false);
-        expect(isOpen(standing({ stopped: stopped('nothing') }, opened))).toBe(false);
-        expect(isOpen(standing({ at_work: atWork('page') }))).toBe(true);
-        // Others only see whether it was opened.
-        expect(isOpen(standing(null, { command: null }))).toBe(false);
-        expect(isOpen(standing(null, { command: null, ...opened }))).toBe(true);
-    });
-
     it('says what to do in the words that fit', () => {
         expect(title(standing())).toBe('Your turn: start Claude Code');
         expect(title(standing(), true)).toBe('Your turn: start your team');
@@ -81,6 +72,7 @@ describe('how a run stands with the Claude Code of whoever started it', () => {
         expect(title(standing(terminal))).toBe('Your turn: open Claude Code');
         expect(title(standing(terminal), true)).toBe('Your turn: run your team');
         expect(title(standing(null, { command: null }))).toBe('Waiting for Sam');
+        expect(title(standing(null, { command: null, left_alone: false }))).toBe('At work on Sam’s computer');
         expect(title(standing({}, opened))).toBe('Claude Code isn’t open any more');
         expect(heading(standing({}, opened), 'Sam', false).text).toContain('Go on here');
         expect(heading(standing(terminal, opened), 'Sam', false).text).toContain('The same command');

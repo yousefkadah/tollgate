@@ -216,6 +216,12 @@ pub async fn shown(run: &AgentRun, user: &User) -> laravel::Result<Option<Value>
     })))
 }
 
+/// Whether the person of `run` last started its Claude Code from the page, so that no terminal of
+/// theirs is open for it.
+pub async fn is_from_page(run: &AgentRun) -> laravel::Result<bool> {
+    Ok(run.on_own_computer() && latest(run.team_run_id.unwrap_or(run.id)).await?.is_some())
+}
+
 /// Why `session`, which nobody is at work on any more, ended before its work was done.
 fn stopped(session: &ClaudeSession) -> Option<Value> {
     // One that is gone couldn't say so.

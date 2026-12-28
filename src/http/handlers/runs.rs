@@ -111,9 +111,10 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
 
     let add_project = where_to_add(&user).await?;
     let agents = teams::sizes(&runs).await?;
+    let left_alone = own_computer::left_alone_among(&runs).await?;
     Ok(inertia::render(
         "Runs/Index",
-        props! { runs, projects, steps, agents, addProject => add_project },
+        props! { runs, projects, steps, agents, leftAlone => left_alone, addProject => add_project },
     ))
 }
 
@@ -638,6 +639,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             gateway,
             planTokens => plan_tokens,
             ownComputer => own_computer,
+            fromPage => claude_sessions::is_from_page(&agent_run).await?,
             checking => checking::of(&agent_run).await?,
             lidOpen => lid_open,
             battery => lid_open.then(awake::on_battery).flatten(),
