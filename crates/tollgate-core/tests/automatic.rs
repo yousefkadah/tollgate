@@ -49,6 +49,7 @@ fn ticket(labels: &[String]) -> Ticket<'_> {
         open: true,
         author: Author::Member,
         hidden: false,
+        left_out: false,
         empty: false,
     }
 }
@@ -179,6 +180,16 @@ fn only_an_open_marked_ticket_someone_inside_wrote_starts() {
             Held::UnknownAuthor,
         ),
         (Ticket { hidden: true, ..base }, Held::HiddenText),
+        (Ticket { left_out: true, ..base }, Held::TextLeftOut),
+        // Nobody can say it is empty.
+        (
+            Ticket {
+                left_out: true,
+                empty: true,
+                ..base
+            },
+            Held::TextLeftOut,
+        ),
         (Ticket { empty: true, ..base }, Held::Empty),
     ];
     for (ticket, held) in cases {

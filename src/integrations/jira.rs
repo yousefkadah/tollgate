@@ -112,12 +112,21 @@ pub async fn issue(connection: &Connection, key: &str) -> laravel::Result<Value>
         let given = json!({ "issueIdOrKey": key, "fields": FIELDS, "responseContentFormat": "markdown" });
         let said = read_only(connection, "getJiraIssue", given, WHAT).await?;
         let among = listed(&said, &["issues"]).unwrap_or_default();
-        return [&said, &said["issue"]]
+        let issue = [&said, &said["issue"]]
             .into_iter()
             .chain(among)
             .find(|issue| is_readable(issue))
-            .cloned()
-            .ok_or_else(unreadable);
+            .ok_or_else(unreadable)?;
+        if leaves_out_the_text(connection, issue) {
+            return Err(laravel::abort_with(
+                422,
+                format!(
+                    "Jira left out the text of {key}, so an agent would get only its title. Open it in Jira, and \
+                     describe the task yourself."
+                ),
+            ));
+        }
+        return Ok(issue.clone());
     }
     let response = connection
         .api()
@@ -243,8 +252,15 @@ fn listed<'a>(said: &'a Value, names: &[&str]) -> Option<&'a [Value]> {
         .map(Vec::as_slice)
 }
 
-/// Whether an issue says everything Tollgate decides by: a title, a text that is text, and
-/// whether it is done. Who wrote it may be missing, and then a person starts it.
+/// Whether `issue` came without its text, instead of saying that it has none. Jira's own API
+/// leaves out only what a project doesn't have. What Atlassian's server leaves out, nobody
+/// documents.
+pub fn leaves_out_the_text(connection: &Connection, issue: &Value) -> bool {
+    connection.signed_in && issue["fields"].get("description").is_none()
+}
+
+/// Whether Tollgate can read what it decides by: a title, a text that is text, and whether the
+/// issue is done. The text or the author may be missing, and then no run starts by itself.
 fn is_readable(issue: &Value) -> bool {
     let fields = &issue["fields"];
     issue["key"].is_string()

@@ -345,9 +345,9 @@ On the **Integrations** page, press **Connect GitHub**. GitHub makes a private a
 - **Bitbucket** takes a token, and so do a Jira server of your own and Datadog's sites for governments. The page opens the right form there. A token works for the others too.
 - **Several accounts of one code host** can be connected side by side, such as your own GitHub and your company's. Each project uses its own.
 
-Jira is connected through Atlassian's server for AI tools, which your company's Atlassian administrator can switch off. Then use a token. If your Tollgate runs on a server, [its guide](SERVER.md#connecting-your-services) says what they have to allow.
+Jira is connected through Atlassian's server for AI tools, which your company's Atlassian administrator can switch off. Then press **Another way** and use a token. If your Tollgate runs on a server, [its guide](SERVER.md#connecting-your-services) says what they have to allow.
 
-Each connection shows whose it is, what it reaches and which projects use it, and Tollgate checks it daily. **Disconnect** first names what stops, and in which projects.
+Each connection shows its account or its address, what it reaches and which projects use it, and Tollgate checks it daily. If one stops working, its card says why and connects it again, the same way or another. **Disconnect** first names what stops, and in which projects.
 
 Then add the project on the Projects page, or from a terminal:
 

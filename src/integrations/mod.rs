@@ -12,7 +12,7 @@ pub mod exports;
 pub mod github_app;
 pub mod jira;
 pub mod marked;
-mod mcp;
+pub mod mcp;
 pub mod pagerduty;
 pub mod provider;
 pub mod reach;

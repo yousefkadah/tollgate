@@ -156,12 +156,13 @@ async fn jira(connection: &Connection) -> Result<Reach, Problem> {
 async fn jira_site(connection: &Connection) -> Result<Reach, Problem> {
     match jira::works(connection).await {
         Ok(true) => Ok(Reach { who: None, what: None }),
-        Ok(false) => Err(Problem::refused(
-            About::Address,
-            "Tollgate can't read what Jira answers. Connect it with a token instead.".to_string(),
-        )),
         Err(Refusal::Unanswered) => Err(Problem::unanswered(connection.provider)),
-        Err(Refusal::NotAllowed | Refusal::Refused(_)) => Err(not_accepted(connection.provider)),
+        Err(Refusal::NotAllowed | Refusal::Refused(Some(403))) => Err(not_accepted(connection.provider)),
+        // It takes the sign-in, and not what Tollgate asks. Atlassian may have changed it.
+        Ok(false) | Err(Refusal::Refused(_)) => Err(Problem::refused(
+            About::Address,
+            "Tollgate can't read what Jira answers. Connect it again, or use a token under Another way.".to_string(),
+        )),
     }
 }
 

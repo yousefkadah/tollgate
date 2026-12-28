@@ -59,6 +59,10 @@ pub async fn store(
     let Some(server) = server_address(named.unwrap_or(GITHUB)) else {
         invalid!(server => "Give only the server's address, such as https://github.example.com.");
     };
+    // Otherwise the person makes an app there whose key Tollgate can't collect.
+    if server != GITHUB && !github_app::answers(&server).await {
+        invalid!(server => github_app::out_of_reach(&server));
+    }
     let here = format!("{}/organizations/{}", form.request().origin(), organization.id);
     let attempt = Attempt::begin(&user, &organization);
     let url = github_app::new_app_url(&server, owner, &attempt.state);
@@ -88,8 +92,9 @@ pub async fn show(
         ));
     };
     session.forget(SESSION_KEY);
-    let Some(app) = github_app::collect(&asked.server, &code).await? else {
-        return Ok(back.with("problem", "GitHub did not hand over the app. Start again."));
+    let app = match github_app::collect(&asked.server, &code).await {
+        Ok(app) => app,
+        Err(problem) => return Ok(back.with("problem", problem)),
     };
     let setup = github_connection::keep(&organization, app).await?;
     Ok(Redirect::to(setup.install_url()))

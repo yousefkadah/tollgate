@@ -63,12 +63,16 @@ pub const GITHUB: &str = "https://github.com";
 /// The API of the GitHub at `server`: everyone's, one GitHub runs for a company at
 /// `ghe.com`, or a server the company runs itself.
 pub fn api_of(server: &str) -> String {
-    let host = server.trim_start_matches("https://");
     if is_run_by_github(server) {
-        format!("https://api.{host}")
+        format!("https://api.{}", host_of(server))
     } else {
         format!("{server}/api/v3")
     }
+}
+
+/// What people call the GitHub at `server`: its address without the front.
+pub fn host_of(server: &str) -> &str {
+    server.trim_start_matches("https://")
 }
 
 fn is_run_by_github(server: &str) -> bool {
@@ -154,10 +158,30 @@ pub fn manifest(here: &str) -> Value {
     })
 }
 
-/// Exchanges the code of the GitHub at `server` for the app it made. `None` when it doesn't
-/// know the code: it works once, for an hour. The app's other secrets are not kept, since
+/// Whether the GitHub at `server` answers at all. One that shows nobody anything who isn't
+/// signed in does too.
+pub async fn answers(server: &str) -> bool {
+    let asked = client::base_url(api_of(server))
+        .configure_transport(no_redirects)
+        .timeout(10.seconds())
+        .get("/meta");
+    asked.await.is_ok()
+}
+
+/// What to tell someone whose browser reaches the GitHub at `server`, and whose Tollgate
+/// doesn't.
+pub fn out_of_reach(server: &str) -> String {
+    format!(
+        "Tollgate can't reach {} from the computer it runs on. Check that computer's connection, its VPN, and that it \
+         trusts the server's certificate.",
+        host_of(server)
+    )
+}
+
+/// Exchanges the code of the GitHub at `server` for the app it made. `Err` says why there is
+/// none: the code works once, for an hour. The app's other secrets are not kept, since
 /// nothing uses them.
-pub async fn collect(server: &str, code: &str) -> laravel::Result<Option<MadeApp>> {
+pub async fn collect(server: &str, code: &str) -> Result<MadeApp, String> {
     let response = client::base_url(api_of(server))
         .configure_transport(no_redirects)
         .timeout(30.seconds())
@@ -165,26 +189,30 @@ pub async fn collect(server: &str, code: &str) -> laravel::Result<Option<MadeApp
         .header("x-github-api-version", "2022-11-28")
         .post("/app-manifests/{code}/conversions")
         .url_parameters([("code", code)])
-        .await?;
-    if !response.successful() {
-        return Ok(None);
-    }
-    let body: Value = response.json()?;
+        // Whoever has the code gets the app's key.
+        .redact_url()
+        .await
+        .map_err(|_| out_of_reach(server))?;
+    let body: Value = response
+        .json()
+        .ok()
+        .filter(|_| response.successful())
+        .unwrap_or_default();
     let text = |key: &str| body[key].as_str().unwrap_or_default().to_string();
     let owner = body["owner"]["login"].as_str().unwrap_or_default().to_string();
     let (id, slug, private_key) = (body["id"].as_u64(), text("slug"), text("pem"));
     // The slug becomes part of an address the person is sent to.
     let readable = !slug.is_empty() && slug.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
-    Ok(match id {
-        Some(id) if readable && !owner.is_empty() && parse_key(&private_key).is_ok() => Some(MadeApp {
+    match id {
+        Some(id) if readable && !owner.is_empty() && parse_key(&private_key).is_ok() => Ok(MadeApp {
             id: id.to_string(),
             page_url: page_url(server, &slug, body["html_url"].as_str()),
             slug,
             owner,
             private_key,
         }),
-        _ => None,
-    })
+        _ => Err("GitHub did not hand over the app. Start again.".to_string()),
+    }
 }
 
 /// Where the app is installed on `owner`, the account at `server` it was made on, asked as

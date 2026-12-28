@@ -10,6 +10,7 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - **Your company's own GitHub connects like github.com does:** a GitHub Enterprise server, or an address that ends in `ghe.com`. It used to take a token.
 - **PagerDuty connects by allowing it there** too, once somebody has told it about your Tollgate. The page says how. Whether your account is in the EU, it finds out by itself.
 - **The Integrations page says what a press does.** An arrow means that it takes you straight to the service. "Set up once" means that the service has to know your Tollgate first.
+- **A connection that stopped working offers both ways on its card:** connect it again, or use a token. And if Tollgate can't reach your company's GitHub, it says so before you make an app there.
 - **Tokens still work.** What you connected with one stays as it is. Bitbucket, a Jira server of your own and Datadog's sites for governments take nothing else.
 - Jira goes through Atlassian's server for AI tools, because Atlassian lets apps without a secret in only there. A company's administrator can switch that off. Tollgate searches, reads and comments on issues there, and nothing more.
 - So far these were tried only with stand-ins that answer as each service does, not with real accounts.

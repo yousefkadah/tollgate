@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use crate::actions::{github_connection, journal, people, policy_repository, projects};
 use crate::integrations::accounts::{self, account_in, listed, together};
+use crate::integrations::mcp::Refusal;
 use crate::integrations::reach::{self, About, Problem, Reach};
 use crate::integrations::sign_in::{self, Service, Tokens};
 use crate::integrations::{Connection, TicketSource, jira, pagerduty, sentry};
@@ -699,20 +700,7 @@ impl Attempt {
         }
         match reach::ask(&connection).await {
             Ok(reach) => note(&mut settings, &reach),
-            Err(problem) if problem.about == About::Token => {
-                let check = match provider {
-                    Provider::Jira => {
-                        "Allow everything Atlassian's page asks for. If that doesn't help, someone switched off its \
-                         server for AI tools (Rovo MCP) in your company's Atlassian settings."
-                    }
-                    Provider::Datadog => "Check that your account may see monitors.",
-                    _ => "Check that your account may, and that the app was given the permissions.",
-                };
-                return Ok(Err(format!(
-                    "{} signed you in, but doesn't let Tollgate do what it needs. {check}",
-                    provider.label()
-                )));
-            }
+            Err(problem) if problem.about == About::Token => return Ok(Err(kept_out(provider))),
             Err(problem) => return Ok(Err(problem.says)),
         }
         made(&mut settings);
@@ -733,9 +721,10 @@ impl Attempt {
     /// The Jira site they let Tollgate use: the one they named, or the only one. `Err` says why
     /// it is neither.
     async fn site(&self, access: &str) -> Result<String, String> {
-        let sites = jira::sites(access)
-            .await
-            .map_err(|_| "Atlassian didn't say which Jira you use. Connect it again in a moment.".to_string())?;
+        let sites = jira::sites(access).await.map_err(|refusal| match refusal {
+            Refusal::Unanswered => "Atlassian didn't say which Jira you use. Connect it again in a moment.".to_string(),
+            Refusal::NotAllowed | Refusal::Refused(_) => kept_out(Provider::Jira),
+        })?;
         let named = |sites: &[String]| {
             let hosts = sites.iter().map(|site| site.trim_start_matches("https://").to_string());
             together(&hosts.collect::<Vec<_>>())
@@ -747,7 +736,8 @@ impl Attempt {
             ),
             (Some(wanted), _) if sites.contains(wanted) => Ok(wanted.clone()),
             (Some(wanted), _) => Err(format!(
-                "You let Tollgate use {}, not {}. Connect it again, and choose that one there.",
+                "You let Tollgate use {}, not {}. Connect it again and choose that one there, or change the address \
+                 under Another way.",
                 named(&sites),
                 named(std::slice::from_ref(wanted))
             )),
@@ -758,4 +748,20 @@ impl Attempt {
             )),
         }
     }
+}
+
+/// What to tell someone whom `provider` signed in and then didn't let Tollgate work for.
+fn kept_out(provider: Provider) -> String {
+    let check = match provider {
+        Provider::Jira => {
+            "Allow everything Atlassian's page asks for. If that doesn't help, someone switched off its server for AI \
+             tools (Rovo MCP) in your company's Atlassian settings. Then use a token, under Another way."
+        }
+        Provider::Datadog => "Check that your account may see monitors.",
+        _ => "Check that your account may, and that the app was given the permissions.",
+    };
+    format!(
+        "{} signed you in, but doesn't let Tollgate do what it needs. {check}",
+        provider.label()
+    )
 }

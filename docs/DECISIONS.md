@@ -1826,11 +1826,11 @@ So we read again what each service asks of an app that can't keep a secret. Toll
 
 **Jira is asked through Atlassian's server for AI tools.** Atlassian's ordinary sign-in insists on a secret. This server takes an app in by itself, and what a person allows there works nowhere else. Tollgate has it do three things: search issues, read one, and comment on one. It asks for the permissions for these on Jira, and for none that deletes. A person with several Jira sites says which one. Without that, the only one counts, and never a guess.
 
-**What that server answers isn't documented, so nothing is guessed from it.** Who wrote an issue and what it hides decide whether a run may start by itself (0066). An issue whose title, text or state can't be read is refused, instead of being taken for an empty one. One that leaves out its text, or who wrote it, waits for a person. When someone connects, Tollgate searches once, and keeps nothing it couldn't read. Atlassian's users report that the server refuses some calls by mistake, so a question is asked again. A comment is asked for once, because it may be there in spite of the refusal.
+**What that server answers isn't documented, so nothing is guessed from it.** Who wrote an issue and what it hides decide whether a run may start by itself (0066). An issue whose title, text or state can't be read is refused, instead of being taken for an empty one. One that comes without its text starts no run, because an agent would get only its title. One that doesn't say who wrote it waits for a person. When someone connects, Tollgate searches once, and keeps nothing it couldn't read. Atlassian's users report that the server refuses some calls by mistake, so a question is asked again. A comment is asked for once, because it may be there in spite of the refusal.
 
 **PagerDuty signs people in without a secret too**, once somebody has told it about Tollgate, as at GitLab, Linear, Sentry and Azure DevOps (0069). It says itself which region an account is in, so nobody is asked.
 
-**A GitHub Enterprise server, and a company's address at ghe.com, make a private app like github.com does** (0062). The page asks for the address first. Tollgate keeps which GitHub made the app until its repositories are chosen, and signs in there with the app's own key.
+**A GitHub Enterprise server, and a company's address at ghe.com, make a private app like github.com does** (0062). The page asks for the address first. Tollgate first asks whether that server answers it, so that nobody makes an app whose key it can't collect. It keeps which GitHub made the app until its repositories are chosen, and signs in there with the app's own key.
 
 **Atlassian says where people sign in, and is believed only about its own servers.** The person logs in at one of these addresses, and what keeps them signed in is sent to another. The trust core's `connect::is_at` decides about each, also at every renewal.
 
@@ -1838,7 +1838,7 @@ So we read again what each service asks of an app that can't keep a secret. Toll
 
 **An ID that Tollgate comes with counts only where it fits.** Its owner can now register it once with GitLab, Linear, Sentry, PagerDuty and Azure DevOps, and then one press is enough there as well. PagerDuty reviews such an app first, and an administrator of each account installs it once. These services send people only to the addresses they were told. GitLab and Linear compare the port, so theirs fits `http://localhost:8000` alone. Anywhere else the page asks for an app of one's own, instead of sending the person to an error page. An operator's own `TOLLGATE_*_APP_ID` counts everywhere.
 
-**A press says where it leads.** With an arrow it goes straight to the service. Where something has to be set up or chosen first, the tile says so. A token still works everywhere, one press further away. Whoever connected with one keeps it (STABLE.md), and Bitbucket, a Jira server of one's own and Datadog's sites for governments take nothing else.
+**A press says where it leads.** With an arrow it goes straight to the service. Where something has to be set up or chosen first, the tile says so. A token still works everywhere, one press further away, also from the card of a connection that stopped. Whoever connected with one keeps it (STABLE.md), and Bitbucket, a Jira server of one's own and Datadog's sites for governments take nothing else.
 
 We decided against:
 

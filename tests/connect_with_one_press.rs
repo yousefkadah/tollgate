@@ -157,6 +157,13 @@ fn issue(key: &str, description: &str, account: Option<&str>) -> Value {
     })
 }
 
+/// An issue whose text isn't mentioned at all.
+fn without_text(key: &str) -> Value {
+    let mut issue = issue(key, "", Some("atlassian"));
+    issue["fields"].as_object_mut().unwrap().remove("description");
+    issue
+}
+
 /// One tool's answer as an event stream, which is how the server prefers to send it.
 fn event(id: &Value, result: Value) -> FakeResponse {
     let message = json!({ "jsonrpc": "2.0", "id": id, "result": result });
@@ -270,6 +277,7 @@ impl Atlassian {
                                 issue("ENG-7", "They should not be.", Some("atlassian")),
                                 issue("ENG-8", "From a customer.", Some("customer")),
                                 issue("ENG-9", "Nobody says who.", None),
+                                without_text("ENG-10"),
                             ]),
                             false => json!([]),
                         };
@@ -285,6 +293,12 @@ impl Atlassian {
                             Some("atlassian"),
                         )),
                     ),
+                    "getJiraIssue" if given["issueIdOrKey"] == "ENG-10" => event(&id, said(without_text("ENG-10"))),
+                    "getJiraIssue" if given["issueIdOrKey"] == "ENG-11" => {
+                        let mut empty = without_text("ENG-11");
+                        empty["fields"]["description"] = Value::Null;
+                        event(&id, said(empty))
+                    }
                     "getJiraIssue" => {
                         let refused = json!({ "error": true, "message": SECRET, "statusCode": 404 });
                         event(
@@ -431,8 +445,8 @@ async fn a_site_a_person_didnt_name_is_never_connected(app: Application) -> lara
         .await
         .assert_session_has(
             "problem",
-            "You let Tollgate use acme.atlassian.net, not initech.atlassian.net. Connect it again, and choose that \
-             one there.",
+            "You let Tollgate use acme.atlassian.net, not initech.atlassian.net. Connect it again and choose that one \
+             there, or change the address under Another way.",
         );
     assert!(stored(&organization, Provider::Jira).await?.is_none());
 
@@ -514,19 +528,40 @@ async fn tickets_are_read_and_answered_through_atlassians_server(app: Applicatio
     let listed = marked::list(&connection, "eng", &["Tollgate"]).await?;
     let found: Vec<(&str, Author, bool)> = listed
         .iter()
-        .map(|one| (one.ticket.reference.as_str(), one.author, one.open))
+        .map(|one| (one.ticket.reference.as_str(), one.author, one.left_out))
         .collect();
     assert_eq!(
         found,
         [
-            ("ENG-7", Author::Member, true),
-            ("ENG-8", Author::Outsider, true),
-            ("ENG-9", Author::Unknown, true),
+            ("ENG-7", Author::Member, false),
+            ("ENG-8", Author::Outsider, false),
+            ("ENG-9", Author::Unknown, false),
+            ("ENG-10", Author::Member, true),
         ]
     );
+    assert!(listed.iter().all(|one| one.open));
 
     let refused = tickets::fetch(&connection, "ENG-404").await.err().unwrap().to_string();
     assert_eq!(refused, "Jira refused to show the issue.");
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn an_issue_whose_text_is_left_out_isnt_taken_for_an_empty_one(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let _atlassian = Atlassian::new();
+    with_jira(&app, &organization, &person).await?;
+    let connection = Connection::for_organization(organization.id, Provider::Jira).await?;
+
+    let refused = tickets::fetch(&connection, "ENG-10").await.err().unwrap().to_string();
+    assert_eq!(
+        refused,
+        "Jira left out the text of ENG-10, so an agent would get only its title. Open it in Jira, and describe the \
+         task yourself."
+    );
+    // One that says it has none is as good as its title.
+    let ticket = tickets::fetch(&connection, "ENG-11").await?;
+    assert_eq!(ticket.agent_text(), "Fees are doubled at midnight");
     Ok(())
 }
 
@@ -570,6 +605,37 @@ async fn a_server_that_is_down_ends_no_sign_in(app: Application) -> laravel::Res
     // Someone took the access back, or an administrator did.
     let ended = "Jira ended Tollgate's sign-in. Connect it again on the Integrations page.";
     assert_eq!(check(403).await?, (true, json!(ended)));
+    // It knows the person, and no longer what Tollgate asks. Signing in alone may not help.
+    let changed = "Tollgate can't read what Jira answers. Connect it again, or use a token under Another way.";
+    assert_eq!(check(422).await?, (true, json!(changed)));
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn a_company_that_switched_the_server_off_is_told_about_the_token(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    for (refuses_with, says) in [
+        (
+            403,
+            "Jira signed you in, but doesn't let Tollgate do what it needs. Allow everything Atlassian's page asks \
+             for. If that doesn't help, someone switched off its server for AI tools (Rovo MCP) in your company's \
+             Atlassian settings. Then use a token, under Another way.",
+        ),
+        (
+            503,
+            "Atlassian didn't say which Jira you use. Connect it again in a moment.",
+        ),
+    ] {
+        let atlassian = Atlassian::new();
+        let started = press(&app, &organization, &person, json!({ "provider": "jira" })).await;
+        let state = query(&there(&started), "state");
+        *atlassian.mistakes.lock().unwrap() = vec![refuses_with; 8];
+        come_back(&app, &started, &person, &format!("code=the-code&state={state}"))
+            .await
+            .assert_redirect_to("/integrations")
+            .assert_session_has("problem", says);
+        assert!(stored(&organization, Provider::Jira).await?.is_none());
+    }
     Ok(())
 }
 

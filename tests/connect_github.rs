@@ -23,6 +23,7 @@ use laravel::time::ToSpan;
 use serde_json::Value;
 
 use common::member;
+use common::spans::Spans;
 
 const HOST: &str = "localhost:8000";
 
@@ -612,6 +613,8 @@ fn companys_own(api: &'static str, page: &'static str) -> HttpFake {
             &format!("{api}/app/installations/99/access_tokens"),
             json!({ "token": "ghs_installation" }),
         )
+        // It shows nobody anything who isn't signed in.
+        .with(&format!("{api}/meta"), 401)
         .prevent_stray_requests()
 }
 
@@ -724,6 +727,85 @@ async fn an_app_is_only_made_at_a_servers_plain_address(app: Application) -> lar
         assert!(url.starts_with("https://github.com/settings/apps/new?state="), "{url}");
     }
     github.http.assert_nothing_sent();
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn no_app_is_made_at_a_github_tollgate_cant_reach(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    // The person's browser may reach it all the same.
+    let _http = client::fake()
+        .with("github.example.com/*", client::failed_connection())
+        .prevent_stray_requests();
+    start_at(&app, &organization, &person, "https://github.example.com")
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["server"])
+        .assert_see(OUT_OF_REACH);
+    Ok(())
+}
+
+const OUT_OF_REACH: &str = "Tollgate can't reach github.example.com from the computer it runs on. Check that computer's \
+                            connection, its VPN, and that it trusts the server's certificate.";
+
+#[laravel::test(app = common::app)]
+async fn a_github_that_falls_silent_meanwhile_leads_to_no_error_page(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let spans = Spans::default();
+    let _capture = spans.capture();
+    for (conversion, says) in [
+        (client::failed_connection(), OUT_OF_REACH),
+        // Something in front of it answers for it.
+        (
+            client::response()
+                .status(200)
+                .body("<h1>Sign in to the VPN</h1>")
+                .into(),
+            "GitHub did not hand over the app. Start again.",
+        ),
+    ] {
+        let _http = client::fake()
+            .with("github.example.com/api/v3/meta", 200)
+            .with("github.example.com/api/v3/app-manifests/*", conversion)
+            .prevent_stray_requests();
+        let started = start_at(&app, &organization, &person, "https://github.example.com").await;
+        come_back(&app, &started, &organization, &person, &code_for(&started))
+            .await
+            .assert_redirect_to("/integrations")
+            .assert_session_has("problem", says);
+        assert_eq!(setups().await?, 0);
+    }
+    let logged = spans.text();
+    assert!(logged.contains("github.example.com"), "the calls are traced");
+    assert!(!logged.contains("the-code"), "whoever has the code gets the app's key");
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn an_app_waits_while_its_github_doesnt_answer(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let http = companys_own(
+        "github.example.com/api/v3",
+        "https://github.example.com/github-apps/tollgate-ab12cd",
+    );
+    let started = start_at(&app, &organization, &person, "https://github.example.com").await;
+    come_back(&app, &started, &organization, &person, &code_for(&started)).await;
+    drop(http);
+
+    for answer in [client::failed_connection(), 503.into()] {
+        let _http = client::fake()
+            .with("github.example.com/*", answer)
+            .prevent_stray_requests();
+        app.get(installation_path(&organization))
+            .acting_as(&person)
+            .await
+            .assert_redirect_to("/integrations")
+            .assert_session_has(
+                "problem",
+                "github.example.com didn't say where the app is installed. Press \"I already chose them\" in a moment.",
+            );
+        assert_eq!(setups().await?, 1, "nothing has to be done again");
+    }
     Ok(())
 }
 

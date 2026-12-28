@@ -38,7 +38,9 @@ export default function Connected({
     const named = beside && row.account !== null;
     const name = named ? `${service} as ${row.account}` : service;
     const problem = problemOf(row);
-    const { connect, error } = useConnect({ provider, organization, row, onePress, open });
+    const { connect, straight, error } = useConnect({ provider, organization, row, onePress, open });
+    // What just went wrong says more than what did before.
+    const wrong = error ?? problem;
     const github = provider === 'github';
     const host = github || families[0].services.includes(provider);
     // GitHub's app has no token, and signs in with its own key.
@@ -82,9 +84,9 @@ export default function Connected({
                     </Link>
                 )}
             </div>
-            {(problem ?? error) && (
+            {wrong && (
                 <p role="alert" className="mt-4 text-sm text-stop">
-                    {problem ?? error}
+                    {wrong}
                 </p>
             )}
             <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
@@ -118,6 +120,12 @@ export default function Connected({
                             <span className="sr-only"> {name}</span>
                         </button>
                     ))}
+                {problem && !github && straight && (
+                    <button type="button" onClick={() => open(provider, row)} className={plain}>
+                        Another way
+                        <span className="sr-only"> to connect {name}</span>
+                    </button>
+                )}
                 {settings.manage_url && (
                     <a href={settings.manage_url} className={plain}>
                         Change repositories
