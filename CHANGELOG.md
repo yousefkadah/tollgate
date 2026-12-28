@@ -57,6 +57,7 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - The agents of a team on your Claude plan say how much of it is used while they work, and stop at your share. So far only a Claude Code with someone beside it did.
 - What an AI writes is laid out for reading, with its titles, lists and code. Nothing in it can be clicked, and hidden characters show.
 - The list of runs counts a run that waits for you to start your Claude Code under "Waiting for a person". It used to say "In progress".
+- For development without a sandbox: a check that takes too long now ends with everything it started, on Ubuntu 24.04 too.
 - The database gets new tables, so run `./tollgate migrate` when you upgrade.
 
 ## 1.3.0 (December 2026)

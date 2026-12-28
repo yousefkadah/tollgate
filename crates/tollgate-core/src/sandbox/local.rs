@@ -109,8 +109,9 @@ impl LocalSandbox {
 fn kill_group(child: &mut Child) {
     #[cfg(unix)]
     {
-        let _ = Command::new("kill")
-            .args(["-s", "KILL", "--", &format!("-{}", child.id())])
+        // The shell's, because the program `kill` of some systems refuses the number of a group.
+        let _ = Command::new("sh")
+            .args(["-c", "kill -s KILL -- \"$0\"", &format!("-{}", child.id())])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();
