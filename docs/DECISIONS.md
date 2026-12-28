@@ -1816,7 +1816,7 @@ See THREAT-MODEL.md, T64.
 
 ## 0116 One press connects Jira, Datadog and a GitHub of one's own
 
-**Decided:** December 2026. Changes 0062 and 0069.
+**Decided:** December 2026. Changes 0062 and 0069. Sentry, and what happens with several Jira sites, have changed since: see 0117.
 
 The owner asked that no integration needs a token copied by hand: Tollgate opens the service, the person allows it there and comes back. 0069 had built that way and stopped a step short of it. A service has to know an app before anyone can allow it, and nobody had told any of them about Tollgate, so each person had to do that first. Jira, Datadog, PagerDuty and a GitHub of one's own took only a token.
 
@@ -1850,5 +1850,34 @@ We decided against:
 No dependency was added. The database keeps the page of an app that a GitHub made.
 
 **Trade-off:** a signed-in Jira depends on a server that Atlassian can change, and that a company's administrator can switch off. On a server with an address of its own, that administrator has to allow the address first. A token goes to Jira's own API and depends on neither.
+
+See THREAT-MODEL.md, T38 and T65.
+
+## 0117 Sentry sends people back, and Tollgate asks which of several places it may use
+
+**Decided:** December 2026. Changes 0069 and 0116.
+
+The owner registered Tollgate with Sentry, so its public ID ships in `sign_in::BUILT_IN`. Connecting Sentry is one press now, with nothing to set up first.
+
+**On a computer of one's own, Sentry sends the person back.** 0069 had them allow a short code, because Sentry sends people only to addresses an app was told. It takes `http://localhost` and `http://127.0.0.1` with any port for one registered without a port, so Tollgate's own app has both. It can't know the address of somebody's server, so there the code stays, already filled in. The code stays as well for an operator's `TOLLGATE_SENTRY_APP_ID`, for an app somebody made, and for a Sentry server of one's own: nobody told those where to send people, and they work as before (STABLE.md).
+
+**What a person allows at Sentry is for every organization they are in.** Until now Tollgate took it that they choose one there. They don't, so whoever was in two couldn't connect Sentry by signing in at all. 0116 told people with several Jira sites to start again and to type which one. Both were wrong for the same people: those with an organization of their own and one at work.
+
+**So Tollgate asks, after they allowed it and before anything is connected.** They come back to the Integrations page and press the one it may use. The trust core's `connect::place` decides what a sign-in is used for: the place that is meant, or the only one if nobody said. Meant is the Jira site a person named, or the Sentry organization of a connection that stopped, so connecting that again asks nothing. If the place that is meant isn't among those they allowed, the page names it and asks. For a connection that works, the page asks again, which is how to change to another one.
+
+**The question counts as the sign-in does** (0069): for the session, the person and the organization that started it, within the hour, and only for a place the service listed. The answer from the service counts once, also while the question is open. Meanwhile the access waits in the session, encrypted, because a session is stored as it is. An answer or Cancel removes it.
+
+**The names are other people's words.** Anyone can call an organization what they like, and two can have the same name. So each shows its address beside its name, and one whose name hides something shows only its address.
+
+We decided against:
+
+- **Asking for the organization first.** Most people have one, and few know the name in its address by heart.
+- **Connecting all of them.** Tollgate would read more than the person meant.
+
+**Seen at the real Sentry:** its page names Tollgate and asks for reading alone. It accepts the addresses on one's own computer and refuses any other. The rest was tried with stand-ins, after Sentry's public source: nobody has allowed it and come back yet.
+
+No dependency was added, and the database is unchanged.
+
+**Trade-off:** the app belongs to the owner's account at Sentry. If it is deleted there, nobody can connect with it, or renew a connection made with it, until Tollgate ships another. An operator's own ID doesn't depend on that, nor does a token.
 
 See THREAT-MODEL.md, T38 and T65.

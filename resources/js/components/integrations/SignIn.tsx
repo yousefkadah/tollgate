@@ -6,7 +6,7 @@ import { copyText } from '../copy';
 import DraftNote from '../helper/DraftNote';
 import { Icon } from '../icons';
 import { Field, Step } from './fields';
-import { type IntegrationRow, services } from './services';
+import { type IntegrationRow, type OnePress, services } from './services';
 import { isOwnServer } from './ways';
 
 interface Next {
@@ -65,16 +65,27 @@ function Allow({ name, next, again }: { name: string; next: Next; again: () => v
     const [error, setError] = useState<string | null>(null);
     useEffect(() => {
         if (error) return;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let left = false;
+        // One question at a time: the code works once, so a second one in between would fail.
+        const wait = () => {
+            timer = setTimeout(() => void ask(), (next.every ?? 5) * 1000);
+        };
         const ask = async () => {
             try {
                 const answer = await send('PUT', '/integrations/sign-in', `${name} could not be asked.`, {});
-                if (answer.connected) router.visit('/integrations');
+                if (left) return;
+                if (answer.allowed) router.visit('/integrations');
+                else wait();
             } catch (problem) {
                 setError(words(problem));
             }
         };
-        const timer = setInterval(() => void ask(), (next.every ?? 5) * 1000);
-        return () => clearInterval(timer);
+        wait();
+        return () => {
+            left = true;
+            clearTimeout(timer);
+        };
     }, [error, name, next.every]);
     return (
         <div className="flex-1 space-y-5 p-5 text-center">
@@ -114,8 +125,8 @@ interface Asking {
     /** The connection it renews. */
     renews: number | undefined;
     settings: Partial<IntegrationRow['settings']>;
-    /** Whether the service's own cloud knows Tollgate, or takes it in by itself. */
-    onePress: boolean;
+    /** Set where the service's own cloud knows Tollgate, or takes it in by itself. */
+    onePress: OnePress | undefined;
     /** Where the service sends the person back to. */
     comesBackTo: string;
     drafted: boolean;
@@ -202,17 +213,19 @@ function Steps({ provider, organization, renews, settings, onePress, comesBackTo
 
     const there = how.on ?? name;
     const everyone = Boolean(asks?.everyone && !asks.found);
-    // Someone with several sites says which. The sign-in finds the only one by itself.
-    const several = Boolean(asks?.everyone && asks.found);
+    // Where a sign-in finds the address, the known one counts only for a connection that stopped, or
+    // as the setup helper filled it in. Who changes one that works may want another.
+    const known = drafted || settings.problem ? settings.url : undefined;
     // Tollgate's app at a service's cloud is unknown to a server of someone's own.
     const app = !onePress || isOwnServer(provider, address) ? how.app : undefined;
+    const byCode = app ? how.code : onePress === 'code';
     const go = async (event: FormEvent) => {
         event.preventDefault();
         setBusy(true);
         setError(null);
         try {
             const started = await signIn(organization, provider, {
-                url: address.trim() || undefined,
+                url: (asks?.found ? known : address.trim()) || undefined,
                 client_id: app ? clientId.trim() : undefined,
                 integration_id: renews,
             });
@@ -235,17 +248,16 @@ function Steps({ provider, organization, renews, settings, onePress, comesBackTo
             inputMode="url"
             autoComplete="off"
             required={everyone}
-            hint={several ? 'Leave it empty if you have only one.' : undefined}
         />
     );
-    const first = everyone || several ? 2 : 1;
+    const first = everyone ? 2 : 1;
     return (
         <form onSubmit={(event) => void go(event)} className="flex flex-1 flex-col">
             <div className="flex-1 space-y-6 p-5">
                 {drafted && <DraftNote next={`Check it, then press Continue on ${there}.`} />}
                 <ol className="space-y-6">
-                    {(everyone || several) && (
-                        <Step number={1} title={several ? `Which ${name}?` : 'Where is it?'}>
+                    {everyone && (
+                        <Step number={1} title="Where is it?">
                             {place}
                         </Step>
                     )}
@@ -284,7 +296,7 @@ function Steps({ provider, organization, renews, settings, onePress, comesBackTo
                     )}
                     <Step
                         number={first + (app ? 2 : 0)}
-                        title={how.code ? `Allow Tollgate on ${there}` : `Allow Tollgate on ${there}, and come back`}
+                        title={byCode ? `Allow Tollgate on ${there}` : `Allow Tollgate on ${there}, and come back`}
                     >
                         <p className="text-sm text-muted">
                             {there} asks you to log in and say yes. There is no token to copy, and you can take it back

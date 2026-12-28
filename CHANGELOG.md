@@ -6,7 +6,8 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 **Connect more services with one press**
 
-- **Jira and Datadog connect with one press.** Tollgate opens them, you allow it there, and you come back connected. There is no token to make or copy, and nothing to set up first. For Datadog you press the address you use. If you have several Jira sites, you say which one.
+- **Jira, Sentry and Datadog connect with one press.** Tollgate opens them, you allow it there, and you come back connected. There is no token to make or copy, and nothing to set up first. For Datadog you press the address you use. On a server, Sentry shows a short code to allow instead of sending you back.
+- **If you have several Jira sites, or are in several Sentry organizations, Tollgate asks which one it may use,** and connects nothing before you say so. Until now, someone in several Sentry organizations couldn't connect it without a token.
 - **Your company's own GitHub connects like github.com does:** a GitHub Enterprise server, or an address that ends in `ghe.com`. It used to take a token.
 - **PagerDuty connects by allowing it there** too, once somebody has told it about your Tollgate. The page says how. Whether your account is in the EU, it finds out by itself.
 - **The Integrations page says what a press does.** An arrow means that it takes you straight to the service. "Set up once" means that the service has to know your Tollgate first.

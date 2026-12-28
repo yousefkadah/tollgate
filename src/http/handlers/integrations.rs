@@ -5,6 +5,7 @@ use tollgate_core::solo::Source;
 
 use crate::actions::connections::{self, Answered, NotKept, Place};
 use crate::actions::github_connection;
+use crate::http::handlers::integration_sign_ins;
 use crate::integrations::reach::{self, About};
 use crate::integrations::{accounts, datadog, sentry, sign_in};
 use crate::models::{
@@ -57,7 +58,11 @@ pub fn names_an_organization(url: &str) -> bool {
         || url.ends_with(".visualstudio.com")
 }
 
-pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
+pub async fn index(
+    Authenticated(user): Authenticated<User>,
+    session: Session,
+    request: Request,
+) -> laravel::Result<Page> {
     let origin = request.origin();
     let mut managed = Vec::new();
     for membership in Membership::of(&user).await? {
@@ -117,15 +122,23 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
         }));
     }
 
+    // Which of several places they allowed, while they haven't said yet.
+    let question = integration_sign_ins::asking(&session, &user)
+        .await?
+        .filter(|(_, organization)| managed.iter().any(|one| one.id == organization.id))
+        .and_then(|(attempt, _)| attempt.question());
+
     Ok(inertia::render(
         "Integrations/Index",
         props! {
             organizations => managed,
             integrations,
             github_setups,
+            question,
             adds_projects,
             without_account,
-            // The services Tollgate needs no app's ID for, so connecting them is one press.
+            // The services Tollgate needs no app's ID for, so connecting them is one press,
+            // and whether they send the person back or show a code.
             one_press => sign_in::one_press(&origin),
             // What to tell the others, where they ask for it.
             comes_back_to => sign_in::all_come_back_to(&origin),

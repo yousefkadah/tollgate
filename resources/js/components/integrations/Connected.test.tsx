@@ -2,9 +2,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test } from 'vite-plus/test';
 
 import Connected from './Connected';
-import type { IntegrationRow } from './services';
+import type { IntegrationRow, OnePress } from './services';
 
-const card = (provider: string, settings: IntegrationRow['settings'], onePress = true) => {
+const card = (provider: string, settings: IntegrationRow['settings'], onePress: OnePress | null = 'back') => {
     const row: IntegrationRow = {
         id: 1,
         organization_id: 1,
@@ -15,7 +15,7 @@ const card = (provider: string, settings: IntegrationRow['settings'], onePress =
         uses: { projects: [], rules: null },
     };
     return renderToStaticMarkup(
-        <Connected row={row} onePress={onePress} addsProjects={false} beside={false} open={() => {}} />,
+        <Connected row={row} onePress={onePress ?? undefined} addsProjects={false} beside={false} open={() => {}} />,
     );
 };
 
@@ -29,7 +29,7 @@ test('a connection that stopped offers the token too, where one press goes strai
     expect(stopped).toContain('Another way');
     // Here the press opens the panel, which has both ways.
     expect(card('jira', { url: 'https://jira.example.com', problem })).not.toContain('Another way');
-    expect(card('pagerduty', { problem }, false)).not.toContain('Another way');
+    expect(card('pagerduty', { problem }, null)).not.toContain('Another way');
 });
 
 test('a connection that works is changed in one place', () => {

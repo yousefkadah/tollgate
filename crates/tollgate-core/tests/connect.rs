@@ -1,9 +1,10 @@
 //! Acceptance: an answer from a code host connects it only for whoever started that
 //! connection, an app counts only on the account it was made on, an account carries only
-//! the repositories it may, and a service names only its own pages for signing in.
+//! the repositories it may, and a service names only its own pages for signing in. A sign-in
+//! that reaches several places is used for none that its person didn't mean.
 
 use tollgate_core::connect::{
-    ANSWER_SECONDS, Account, Answer, Attempt, Mismatch, Repository, accept, carries, counts, is_at,
+    ANSWER_SECONDS, Account, Answer, Attempt, Mismatch, Repository, accept, carries, counts, is_at, place,
 };
 
 const ATTEMPT: Attempt<'static> = Attempt {
@@ -158,4 +159,19 @@ fn a_service_names_only_pages_of_its_own() {
         assert!(!own(address), "{address:?}");
     }
     assert!(!is_at("https://example.org/", ""));
+}
+
+#[test]
+fn a_sign_in_is_used_for_the_place_that_is_meant() {
+    assert_eq!(place(&["acme", "globex"], Some("globex")), Some("globex"));
+    assert_eq!(place(&["acme"], None), Some("acme"));
+    // Several, and nobody said which.
+    assert_eq!(place(&["acme", "globex"], None), None);
+    // Another one than was meant, although it is the only one.
+    assert_eq!(place(&["acme"], Some("globex")), None);
+    for unlike in ["Acme", "acme ", "acme/", ""] {
+        assert_eq!(place(&["acme"], Some(unlike)), None, "{unlike:?}");
+    }
+    assert_eq!(place(&[], None), None);
+    assert_eq!(place(&[], Some("acme")), None);
 }

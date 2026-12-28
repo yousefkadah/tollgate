@@ -971,13 +971,13 @@ async fn sentry_is_connected_with_a_code_it_already_filled_in(app: Application) 
             .json(json!({}))
             .await
     };
-    assert_eq!(ask().await.assert_ok().json(), json!({ "connected": false }));
+    assert_eq!(ask().await.assert_ok().json(), json!({ "allowed": false }));
     assert!(stored(&organization, Provider::Sentry).await?.is_none());
 
     *services.waiting.lock().unwrap() = None;
-    assert_eq!(ask().await.assert_ok().json(), json!({ "connected": true }));
+    assert_eq!(ask().await.assert_ok().json(), json!({ "allowed": true }));
     let kept = stored(&organization, Provider::Sentry).await?.unwrap();
-    // Which organization they chose there is asked of Sentry.
+    // Which organization they are in is asked of Sentry.
     assert_eq!(kept.settings["organization"], json!("acme"));
     assert_eq!(kept.settings["who"], json!("acme"));
 

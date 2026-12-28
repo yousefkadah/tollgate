@@ -14,6 +14,9 @@
 //!
 //! Some services say themselves where their sign-in is. They are believed only about their
 //! own servers ([`is_at`]).
+//!
+//! A sign-in can reach several places at once, such as a person's own organization and their
+//! company's. It is used for the one that is meant, and never for a guess ([`place`]).
 
 /// How long the host's code works, and so how long an answer is waited for.
 pub const ANSWER_SECONDS: i64 = 3600;
@@ -74,6 +77,16 @@ pub fn is_at(address: &str, domain: &str) -> bool {
         && (host == domain || below)
         && host.split('.').all(|part| !part.is_empty() && part.bytes().all(plain))
         && rest.bytes().all(|b| b.is_ascii_graphic() && b != b'\\')
+}
+
+/// Which of the places that a sign-in `reached` it is used for: the one that is `meant`, or the
+/// only one if nobody said. Where there is none, its person has to say which.
+pub fn place<'a>(reached: &[&'a str], meant: Option<&str>) -> Option<&'a str> {
+    match (meant, reached) {
+        (Some(meant), _) => reached.iter().copied().find(|place| *place == meant),
+        (None, [only]) => Some(only),
+        (None, _) => None,
+    }
 }
 
 /// An account an organization connected at a host.

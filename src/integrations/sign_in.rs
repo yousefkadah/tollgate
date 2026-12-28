@@ -2,8 +2,9 @@
 //! service's own page, as OAuth 2 describes it for apps that can't keep a secret.
 //!
 //! Tollgate is open source, so its apps have no secret. A sign-in is bound to a value
-//! that never leaves the server instead (PKCE), or to a code the service hands out
-//! (Sentry's device flow). Bitbucket insists on a secret, and still takes a token.
+//! that never leaves the server instead (PKCE), or to a code the service hands out (the
+//! device flow, for Sentry where it can't send people back). Bitbucket insists on a secret,
+//! and still takes a token.
 //!
 //! A service has to know an app before anyone can allow it. Jira and Datadog take Tollgate
 //! in by themselves, anew each time someone connects them. At the others a person told them
@@ -33,7 +34,11 @@ use crate::models::{Integration, Provider};
 const BUILT_IN: [(Provider, Option<&str>); 5] = [
     (Provider::Gitlab, None),
     (Provider::Linear, None),
-    (Provider::Sentry, None),
+    // Sends people back to `localhost` and `127.0.0.1` only, on any port.
+    (
+        Provider::Sentry,
+        Some("069ca64c19ce7e8a530ff74c54b9065d10c5acd9a5591d869556288b7e0c5f47"),
+    ),
     (Provider::AzureDevops, None),
     (Provider::Pagerduty, None),
 ];
@@ -67,7 +72,7 @@ pub struct Service {
     pub url: Option<String>,
     authorize: String,
     token: String,
-    /// Where a code is handed out, for a service that takes those instead.
+    /// Where a code is handed out, for a service that takes those too.
     device: Option<String>,
     /// Where Tollgate introduces itself, at a service that takes apps in by itself.
     register: Option<String>,
@@ -190,7 +195,11 @@ impl Service {
                 let host = at("https://sentry.io");
                 Service {
                     device: Some(format!("{host}/oauth/device/code/")),
-                    ..service("", &format!("{host}/oauth/token/"), "org:read project:read event:read")
+                    ..service(
+                        &format!("{host}/oauth/authorize/"),
+                        &format!("{host}/oauth/token/"),
+                        "org:read project:read event:read",
+                    )
                 }
             }
             Provider::Pagerduty => service(
@@ -278,19 +287,28 @@ impl Service {
             .map(str::trim)
             .filter(|given| !given.is_empty())
             .map(String::from)
-            .or_else(|| {
-                let cloud = match self.provider {
-                    Provider::Gitlab => self.url.as_deref().is_none_or(|url| url == "https://gitlab.com"),
-                    Provider::Sentry => self.url.as_deref().is_none_or(|url| url == "https://sentry.io"),
-                    _ => true,
-                };
-                registered_as(self.provider, origin).filter(|_| cloud)
-            })
+            .or_else(|| registered_as(self.provider, origin).filter(|_| self.is_the_cloud()))
     }
 
-    /// Whether the person allows a code there, instead of being sent back.
-    pub fn gives_codes(&self) -> bool {
-        self.device.is_some()
+    /// Whether it is the service's own cloud, and not a server of someone's own.
+    fn is_the_cloud(&self) -> bool {
+        let cloud = match self.provider {
+            Provider::Gitlab => "https://gitlab.com",
+            Provider::Sentry => "https://sentry.io",
+            _ => return true,
+        };
+        self.url.as_deref().is_none_or(|url| url == cloud)
+    }
+
+    /// How the person allows the app `client_id` there from the page at `origin`. Sentry
+    /// sends people back only to the addresses an app was told: Tollgate's own knows those on
+    /// this computer, and apps that others made for it were never told one.
+    pub fn way(&self, client_id: &str, origin: &str) -> Way {
+        let ours = self.is_the_cloud() && built_in(self.provider) == Some(client_id);
+        match self.device {
+            Some(_) if !ours || loopback(origin).is_none() => Way::Code,
+            _ => Way::Back,
+        }
     }
 
     /// The page where the person allows Tollgate.
@@ -402,15 +420,34 @@ impl Service {
     }
 }
 
-/// The services one press connects from the page at `origin`, with nothing to register.
-pub fn one_press(origin: &str) -> Vec<Provider> {
+/// How a person allows Tollgate at a service.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Way {
+    /// The service sends them back.
+    Back,
+    /// They allow a code there, and Tollgate notices.
+    Code,
+}
+
+/// The services one press connects from the page at `origin`, with nothing to register, and
+/// how.
+pub fn one_press(origin: &str) -> BTreeMap<String, Way> {
     SIGNS_IN
         .into_iter()
-        .filter(|provider| {
-            let takes_apps_in = matches!(provider, Provider::Jira | Provider::Datadog);
-            takes_apps_in || registered_as(*provider, origin).is_some()
+        .filter_map(|provider| {
+            if matches!(provider, Provider::Jira | Provider::Datadog) {
+                return Some((name(provider), Way::Back));
+            }
+            let client_id = registered_as(provider, origin)?;
+            Some((name(provider), Service::of(provider, None)?.way(&client_id, origin)))
         })
         .collect()
+}
+
+/// What the page calls `provider`.
+fn name(provider: Provider) -> String {
+    json!(provider).as_str().unwrap_or_default().to_string()
 }
 
 fn registered_as(provider: Provider, origin: &str) -> Option<String> {
@@ -423,17 +460,21 @@ fn registered_as(provider: Provider, origin: &str) -> Option<String> {
         Provider::Pagerduty => &config.pagerduty_app_id,
         _ => return None,
     };
-    let built_in = BUILT_IN.iter().find(|(known, _)| *known == provider)?.1;
     set.clone()
         .filter(|id| is_client_id(id))
-        .or_else(|| built_in.filter(|_| fits(provider, origin)).map(String::from))
+        .or_else(|| built_in(provider).filter(|_| fits(provider, origin)).map(String::from))
 }
 
-/// Whether the app Tollgate comes with at `provider` can send people back to `origin`. A
-/// service sends them only to the addresses it was told, and those are on their own computer.
+fn built_in(provider: Provider) -> Option<&'static str> {
+    BUILT_IN.iter().find(|(known, _)| *known == provider)?.1
+}
+
+/// Whether the app Tollgate comes with at `provider` works from the page at `origin`. A
+/// service sends people back only to the addresses it was told, and those are on their own
+/// computer.
 fn fits(provider: Provider, origin: &str) -> bool {
     match provider {
-        // They allow a code there, and come back by themselves.
+        // Elsewhere they allow a code there.
         Provider::Sentry => true,
         // These two ignore the port.
         Provider::AzureDevops => origin.starts_with("http://localhost") && loopback(origin).is_some(),
@@ -463,10 +504,7 @@ pub fn comes_back_to(provider: Provider, origin: &str) -> String {
 pub fn all_come_back_to(origin: &str) -> BTreeMap<String, String> {
     SIGNS_IN
         .into_iter()
-        .map(|provider| {
-            let name = json!(provider).as_str().unwrap_or_default().to_string();
-            (name, comes_back_to(provider, origin))
-        })
+        .map(|provider| (name(provider), comes_back_to(provider, origin)))
         .collect()
 }
 

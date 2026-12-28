@@ -2,7 +2,8 @@
 //! someone presses Check, and once a day, since tokens expire while nobody looks.
 //!
 //! And connecting one by allowing Tollgate there: the person goes to the service, says
-//! yes, and comes back connected.
+//! yes, and comes back connected. If what they allowed reaches several places, such as their
+//! own organization and their company's, they say first which one Tollgate may use.
 //!
 //! An organization can connect several accounts of one code host. A new one joins the
 //! others: it takes the place of another only on the same account, or where a person said
@@ -12,15 +13,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use laravel::model::{create, update};
 use laravel::time::{Timestamp, ToSpan};
-use laravel::{cache, db, str};
+use laravel::{cache, crypt, db, str};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tollgate_core::{connect, ticket};
 
 use crate::actions::{github_connection, journal, people, policy_repository, projects};
 use crate::integrations::accounts::{self, account_in, listed, together};
 use crate::integrations::mcp::Refusal;
 use crate::integrations::reach::{self, About, Problem, Reach};
-use crate::integrations::sign_in::{self, Service, Tokens};
+use crate::integrations::sign_in::{self, Service, Tokens, Way};
 use crate::integrations::{Connection, TicketSource, jira, pagerduty, sentry};
 use crate::models::{
     AgentRun, CodeHost, Integration, Organization, PolicyRepository, Project, Provider, TicketWatch, User,
@@ -556,6 +558,34 @@ pub struct Attempt {
     device_code: Option<String>,
     /// The connection it renews, if it isn't for a new one.
     integration_id: Option<u64>,
+    /// What they allowed, if it reaches several places and they were asked for one.
+    waits: Option<Waits>,
+}
+
+/// A sign-in that waits for its person to say which of the places it reaches is meant.
+#[derive(Clone, Serialize, Deserialize)]
+struct Waits {
+    /// Encrypted, because a session is stored as it is.
+    tokens: String,
+    choices: Vec<Choice>,
+    /// The place they meant, if they didn't allow that one.
+    missing: Option<String>,
+}
+
+/// One of the places a sign-in reaches: a Jira site, or an organization at Sentry.
+#[derive(Clone, Serialize, Deserialize)]
+struct Choice {
+    /// The site's address, or the organization's slug.
+    id: String,
+    name: String,
+}
+
+/// What a sign-in came to.
+pub enum Finished {
+    /// The service is connected. This tells the person.
+    Connected(String),
+    /// The person has to say which place is meant. This goes on with [`Attempt::choose`].
+    Asks(Box<Attempt>),
 }
 
 /// What the person's browser is told to do next.
@@ -572,12 +602,14 @@ pub struct Next {
 }
 
 impl Attempt {
-    /// Starts a sign-in to `service`, which sends the person back to `redirect_uri`.
+    /// Starts a sign-in to `service`, which sends the person back to `redirect_uri` or gives
+    /// them a code to allow.
     pub async fn begin(
         user: &User,
         organization: &Organization,
         service: Service,
         client_id: String,
+        way: Way,
         redirect_uri: String,
         integration_id: Option<u64>,
     ) -> Result<(Attempt, Next), String> {
@@ -589,18 +621,20 @@ impl Attempt {
             redirect_uri,
             device_code: None,
             integration_id,
+            waits: None,
         };
         let service = &attempt.service;
-        let next = if service.gives_codes() {
-            let given = service.code(&attempt.client_id).await?;
-            attempt.device_code = Some(given.device_code);
-            Next {
-                url: given.url,
-                code: Some(given.user_code),
-                every: Some(given.every),
+        let next = match way {
+            Way::Code => {
+                let given = service.code(&attempt.client_id).await?;
+                attempt.device_code = Some(given.device_code);
+                Next {
+                    url: given.url,
+                    code: Some(given.user_code),
+                    every: Some(given.every),
+                }
             }
-        } else {
-            Next {
+            Way::Back => Next {
                 url: service.authorize_url(
                     &attempt.client_id,
                     &attempt.redirect_uri,
@@ -609,7 +643,7 @@ impl Attempt {
                 ),
                 code: None,
                 every: None,
-            }
+            },
         };
         Ok((attempt, next))
     }
@@ -632,14 +666,14 @@ impl Attempt {
         self.asked.answered_by(Some(&self.asked.state), user, organization)
     }
 
-    /// Finishes with the `code` the service sent `user` back with, and returns what to tell
-    /// them. `Err` says why nothing was connected.
+    /// Finishes with the `code` the service sent `user` back with. `Err` says why nothing was
+    /// connected.
     pub async fn exchange(
         &self,
         user: &User,
         organization: &Organization,
         code: &str,
-    ) -> laravel::Result<Result<String, String>> {
+    ) -> laravel::Result<Result<Finished, String>> {
         let tokens = self
             .service
             .exchange(&self.client_id, code, &self.verifier, &self.redirect_uri)
@@ -650,24 +684,147 @@ impl Attempt {
         }
     }
 
-    /// Asks whether `user` allowed it yet, and connects the service if they did.
-    pub async fn ask(&self, user: &User, organization: &Organization) -> laravel::Result<Result<bool, String>> {
+    /// Asks whether `user` allowed their code yet, and finishes if they did.
+    pub async fn ask(
+        &self,
+        user: &User,
+        organization: &Organization,
+    ) -> laravel::Result<Result<Option<Finished>, String>> {
         let Some(device_code) = &self.device_code else {
-            return Ok(Ok(false));
+            return Ok(Ok(None));
         };
         Ok(match self.service.allowed(&self.client_id, device_code).await {
-            Ok(Some(tokens)) => self.keep(user, organization, tokens).await?.map(|_| true),
-            Ok(None) => Ok(false),
+            Ok(Some(tokens)) => self.keep(user, organization, tokens).await?.map(Some),
+            Ok(None) => Ok(None),
             Err(problem) => Err(problem),
         })
     }
 
-    /// Stores the sign-in, once the service itself says what it reaches.
+    /// What `user` is asked before this connects anything, for the page.
+    pub fn question(&self) -> Option<Value> {
+        let Waits { choices, missing, .. } = self.waits.as_ref()?;
+        Some(json!({
+            "organization_id": self.organization_id(),
+            "provider": self.provider(),
+            "choices": choices,
+            "missing": missing,
+        }))
+    }
+
+    /// Connects the one of several places that `user` chose.
+    pub async fn choose(
+        &self,
+        user: &User,
+        organization: &Organization,
+        choice: &str,
+    ) -> laravel::Result<Result<String, String>> {
+        let chosen = self
+            .waits
+            .as_ref()
+            .and_then(|waits| Some((waits, meant_among(&waits.choices, Some(choice))?)));
+        let Some((waits, place)) = chosen else {
+            return Ok(Err("Choose one of those you see here.".to_string()));
+        };
+        let tokens: Tokens = crypt::decrypt(&waits.tokens)?;
+        self.connect(user, organization, &tokens, Some(place)).await
+    }
+
+    /// Connects the place the sign-in is for, or asks first which of several is meant.
     async fn keep(
         &self,
         user: &User,
         organization: &Organization,
         tokens: Tokens,
+    ) -> laravel::Result<Result<Finished, String>> {
+        let choices = match self.choices(&tokens.access).await {
+            Ok(choices) => choices,
+            Err(problem) => return Ok(Err(problem)),
+        };
+        let meant = self.meant(organization).await?;
+        let place = meant_among(&choices, meant.as_deref());
+        if place.is_none() && !choices.is_empty() {
+            let mut asks = self.clone();
+            // The answer they came back with counted, and doesn't a second time.
+            asks.asked.state = str::random(43);
+            asks.waits = Some(Waits {
+                tokens: crypt::encrypt(&tokens)?,
+                missing: meant.map(|meant| host(&meant).to_string()),
+                choices,
+            });
+            return Ok(Ok(Finished::Asks(Box::new(asks))));
+        }
+        let connected = self.connect(user, organization, &tokens, place).await?;
+        Ok(connected.map(Finished::Connected))
+    }
+
+    /// The places the sign-in reaches: at least one at a service that can have several behind
+    /// it, and none at the others. `Err` says why Tollgate doesn't know them.
+    async fn choices(&self, access: &str) -> Result<Vec<Choice>, String> {
+        let provider = self.provider();
+        let (listed, none, unanswered) = match provider {
+            Provider::Jira => (
+                jira::sites(access).await.map(|sites| {
+                    let choice = |site: String| Choice {
+                        name: host(&site).to_string(),
+                        id: site,
+                    };
+                    sites.into_iter().map(choice).collect::<Vec<_>>()
+                }),
+                "Atlassian shows Tollgate no Jira for this account. Sign in there with the one that has your Jira.",
+                "Atlassian didn't say which Jira you use. Connect it again in a moment.",
+            ),
+            Provider::Sentry => {
+                let settings = json!({ "url": self.service.url });
+                let connection = Connection::allowed(provider, &settings, access.to_string());
+                (
+                    sentry::organizations(&connection).await.map(|organizations| {
+                        // Others wrote the name. One that hides something isn't shown.
+                        let choice = |(slug, name): (String, String)| Choice {
+                            name: match name.trim() {
+                                "" => slug.clone(),
+                                name if ticket::inspect(name).has_hidden() => slug.clone(),
+                                name => name.to_string(),
+                            },
+                            id: slug,
+                        };
+                        organizations.into_iter().map(choice).collect()
+                    }),
+                    "Sentry shows Tollgate no organization for this account. Sign in there with the one that is in \
+                     yours.",
+                    "Sentry didn't say which organizations you are in. Connect it again in a moment.",
+                )
+            }
+            _ => return Ok(Vec::new()),
+        };
+        match listed {
+            Ok(choices) if choices.is_empty() => Err(none.to_string()),
+            Ok(choices) => Ok(choices),
+            Err(Refusal::Unanswered) => Err(unanswered.to_string()),
+            Err(Refusal::NotAllowed | Refusal::Refused(_)) => Err(kept_out(provider)),
+        }
+    }
+
+    /// The place that is meant without asking: the one they named, or the one a connection was
+    /// for that stopped.
+    async fn meant(&self, organization: &Organization) -> laravel::Result<Option<String>> {
+        if self.provider() == Provider::Jira {
+            return Ok(self.service.url.clone());
+        }
+        let there = Integration::organization_id.eq(organization.id) & Integration::provider.eq(self.provider());
+        let stopped = Integration::first_where(there)
+            .await?
+            .filter(|there| !there.settings["problem"].is_null() && there.settings["url"] == json!(self.service.url));
+        Ok(stopped.and_then(|stopped| stopped.settings["organization"].as_str().map(String::from)))
+    }
+
+    /// Stores the sign-in for `place`, once the service itself says what it reaches there.
+    /// Returns what to tell the person.
+    async fn connect(
+        &self,
+        user: &User,
+        organization: &Organization,
+        tokens: &Tokens,
+        place: Option<&str>,
     ) -> laravel::Result<Result<String, String>> {
         let provider = self.provider();
         let mut settings = json!({
@@ -677,27 +834,15 @@ impl Attempt {
             "signed_in": true,
         });
         match provider {
-            Provider::Jira => match self.site(&tokens.access).await {
-                Ok(site) => {
-                    settings["url"] = json!(site);
-                    settings["token_url"] = json!(self.service.renewed_at());
-                }
-                Err(problem) => return Ok(Err(problem)),
-            },
+            Provider::Jira => {
+                settings["url"] = json!(place);
+                settings["token_url"] = json!(self.service.renewed_at());
+            }
+            Provider::Sentry => settings["organization"] = json!(place),
             Provider::Pagerduty => settings["url"] = json!(pagerduty::region(&tokens.meant_for)),
             _ => {}
         }
-        let mut connection = Connection::allowed(provider, &settings, tokens.access.clone());
-        if provider == Provider::Sentry {
-            // Sentry's sign-in is for one organization, which they chose there.
-            let Some(slug) = sentry::only_organization(&connection).await else {
-                return Ok(Err(
-                    "Sentry didn't say which organization this is for. Connect it again.".to_string(),
-                ));
-            };
-            settings["organization"] = json!(slug);
-            connection.organization = Some(slug);
-        }
+        let connection = Connection::allowed(provider, &settings, tokens.access.clone());
         match reach::ask(&connection).await {
             Ok(reach) => note(&mut settings, &reach),
             Err(problem) if problem.about == About::Token => return Ok(Err(kept_out(provider))),
@@ -717,37 +862,17 @@ impl Attempt {
             .map(|kept| kept.says())
             .map_err(|refused| refused.says()))
     }
+}
 
-    /// The Jira site they let Tollgate use: the one they named, or the only one. `Err` says why
-    /// it is neither.
-    async fn site(&self, access: &str) -> Result<String, String> {
-        let sites = jira::sites(access).await.map_err(|refusal| match refusal {
-            Refusal::Unanswered => "Atlassian didn't say which Jira you use. Connect it again in a moment.".to_string(),
-            Refusal::NotAllowed | Refusal::Refused(_) => kept_out(Provider::Jira),
-        })?;
-        let named = |sites: &[String]| {
-            let hosts = sites.iter().map(|site| site.trim_start_matches("https://").to_string());
-            together(&hosts.collect::<Vec<_>>())
-        };
-        match (&self.service.url, sites.as_slice()) {
-            (_, []) => Err(
-                "Atlassian shows Tollgate no Jira for this account. Sign in there with the one that has your Jira."
-                    .to_string(),
-            ),
-            (Some(wanted), _) if sites.contains(wanted) => Ok(wanted.clone()),
-            (Some(wanted), _) => Err(format!(
-                "You let Tollgate use {}, not {}. Connect it again and choose that one there, or change the address \
-                 under Another way.",
-                named(&sites),
-                named(std::slice::from_ref(wanted))
-            )),
-            (None, [only]) => Ok(only.clone()),
-            (None, _) => Err(format!(
-                "You let Tollgate use several Jira sites: {}. Connect it again, and say which one under Another way.",
-                named(&sites)
-            )),
-        }
-    }
+/// The one of `choices` a sign-in is used for, as the trust core decides.
+fn meant_among<'a>(choices: &'a [Choice], meant: Option<&str>) -> Option<&'a str> {
+    let reached: Vec<&str> = choices.iter().map(|choice| choice.id.as_str()).collect();
+    connect::place(&reached, meant)
+}
+
+/// The name of the server at `address`, or anything else as it is.
+fn host(address: &str) -> &str {
+    address.trim_start_matches("https://")
 }
 
 /// What to tell someone whom `provider` signed in and then didn't let Tollgate work for.

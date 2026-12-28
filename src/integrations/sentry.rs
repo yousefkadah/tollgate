@@ -10,6 +10,7 @@ use laravel::time::Timestamp;
 use serde_json::Value;
 use tollgate_core::improvement::{Frame, ProductionError};
 
+use super::mcp::Refusal;
 use super::{Connection, expect_success};
 use crate::models::Provider;
 
@@ -75,14 +76,22 @@ pub async fn resolved_errors(connection: &Connection, project: &str) -> laravel:
         .collect())
 }
 
-/// The slug of the one organization a sign-in is for, if it is for exactly one.
-pub async fn only_organization(connection: &Connection) -> Option<String> {
-    let response = connection.api().get("/organizations/").await.ok()?;
-    let listed: Value = response.json().ok()?;
-    match listed.as_array()?.as_slice() {
-        [only] => only["slug"].as_str().filter(|slug| is_slug(slug)).map(String::from),
-        _ => None,
+/// The slug and the name of each organization the person who signed in is in. Sentry's page
+/// doesn't ask them for which one it is, and lists those in all of its regions here.
+pub async fn organizations(connection: &Connection) -> Result<Vec<(String, String)>, Refusal> {
+    let response = connection.api().get("/organizations/").await;
+    let response = response.map_err(|_| Refusal::Unanswered)?;
+    match response.status().as_u16() {
+        200 => {}
+        401 | 403 => return Err(Refusal::NotAllowed),
+        _ => return Err(Refusal::Unanswered),
     }
+    let listed: Value = response.json().map_err(|_| Refusal::Unanswered)?;
+    let organizations = listed.as_array().ok_or(Refusal::Unanswered)?.iter();
+    Ok(organizations
+        .map(|organization| (text(&organization["slug"]), text(&organization["name"])))
+        .filter(|(slug, _)| is_slug(slug))
+        .collect())
 }
 
 /// What a proposal may read of `error`: its issue and its latest event's stack.

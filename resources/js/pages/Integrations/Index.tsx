@@ -12,13 +12,16 @@ import ServiceSheet from '../../components/integrations/ServiceSheet';
 import {
     type GithubSetup,
     type IntegrationRow,
+    type OnePress,
     type Organization,
+    type Question,
     type Waiting,
     families,
     services,
 } from '../../components/integrations/services';
 import { inOrder, stateOf } from '../../components/integrations/state';
 import { useConnect } from '../../components/integrations/useConnect';
+import Which from '../../components/integrations/Which';
 import WithoutAccount from '../../components/integrations/WithoutAccount';
 import { Logo } from '../../components/logos';
 
@@ -31,7 +34,7 @@ function Tile({
 }: {
     provider: string;
     organization: number;
-    onePress: boolean;
+    onePress: OnePress | undefined;
     open: (provider: string) => void;
 }) {
     const service = services[provider];
@@ -102,6 +105,7 @@ export default function Index({
     organizations,
     integrations,
     github_setups,
+    question,
     adds_projects,
     without_account,
     one_press,
@@ -110,17 +114,19 @@ export default function Index({
     organizations: Organization[];
     integrations: IntegrationRow[];
     github_setups: GithubSetup[];
+    /** Asked of someone who came back from a service, before it is connected. */
+    question: Question | null;
     /** The organizations this person may add a project to. */
     adds_projects: number[];
     /** Projects on a code host whose account is gone. */
     without_account: Waiting[];
     /** The services that know Tollgate, or take it in by themselves. */
-    one_press: string[];
+    one_press: Record<string, OnePress | undefined>;
     /** Where each service sends people back to, for telling those that don't know Tollgate. */
     comes_back_to: Record<string, string>;
 }) {
     const draft = useDraft('integration');
-    const [chosen, setChosen] = useState(draft?.organization_id ?? organizations[0]?.id);
+    const [chosen, setChosen] = useState(question?.organization_id ?? draft?.organization_id ?? organizations[0]?.id);
     // GitHub needs no form filled in.
     const oneClick = draft?.fields.provider === 'github';
     const server = oneClick ? draft?.fields.url : undefined;
@@ -136,8 +142,11 @@ export default function Index({
     const opened = open && (open.row ?? (isCodeHost(open.provider) ? undefined : row(open.provider)));
     const stopped = connected.filter((row) => stateOf(row) === 'stopped').length;
     const setup = github_setups.find(here);
+    const asked = question && here(question) ? question : undefined;
+    const almost = [setup && 'github', asked?.provider];
+    const absent = all.filter((provider) => !row(provider) && !almost.includes(provider));
     const missing = families
-        .map((family) => ({ ...family, services: family.services.filter((provider) => !row(provider)) }))
+        .map((family) => ({ ...family, services: family.services.filter((provider) => absent.includes(provider)) }))
         .filter((family) => family.services.length > 0);
     return (
         <Layout title="Integrations">
@@ -177,16 +186,21 @@ export default function Index({
                     )}
                     <div className="space-y-10">
                         <WithoutAccount projects={without_account.filter(here)} rows={connected} />
-                        {setup && (
+                        {(setup || asked) && (
                             <section aria-labelledby="almost">
                                 <Heading id="almost" title="Almost connected" />
-                                <GitHubCard
-                                    key={`github-${chosen}`}
-                                    organization={chosen}
-                                    setup={setup}
-                                    at={server}
-                                    byHand={() => show('github')}
-                                />
+                                <div className="space-y-4">
+                                    {asked && <Which question={asked} />}
+                                    {setup && (
+                                        <GitHubCard
+                                            key={`github-${chosen}`}
+                                            organization={chosen}
+                                            setup={setup}
+                                            at={server}
+                                            byHand={() => show('github')}
+                                        />
+                                    )}
+                                </div>
                             </section>
                         )}
                         <section aria-labelledby="connected">
@@ -208,7 +222,7 @@ export default function Index({
                                             <Fragment key={id}>
                                                 <Connected
                                                     row={row}
-                                                    onePress={one_press.includes(provider)}
+                                                    onePress={one_press[provider]}
                                                     addsProjects={adds_projects.includes(chosen)}
                                                     beside={there.length > 1}
                                                     open={show}
@@ -218,7 +232,7 @@ export default function Index({
                                                         provider={provider}
                                                         rows={there}
                                                         organization={chosen}
-                                                        onePress={one_press.includes(provider)}
+                                                        onePress={one_press[provider]}
                                                         asked={provider === 'github' && oneClick}
                                                         at={server}
                                                         open={show}
@@ -234,15 +248,11 @@ export default function Index({
                                 </p>
                             )}
                         </section>
-                        {(missing.length > 0 || !row('github')) && (
+                        {absent.length > 0 && (
                             <section aria-labelledby="missing">
-                                <Heading
-                                    id="missing"
-                                    title="Not connected"
-                                    count={all.filter((provider) => !row(provider)).length}
-                                />
+                                <Heading id="missing" title="Not connected" count={absent.length} />
                                 <div className="space-y-7">
-                                    {!row('github') && !setup && (
+                                    {absent.includes('github') && (
                                         <GitHubCard
                                             key={`github-${chosen}`}
                                             organization={chosen}
@@ -263,7 +273,7 @@ export default function Index({
                                                         key={`${provider}-${chosen}`}
                                                         provider={provider}
                                                         organization={chosen}
-                                                        onePress={one_press.includes(provider)}
+                                                        onePress={one_press[provider]}
                                                         open={show}
                                                     />
                                                 ))}
@@ -281,7 +291,7 @@ export default function Index({
                             organization={chosen}
                             row={opened ?? undefined}
                             beside={rows(open.provider).some((other) => other.id !== opened?.id)}
-                            onePress={one_press.includes(open.provider)}
+                            onePress={one_press[open.provider]}
                             comesBackTo={comes_back_to[open.provider]}
                             drafted={draft?.fields.provider === open.provider ? draft.fields : null}
                             close={() => setOpen(null)}

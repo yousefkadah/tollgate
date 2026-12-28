@@ -3,14 +3,14 @@ use laravel::validation::ValidRequest;
 use laravel::validation::invalid;
 use serde_json::{Value, json};
 
-use crate::actions::connections::{Attempt, Next};
+use crate::actions::connections::{Attempt, Finished, Next};
 use crate::http::handlers::integrations;
 use crate::integrations::sign_in::{self, Service};
 use crate::integrations::{datadog, jira};
 use crate::models::{IntegrationPolicy, Organization, Provider, User};
 
 /// Where a person's session keeps the sign-in under way.
-const SESSION_KEY: &str = "integration_sign_in";
+pub const SESSION_KEY: &str = "integration_sign_in";
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -82,11 +82,13 @@ pub async fn store(
     if !sign_in::is_client_id(&client_id) {
         invalid!(client_id => "That isn't an app's ID: it is letters and digits.");
     }
+    let way = service.way(&client_id, &origin);
     let started = Attempt::begin(
         &user,
         &organization,
         service,
         client_id,
+        way,
         redirect_uri,
         form.integration_id,
     );
@@ -107,18 +109,29 @@ pub async fn update(Authenticated(user): Authenticated<User>, session: Session) 
     if !attempt.is_from(&user, &organization) {
         invalid!(provider => "That took too long. Connect it again.");
     }
-    match attempt.ask(&user, &organization).await? {
-        Ok(connected) => {
-            if connected {
-                session.forget(SESSION_KEY);
-            }
-            Ok(Json(json!({ "connected": connected })))
-        }
+    // Their code worked once already, and the page asks them something else now.
+    if attempt.question().is_some() {
+        return Ok(Json(json!({ "allowed": true })));
+    }
+    let finished = match attempt.ask(&user, &organization).await? {
+        Ok(None) => return Ok(Json(json!({ "allowed": false }))),
+        Ok(Some(finished)) => finished,
         Err(problem) => {
             session.forget(SESSION_KEY);
             invalid!(provider => problem)
         }
+    };
+    match finished {
+        Finished::Connected(_) => session.forget(SESSION_KEY),
+        Finished::Asks(attempt) => session.put(SESSION_KEY, &attempt),
     }
+    Ok(Json(json!({ "allowed": true })))
+}
+
+/// Gives up on a sign-in under way.
+pub async fn destroy(Authenticated(_user): Authenticated<User>, session: Session) -> laravel::Result<Redirect> {
+    session.forget(SESSION_KEY);
+    Ok(Redirect::route(integrations::index, ()))
 }
 
 /// Where the service sends the person once they allowed it, or didn't.
@@ -149,9 +162,22 @@ pub async fn show(
         None => Err(format!("{name} didn't accept the sign-in. Connect it again.")),
     };
     Ok(match finished {
-        Ok(said) => back.with("status", said),
+        Ok(Finished::Connected(said)) => back.with("status", said),
+        // The page asks them.
+        Ok(Finished::Asks(attempt)) => {
+            session.put(SESSION_KEY, &attempt);
+            back
+        }
         Err(problem) => back.with("problem", problem),
     })
+}
+
+/// The sign-in that waits for `user` to say which of the places it reaches is meant.
+pub async fn asking(session: &Session, user: &User) -> laravel::Result<Option<(Attempt, Organization)>> {
+    let asks = |(attempt, organization): &(Attempt, Organization)| {
+        attempt.question().is_some() && attempt.is_from(user, organization)
+    };
+    Ok(under_way(session).await?.filter(asks))
 }
 
 async fn under_way(session: &Session) -> laravel::Result<Option<(Attempt, Organization)>> {

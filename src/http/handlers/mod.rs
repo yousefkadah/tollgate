@@ -20,6 +20,7 @@ pub mod improvement_runs;
 pub mod improvements;
 pub mod integration_checks;
 pub mod integration_returns;
+pub mod integration_sign_in_choices;
 pub mod integration_sign_ins;
 pub mod integrations;
 pub mod invitation_acceptances;
