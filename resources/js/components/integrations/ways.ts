@@ -18,6 +18,12 @@ export function canSignIn(provider: string, { url, email, signed_in }: Settings 
     return signIn.sites?.some((site) => site.url === url) ?? true;
 }
 
+/** The one of several places a connection is for, such as `acme.atlassian.net` or an organization at Sentry. */
+export function placeOf(provider: string, { url, organization }: Settings): string | undefined {
+    if (!services[provider].signIn?.several) return undefined;
+    return (provider === 'jira' ? url?.replace(/^https:\/\//, '') : organization) || undefined;
+}
+
 /** Whether a press goes straight to the service: nothing has to be set up or chosen first, or compared there. */
 export function goesStraight(provider: string, onePress: OnePress | undefined, row?: IntegrationRow): boolean {
     const { signIn, address } = services[provider];

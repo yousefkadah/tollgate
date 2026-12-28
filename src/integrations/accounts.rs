@@ -20,6 +20,11 @@ pub fn account_in(settings: &Value) -> Option<&str> {
         .find(|name| !name.trim().is_empty())
 }
 
+/// The server a connection with `settings` is on, in one spelling.
+pub fn server_in(provider: Provider, settings: &Value) -> String {
+    Connection::new(provider, settings, None).web_url.to_lowercase()
+}
+
 impl Integration {
     /// Whose account it is, as its service names it. None until the service said so.
     pub fn account(&self) -> Option<&str> {
@@ -28,9 +33,7 @@ impl Integration {
 
     /// The server it is on, such as `https://github.com` or a company's own.
     pub fn server(&self) -> String {
-        Connection::new(self.provider, &self.settings, None)
-            .web_url
-            .to_lowercase()
+        server_in(self.provider, &self.settings)
     }
 
     /// Its account's name for people, with the server where that is a company's own: the

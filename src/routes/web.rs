@@ -163,8 +163,8 @@ pub fn routes(route: &mut Router) {
             route.delete("/integrations/{integration}", integrations::destroy);
             route.post("/integrations/sign-in", integration_sign_ins::store);
             route.put("/integrations/sign-in", integration_sign_ins::update);
-            route.delete("/integrations/sign-in", integration_sign_ins::destroy);
             route.post("/integrations/sign-in/choice", integration_sign_in_choices::store);
+            route.delete("/integrations/sign-in/choice", integration_sign_in_choices::destroy);
             route.get("/integrations/callback", integration_sign_ins::show);
             route.post("/integrations/{integration}/check", integration_checks::store);
             route.post("/organizations/{organization}/github-app", github_apps::store);

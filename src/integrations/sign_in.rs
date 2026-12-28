@@ -325,6 +325,8 @@ impl Service {
         ]
         .into_iter()
         .chain(self.resource())
+        // Who allowed Tollgate before is sent straight back, and could never switch to another account.
+        .chain((self.provider == Provider::Sentry).then_some(("prompt", "consent")))
         .map(|(name, value)| format!("{name}={}", encode(value)))
         .collect();
         format!("{}?{}", self.authorize, query.join("&"))
@@ -736,6 +738,33 @@ mod tests {
         assert_eq!(fits_at("http://127.0.0.1:8000"), [Sentry, Pagerduty]);
         assert_eq!(fits_at("https://tollgate.example.com"), [Sentry]);
         assert_eq!(fits_at("http://localhost.evil.test"), [Sentry]);
+    }
+
+    #[test]
+    fn sentry_sends_people_back_only_where_it_was_told_to() {
+        let ours = built_in(Provider::Sentry).unwrap();
+        let way = |url: Option<&str>, client_id: &str, origin: &str| {
+            Service::of(Provider::Sentry, url).unwrap().way(client_id, origin)
+        };
+        for here in [
+            "http://localhost:8000",
+            "http://localhost:3000",
+            "http://localhost",
+            "http://127.0.0.1:8000",
+        ] {
+            assert_eq!(way(None, ours, here), Way::Back, "{here}");
+            // Nobody told an app of their own, or their own server, where to send people.
+            assert_eq!(way(None, "an-app-of-their-own", here), Way::Code, "{here}");
+            assert_eq!(way(Some("https://sentry.example.com"), ours, here), Way::Code, "{here}");
+        }
+        for elsewhere in [
+            "https://tollgate.example.com",
+            "https://localhost:8000",
+            "http://192.168.1.5:8000",
+            "http://localhost.evil.test",
+        ] {
+            assert_eq!(way(None, ours, elsewhere), Way::Code, "{elsewhere}");
+        }
     }
 
     #[test]

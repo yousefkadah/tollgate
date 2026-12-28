@@ -79,13 +79,25 @@ pub fn is_at(address: &str, domain: &str) -> bool {
         && rest.bytes().all(|b| b.is_ascii_graphic() && b != b'\\')
 }
 
-/// Which of the places that a sign-in `reached` it is used for: the one that is `meant`, or the
-/// only one if nobody said. Where there is none, its person has to say which.
-pub fn place<'a>(reached: &[&'a str], meant: Option<&str>) -> Option<&'a str> {
+/// What is known of the place that a sign-in is meant for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Meant<'a> {
+    /// Nothing: no place is connected, and nobody named one.
+    Unsaid,
+    /// This one is connected and works. Who signs in again may want to stay there, or to move.
+    InUse(&'a str),
+    /// This one: somebody named it, or it was connected and stopped working.
+    This(&'a str),
+}
+
+/// Which of the places that a sign-in `reached` it is used for. Where there is none, its person
+/// has to say which: of several it is never a guess, and a connection doesn't move by itself.
+pub fn place<'a>(reached: &[&'a str], meant: Meant) -> Option<&'a str> {
     match (meant, reached) {
-        (Some(meant), _) => reached.iter().copied().find(|place| *place == meant),
-        (None, [only]) => Some(only),
-        (None, _) => None,
+        (Meant::This(place), _) => reached.iter().copied().find(|one| *one == place),
+        (Meant::InUse(place), [only]) => (*only == place).then_some(*only),
+        (Meant::Unsaid, [only]) => Some(only),
+        _ => None,
     }
 }
 

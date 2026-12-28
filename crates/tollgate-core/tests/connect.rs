@@ -4,7 +4,7 @@
 //! that reaches several places is used for none that its person didn't mean.
 
 use tollgate_core::connect::{
-    ANSWER_SECONDS, Account, Answer, Attempt, Mismatch, Repository, accept, carries, counts, is_at, place,
+    ANSWER_SECONDS, Account, Answer, Attempt, Meant, Mismatch, Repository, accept, carries, counts, is_at, place,
 };
 
 const ATTEMPT: Attempt<'static> = Attempt {
@@ -163,15 +163,26 @@ fn a_service_names_only_pages_of_its_own() {
 
 #[test]
 fn a_sign_in_is_used_for_the_place_that_is_meant() {
-    assert_eq!(place(&["acme", "globex"], Some("globex")), Some("globex"));
-    assert_eq!(place(&["acme"], None), Some("acme"));
+    let both = ["acme", "globex"];
+    assert_eq!(place(&both, Meant::This("globex")), Some("globex"));
+    assert_eq!(place(&["acme"], Meant::Unsaid), Some("acme"));
     // Several, and nobody said which.
-    assert_eq!(place(&["acme", "globex"], None), None);
+    assert_eq!(place(&both, Meant::Unsaid), None);
     // Another one than was meant, although it is the only one.
-    assert_eq!(place(&["acme"], Some("globex")), None);
+    assert_eq!(place(&["acme"], Meant::This("globex")), None);
     for unlike in ["Acme", "acme ", "acme/", ""] {
-        assert_eq!(place(&["acme"], Some(unlike)), None, "{unlike:?}");
+        assert_eq!(place(&["acme"], Meant::This(unlike)), None, "{unlike:?}");
     }
-    assert_eq!(place(&[], None), None);
-    assert_eq!(place(&[], Some("acme")), None);
+    for meant in [Meant::Unsaid, Meant::InUse("acme"), Meant::This("acme")] {
+        assert_eq!(place(&[], meant), None, "{meant:?}");
+    }
+}
+
+/// A connection that works is used by projects. Signing in once more doesn't move it.
+#[test]
+fn a_place_in_use_is_kept_unless_someone_says_otherwise() {
+    assert_eq!(place(&["acme"], Meant::InUse("acme")), Some("acme"));
+    assert_eq!(place(&["globex"], Meant::InUse("acme")), None);
+    // Who signs in again may want another one of several.
+    assert_eq!(place(&["acme", "globex"], Meant::InUse("acme")), None);
 }

@@ -54,8 +54,10 @@ export interface Question {
     organization_id: number;
     provider: string;
     choices: { id: string; name: string }[];
-    /** The place they meant, if they didn't allow that one. */
+    /** The place they named or had so far, if this sign-in doesn't reach it. */
     missing: string | null;
+    /** The choice that is connected and works. */
+    in_use: string | null;
 }
 
 /** How someone allows Tollgate where it is known: the service sends them back, or they allow a code there. */
@@ -96,8 +98,8 @@ export interface Service {
         on?: string;
         /** Whether an app someone made there themselves is allowed with a code, instead of sending them back. */
         code?: boolean;
-        /** What one sign-in can reach several of. Tollgate asks which one it may use. */
-        several?: string;
+        /** What one sign-in can reach several of, and how to reach another one there. Tollgate asks which it may use. */
+        several?: { one: string; another: string };
         /** Its sites, each a world of its own. A person picks the one they use. */
         sites?: { name: string; url: string }[];
         /** How to make Tollgate's app there, where Tollgate has none. A service without this takes it in by itself. */
@@ -220,7 +222,7 @@ export const services: Record<string, Service> = {
         ],
         how: 'Press Create API token. On a Jira server of your own, make a personal access token in your profile there instead.',
         token: 'API token',
-        signIn: { on: 'Atlassian', several: 'site' },
+        signIn: { on: 'Atlassian', several: { one: 'site', another: 'choose it on Atlassian’s page' } },
     },
     linear: {
         name: 'Linear',
@@ -253,7 +255,7 @@ export const services: Record<string, Service> = {
         token: 'Auth token',
         signIn: {
             code: true,
-            several: 'organization',
+            several: { one: 'organization', another: 'switch to your account for it on Sentry’s page' },
             app: {
                 label: 'Open Sentry’s applications',
                 at: (address) => `${https(address) ?? 'https://sentry.io'}/settings/account/api/applications/`,

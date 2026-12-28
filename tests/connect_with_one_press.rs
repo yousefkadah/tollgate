@@ -19,9 +19,10 @@ use std::sync::{Arc, Mutex};
 
 use app::actions::connections;
 use app::integrations::{Connection, marked, tickets};
-use app::models::{Integration, Organization, Provider, Role, User};
+use app::models::{Integration, Membership, Organization, Provider, Role, User};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use laravel::db::{self, col, values};
 use laravel::http::client::{self, FakeResponse, HttpFake, Request};
 use laravel::model::update;
 use laravel::testing::TestResponse;
@@ -426,8 +427,8 @@ async fn jira_is_connected_with_one_press(app: Application) -> laravel::Result<(
     assert_eq!(kept.settings["url"], json!(SITE), "its own site, which nobody typed");
     assert_eq!(kept.settings["problem"], Value::Null);
     assert_eq!(kept.settings["signed_in"], json!(true));
-    let raw: Option<String> = laravel::db::table("integrations")
-        .filter(laravel::db::col("id").eq(kept.id))
+    let raw: Option<String> = db::table("integrations")
+        .filter(col("id").eq(kept.id))
         .value("token")
         .await?;
     assert!(!raw.unwrap().contains("jira-1"), "encrypted at rest");
@@ -464,6 +465,7 @@ async fn a_person_with_several_jira_sites_says_which(app: Application) -> larave
             "organization_id": organization.id,
             "provider": "jira",
             "missing": null,
+            "in_use": null,
             "choices": [
                 { "id": SITE, "name": "acme.atlassian.net" },
                 { "id": sandbox, "name": "acme-sandbox.atlassian.net" },
@@ -497,15 +499,20 @@ async fn the_site_a_person_names_is_the_one_connected(app: Application) -> larav
         { "cloudId": "2", "url": "https://acme-sandbox.atlassian.net/" },
         { "cloudId": "1", "url": SITE },
     ] });
-    // As someone copies it from the page they have open.
-    let given = json!({ "provider": "jira", "url": "https://Acme.atlassian.net/jira/software/projects/ENG?view=list" });
-    let started = press(&app, &organization, &person, given).await;
-    let state = query(&there(&started), "state");
-    come_back(&app, &started, &person, &format!("code=the-code&state={state}"))
-        .await
-        .assert_session_has("status", "Jira is connected.");
-    let kept = stored(&organization, Provider::Jira).await?.unwrap();
-    assert_eq!(kept.settings["url"], json!(SITE));
+    // As someone copies it from the page they have open, or says it to the setup helper.
+    for written in [
+        "https://Acme.atlassian.net/jira/software/projects/ENG?view=list",
+        "acme.atlassian.net",
+    ] {
+        let sites = atlassian.sites.lock().unwrap().clone();
+        let atlassian = Atlassian::new();
+        *atlassian.sites.lock().unwrap() = sites;
+        let given = json!({ "provider": "jira", "url": written });
+        let (_, back) = allow(&app, &organization, &person, given).await;
+        back.assert_session_has("status", "Jira is connected.");
+        let kept = stored(&organization, Provider::Jira).await?.unwrap();
+        assert_eq!(kept.settings["url"], json!(SITE));
+    }
     Ok(())
 }
 
@@ -528,6 +535,7 @@ async fn a_site_a_person_didnt_name_is_never_connected(app: Application) -> lara
         "https://",
         "https://acme.atlassian.net:port/",
         "https://ada@acme.atlassian.net",
+        "http://acme.atlassian.net",
     ] {
         press(
             &app,
@@ -715,7 +723,8 @@ const TOLLGATE_AT_SENTRY: &str = "069ca64c19ce7e8a530ff74c54b9065d10c5acd9a5591d
 
 /// Sentry, where a sign-in is for every organization the person is in: `organizations`.
 fn sentry(organizations: Value) -> HttpFake {
-    let signs_in = tokens("sentry", &["client_id="]);
+    let signs_in = tokens("sentry", &[]);
+    let code_used = Mutex::new(false);
     client::fake()
         .with("sentry.*/oauth/device/code/", |request: &Request| {
             let host = request.url().split_once("/oauth/").unwrap().0.to_string();
@@ -728,9 +737,15 @@ fn sentry(organizations: Value) -> HttpFake {
             }))
         })
         .with("sentry.io/oauth/token/", move |request: &Request| {
-            if form_of(request).contains("device_code=the-device-code") {
+            let form = form_of(request);
+            if form.contains("device_code=the-device-code") {
+                if std::mem::replace(&mut *code_used.lock().unwrap(), true) {
+                    return client::response().status(400).json(json!({ "error": "expired_token" }));
+                }
                 return ok(json!({ "access_token": "sentry-1", "refresh_token": "refresh-1", "expires_in": 3600 }));
             }
+            // A sign-in is started and renewed with the same app.
+            assert!(form.contains(&format!("client_id={TOLLGATE_AT_SENTRY}")), "{form}");
             signs_in(request)
         })
         .with("sentry.io/api/0/*", move |request: &Request| {
@@ -773,6 +788,8 @@ async fn sentry_is_connected_with_one_press(app: Application) -> laravel::Result
     );
     let scope = query(&url, "scope").replace("%3A", ":").replace("%20", " ");
     assert_eq!(scope, "org:read project:read event:read", "it only ever reads");
+    // Its page skips itself for someone who allowed Tollgate before, who then can't switch the account.
+    assert_eq!(query(&url, "prompt"), "consent");
 
     let state = query(&url, "state");
     come_back(&app, &started, &person, &format!("code=the-code&state={state}"))
@@ -787,7 +804,7 @@ async fn sentry_is_connected_with_one_press(app: Application) -> laravel::Result
     );
     assert_eq!(kept.settings["reaches"], json!("2 projects"));
     assert_eq!(question(&app, &started, &person).await, Value::Null);
-    // It is renewed with the same app.
+    // An hour later it is renewed.
     app.travel(2.hours());
     connections::check(kept).await?.unwrap();
     http.assert_sent(|request| request.has_header("authorization", "Bearer sentry-2"));
@@ -864,6 +881,7 @@ async fn a_person_in_several_sentry_organizations_says_which(app: Application) -
             "organization_id": organization.id,
             "provider": "sentry",
             "missing": null,
+            "in_use": null,
             "choices": [{ "id": "acme", "name": "Acme" }, { "id": "globex", "name": "globex" }],
         })
     );
@@ -882,23 +900,25 @@ async fn a_person_in_several_sentry_organizations_says_which(app: Application) -
     Ok(())
 }
 
-fn with_sessions_in_the_database() -> Application {
+/// As it is in `.env.example` and in the image.
+fn with_everything_in_the_database() -> Application {
     app::testing::configure()
         .with_env("SESSION_DRIVER", "database")
+        .with_env("CACHE_STORE", "database")
         .create()
 }
 
-/// A session is stored as it is, for longer than the question is open.
-#[laravel::test(app = with_sessions_in_the_database)]
+#[laravel::test(app = with_everything_in_the_database)]
 async fn what_waits_for_an_answer_is_stored_encrypted(app: Application) -> laravel::Result<()> {
     let (organization, person) = alone().await?;
     let _http = sentry(acme_and_globex());
     let (started, _) = allow(&app, &organization, &person, json!({ "provider": "sentry" })).await;
-    let sessions = async || -> laravel::Result<String> {
-        let rows: Vec<String> = laravel::db::table("sessions").pluck("payload").await?;
+    let kept = async || -> laravel::Result<String> {
+        let mut rows: Vec<String> = db::table("sessions").pluck("payload").await?;
+        rows.extend(db::table("cache").pluck::<String>("value").await?);
         Ok(rows.join(" "))
     };
-    let waiting = sessions().await?;
+    let waiting = kept().await?;
     assert!(waiting.contains("globex"), "{waiting}");
     assert!(
         !waiting.contains("sentry-1") && !waiting.contains("refresh-1"),
@@ -907,7 +927,52 @@ async fn what_waits_for_an_answer_is_stored_encrypted(app: Application) -> larav
     choose(&app, &started, &person, "globex")
         .await
         .assert_session_has("status", "Sentry is connected.");
-    assert!(!sessions().await?.contains("globex"), "nothing of it is kept");
+    assert!(!kept().await?.contains("globex"), "nothing of it is kept");
+    Ok(())
+}
+
+/// Pages ask for what is new every few seconds, and each such request writes the session back as
+/// it was when it began.
+#[laravel::test(app = with_everything_in_the_database)]
+async fn a_page_that_asks_meanwhile_loses_no_question(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let _http = sentry(acme_and_globex());
+    let started = press(&app, &organization, &person, json!({ "provider": "sentry" })).await;
+    let sessions = || db::table("sessions");
+    let before: Vec<(String, String)> = sessions().select(["id", "payload"]).get().await?;
+    assert_eq!(before.len(), 1);
+    let writes_back = async || -> laravel::Result<()> {
+        let (id, payload) = &before[0];
+        let row = sessions().filter(col("id").eq(id));
+        assert_eq!(row.update(values! { payload: payload }).await?, 1);
+        Ok(())
+    };
+    let state = query(&there(&started), "state");
+    come_back(&app, &started, &person, &format!("code=the-code&state={state}")).await;
+    writes_back().await?;
+    assert_ne!(question(&app, &started, &person).await, Value::Null);
+    choose(&app, &started, &person, "globex")
+        .await
+        .assert_session_has("status", "Sentry is connected.");
+    writes_back().await?;
+    assert_eq!(question(&app, &started, &person).await, Value::Null, "it was answered");
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn a_question_waits_while_another_service_is_connected(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let _http = sentry(acme_and_globex());
+    let (asked, _) = allow(&app, &organization, &person, json!({ "provider": "sentry" })).await;
+    let _atlassian = Atlassian::new();
+    with_jira(&app, &organization, &person).await?;
+    assert_eq!(question(&app, &asked, &person).await["provider"], json!("sentry"));
+
+    // Signing in again with an account that is only in one of them settles it.
+    let _http = sentry(json!([{ "slug": "globex", "name": "Globex" }]));
+    let (_, back) = allow(&app, &organization, &person, json!({ "provider": "sentry" })).await;
+    back.assert_session_has("status", "Sentry is connected.");
+    assert_eq!(question(&app, &asked, &person).await, Value::Null);
     Ok(())
 }
 
@@ -925,7 +990,7 @@ async fn who_allows_a_code_says_which_too(app: Application) -> laravel::Result<(
             .await
     };
     assert_eq!(ask().await.assert_ok().json(), json!({ "allowed": true }));
-    // Asking once more doesn't lose the question.
+    // The code worked once, and the page may ask again if it missed the answer.
     assert_eq!(ask().await.assert_ok().json(), json!({ "allowed": true }));
     assert!(stored(&organization, Provider::Sentry).await?.is_none());
     choose(&app, &started, &person, "acme")
@@ -961,7 +1026,7 @@ async fn only_who_was_asked_answers_and_only_with_what_was_listed(app: Applicati
     assert_ne!(question(&app, &started, &person).await, Value::Null, "it is still open");
 
     // They think again.
-    app.delete("/integrations/sign-in")
+    app.delete("/integrations/sign-in/choice")
         .with_cookies_from(&started)
         .acting_as(&person)
         .await
@@ -1030,12 +1095,6 @@ async fn a_connection_that_stopped_goes_on_with_its_own_organization(app: Applic
     choose(&app, &started, &person, "globex").await;
     let again = json!({ "provider": "sentry", "integration_id": kept().await?.id });
 
-    // It works, so whoever connects it again may want another organization.
-    let _http = sentry(acme_and_globex());
-    let (started, _) = allow(&app, &organization, &person, again.clone()).await;
-    assert_eq!(question(&app, &started, &person).await["missing"], Value::Null);
-    assert_ne!(question(&app, &started, &person).await, Value::Null);
-
     // Someone took its access away there. It goes on where it was.
     let stops = async || -> laravel::Result<()> {
         let mut stopped = kept().await?;
@@ -1054,7 +1113,7 @@ async fn a_connection_that_stopped_goes_on_with_its_own_organization(app: Applic
     // They signed in there with an account that isn't in it. Nothing changes without their word.
     stops().await?;
     let _http = sentry(json!([{ "slug": "acme", "name": "Acme" }]));
-    let (started, _) = allow(&app, &organization, &person, again).await;
+    let (started, _) = allow(&app, &organization, &person, again.clone()).await;
     let asked = question(&app, &started, &person).await;
     assert_eq!(asked["missing"], json!("globex"));
     assert_eq!(asked["choices"], json!([{ "id": "acme", "name": "Acme" }]));
@@ -1063,6 +1122,154 @@ async fn a_connection_that_stopped_goes_on_with_its_own_organization(app: Applic
         .await
         .assert_session_has("status", "Sentry is connected.");
     assert_eq!(kept().await?.settings["organization"], json!("acme"));
+
+    // Whoever pasted a token typed the server as they liked.
+    let is_at = async |url: &str| -> laravel::Result<()> {
+        stops().await?;
+        let mut there = kept().await?;
+        let mut settings = there.settings.clone();
+        settings["url"] = json!(url);
+        update!(there { settings }).await?;
+        Ok(())
+    };
+    is_at("https://Sentry.io/").await?;
+    let _http = sentry(json!([{ "slug": "globex", "name": "Globex" }]));
+    let (started, _) = allow(&app, &organization, &person, again.clone()).await;
+    assert_eq!(question(&app, &started, &person).await["missing"], json!("acme"));
+
+    // One on a server of their own says nothing about an organization at sentry.io.
+    is_at("https://sentry.example.com").await?;
+    let _http = sentry(json!([{ "slug": "globex", "name": "Globex" }]));
+    let (_, back) = allow(&app, &organization, &person, again).await;
+    back.assert_session_has("status", "Sentry is connected.");
+    assert_eq!(kept().await?.settings["organization"], json!("globex"));
+    Ok(())
+}
+
+/// Projects rely on it, so it moves only by somebody's word.
+#[laravel::test(app = common::app)]
+async fn a_connection_that_works_is_never_moved_by_a_sign_in_alone(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let is_in = async || -> laravel::Result<Value> {
+        let kept = stored(&organization, Provider::Sentry).await?.unwrap();
+        Ok(kept.settings["organization"].clone())
+    };
+    let only = |slug: &str| sentry(json!([{ "slug": slug, "name": slug }]));
+    let given = json!({ "provider": "sentry" });
+    let _http = only("acme");
+    allow(&app, &organization, &person, given.clone()).await;
+    assert_eq!(is_in().await?, json!("acme"));
+    // The same one again is no question.
+    let _http = only("acme");
+    let (_, back) = allow(&app, &organization, &person, given.clone()).await;
+    back.assert_session_has("status", "Sentry is connected.");
+
+    // They are logged in there with another account, which is in another organization.
+    let _http = only("globex");
+    let (started, back) = allow(&app, &organization, &person, given.clone()).await;
+    back.assert_session_missing("status");
+    let asked = question(&app, &started, &person).await;
+    assert_eq!((&asked["missing"], &asked["in_use"]), (&json!("acme"), &Value::Null));
+    assert_eq!(asked["choices"], json!([{ "id": "globex", "name": "globex" }]));
+    assert_eq!(is_in().await?, json!("acme"));
+    choose(&app, &started, &person, "globex").await;
+    assert_eq!(is_in().await?, json!("globex"));
+
+    // Of several, they see which one it is now.
+    let _http = sentry(acme_and_globex());
+    let (started, _) = allow(&app, &organization, &person, given.clone()).await;
+    let asked = question(&app, &started, &person).await;
+    assert_eq!((&asked["missing"], &asked["in_use"]), (&Value::Null, &json!("globex")));
+    assert_eq!(is_in().await?, json!("globex"));
+
+    // An organization of the same name on another server is another one.
+    let mut kept = stored(&organization, Provider::Sentry).await?.unwrap();
+    let mut settings = kept.settings.clone();
+    settings["url"] = json!("https://sentry.example.com");
+    update!(kept { settings }).await?;
+    let _http = only("globex");
+    let (started, _) = allow(&app, &organization, &person, given).await;
+    let asked = question(&app, &started, &person).await;
+    assert_eq!(asked["missing"], json!("globex on sentry.example.com"));
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn a_jira_stays_on_its_site_until_somebody_says_otherwise(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let atlassian = Atlassian::new();
+    with_jira(&app, &organization, &person).await?;
+    let given = json!({ "provider": "jira" });
+    let sandbox = "https://acme-sandbox.atlassian.net";
+    // They pressed another site on Atlassian's page.
+    for problem in [
+        Value::Null,
+        json!("Jira ended Tollgate's sign-in. Connect it again on the Integrations page."),
+    ] {
+        let mut kept = stored(&organization, Provider::Jira).await?.unwrap();
+        let mut settings = kept.settings.clone();
+        // As it is after someone pasted a token for it.
+        settings["url"] = json!(format!("{SITE}/"));
+        settings["problem"] = problem;
+        update!(kept { settings }).await?;
+        let atlassian = Atlassian::new();
+        *atlassian.sites.lock().unwrap() = json!([{ "url": sandbox }]);
+        let (started, _) = allow(&app, &organization, &person, given.clone()).await;
+        let asked = question(&app, &started, &person).await;
+        assert_eq!(asked["missing"], json!("acme.atlassian.net"));
+        assert_eq!(asked["choices"][0]["id"], json!(sandbox));
+        let kept = stored(&organization, Provider::Jira).await?.unwrap();
+        assert_eq!(kept.settings["url"], json!(format!("{SITE}/")), "nothing changed");
+    }
+    drop(atlassian);
+
+    // With the right one it goes on.
+    let _atlassian = Atlassian::new();
+    with_jira(&app, &organization, &person).await?;
+    let kept = stored(&organization, Provider::Jira).await?.unwrap();
+    assert_eq!(
+        (&kept.settings["url"], &kept.settings["problem"]),
+        (&json!(SITE), &Value::Null)
+    );
+    Ok(())
+}
+
+/// The setup helper can fill in the organization, and the person sees it before they go there.
+#[laravel::test(app = common::app)]
+async fn the_sentry_organization_a_person_names_is_the_one_connected(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let given = json!({ "provider": "sentry", "organization": "globex" });
+    let _http = sentry(json!([{ "slug": "acme", "name": "Acme" }]));
+    let (started, _) = allow(&app, &organization, &person, given.clone()).await;
+    assert_eq!(question(&app, &started, &person).await["missing"], json!("globex"));
+    assert!(stored(&organization, Provider::Sentry).await?.is_none());
+
+    let _http = sentry(acme_and_globex());
+    let (_, back) = allow(&app, &organization, &person, given).await;
+    back.assert_session_has("status", "Sentry is connected.");
+    let kept = stored(&organization, Provider::Sentry).await?.unwrap();
+    assert_eq!(kept.settings["organization"], json!("globex"));
+
+    let given = json!({ "provider": "sentry", "organization": "../../projects" });
+    press(&app, &organization, &person, given)
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["organization"]);
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn who_may_no_longer_connect_services_answers_nothing(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let _http = sentry(acme_and_globex());
+    let (started, _) = allow(&app, &organization, &person, json!({ "provider": "sentry" })).await;
+    let mut membership =
+        Membership::first_where(Membership::user_id.eq(person.id) & Membership::organization_id.eq(organization.id))
+            .await?
+            .unwrap();
+    update!(membership { role: Role::Viewer }).await?;
+    choose(&app, &started, &person, "acme").await.assert_forbidden();
+    assert!(stored(&organization, Provider::Sentry).await?.is_none());
     Ok(())
 }
 

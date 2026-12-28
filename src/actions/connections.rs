@@ -16,7 +16,8 @@ use laravel::time::{Timestamp, ToSpan};
 use laravel::{cache, crypt, db, str};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tollgate_core::{connect, ticket};
+use tollgate_core::connect::{self, Meant};
+use tollgate_core::ticket;
 
 use crate::actions::{github_connection, journal, people, policy_repository, projects};
 use crate::integrations::accounts::{self, account_in, listed, together};
@@ -272,7 +273,7 @@ pub async fn keep(
             let _ = check(unknown).await?;
         }
     }
-    cache::lock(&format!("integrations:{}", organization.id), 60.seconds())?
+    let kept = cache::lock(&format!("integrations:{}", organization.id), 60.seconds())?
         .block(30.seconds())
         .get(async || {
             let connected = accounts::of_organization(organization.id).await?;
@@ -306,7 +307,16 @@ pub async fn keep(
                 took,
             }))
         })
-        .await
+        .await?;
+    // However it was connected, there is nothing left to ask about it.
+    if kept.is_ok()
+        && let Some((question, about)) = Question::open(by).await?
+        && question.attempt.provider() == new.provider
+        && about.id == organization.id
+    {
+        Question::forget(by).await?;
+    }
+    Ok(kept)
 }
 
 /// The connection among those to the same service that `new` takes the place of.
@@ -316,9 +326,7 @@ fn taken<'a>(there: &[&'a Integration], new: &Answered, place: Place) -> Result<
         return Ok(there.first().copied());
     }
     let account = account_in(&new.settings);
-    let server = Connection::new(new.provider, &new.settings, None)
-        .web_url
-        .to_lowercase();
+    let server = accounts::server_in(new.provider, &new.settings);
     let same = there.iter().copied().find(|one| {
         account
             .zip(one.account())
@@ -558,18 +566,30 @@ pub struct Attempt {
     device_code: Option<String>,
     /// The connection it renews, if it isn't for a new one.
     integration_id: Option<u64>,
-    /// What they allowed, if it reaches several places and they were asked for one.
-    waits: Option<Waits>,
+    /// The Jira site or the organization at Sentry they want, if they named one.
+    named: Option<String>,
 }
 
-/// A sign-in that waits for its person to say which of the places it reaches is meant.
-#[derive(Clone, Serialize, Deserialize)]
-struct Waits {
-    /// Encrypted, because a session is stored as it is.
+/// Tollgate as a service knows it.
+pub struct App {
+    pub client_id: String,
+    /// How a person allows it there.
+    pub way: Way,
+    /// Where they are sent back to.
+    pub redirect_uri: String,
+}
+
+/// What a sign-in leaves its person to say: which of the places it reaches is meant.
+#[derive(Serialize, Deserialize)]
+pub struct Question {
+    attempt: Attempt,
+    /// Encrypted, because it is stored as it is.
     tokens: String,
     choices: Vec<Choice>,
-    /// The place they meant, if they didn't allow that one.
+    /// The place they named or had so far, if the sign-in doesn't reach it.
     missing: Option<String>,
+    /// The one that is connected and works, if the sign-in reaches it.
+    in_use: Option<String>,
 }
 
 /// One of the places a sign-in reaches: a Jira site, or an organization at Sentry.
@@ -584,8 +604,8 @@ struct Choice {
 pub enum Finished {
     /// The service is connected. This tells the person.
     Connected(String),
-    /// The person has to say which place is meant. This goes on with [`Attempt::choose`].
-    Asks(Box<Attempt>),
+    /// The page asks the person a [`Question`] first.
+    Asks,
 }
 
 /// What the person's browser is told to do next.
@@ -602,29 +622,28 @@ pub struct Next {
 }
 
 impl Attempt {
-    /// Starts a sign-in to `service`, which sends the person back to `redirect_uri` or gives
-    /// them a code to allow.
+    /// Starts a sign-in to `service` for the place that was `named`, if one was. It renews the
+    /// connection `integration_id`, if that is given.
     pub async fn begin(
         user: &User,
         organization: &Organization,
         service: Service,
-        client_id: String,
-        way: Way,
-        redirect_uri: String,
+        app: App,
+        named: Option<String>,
         integration_id: Option<u64>,
     ) -> Result<(Attempt, Next), String> {
         let mut attempt = Attempt {
             asked: github_connection::Attempt::begin(user, organization),
             service,
-            client_id,
+            client_id: app.client_id,
             verifier: str::random(64),
-            redirect_uri,
+            redirect_uri: app.redirect_uri,
             device_code: None,
             integration_id,
-            waits: None,
+            named,
         };
         let service = &attempt.service;
-        let next = match way {
+        let next = match app.way {
             Way::Code => {
                 let given = service.code(&attempt.client_id).await?;
                 attempt.device_code = Some(given.device_code);
@@ -700,36 +719,7 @@ impl Attempt {
         })
     }
 
-    /// What `user` is asked before this connects anything, for the page.
-    pub fn question(&self) -> Option<Value> {
-        let Waits { choices, missing, .. } = self.waits.as_ref()?;
-        Some(json!({
-            "organization_id": self.organization_id(),
-            "provider": self.provider(),
-            "choices": choices,
-            "missing": missing,
-        }))
-    }
-
-    /// Connects the one of several places that `user` chose.
-    pub async fn choose(
-        &self,
-        user: &User,
-        organization: &Organization,
-        choice: &str,
-    ) -> laravel::Result<Result<String, String>> {
-        let chosen = self
-            .waits
-            .as_ref()
-            .and_then(|waits| Some((waits, meant_among(&waits.choices, Some(choice))?)));
-        let Some((waits, place)) = chosen else {
-            return Ok(Err("Choose one of those you see here.".to_string()));
-        };
-        let tokens: Tokens = crypt::decrypt(&waits.tokens)?;
-        self.connect(user, organization, &tokens, Some(place)).await
-    }
-
-    /// Connects the place the sign-in is for, or asks first which of several is meant.
+    /// Connects the place the sign-in is for, or leaves a question which one that is.
     async fn keep(
         &self,
         user: &User,
@@ -740,21 +730,38 @@ impl Attempt {
             Ok(choices) => choices,
             Err(problem) => return Ok(Err(problem)),
         };
-        let meant = self.meant(organization).await?;
-        let place = meant_among(&choices, meant.as_deref());
-        if place.is_none() && !choices.is_empty() {
-            let mut asks = self.clone();
-            // The answer they came back with counted, and doesn't a second time.
-            asks.asked.state = str::random(43);
-            asks.waits = Some(Waits {
-                tokens: crypt::encrypt(&tokens)?,
-                missing: meant.map(|meant| host(&meant).to_string()),
-                choices,
-            });
-            return Ok(Ok(Finished::Asks(Box::new(asks))));
+        if choices.is_empty() {
+            let connected = self.connect(user, organization, &tokens, None).await?;
+            return Ok(connected.map(Finished::Connected));
         }
-        let connected = self.connect(user, organization, &tokens, place).await?;
-        Ok(connected.map(Finished::Connected))
+        let now = self.connected_to(organization).await?;
+        let meant = match (&self.named, &now) {
+            (Some(named), _) => Meant::This(named),
+            (None, Some((place, true))) => Meant::InUse(place),
+            (None, Some((place, false))) => Meant::This(place),
+            (None, None) => Meant::Unsaid,
+        };
+        if let Some(place) = meant_among(&choices, meant) {
+            let connected = self.connect(user, organization, &tokens, Some(place)).await?;
+            return Ok(connected.map(Finished::Connected));
+        }
+        let reaches = |place: &str| choices.iter().any(|choice| choice.id == place);
+        let missing = match meant {
+            Meant::This(place) | Meant::InUse(place) if !reaches(place) => Some(host(place).to_string()),
+            _ => None,
+        };
+        let in_use = now
+            .filter(|(place, works)| *works && reaches(place))
+            .map(|(place, _)| place);
+        let question = Question {
+            attempt: self.clone(),
+            tokens: crypt::encrypt(&tokens)?,
+            choices,
+            missing,
+            in_use,
+        };
+        question.ask(user).await?;
+        Ok(Ok(Finished::Asks))
     }
 
     /// The places the sign-in reaches: at least one at a service that can have several behind
@@ -804,17 +811,27 @@ impl Attempt {
         }
     }
 
-    /// The place that is meant without asking: the one they named, or the one a connection was
-    /// for that stopped.
-    async fn meant(&self, organization: &Organization) -> laravel::Result<Option<String>> {
-        if self.provider() == Provider::Jira {
-            return Ok(self.service.url.clone());
+    /// The place the service is connected to now, and whether that works. None for one that
+    /// stopped on another server, which says nothing about this one.
+    async fn connected_to(&self, organization: &Organization) -> laravel::Result<Option<(String, bool)>> {
+        let provider = self.provider();
+        let there = Integration::organization_id.eq(organization.id) & Integration::provider.eq(provider);
+        let Some(there) = Integration::first_where(there).await? else {
+            return Ok(None);
+        };
+        let works = there.settings["problem"].is_null();
+        let server = there.server();
+        if provider == Provider::Jira {
+            return Ok(Some((jira::site_of(&server).unwrap_or(server), works)));
         }
-        let there = Integration::organization_id.eq(organization.id) & Integration::provider.eq(self.provider());
-        let stopped = Integration::first_where(there)
-            .await?
-            .filter(|there| !there.settings["problem"].is_null() && there.settings["url"] == json!(self.service.url));
-        Ok(stopped.and_then(|stopped| stopped.settings["organization"].as_str().map(String::from)))
+        let here = server == accounts::server_in(provider, &json!({ "url": self.service.url }));
+        let place = match there.settings["organization"].as_str() {
+            Some(slug) if here => Some(slug.to_string()),
+            // No place this sign-in reaches is that one.
+            Some(slug) if works => Some(format!("{slug} on {}", host(&server))),
+            _ => None,
+        };
+        Ok(place.map(|place| (place, works)))
     }
 
     /// Stores the sign-in for `place`, once the service itself says what it reaches there.
@@ -864,8 +881,64 @@ impl Attempt {
     }
 }
 
+impl Question {
+    /// Where it waits. That isn't the person's session: a request of another page that ends a
+    /// moment later writes the whole session back as it was when it began.
+    fn key(user: &User) -> String {
+        format!("integrations:question:{}", user.id)
+    }
+
+    async fn ask(&self, user: &User) -> laravel::Result<()> {
+        cache::put(&Question::key(user), self, 1.hour()).await
+    }
+
+    /// The one `user` hasn't answered yet, and the organization it is about.
+    pub async fn open(user: &User) -> laravel::Result<Option<(Question, Organization)>> {
+        let kept: Option<Value> = cache::get(&Question::key(user)).await?;
+        // After an update, one that was asked before it may not be readable.
+        let Some(question) = kept.and_then(|kept| serde_json::from_value::<Question>(kept).ok()) else {
+            return Ok(None);
+        };
+        let organization = Organization::find(question.attempt.organization_id()).await?;
+        Ok(organization
+            .filter(|organization| question.attempt.is_from(user, organization))
+            .map(|organization| (question, organization)))
+    }
+
+    /// Closes the one `user` was asked last.
+    pub async fn forget(user: &User) -> laravel::Result<()> {
+        cache::forget(&Question::key(user)).await?;
+        Ok(())
+    }
+
+    /// What the page shows of it.
+    pub fn shown(&self) -> Value {
+        json!({
+            "organization_id": self.attempt.organization_id(),
+            "provider": self.attempt.provider(),
+            "choices": self.choices,
+            "missing": self.missing,
+            "in_use": self.in_use,
+        })
+    }
+
+    /// Connects the place that `user` chose.
+    pub async fn answer(
+        &self,
+        user: &User,
+        organization: &Organization,
+        choice: &str,
+    ) -> laravel::Result<Result<String, String>> {
+        let Some(place) = meant_among(&self.choices, Meant::This(choice)) else {
+            return Ok(Err("Choose one of those you see here.".to_string()));
+        };
+        let tokens: Tokens = crypt::decrypt(&self.tokens)?;
+        self.attempt.connect(user, organization, &tokens, Some(place)).await
+    }
+}
+
 /// The one of `choices` a sign-in is used for, as the trust core decides.
-fn meant_among<'a>(choices: &'a [Choice], meant: Option<&str>) -> Option<&'a str> {
+fn meant_among<'a>(choices: &'a [Choice], meant: Meant) -> Option<&'a str> {
     let reached: Vec<&str> = choices.iter().map(|choice| choice.id.as_str()).collect();
     connect::place(&reached, meant)
 }

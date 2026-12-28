@@ -985,6 +985,7 @@ The owner asked that nobody has to log in somewhere, make a token and copy it. A
 - [x] Someone in several Sentry organizations, or with several Jira sites, is asked which one Tollgate may use
 - [ ] Tollgate registered once by its owner at GitLab, Linear and PagerDuty, so that one press is enough there for everyone
 - [ ] Bitbucket, Slack and Figma, which insist on a secret: whether Tollgate gets a small server for them
+- [ ] Which Sentry project, PagerDuty service or Datadog tag belongs to a project is chosen on a page. So far that takes `tollgate:signals` in a terminal
 - [ ] Each of them tried with a real account
 - [ ] A release with V44
 
@@ -993,8 +994,9 @@ Acceptance tests:
 - [x] One press on Jira ends connected, with its site found and its sign-in renewed for the same server (`tests/connect_with_one_press.rs`)
 - [x] One press on Sentry ends connected on a computer of one's own. On a server, with an operator's own app and with a Sentry server of one's own it goes on with a code (`tests/connect_with_one_press.rs`, `tests/connect_services.rs`)
 - [x] With several Jira sites or Sentry organizations the person says which after allowing it, and nothing is connected before that. Only the person who was asked can answer, for an hour, and only with a place that was listed (`tests/connect_with_one_press.rs`, `crates/tollgate-core/tests/connect.rs`, `resources/js/components/integrations/Which.test.tsx`)
-- [x] The place a person named, or that a stopped connection was for, is taken without asking, and never another one (`tests/connect_with_one_press.rs`, `crates/tollgate-core/tests/connect.rs`)
-- [x] What waits for the answer is stored encrypted (`tests/connect_with_one_press.rs`)
+- [x] The place a person named, or that a stopped connection was for, is taken without asking, and never another one. A connection that works moves only when somebody presses the new place (`tests/connect_with_one_press.rs`, `crates/tollgate-core/tests/connect.rs`)
+- [x] What waits for the answer is stored encrypted, and no other page or sign-in takes the question away (`tests/connect_with_one_press.rs`)
+- [x] The panel shows what the setup helper filled in before anyone goes to the service (`resources/js/components/integrations/SignIn.test.tsx`)
 - [x] A sign-in that leads away from Atlassian is refused, whatever its server says (`tests/connect_with_one_press.rs`, `crates/tollgate-core/tests/connect.rs`)
 - [x] Issues are read, found by their label and commented on through Atlassian's server. One that can't be read, or comes without its text, is never taken for an empty one, and one without an author never starts by itself (`tests/connect_with_one_press.rs`, `src/integrations/jira.rs`, `crates/tollgate-core/tests/automatic.rs`)
 - [x] A refusal by mistake is asked again for a question, and never for a comment. A server that is down ends no sign-in (`tests/connect_with_one_press.rs`)

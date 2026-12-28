@@ -126,7 +126,7 @@ export default function Index({
     comes_back_to: Record<string, string>;
 }) {
     const draft = useDraft('integration');
-    const [chosen, setChosen] = useState(question?.organization_id ?? draft?.organization_id ?? organizations[0]?.id);
+    const [chosen, setChosen] = useState(draft?.organization_id ?? question?.organization_id ?? organizations[0]?.id);
     // GitHub needs no form filled in.
     const oneClick = draft?.fields.provider === 'github';
     const server = oneClick ? draft?.fields.url : undefined;

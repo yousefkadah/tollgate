@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::integration_sign_ins::{SESSION_KEY, asking};
+use crate::actions::connections::Question;
 use crate::http::handlers::integrations;
 use crate::models::{IntegrationPolicy, User};
 
@@ -13,22 +13,21 @@ pub struct Chosen {
 }
 
 /// Connects the one of several places the person chose.
-pub async fn store(
-    Authenticated(user): Authenticated<User>,
-    session: Session,
-    Valid(form): Valid<Chosen>,
-) -> laravel::Result<Redirect> {
+pub async fn store(Authenticated(user): Authenticated<User>, Valid(form): Valid<Chosen>) -> laravel::Result<Redirect> {
     let back = Redirect::route(integrations::index, ());
-    let Some((attempt, organization)) = asking(&session, &user).await? else {
+    let Some((question, organization)) = Question::open(&user).await? else {
         return Ok(back.with("problem", "That question isn't open any more. Connect it again."));
     };
     user.authorize(IntegrationPolicy::manage, &organization).await?;
-    Ok(match attempt.choose(&user, &organization, &form.choice).await? {
-        Ok(said) => {
-            session.forget(SESSION_KEY);
-            back.with("status", said)
-        }
+    Ok(match question.answer(&user, &organization, &form.choice).await? {
+        Ok(said) => back.with("status", said),
         // It stays open: another one may do.
         Err(problem) => back.with("problem", problem),
     })
+}
+
+/// Chooses none. What is connected stays as it is.
+pub async fn destroy(Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
+    Question::forget(&user).await?;
+    Ok(Redirect::route(integrations::index, ()))
 }
