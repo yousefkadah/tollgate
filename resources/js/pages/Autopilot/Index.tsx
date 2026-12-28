@@ -332,8 +332,9 @@ function SwitchOn({ project }: { project: ProjectAutopilot }) {
                     </fieldset>
                     {project.agents.includes(OWN_COMPUTER) && (
                         <p className="mt-2 text-xs text-muted">
-                            With Claude Code on your computer, Tollgate prepares each run and tells you. You open it
-                            with one command. It runs outside the sandbox, so read the ticket first.
+                            With Claude Code on your computer, Tollgate prepares each run and tells you. It never starts
+                            by itself: read the ticket, and then start it on the run’s page or in a terminal. It runs
+                            outside the sandbox.
                         </p>
                     )}
                     <button

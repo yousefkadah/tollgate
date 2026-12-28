@@ -55,6 +55,8 @@ interface Day {
 interface Props {
     chatgpt: ChatGpt | null;
     claude: Claude | null;
+    /** Whether Tollgate can start Claude Code for this person, from the page of a run. */
+    alone: boolean;
     /** What to type in a terminal to start a run there, where the rules allow it. */
     terminal: string | null;
     sign_in: { url: string; returns_here: boolean } | null;
@@ -68,7 +70,7 @@ const primary =
 const secondary =
     'inline-flex items-center gap-2 rounded-lg border border-rule bg-white px-3 py-1.5 text-sm hover:bg-paper disabled:opacity-60';
 
-export default function Index({ chatgpt, claude, terminal, sign_in, days, models, organizations }: Props) {
+export default function Index({ chatgpt, claude, alone, terminal, sign_in, days, models, organizations }: Props) {
     const standing = chatgpt?.standing ?? 'not_connected';
     const connected = standing === 'ready' || standing === 'week_used';
     const routed = organizations.filter((place) => place.routes.length > 0);
@@ -82,7 +84,7 @@ export default function Index({ chatgpt, claude, terminal, sign_in, days, models
                 much of it they may take.
             </p>
 
-            <ClaudePlan claude={claude} terminal={terminal} organizations={organizations} />
+            <ClaudePlan claude={claude} alone={alone} terminal={terminal} organizations={organizations} />
 
             <section className="rounded-2xl border border-rule bg-white shadow-sm" aria-labelledby="chatgpt">
                 <header className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-rule p-5">
@@ -177,10 +179,12 @@ export default function Index({ chatgpt, claude, terminal, sign_in, days, models
 /** Claude Code on the person's own computer: allow it, start a run, and see the limits it reports. */
 function ClaudePlan({
     claude,
+    alone,
     terminal,
     organizations,
 }: {
     claude: Claude | null;
+    alone: boolean;
     terminal: string | null;
     organizations: Place[];
 }) {
@@ -204,7 +208,7 @@ function ClaudePlan({
                     <h2 id="claude" className="text-lg font-semibold">
                         Claude plan
                     </h2>
-                    <p className="text-sm text-muted">You run Claude Code on your own computer, signed in as you</p>
+                    <p className="text-sm text-muted">Claude Code works on your own computer, signed in as you</p>
                 </div>
                 <span className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${style}`}>
                     <Icon name={icon} className="size-3.5" />
@@ -226,8 +230,8 @@ function ClaudePlan({
                             state: claude?.reported_at ? 'done' : allowed ? 'current' : 'waiting',
                         },
                         {
-                            label: 'Open it',
-                            detail: 'With one command in your terminal',
+                            label: alone ? 'Watch it work' : 'Open it',
+                            detail: alone ? 'Or work with it in a terminal' : 'With one command in your terminal',
                             state: claude?.reported_at ? 'done' : 'waiting',
                         },
                     ]}
@@ -301,8 +305,9 @@ function ClaudePlan({
                         </li>
                         <li className="flex items-start gap-2">
                             <Icon name="warning" className="mt-0.5 size-4 shrink-0 text-sign" />
-                            It runs outside Tollgate&apos;s sandbox, so Claude Code&apos;s own questions protect your
-                            computer.
+                            It runs outside Tollgate&apos;s sandbox. In a terminal, Claude Code&apos;s own questions
+                            protect your computer.{' '}
+                            {alone && 'By itself, it can read and change files in its own copy and run nothing.'}
                         </li>
                     </ul>
                 </div>

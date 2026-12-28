@@ -1,0 +1,674 @@
+//! A person's own Claude Code, started from the page of a run, with nobody beside it.
+//!
+//! The button on the page asks for it, and Tollgate starts a program of its own for it, apart
+//! from the page (`tollgate:claude-alone`): neither closing the page nor restarting Tollgate ends
+//! it. That program has the run to itself, has Claude Code do whatever the run needs of it
+//! (`unattended`), hands each change over as a terminal does, and goes on with the attempts the
+//! rules prepare after failed checks. What the page shows meanwhile is what Claude Code prints.
+//!
+//! Only the browser of whoever started the run gets this far. The trust core decides who may, and
+//! the program does nothing without the session that a press left in the database.
+
+use std::process::Child;
+use std::time::{Duration, Instant};
+
+use laravel::console::Shutdown;
+use laravel::model::{create, update};
+use laravel::time::Timestamp;
+use laravel::{cache, task};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tollgate_core::own_computer::may_start;
+use tollgate_core::sandbox::Exit;
+use tollgate_core::scope::Violation;
+
+use crate::actions::own_computer::{self, HandedOver, Held, Turn};
+use crate::actions::runs::{self, user_identity};
+use crate::actions::unattended::{Agents, AtWork, Board, Came, Ended, For, Next, Why};
+use crate::actions::{journal, notifications, teams};
+use crate::models::{AgentRun, ByItself, ClaudeSession, RunStatus, SessionEnd, User};
+use crate::support::awake::Awake;
+use crate::support::meanwhile::{self, since};
+use crate::support::{apart, program_here};
+
+/// How often the program looks whether there is something to do.
+const LOOKS: Duration = Duration::from_millis(250);
+
+/// How long a page waits for the program to begin or to end.
+const PATIENCE: Duration = Duration::from_secs(6);
+
+/// How long a program may take to begin before it counts as gone.
+const BEGINS_SECONDS: u64 = 20;
+
+/// How long nothing is heard of a program before it counts as gone, where nothing else tells.
+const SILENT_SECONDS: u64 = 30;
+
+/// How long the next attempt may take to be there if another program prepares it.
+const PREPARES: Duration = Duration::from_secs(15);
+
+/// The most kept of what Claude Code said last, and of what the rules refuse, in characters.
+const LONGEST: usize = 4000;
+
+/// What whoever starts Claude Code asks of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Asked {
+    /// What they add to the task.
+    pub note: Option<String>,
+    /// Whether it starts from the source, without what is there already.
+    pub afresh: bool,
+}
+
+/// Who has Claude Code at work on a run.
+#[derive(Clone, Debug)]
+pub enum Who {
+    /// Tollgate's program for this session, started from the run's page.
+    Page(Box<ClaudeSession>),
+    /// The run's person, in a terminal.
+    Terminal,
+}
+
+/// What the agents at work on a run do, as whoever watches them last said.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Kept {
+    agents: Vec<AtWork>,
+    heard_at: Timestamp,
+}
+
+/// Why a session ended before its work was done.
+pub struct Stop {
+    pub why: SessionEnd,
+    /// The part of a team that is about.
+    pub title: Option<String>,
+    pub detail: Option<String>,
+    /// What Claude Code said last.
+    pub said: Option<String>,
+}
+
+impl Stop {
+    fn because(why: SessionEnd) -> Stop {
+        Stop {
+            why,
+            title: None,
+            detail: None,
+            said: None,
+        }
+    }
+}
+
+/// How far a session came with its run.
+enum Went {
+    /// Claude Code did what there was for it, up to a plan that its person reads first.
+    Through,
+    /// Another has the run to itself.
+    Elsewhere,
+    Stopped(Stop),
+}
+
+fn key(run_id: u64) -> String {
+    format!("own_computer.{run_id}")
+}
+
+/// Waits for `working` and tells the page of run `run_id` meanwhile what is on `board`.
+pub async fn told<T>(run_id: u64, board: &Board, working: impl Future<Output = T>) -> T {
+    let says = || Kept {
+        agents: board.read(),
+        heard_at: laravel::now().timestamp(),
+    };
+    meanwhile::told(&key(run_id), || board.read(), says, working).await
+}
+
+/// The latest session of `run`, a whole one.
+async fn latest(run_id: u64) -> laravel::Result<Option<ClaudeSession>> {
+    ClaudeSession::query()
+        .filter(ClaudeSession::agent_run_id.eq(run_id))
+        .latest(ClaudeSession::id)
+        .first()
+        .await
+}
+
+/// Who works on `run`, a whole one that waits for its person's Claude Code. `None` if nobody does.
+pub async fn at_work(run: &AgentRun) -> laravel::Result<Option<Who>> {
+    let open = latest(run.id)
+        .await?
+        .filter(|session| session.ended_at.is_none())
+        .map(Box::new);
+    if own_computer::is_held(run)? {
+        return Ok(Some(open.map_or(Who::Terminal, Who::Page)));
+    }
+    Ok(open.filter(|session| begins(session, run)).map(Who::Page))
+}
+
+/// Whether the program of `session` may still be about to begin, which it does once the source of
+/// `run` is sealed.
+fn begins(session: &ClaudeSession, run: &AgentRun) -> bool {
+    session.began_at.is_none() && since(session.created_at.max(run.updated_at)) < BEGINS_SECONDS
+}
+
+/// Whether the program at work on the attempt before `run` goes on with `run` by itself.
+pub async fn takes_up(run: &AgentRun) -> laravel::Result<bool> {
+    let (Some(ByItself::FailedChecks), Some(before)) = (run.by_itself, run.previous_run_id) else {
+        return Ok(false);
+    };
+    let open = latest(before).await?.is_some_and(|session| session.ended_at.is_none());
+    // What the attempt before left on disk is gone by now, and with it what the program held.
+    let heard = cache::get::<Kept>(&key(before)).await?;
+    Ok(open && heard.is_some_and(|kept| since(kept.heard_at) < SILENT_SECONDS))
+}
+
+/// Why `user` can't start Claude Code from a page, whatever the run is at. `theirs` says whether
+/// they started the run.
+pub async fn why_not(theirs: bool, user: &User) -> laravel::Result<Option<String>> {
+    if let Err(refusal) = may_start(theirs, User::query().count().await?) {
+        return Ok(Some(refusal.to_string()));
+    }
+    let config = laravel::config();
+    if config.workflow.default == "memory" || config.cache.default == "memory" {
+        return Ok(Some(
+            "Tollgate keeps what it is at in its memory, where no program beside it can reach it. Set WORKFLOW_STORE and CACHE_STORE to database, and start Tollgate again."
+                .into(),
+        ));
+    }
+    if !own_computer::is_here() {
+        return Ok(Some(not_here()));
+    }
+    own_computer::stopped(user.id).await
+}
+
+fn not_here() -> String {
+    format!(
+        "Tollgate finds no `{}` on this computer. Install Claude Code from https://claude.com/claude-code and sign in to it, or set TOLLGATE_CLAUDE to where it is.",
+        runs::settings().claude
+    )
+}
+
+/// How it stands with the Claude Code of `user` in `run`, for the run's page. `None` for anyone
+/// but whoever started the run.
+pub async fn shown(run: &AgentRun, user: &User) -> laravel::Result<Option<Value>> {
+    if run.requested_by_id != user.id {
+        return Ok(None);
+    }
+    let run = whole(run).await?;
+    let why_not = why_not(true, user).await?;
+    let who = at_work(&run).await?;
+    let kept = match who {
+        Some(_) => cache::get::<Kept>(&key(run.id)).await?,
+        None => None,
+    };
+    let agents = kept.map(|kept| kept.agents).unwrap_or_default();
+    let stopped = match (&who, latest(run.id).await?) {
+        (None, Some(session)) => stopped(&session),
+        _ => None,
+    };
+    let at_work = who.map(|who| match who {
+        Who::Page(session) => json!({
+            "by": "page",
+            "since": session.began_at.unwrap_or(session.created_at),
+            "stopping": session.asked_to_stop_at.is_some(),
+            "agents": agents,
+        }),
+        Who::Terminal => json!({ "by": "terminal", "since": null, "stopping": false, "agents": agents }),
+    });
+    Ok(Some(json!({
+        "may_start": why_not.is_none(),
+        "why_not": why_not,
+        "at_work": at_work,
+        "stopped": stopped,
+    })))
+}
+
+/// Why `session`, which nobody is at work on any more, ended before its work was done.
+fn stopped(session: &ClaudeSession) -> Option<Value> {
+    // One that is gone couldn't say so.
+    let why = match session.ended_at {
+        Some(_) => session.stopped?,
+        None => SessionEnd::Gone,
+    };
+    Some(json!({
+        "why": why,
+        "title": session.agent_title,
+        "detail": session.detail,
+        "said": session.said,
+        "at": session.ended_at.unwrap_or(session.updated_at),
+    }))
+}
+
+/// The run its person started: the team's, for one of its parts.
+pub async fn whole(run: &AgentRun) -> laravel::Result<AgentRun> {
+    match run.team_run_id {
+        Some(team) => AgentRun::find_or_fail(team).await,
+        None => Ok(run.clone()),
+    }
+}
+
+/// Records that `user` wants Claude Code to work on `run`, a whole one. Refuses it, for people to
+/// read, where the trust core does or where there is nothing for it to do.
+pub async fn ask(run: &AgentRun, user: &User, asked: Asked) -> laravel::Result<ClaudeSession> {
+    let refuse = |why: String| Err(laravel::abort_with(409, why));
+    if let Some(why) = why_not(run.requested_by_id == user.id, user).await? {
+        return refuse(why);
+    }
+    match own_computer::turn(run).await? {
+        Turn::Done => return refuse("There is nothing for Claude Code to do in this run.".into()),
+        Turn::Decide(_) => {
+            return refuse("The team’s plan waits for you. Read it, and start the team on this page.".into());
+        }
+        Turn::Lead | Turn::Work(_) | Turn::Wait => {}
+    }
+    match at_work(run).await? {
+        Some(Who::Page(_)) => return refuse("Claude Code is at work on this run already.".into()),
+        Some(Who::Terminal) => {
+            return refuse("Claude Code is open for this run in a terminal. Go on there, or close it first.".into());
+        }
+        None => {}
+    }
+    // It may be there and not start.
+    if task::spawn_blocking(own_computer::version).await?.is_none() {
+        return refuse(not_here());
+    }
+    let gone =
+        ClaudeSession::query().filter(ClaudeSession::agent_run_id.eq(run.id) & ClaudeSession::ended_at.is_null());
+    update!(gone {
+        stopped: Some(SessionEnd::Gone),
+        ended_at: Some(laravel::now()),
+    })
+    .await?;
+    let note = asked
+        .note
+        .map(|note| note.trim().to_string())
+        .filter(|note| !note.is_empty());
+    let session = create!(ClaudeSession {
+        agent_run_id: run.id,
+        started_by_id: user.id,
+        note: note.clone(),
+        afresh: asked.afresh,
+    })
+    .await?;
+    journal::record(
+        run,
+        "own_computer.started",
+        json!({ "by": user_identity(user.id), "note": note, "afresh": asked.afresh }),
+    )
+    .await?;
+    Ok(session)
+}
+
+/// Has Claude Code work on `run`, a whole one, as `user` asks, apart from whatever asked for it.
+/// Returns why it doesn't, for people to read, if so.
+pub async fn start(run: &AgentRun, user: &User, asked: Asked) -> laravel::Result<Result<(), String>> {
+    let session = match ask(run, user, asked).await {
+        Ok(session) => session,
+        Err(error) if error.status().as_u16() == 409 => return Ok(Err(error.to_string())),
+        Err(error) => return Err(error),
+    };
+    let mut program = match apart::start(&["tollgate:claude-alone", &session.id.to_string()]) {
+        Ok(program) => program,
+        Err(error) => {
+            session.delete().await?;
+            let program = program_here().map_or_else(String::new, |here| format!(" {}", here.display()));
+            return Ok(Err(format!("Tollgate couldn’t start its program{program}: {error}.")));
+        }
+    };
+    let begun = has_begun(&mut program, session.id).await;
+    // Nobody else asks after it, and one that ended stays in the system's list until someone does.
+    task::spawn(async move {
+        while let Ok(None) = program.try_wait() {
+            task::sleep(Duration::from_secs(1)).await;
+        }
+    });
+    begun
+}
+
+/// Has Claude Code go on with `run`, a whole one, if it was last started for the run `before`
+/// from its page, by `user`. Returns `None` if it wasn't, and otherwise what [`start`] does.
+pub async fn go_on(run: &AgentRun, before: u64, user: &User) -> laravel::Result<Option<Result<(), String>>> {
+    let theirs = run.on_own_computer() && run.requested_by_id == user.id;
+    if !theirs || latest(before).await?.is_none() {
+        return Ok(None);
+    }
+    start(run, user, Asked::default()).await.map(Some)
+}
+
+/// Waits a moment until `program` begins with the session `id`. It takes longer where the source
+/// of the run isn't sealed yet, and nobody waits for that.
+async fn has_begun(program: &mut Child, id: u64) -> laravel::Result<Result<(), String>> {
+    let asked = Instant::now();
+    loop {
+        let ended = program.try_wait()?.is_some();
+        match ClaudeSession::find(id).await? {
+            None => return Ok(Err("Claude Code is at work on this run already.".into())),
+            Some(session) if session.began_at.is_some() || session.ended_at.is_some() => return Ok(Ok(())),
+            Some(session) if ended => {
+                session.delete().await?;
+                return Ok(Err(format!(
+                    "Tollgate’s program for it ended before it began. {} says why.",
+                    apart::log_path().display()
+                )));
+            }
+            Some(_) if asked.elapsed() > PATIENCE => return Ok(Ok(())),
+            Some(_) => task::sleep(Duration::from_millis(50)).await,
+        }
+    }
+}
+
+/// Stops the Claude Code at work on `run`, a whole one, for `user`, and waits a moment until it
+/// did. What it made is kept. Returns why it doesn't, for people to read, if so.
+pub async fn stop(run: &AgentRun, user: &User) -> laravel::Result<Result<(), String>> {
+    if run.requested_by_id != user.id {
+        return Ok(Err(
+            "Only whoever started this run can stop their Claude Code. You can stop the run instead.".into(),
+        ));
+    }
+    let mut session = match at_work(run).await? {
+        Some(Who::Page(session)) => *session,
+        Some(Who::Terminal) => {
+            return Ok(Err(
+                "Claude Code is open for this run in a terminal. Leave it there with /exit.".into(),
+            ));
+        }
+        None => return Ok(Ok(())),
+    };
+    let id = session.id;
+    update!(session {
+        asked_to_stop_at: Some(laravel::now())
+    })
+    .await?;
+    let asked = Instant::now();
+    while asked.elapsed() < PATIENCE
+        && ClaudeSession::find(id)
+            .await?
+            .is_some_and(|session| session.ended_at.is_none())
+    {
+        task::sleep(Duration::from_millis(100)).await;
+    }
+    Ok(Ok(()))
+}
+
+/// Forgets the sessions of `run`, which its person goes on with in a terminal.
+pub async fn forget(run: &AgentRun) -> laravel::Result<()> {
+    ClaudeSession::query()
+        .filter(ClaudeSession::agent_run_id.eq(run.id))
+        .delete()
+        .await
+        .map(drop)
+}
+
+/// Has Claude Code do what the session `id` asks for, and then what the attempts after it ask for.
+/// Does nothing if there is no such session, or if a program had it before.
+pub async fn carry_out(id: u64, shutdown: &Shutdown) -> laravel::Result<()> {
+    let mut next = ClaudeSession::first_where(
+        ClaudeSession::id.eq(id) & ClaudeSession::began_at.is_null() & ClaudeSession::ended_at.is_null(),
+    )
+    .await?;
+    if next.is_none() {
+        return Ok(());
+    }
+    own_computer::tidy().await?;
+    let _awake = Awake::hold();
+    while let Some(session) = next.take() {
+        let mut program = Program {
+            session: &session,
+            shutdown,
+            board: Board::default(),
+            held: None,
+            handed: Vec::new(),
+        };
+        let board = program.board.clone();
+        let went = told(session.agent_run_id, &board, program.work()).await;
+        // Whoever looks before the session is ended still finds the run held.
+        let _held = program.held.take();
+        match went {
+            Ok(Went::Elsewhere) => session.delete().await?,
+            Ok(Went::Stopped(stop)) => end(&session, Some(stop)).await?,
+            Ok(Went::Through) => {
+                if let Some(attempt) = next_attempt(session.agent_run_id).await? {
+                    let session = create!(ClaudeSession {
+                        agent_run_id: attempt.id,
+                        started_by_id: session.started_by_id,
+                    });
+                    next = Some(session.await?);
+                }
+                end(&session, None).await?;
+            }
+            Err(error) => {
+                // Its person is nowhere near the log.
+                let detail = Some(error.to_string());
+                let failed = Stop::because(SessionEnd::Failed);
+                end(&session, Some(Stop { detail, ..failed })).await?;
+                return Err(error);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The attempt the rules prepared after run `run_id` failed its checks, if they did.
+async fn next_attempt(run_id: u64) -> laravel::Result<Option<AgentRun>> {
+    let began = Instant::now();
+    loop {
+        if let Some(next) = own_computer::next_attempt(run_id).await? {
+            return Ok(Some(next));
+        }
+        let failed = AgentRun::find_or_fail(run_id).await?.status == RunStatus::Failed;
+        // Whatever this program started itself is done by now.
+        if !failed || apart::is_possible() || began.elapsed() > PREPARES {
+            return Ok(None);
+        }
+        task::sleep(LOOKS).await;
+    }
+}
+
+/// Ends `session`, and tells its person if it stopped before they could expect that.
+async fn end(session: &ClaudeSession, stop: Option<Stop>) -> laravel::Result<()> {
+    let run = AgentRun::find_or_fail(session.agent_run_id).await?;
+    if let Some(stop) = &stop {
+        journal::record(&run, "own_computer.stopped", json!({ "why": stop.why })).await?;
+    }
+    let mut session = session.clone();
+    update!(session {
+        ended_at: Some(laravel::now()),
+        stopped: stop.as_ref().map(|stop| stop.why),
+        agent_title: stop.as_ref().and_then(|stop| stop.title.clone()),
+        detail: stop.as_ref().and_then(|stop| shortened(stop.detail.as_deref())),
+        said: stop.as_ref().and_then(|stop| shortened(stop.said.as_deref())),
+    })
+    .await?;
+    if let Some(stop) = &stop
+        && is_news(stop.why, session.started_by_id).await?
+    {
+        notifications::claude_stopped(&run, stop).await;
+    }
+    Ok(())
+}
+
+/// Whether someone hears that their Claude Code stopped: not if they did it themselves, and not
+/// if they were told that a limit of their plan is reached.
+async fn is_news(why: SessionEnd, user_id: u64) -> laravel::Result<bool> {
+    Ok(match why {
+        SessionEnd::Asked | SessionEnd::Share | SessionEnd::Gone => false,
+        SessionEnd::NothingLeft => {
+            let account = own_computer::account(user_id).await?;
+            account.is_none_or(|account| account.told_until.is_none())
+        }
+        SessionEnd::SignedOut
+        | SessionEnd::TooLong
+        | SessionEnd::Refused
+        | SessionEnd::Nothing
+        | SessionEnd::Failed => true,
+    })
+}
+
+fn shortened(words: Option<&str>) -> Option<String> {
+    words.map(|words| words.chars().take(LONGEST).collect())
+}
+
+/// Tollgate's program for one session, at work.
+struct Program<'a> {
+    session: &'a ClaudeSession,
+    shutdown: &'a Shutdown,
+    board: Board,
+    /// The run, once it is ready to be worked on.
+    held: Option<Held>,
+    /// What was handed over and isn't checked yet.
+    handed: Vec<HandedOver>,
+}
+
+impl Program<'_> {
+    /// Has Claude Code do whatever the run needs of it, until that is all or something stops it.
+    async fn work(&mut self) -> laravel::Result<Went> {
+        let Some(version) = task::spawn_blocking(own_computer::version).await? else {
+            let failed = Stop::because(SessionEnd::Failed);
+            return Ok(Went::Stopped(Stop {
+                detail: Some(not_here()),
+                ..failed
+            }));
+        };
+        loop {
+            if let Some(stop) = self.called_off().await? {
+                return Ok(Went::Stopped(stop));
+            }
+            let mut unchecked = Vec::new();
+            for mut handed in std::mem::take(&mut self.handed) {
+                if !handed.is_done().await? {
+                    unchecked.push(handed);
+                }
+            }
+            self.handed = unchecked;
+
+            let run = AgentRun::find_or_fail(self.session.agent_run_id).await?;
+            let turn = own_computer::turn(&run).await?;
+            // Before that there may be no source, and nothing to have to itself.
+            if self.held.is_none() && matches!(turn, Turn::Lead | Turn::Work(_)) {
+                self.held = own_computer::hold(&run).await?;
+                if self.held.is_none() {
+                    return Ok(Went::Elsewhere);
+                }
+                let mut session = self.session.clone();
+                update!(session {
+                    began_at: Some(laravel::now())
+                })
+                .await?;
+            }
+            let (what, parts) = match turn {
+                Turn::Lead => (For::Plan, vec![run.clone()]),
+                Turn::Work(parts) => (For::Work, parts),
+                Turn::Decide(_) => return Ok(Went::Through),
+                Turn::Done if self.handed.is_empty() && !is_checked(run.status) => return Ok(Went::Through),
+                Turn::Done | Turn::Wait => {
+                    task::sleep(LOOKS).await;
+                    continue;
+                }
+            };
+            if let Some(stop) = self.have(&run, what, parts, &version).await? {
+                return Ok(Went::Stopped(stop));
+            }
+        }
+    }
+
+    /// Why it has to stop now, whatever Claude Code does.
+    async fn called_off(&self) -> laravel::Result<Option<Stop>> {
+        if self.shutdown.is_requested() {
+            return Ok(Some(Stop::because(SessionEnd::Gone)));
+        }
+        let session = ClaudeSession::find(self.session.id).await?;
+        let asked = session.is_none_or(|session| session.asked_to_stop_at.is_some());
+        Ok(asked.then(|| Stop::because(SessionEnd::Asked)))
+    }
+
+    /// Has a Claude Code each work on `parts` of `run`, or on the whole of it, at the same time,
+    /// and hands over what they make. Returns why it can't go on after that, if it can't.
+    async fn have(
+        &mut self,
+        run: &AgentRun,
+        what: For,
+        parts: Vec<AgentRun>,
+        version: &str,
+    ) -> laravel::Result<Option<Stop>> {
+        if let Some(reason) = own_computer::stopped(run.requested_by_id).await? {
+            let share = Stop::because(SessionEnd::Share);
+            return Ok(Some(Stop {
+                detail: Some(reason),
+                ..share
+            }));
+        }
+        let note = self.session.note.as_deref();
+        let mut ready = Vec::new();
+        for part in parts {
+            let session = own_computer::open_alone(part.id, version).await?;
+            session.ready(self.session.afresh, note).await?;
+            ready.push((session, teams::title_of(&part).await?));
+        }
+        let withheld = own_computer::withheld().await?;
+        let mut agents = Agents::on(run, self.board.clone());
+        for (session, title) in ready {
+            agents.start(session, title, what, note, &withheld).await?;
+        }
+        // Whatever stops one of them, the others get to the end of their work.
+        let mut stopped = None;
+        loop {
+            match agents.next().await? {
+                Next::Still => {
+                    if let Some(stop) = self.called_off().await? {
+                        let (title, said) = agents.stop().await;
+                        return Ok(Some(Stop { title, said, ..stop }));
+                    }
+                }
+                Next::Ended(ended) => {
+                    let stop = self.take(run, *ended).await?;
+                    stopped = stopped.or(stop);
+                }
+                Next::Over => return Ok(None),
+                Next::Nobody => return Ok(stopped),
+            }
+        }
+    }
+
+    /// Hands over what one of them made, or says why there is nothing to hand over.
+    async fn take(&mut self, run: &AgentRun, ended: Ended) -> laravel::Result<Option<Stop>> {
+        let Ended {
+            session,
+            title,
+            what,
+            came,
+            worked,
+            words: said,
+        } = ended;
+        let (why, detail) = match came {
+            // A part may have nothing to change. A whole run without a change is a question.
+            Came::Done(made) if what == For::Work && !session.run.is_part() && made.inspection.changes.is_empty() => {
+                (SessionEnd::Nothing, None)
+            }
+            Came::Done(made) => match session.hand_over(made, Exit::Code(0), worked, said).await {
+                Ok(handed) => {
+                    self.handed.push(handed);
+                    return Ok(None);
+                }
+                // Someone stopped the run at the same moment.
+                Err(_) if runs::is_over(run.id).await? => return Ok(None),
+                Err(error) => return Err(error),
+            },
+            Came::Refused(made) => (SessionEnd::Refused, Some(refusals(&made.inspection.report.violations))),
+            Came::Stopped(Why::Share(reason)) => (SessionEnd::Share, Some(reason)),
+            Came::Stopped(Why::NothingLeft) => (SessionEnd::NothingLeft, None),
+            Came::Stopped(Why::SignedOut) => (SessionEnd::SignedOut, None),
+            Came::Stopped(Why::TooLong) => (SessionEnd::TooLong, None),
+            Came::Stopped(Why::Failed) => (SessionEnd::Failed, None),
+        };
+        Ok(Some(Stop {
+            why,
+            title,
+            detail,
+            said,
+        }))
+    }
+}
+
+/// Whether a run at `status` is still being checked.
+fn is_checked(status: RunStatus) -> bool {
+    matches!(status, RunStatus::Queued | RunStatus::Running)
+}
+
+/// What the rules refuse, a line each.
+fn refusals(violations: &[Violation]) -> String {
+    let lines: Vec<String> = violations.iter().map(ToString::to_string).collect();
+    lines.join("\n")
+}

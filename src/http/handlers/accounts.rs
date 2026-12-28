@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use tollgate_core::own_computer::{PlanUse, Window};
 use tollgate_core::plan::{Standing, WEEK_DAYS};
 
-use crate::actions::{model_routes, own_computer, plans, rules};
+use crate::actions::{claude_sessions, model_routes, own_computer, plans, rules};
 use crate::http::handlers::chatgpt_sign_ins;
 use crate::integrations::chatgpt;
 use crate::models::{
@@ -72,9 +72,10 @@ pub async fn index(Authenticated(user): Authenticated<User>, session: Session) -
         true => Some(own_computer::typed_by(&user).await?),
         false => None,
     };
+    let alone = claude_sessions::why_not(true, &user).await?.is_none();
     Ok(inertia::render(
         "Accounts/Index",
-        props! { chatgpt, claude, terminal, sign_in, days, models, organizations => places },
+        props! { chatgpt, claude, alone, terminal, sign_in, days, models, organizations => places },
     ))
 }
 

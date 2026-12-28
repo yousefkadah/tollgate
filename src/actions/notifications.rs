@@ -7,10 +7,11 @@ use tollgate_core::own_computer::Window;
 use tollgate_core::review::{Assessment, Shortfall};
 use tollgate_core::ticket;
 
+use crate::actions::claude_sessions::Stop;
 use crate::actions::runs;
 use crate::models::{
     AgentRun, ByItself, Improvement, Membership, NotificationChannel, NotificationEvent, Organization, Project,
-    Reached, Role, RuleLevel, RuleSet, RuleVersion, RunStatus, User, resets_in,
+    Reached, Role, RuleLevel, RuleSet, RuleVersion, RunStatus, SessionEnd, User, resets_in,
 };
 use crate::notifications::{Notice, Person, PlanNotice, Subject};
 use crate::support::artifacts::StoredAssessment;
@@ -63,6 +64,35 @@ pub async fn person_wanted(run: &AgentRun) {
         let project = Project::find_or_fail(run.project_id).await?;
         let person = User::find_or_fail(run.requested_by_id).await?;
         let notice = run_notice(run, &project, event, needed.to_string(), None).await?;
+        tell(notice, vec![person]).await
+    };
+    log(event, result.await);
+}
+
+/// The Claude Code that a run's person started from its page stopped before its work was done:
+/// tell them why, and what they can do.
+pub async fn claude_stopped(run: &AgentRun, stop: &Stop) {
+    let why = match stop.why {
+        SessionEnd::SignedOut => {
+            "it isn’t signed in on your computer. Open a terminal, start claude, type /login, and go on on the run's page"
+        }
+        SessionEnd::NothingLeft => "your Claude plan has nothing left for now. Go on on the run's page once it resets",
+        SessionEnd::Refused => {
+            "it changed what the rules protect. Open the run to see what, and let it go on without that"
+        }
+        SessionEnd::Nothing => "it changed nothing. Open the run to read what it said, and answer it there",
+        SessionEnd::TooLong => "it took longer than an agent may. What it did is kept, and it can go on",
+        _ => "something went wrong. Open the run to see what. What it did is kept",
+    };
+    let which = match &stop.title {
+        Some(title) => format!("Claude Code stopped at “{title}”"),
+        None => "Claude Code stopped".to_string(),
+    };
+    let event = NotificationEvent::RunWaitingForPerson;
+    let result = async {
+        let project = Project::find_or_fail(run.project_id).await?;
+        let person = User::find_or_fail(run.requested_by_id).await?;
+        let notice = run_notice(run, &project, event, format!("{which}: {why}."), None).await?;
         tell(notice, vec![person]).await
     };
     log(event, result.await);

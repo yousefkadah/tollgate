@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 
+import type { Told } from '../map/story';
+import type { Claude, Step, Working } from '../ownComputer/words';
 import type { RunProof } from '../proof/words';
 import type { RunSecurity } from '../security/types';
 import type { AgentRun } from '../../types';
@@ -122,6 +124,20 @@ describe('how they stand', () => {
         expect(agent({ steps: stepsTo('verified', 'current') })).toBe('done');
         expect(agent({ run: { status: 'failed' }, steps: stepsTo('agent', 'failed') })).toBe('failed');
         expect(agent({ run: { status: 'stopped' }, steps: stepsTo('agent', 'failed') })).toBe('stopped');
+    });
+
+    it('is at work for a team only while its person has Claude Code at it', () => {
+        const parts = fiveParts(['done', 'working', 'working']);
+        const at = (opened: boolean) =>
+            castOf(
+                told({
+                    run: { team: true, agent: 'claude-code-local' },
+                    steps: stepsTo('agent', 'current', TEAM_STEPS),
+                    more: { team: team(parts), ownComputer: { yours: true, opened } },
+                }),
+            );
+        expect(Object.values(states(at(true)))).toEqual(['done', 'done', 'working', 'working', 'ahead']);
+        expect(Object.values(states(at(false)))).toEqual(['done', 'done', 'waiting', 'waiting', 'ahead']);
     });
 
     it('is what the plan says of each part, and the lead is done once there is one', () => {
@@ -358,6 +374,53 @@ describe('a card about a proof', () => {
     it('is no answer about the change that a reviewer could have seen', () => {
         const record = told({ rules: { readers: readers.slice(0, 1) }, more: { proof: stood('gone') } });
         expect(row(castOf(record), 'reader:style', 'Never sees', record)).toBeUndefined();
+    });
+});
+
+describe('what an agent on its person’s computer does this moment', () => {
+    const working = (run: number, more: Partial<Working>): Working => ({
+        run,
+        title: null,
+        plans: false,
+        since: '2026-12-28T10:00:00Z',
+        steps: [],
+        read: 0,
+        changed: [],
+        says: null,
+        ...more,
+    });
+    const atWork = (agents: Working[], more: Partial<Told>, given: Parameters<typeof told>[0] = {}) => {
+        const claude: Claude = {
+            may_start: true,
+            why_not: null,
+            at_work: { by: 'page', since: null, stopping: false, agents },
+            stopped: null,
+        };
+        return told({ ...given, more: { ...more, ownComputer: { yours: true, opened: true, claude } } });
+    };
+
+    it('is on the card of the one agent', () => {
+        const steps: Step[] = [{ does: 'changes', what: 'src/total.sh' }];
+        const record = atWork([working(7, { steps, read: 3, changed: ['src/total.sh'] })], {});
+        expect(row(castOf(record), 'agent', 'Now', record)).toBe('Changes total.sh');
+        expect(row(castOf(record), 'agent', 'So far', record)).toBe('Read 3 files, changed 1');
+        expect(row(castOf(told()), 'agent', 'Now')).toBeUndefined();
+    });
+
+    it('is on the card of the agent it is about, when several work', () => {
+        const parts = [part('api', 1, { run: 8, state: 'working' }), part('page', 1, { run: 9, state: 'working' })];
+        const steps: Step[] = [{ does: 'reads', what: 'page/index.tsx' }];
+        const given = { run: { team: true }, steps: stepsTo('agent', 'current', TEAM_STEPS) };
+        const record = atWork([working(8, {}), working(9, { steps })], { team: team(parts) }, given);
+        expect(row(castOf(record), 'part:0', 'Now', record)).toBe('Starting');
+        expect(row(castOf(record), 'part:1', 'Now', record)).toBe('Reads index.tsx');
+        expect(row(castOf(record), 'lead', 'Now', record)).toBeUndefined();
+    });
+
+    it('is on the lead’s card while it plans', () => {
+        const given = { run: { team: true }, steps: stepsTo('plan', 'current', TEAM_STEPS) };
+        const record = atWork([working(7, { plans: true })], { team: team(null) }, given);
+        expect(row(castOf(record), 'lead', 'Now', record)).toBe('Planning');
     });
 });
 

@@ -155,6 +155,20 @@ pub async fn member(organization: &Organization, role: Role) -> laravel::Result<
     Ok(user)
 }
 
+/// For a stand-in for Claude Code that nobody sits beside: it does `work`, and what that prints it
+/// says in the message Claude Code ends with.
+pub fn answered(work: &str) -> String {
+    format!(
+        r#"work() {{
+{work}
+}}
+said=$(work); code=$?
+said=$(printf '%s' "$said" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | awk 'NR > 1 {{ printf "\\n" }} {{ printf "%s", $0 }}')
+printf '{{"type":"result","subtype":"success","is_error":false,"result":"%s"}}\n' "$said"
+exit $code"#
+    )
+}
+
 /// The organization's rules: anything but the tests may change, and one check must pass.
 pub fn org_rules() -> RuleDocument {
     RuleDocument {

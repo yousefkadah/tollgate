@@ -36,7 +36,7 @@ const PULSE: Duration = Duration::from_millis(250);
 
 /// What Claude Code is started with: to print one answer, with nothing but reading inside
 /// the folder it starts in.
-const READ_ONLY: [&str; 6] = [
+pub(crate) const READ_ONLY: [&str; 6] = [
     "--print",
     "--restricted",
     "--safe-mode",

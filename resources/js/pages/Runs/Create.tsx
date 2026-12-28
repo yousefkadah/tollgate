@@ -40,6 +40,8 @@ interface Props {
     previewError: string | null;
     /** The projects whose rules let people run Claude Code on their own computer. */
     ownComputer: number[];
+    /** Why Tollgate can't start it for this person, who then opens it in a terminal. */
+    claudeWaits: string | null;
     /** How many agents the rules let share a task in each project. */
     teamSizes: Record<number, number>;
     /** What the rules say about a test writer in each project. */
@@ -104,7 +106,7 @@ const agents: { value: string; label: string; note: string; logo?: string; icon?
     {
         value: OWN_COMPUTER,
         label: 'Claude Code on your computer',
-        note: 'Your own Claude plan, run by you in your terminal',
+        note: 'Your own Claude plan, on the computer Tollgate runs on',
         logo: 'claude',
     },
     {
@@ -161,15 +163,18 @@ const commanded = ['command', 'acp'];
  * The agents as cards for a form's `agent` field: only `allowed` in that order, or else all of them,
  * with the person's own computer only if the rules let them use it, and the project's command only if
  * it has one. The first is chosen to start with: their own Claude Code where there is no command.
+ * `children` are there while their own Claude Code is chosen.
  */
 export function AgentPicker({
     allowed,
     ownComputer = false,
     command = true,
+    children,
 }: {
     allowed?: string[];
     ownComputer?: boolean;
     command?: boolean;
+    children?: ReactNode;
 }) {
     const shown = allowed
         ? allowed.map(
@@ -185,7 +190,8 @@ export function AgentPicker({
               .filter((agent) => agent.value !== OWN_COMPUTER || ownComputer)
               .filter((agent) => command || !commanded.includes(agent.value))
               .sort((a, b) => (command ? 0 : Number(b.value === OWN_COMPUTER) - Number(a.value === OWN_COMPUTER)));
-    return (
+    const [picked, setPicked] = useState(shown[0]?.value);
+    const cards = (
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {shown.map((agent, index) => (
                 <Choice
@@ -202,7 +208,68 @@ export function AgentPicker({
                     }
                     label={agent.label}
                     note={agent.note}
+                    onPick={() => setPicked(agent.value)}
                 />
+            ))}
+        </div>
+    );
+    return (
+        <>
+            {cards}
+            {picked === OWN_COMPUTER && children}
+        </>
+    );
+}
+
+/** Whether their own Claude Code starts with the run, or waits for them to open it in a terminal. */
+function HowItRuns({ waits }: { waits: string | null }) {
+    const [alone, setAlone] = useState(true);
+    if (waits !== null) {
+        return (
+            <p className="mt-2 flex items-start gap-2 rounded-xl bg-paper p-3 text-sm">
+                <Icon name="terminal" className="mt-0.5 size-4 shrink-0 text-muted" />
+                <span className="min-w-0 break-words">
+                    You open it with one command in a terminal, once the run is ready. {waits}
+                </span>
+            </p>
+        );
+    }
+    const ways: { by: boolean; icon: IconName; label: string; note: string }[] = [
+        {
+            by: true,
+            icon: 'runs',
+            label: 'It works by itself',
+            note: 'It starts with the run. You can watch it, stop it, or close the page.',
+        },
+        {
+            by: false,
+            icon: 'terminal',
+            label: 'You work with it',
+            note: 'You open it in a terminal and talk with it while it works.',
+        },
+    ];
+    return (
+        <div className="mt-2 grid gap-2 rounded-xl bg-paper p-3 sm:grid-cols-2">
+            {alone && <input type="hidden" name="alone" value="1" />}
+            {ways.map(({ by, icon, label, note }) => (
+                <button
+                    key={label}
+                    type="button"
+                    aria-pressed={alone === by}
+                    onClick={() => setAlone(by)}
+                    className={`flex items-start gap-3 rounded-lg border bg-white px-3 py-2 text-left text-sm hover:border-sign/50 ${
+                        alone === by ? 'border-sign ring-2 ring-sign/20' : 'border-rule'
+                    }`}
+                >
+                    <Icon
+                        name={icon}
+                        className={`mt-0.5 size-4 shrink-0 ${alone === by ? 'text-sign' : 'text-muted'}`}
+                    />
+                    <span className="min-w-0">
+                        <span className="block font-medium">{label}</span>
+                        <span className="block text-xs text-muted">{note}</span>
+                    </span>
+                </button>
             ))}
         </div>
     );
@@ -426,6 +493,7 @@ export default function Create({
     securityLists,
     previewError,
     ownComputer,
+    claudeWaits,
     teamSizes,
     testWriters,
     lessons,
@@ -703,7 +771,9 @@ export default function Create({
                                 key={projectId}
                                 ownComputer={projectId !== undefined && ownComputer.includes(projectId)}
                                 command={project === undefined || project.agent_command.length > 0}
-                            />
+                            >
+                                <HowItRuns waits={claudeWaits} />
+                            </AgentPicker>
                         </fieldset>
 
                         <div className="mt-5 max-w-sm">

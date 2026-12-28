@@ -1,5 +1,4 @@
 use std::ops::ControlFlow::{self, Break, Continue};
-use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
 use laravel::console::{Choice, Console, command};
@@ -9,9 +8,11 @@ use tollgate_core::tree::ChangeKind;
 
 use super::proof::Proving;
 use super::{claude_start, claude_team, guide, handing_over, security, take_home};
-use crate::actions::own_computer::{self, Made, Next, Session};
+use crate::actions::claude_sessions::{self, Who};
+use crate::actions::own_computer::{self, Held, Made, Next, Session, ended};
 use crate::actions::runs;
 use crate::models::{AgentRun, ByItself, CodeHost, Project, RunStatus, User};
+use crate::support::heap;
 
 /// How often a session reads what Claude Code reported.
 pub(super) const PULSE: Duration = Duration::from_millis(250);
@@ -58,8 +59,8 @@ pub async fn claude(
     }
     loop {
         let code = match AgentRun::find(id).await? {
-            Some(run) if run.has_parts() => claude_team::take_on(console, id, &version).await?,
-            _ => take_on(console, id, &version).await?,
+            Some(run) if run.has_parts() => heap(|| claude_team::take_on(console, id, &version)).await?,
+            _ => heap(|| take_on(console, id, &version)).await?,
         };
         let Some(next) = own_computer::next_attempt(id).await? else {
             return Ok(code);
@@ -76,8 +77,37 @@ pub async fn claude(
     }
 }
 
+/// Has this terminal alone work on `run`, a whole one, or says who does.
+pub(super) async fn hold(console: &mut Console, run: &AgentRun) -> laravel::Result<Option<Held>> {
+    if let Some(held) = own_computer::hold(run).await? {
+        claude_sessions::forget(run).await?;
+        return Ok(Some(held));
+    }
+    console.error(match claude_sessions::at_work(run).await? {
+        Some(Who::Page(_)) => format!(
+            "Claude Code is at work on run {} by itself, started from its page. Watch it there, or stop it first: {}",
+            run.id,
+            runs::run_url(run.id)
+        ),
+        _ => "Another terminal is at work on this run. Go on there, or close it first.".to_string(),
+    });
+    Ok(None)
+}
+
 /// Opens run `id` for its person, until they hand it over, leave it for later or give it up.
-pub(super) async fn take_on(console: &mut Console, id: u64, version: &str) -> laravel::Result<u8> {
+async fn take_on(console: &mut Console, id: u64, version: &str) -> laravel::Result<u8> {
+    let _held = match AgentRun::find(id).await? {
+        Some(run) => match hold(console, &run).await? {
+            Some(held) => Some(held),
+            None => return Ok(1),
+        },
+        None => None,
+    };
+    open(console, id, version).await
+}
+
+/// The same for a run, or a part of one, that this terminal has to itself already.
+pub(super) async fn open(console: &mut Console, id: u64, version: &str) -> laravel::Result<u8> {
     let session = match own_computer::open(id, version).await {
         Ok(session) => session,
         Err(error) => {
@@ -195,9 +225,19 @@ pub(super) fn not_here(console: &mut Console) -> u8 {
 /// The run to open when none was named: one that waits, for `person` if they said who they
 /// are, or else a new one. Breaks with the exit code if there is none.
 async fn choose(console: &mut Console, person: Option<User>) -> laravel::Result<ControlFlow<u8, u64>> {
-    let mut waiting = own_computer::waiting().await?;
-    if let Some(person) = &person {
-        waiting.retain(|run| run.requested_by_id == person.id);
+    let mut waiting = Vec::new();
+    for run in own_computer::waiting().await? {
+        if person.as_ref().is_some_and(|person| run.requested_by_id != person.id) {
+            continue;
+        }
+        match claude_sessions::at_work(&run).await? {
+            Some(Who::Page(_)) => console.info(format!(
+                "Claude Code is at work on run {} by itself: {}",
+                run.id,
+                runs::run_url(run.id)
+            )),
+            _ => waiting.push(run),
+        }
     }
     match &waiting[..] {
         [] => return claude_start::start(console, person).await,
@@ -236,10 +276,6 @@ async fn work(session: &Session) -> laravel::Result<Exit> {
     };
     session.watch().await?;
     Ok(ended(status))
-}
-
-pub(super) fn ended(status: ExitStatus) -> Exit {
-    status.code().map_or(Exit::Signal, Exit::Code)
 }
 
 pub(super) fn show(console: &mut Console, made: &Made) {

@@ -1,7 +1,7 @@
 import { Form, Link, usePage, usePoll } from '@inertiajs/react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
-import CommandBox from '../../components/CommandBox';
+import { StopRun } from '../../components/StopRun';
 import StillNeeded from '../../components/approval/StillNeeded';
 import { lastIsYours } from '../../components/approval/needed';
 import Changes from '../../components/changes/Changes';
@@ -19,20 +19,21 @@ import Layout, { Badge, Hash, Section } from '../../components/Layout';
 import { ChecksUnderWay, LidOpen, OnBattery } from '../../components/checks/ChecksUnderWay';
 import { type Checking, left } from '../../components/checks/words';
 import { RunMap } from '../../components/map/RunMap';
-import { Stepper, type StepperItem, groupOf, stepDetail, whereItIs } from '../../components/progress';
+import { groupOf, stepDetail, whereItIs } from '../../components/progress';
 import { type Role, aRole } from '../../components/people/roles';
 import { BeforeAndAfter } from '../../components/proof/BeforeAndAfter';
 import type { RunProof } from '../../components/proof/words';
 import { kindPaths } from '../../components/proposals';
 import { LessonsOnRun } from '../../components/lessons/OnRun';
 import type { RunLessons } from '../../components/lessons/types';
+import { OnTheirComputer } from '../../components/ownComputer/OnTheirComputer';
+import { type OwnComputer, isOpen } from '../../components/ownComputer/words';
 import { Looks, SecurityOnRun, lookAt } from '../../components/security/OnRun';
 import { type Point, type RunSecurity, fixes } from '../../components/security/types';
 import { Looking, WhatIsLeft } from '../../components/takeHome/WhatIsLeft';
 import type { Home } from '../../components/takeHome/way';
 import { PartNote, TeamCard } from '../../components/teams/TeamCard';
 import { TestsProof } from '../../components/teams/TestsProof';
-import { coders, isDone } from '../../components/teams/plan';
 import type {
     AgentRun,
     AttemptBefore,
@@ -151,13 +152,6 @@ interface Props {
     lessons: RunLessons;
     /** How much of their Claude week the person reading this used, when it pays for the run. */
     week: { used_percent: number | null; limit_percent: number | null } | null;
-}
-
-interface OwnComputer {
-    /** What the requester types in a terminal; null for anyone else. */
-    command: string | null;
-    opened_at: string | null;
-    waits_until: string;
 }
 
 /** How often the page refreshes while the run is in progress. */
@@ -317,7 +311,7 @@ export default function Show({
                     <p className="font-medium">
                         {part ? (part.tested ? 'Stop the whole run?' : 'Stop the whole team?') : 'Stop this run?'}
                     </p>
-                    <StopForm
+                    <StopRun
                         runId={run.id}
                         says={
                             team || part
@@ -347,7 +341,9 @@ export default function Show({
                     week,
                     ownComputer: ownComputer && {
                         yours: ownComputer.command !== null,
-                        opened: ownComputer.opened_at !== null,
+                        opened: isOpen(ownComputer),
+                        begun: ownComputer.opened_at !== null,
+                        claude: ownComputer.claude,
                     },
                     requester: { name: requester.name, you: requester.id === auth.user?.id },
                     approvers: approvals
@@ -404,7 +400,9 @@ export default function Show({
             {checking ? (
                 <ChecksUnderWay checking={checking} terminal={handedOverHere} lidOpen={lidOpen} battery={battery} />
             ) : (
-                lidOpen && (
+                // While Claude Code works here, its own card says so.
+                lidOpen &&
+                !ownComputer && (
                     <ul className="mb-6 space-y-2 rounded-xl border border-rule bg-white px-4 py-3 text-sm shadow-sm sm:px-5">
                         {battery !== null && <OnBattery percent={battery} what="the run stops" />}
                         <LidOpen what="the run stands" />
@@ -417,12 +415,13 @@ export default function Show({
             {ownComputer && (
                 <OnTheirComputer
                     standing={ownComputer}
-                    runId={run.id}
+                    run={run}
                     requester={requester.name}
-                    byItself={run.by_itself}
-                    task={run.ticket}
                     canStop={canStop}
                     team={team}
+                    week={week}
+                    lidOpen={lidOpen}
+                    battery={battery}
                 />
             )}
 
@@ -1241,235 +1240,6 @@ function attemptState(status: AgentRun['status']): { icon: IconName; label: stri
         default:
             return { icon: 'progress', label: 'In progress', tone: 'bg-live/30 text-ink' };
     }
-}
-
-/** Says what stopping a run does, and stops it. */
-function StopForm({
-    runId,
-    says,
-    stop,
-    keep,
-    onKeep,
-}: {
-    runId: number;
-    says: string;
-    stop: string;
-    keep: string;
-    onKeep: () => void;
-}) {
-    return (
-        <Form action={`/runs/${runId}/stop`} method="post">
-            {({ processing }) => (
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                    <span className="min-w-0 flex-1 basis-60 text-muted">{says}</span>
-                    <button
-                        type="submit"
-                        disabled={processing}
-                        className="rounded-lg bg-stop px-3 py-1.5 font-medium text-white hover:brightness-95 disabled:opacity-60"
-                    >
-                        {stop}
-                    </button>
-                    <button
-                        type="button"
-                        onClick={onKeep}
-                        className="rounded-lg border border-rule bg-white px-3 py-1.5 hover:bg-paper"
-                    >
-                        {keep}
-                    </button>
-                </div>
-            )}
-        </Form>
-    );
-}
-
-/** The steps of a team on a person's own computer, as their terminal goes through them. */
-function teamSteps(team: Team): StepperItem[] {
-    const parts = team.plan?.parts ?? [];
-    const done = parts.filter((part) => isDone(part.state)).length;
-    const planned = team.plan !== null || team.failure !== null;
-    const started = team.started_at !== null;
-    return [
-        {
-            label: 'Claude Code plans',
-            detail: planned ? 'Planned' : 'In a terminal on this computer',
-            state: planned ? 'done' : 'current',
-        },
-        {
-            label: 'You start the plan',
-            detail: started ? 'Started' : 'In the terminal, or here',
-            state: started ? 'done' : planned ? 'current' : 'waiting',
-        },
-        {
-            label: 'The agents work',
-            detail: started ? `${done} of ${parts.length} done` : 'At the same time where they can',
-            state: started ? 'current' : 'waiting',
-        },
-        { label: 'One change', detail: 'Tollgate joins and checks it', state: 'waiting' },
-    ];
-}
-
-/** The same for a test writer and whoever writes the code. */
-function pairSteps(team: Team, opened: boolean): StepperItem[] {
-    const parts = team.plan?.parts ?? [];
-    const tests = parts.find((part) => part.tests);
-    const written = tests !== undefined && isDone(tests.state);
-    const coding = coders(parts)[0]?.state === 'working' && opened;
-    return [
-        {
-            label: 'The tests get written',
-            detail: written
-                ? tests.state === 'kept'
-                    ? 'Kept from last time'
-                    : 'Written, and locked'
-                : opened
-                  ? 'Claude Code works by itself'
-                  : 'Start it in a terminal on this computer',
-            state: written ? 'done' : 'current',
-        },
-        {
-            label: 'Work in Claude Code',
-            detail: coding ? 'Leave with /exit when it is done' : 'It opens for the code',
-            state: written ? 'current' : 'waiting',
-        },
-        { label: 'One change', detail: 'Tollgate joins and checks it', state: 'waiting' },
-    ];
-}
-
-/** The run waits for whoever started it: the command that opens Claude Code, and how to stop. */
-function OnTheirComputer({
-    standing,
-    runId,
-    requester,
-    byItself,
-    task,
-    canStop,
-    team,
-}: {
-    standing: OwnComputer;
-    runId: number;
-    requester: string;
-    byItself: AgentRun['by_itself'];
-    task: string;
-    canStop: boolean;
-    team: Team | null;
-}) {
-    const [asking, setAsking] = useState(false);
-    const yours = standing.command !== null;
-    const opened = standing.opened_at !== null;
-    const until = new Date(standing.waits_until).toLocaleDateString(undefined, { dateStyle: 'medium' });
-    return (
-        <section
-            aria-labelledby="own-computer"
-            className="mb-6 rounded-xl border border-sign/40 bg-white shadow-sm ring-4 ring-sign/5"
-        >
-            <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-rule p-5">
-                <Logo service="claude" name="Claude Code" size="size-11" />
-                <div className="min-w-44 flex-1">
-                    <h2 id="own-computer" className="text-lg font-semibold">
-                        {yours
-                            ? team?.led
-                                ? 'Your turn: run your team'
-                                : opened
-                                  ? 'Claude Code is open on your computer'
-                                  : 'Your turn: open Claude Code'
-                            : `Waiting for ${requester}`}
-                    </h2>
-                    <p className="text-sm text-muted">
-                        {yours
-                            ? 'It runs signed in as you, on your own Claude plan.'
-                            : 'They run Claude Code on their own computer and hand the change over.'}
-                    </p>
-                </div>
-                <span className="flex items-center gap-1.5 rounded-full bg-tint px-3 py-1 text-xs font-medium text-sign">
-                    <Icon name="clock" className="size-3.5" />
-                    Waits until {until}
-                </span>
-            </header>
-            <div className="p-5">
-                <Stepper
-                    items={
-                        team
-                            ? team.led
-                                ? teamSteps(team)
-                                : pairSteps(team, opened)
-                            : [
-                                  {
-                                      label: 'Open it',
-                                      detail: opened ? 'Opened' : 'In a terminal on this computer',
-                                      state: opened ? 'done' : 'current',
-                                  },
-                                  {
-                                      label: 'Work in Claude Code',
-                                      detail: 'Leave with /exit when it is done',
-                                      state: opened ? 'current' : 'waiting',
-                                  },
-                                  { label: 'Hand it over', detail: 'Tollgate checks the change', state: 'waiting' },
-                              ]
-                    }
-                />
-                {yours && !opened && byItself === 'failed_checks' && (
-                    <p className="mt-5 flex items-start gap-2 rounded-lg bg-amber/20 p-3 text-sm">
-                        <Icon name="retry" className="mt-0.5 size-4 shrink-0" />
-                        The last attempt failed its checks, so Tollgate prepared this one. Claude Code is told what
-                        failed.
-                    </p>
-                )}
-                {yours && !opened && byItself === 'answered_request' && (
-                    <p className="mt-5 flex items-start gap-2 rounded-lg bg-amber/20 p-3 text-sm">
-                        <Icon name="branch" className="mt-0.5 size-4 shrink-0" />
-                        The change&apos;s pull request was answered, so Tollgate prepared this attempt. Claude Code is
-                        told which checks failed and what your team wrote.
-                    </p>
-                )}
-                {yours && !opened && byItself === 'marked_ticket' && (
-                    <div className="mt-5 rounded-lg bg-amber/20 p-3 text-sm">
-                        <p className="flex items-start gap-2 font-medium">
-                            <Icon name="ticket" className="mt-0.5 size-4 shrink-0" />
-                            A marked ticket became this run. Read it before you open Claude Code:
-                        </p>
-                        <p className="mt-2 max-h-60 overflow-y-auto rounded-md bg-white p-3 break-words whitespace-pre-wrap">
-                            {task}
-                        </p>
-                    </div>
-                )}
-                {yours && (
-                    <div className="mt-5">
-                        <CommandBox command={standing.command ?? ''} />
-                        <p className="mt-2 text-xs text-muted">
-                            {team && !team.led
-                                ? 'First Claude Code writes the tests by itself, where it can read and edit files in its own copy and can run nothing. Then it opens for you, and you write the code with it. It asks whether you trust the folder, which is a copy of your project outside Tollgate’s sandbox, so read what it asks to do before you allow it.'
-                                : team
-                                  ? 'One command does it all: it plans, shows you the plan, and runs the agents at the same time. The agents can read and edit files in their own copy, and can run nothing. Stopped halfway? The same command goes on where it was.'
-                                  : opened
-                                    ? 'Closed the terminal? Your work is kept. The same command hands it over, or goes on where you were.'
-                                    : 'Claude Code first asks whether you trust the folder, which is a copy of your project. It runs outside Tollgate’s sandbox, so read what it asks to do before you allow it.'}
-                        </p>
-                    </div>
-                )}
-                {canStop && (
-                    <div className="mt-4 text-sm">
-                        {asking ? (
-                            <StopForm
-                                runId={runId}
-                                says="The run ends and what was done in it is deleted."
-                                stop="Give it up"
-                                keep="Keep it"
-                                onKeep={() => setAsking(false)}
-                            />
-                        ) : (
-                            <button
-                                type="button"
-                                onClick={() => setAsking(true)}
-                                className="rounded-lg border border-rule bg-white px-3 py-1.5 text-stop hover:bg-paper"
-                            >
-                                Give the run up
-                            </button>
-                        )}
-                    </div>
-                )}
-            </div>
-        </section>
-    );
 }
 
 /** What the pull request was answered with: its failed checks and the comments on its code. */

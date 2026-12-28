@@ -24,9 +24,9 @@ export const kinds: Record<
     change: { icon: 'check', says: 'Change to approve', action: 'Review', href: (id) => `/runs/${id}` },
     plan: { icon: 'team', says: 'Plan to start', action: 'Read it', href: (id) => `/runs/${id}` },
     own_computer: {
-        icon: 'terminal',
-        says: 'Waits for your Claude Code',
-        action: 'Open',
+        icon: 'runs',
+        says: 'Waits for you and your Claude Code',
+        action: 'Start it',
         href: (id) => `/runs/${id}`,
     },
     rules: { icon: 'rules', says: 'Rules to approve', action: 'Read', href: (id) => `/rule-versions/${id}` },

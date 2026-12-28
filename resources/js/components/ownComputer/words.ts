@@ -1,0 +1,232 @@
+import type { IconName } from '../icons';
+
+/** One thing Claude Code did: a file it read or changed, or what it looked for. */
+export interface Step {
+    does: 'reads' | 'searches' | 'changes' | 'writes';
+    what: string;
+}
+
+/** A Claude Code at work with nobody beside it. */
+export interface Working {
+    /** Its run, or the part of one. */
+    run: number;
+    /** The title of that part, in a team. */
+    title: string | null;
+    /** Whether it only reads, to plan who does what. */
+    plans: boolean;
+    since: string;
+    /** The last things it did, the newest last. */
+    steps: Step[];
+    /** How many files it has read. */
+    read: number;
+    changed: string[];
+    /** What it said last. */
+    says: string | null;
+}
+
+/** Why it ended before its work was done. */
+export type Why =
+    | 'asked'
+    | 'share'
+    | 'nothing_left'
+    | 'signed_out'
+    | 'too_long'
+    | 'refused'
+    | 'nothing'
+    | 'failed'
+    | 'gone';
+
+export interface Stopped {
+    why: Why;
+    /** The part of a team it is about. */
+    title: string | null;
+    /** More about it, such as the files the rules refuse. */
+    detail: string | null;
+    /** What Claude Code said last. */
+    said: string | null;
+    at: string;
+}
+
+/** The Claude Code of whoever started the run, as Tollgate can start it for them. */
+export interface Claude {
+    may_start: boolean;
+    /** Why Tollgate can't start it, if it can't. */
+    why_not: string | null;
+    at_work: {
+        by: 'page' | 'terminal';
+        since: string | null;
+        /** Whether it was asked to stop, and hasn't yet. */
+        stopping: boolean;
+        agents: Working[];
+    } | null;
+    stopped: Stopped | null;
+}
+
+/** How a run stands with whoever runs its agent on their own computer. */
+export interface OwnComputer {
+    /** What the requester types in a terminal; null for anyone else. */
+    command: string | null;
+    opened_at: string | null;
+    waits_until: string;
+    /** Null for anyone but the requester. */
+    claude: Claude | null;
+}
+
+/** What its person has to know first: who has it, or what they can do. */
+export type State = 'new' | 'working' | 'terminal' | 'stopped' | 'left';
+
+export function stateOf({ claude, opened_at }: OwnComputer): State {
+    if (claude?.at_work) return claude.at_work.by === 'page' ? 'working' : 'terminal';
+    if (claude?.stopped) return 'stopped';
+    return opened_at === null ? 'new' : 'left';
+}
+
+/** Whether nobody has to do anything about it now. What others see of it is only that it was opened. */
+export function isOpen(standing: OwnComputer): boolean {
+    if (!standing.claude) return standing.opened_at !== null;
+    return standing.claude.at_work !== null;
+}
+
+/** Who has it, or what its person can do now. `team` says whether the run is one of a team. */
+export function heading(standing: OwnComputer, requester: string, team: boolean): { title: string; text: string } {
+    const { command, claude } = standing;
+    if (command === null) {
+        return {
+            title: `Waiting for ${requester}`,
+            text: 'They run Claude Code on their own computer and hand the change over.',
+        };
+    }
+    const can = claude?.may_start ?? false;
+    switch (stateOf(standing)) {
+        case 'working':
+            return claude?.at_work?.stopping
+                ? { title: 'Claude Code is stopping', text: 'What it did so far is kept.' }
+                : {
+                      title: atWork(claude?.at_work?.agents ?? []),
+                      text: 'You can close this page. It goes on without it.',
+                  };
+        case 'terminal':
+            return {
+                title: 'Claude Code is open in your terminal',
+                text: 'Leave it with /exit once it is done, and hand the change over there.',
+            };
+        case 'stopped':
+            return whyItStopped(claude!.stopped!);
+        case 'left':
+            return closed(can);
+        case 'new':
+            return {
+                title: can
+                    ? `Your turn: start ${team ? 'your team' : 'Claude Code'}`
+                    : `Your turn: ${team ? 'run your team' : 'open Claude Code'}`,
+                text: 'It works on this computer, signed in as you, on your own Claude plan.',
+            };
+    }
+}
+
+/** It was open, and nobody has it now. `can` says whether the page can have it go on. */
+export const closed = (can: boolean) => ({
+    title: 'Claude Code isn’t open any more',
+    text: can
+        ? 'What it did is kept. Go on here, or in a terminal.'
+        : 'What it did is kept. The same command goes on where it was.',
+});
+
+/** What they all do, as a title. */
+export function atWork(agents: Working[]): string {
+    if (agents.length === 0) return 'Claude Code is starting';
+    if (agents.some((agent) => agent.plans)) return 'Claude Code plans who does what';
+    if (agents.length > 1) return `${agents.length} agents are at work`;
+    const [only] = agents;
+    return only.title ? `One agent is at work on “${only.title}”` : 'Claude Code is at work';
+}
+
+const verbs: Record<Step['does'], { icon: IconName; now: string; before: string }> = {
+    reads: { icon: 'lessons', now: 'Reads', before: 'Read' },
+    searches: { icon: 'analyze', now: 'Looks for', before: 'Looked for' },
+    changes: { icon: 'edit', now: 'Changes', before: 'Changed' },
+    writes: { icon: 'plus', now: 'Writes', before: 'Wrote' },
+};
+
+/** One step in words. The latest one goes on. */
+export const told = ({ does }: Step, latest: boolean) => (latest ? verbs[does].now : verbs[does].before);
+export const iconOf = ({ does }: Step) => verbs[does].icon;
+
+/** A path as its folder and its name. The end of a long folder tells more than its start. */
+export function placeOf(path: string, most = 26): { folder: string; name: string } {
+    const folders = path.split('/');
+    const name = folders.pop() ?? path;
+    if (folders.length === 0) return { folder: '', name };
+    let folder = `${folders.pop()}/`;
+    while (folders.length > 0 && folder.length + folders[folders.length - 1].length < most) {
+        folder = `${folders.pop()}/${folder}`;
+    }
+    return { folder: folders.length > 0 ? `…/${folder}` : folder, name };
+}
+
+/** What it does this moment, for the little room there is on the road. */
+export function doesNow({ steps, plans }: Working): string {
+    const step = steps[steps.length - 1];
+    if (!step) return plans ? 'Planning' : 'Starting';
+    if (step.does === 'searches') return 'Looks through the code';
+    return `${told(step, true)} ${placeOf(step.what).name}`;
+}
+
+const files = (count: number) => `${count} ${count === 1 ? 'file' : 'files'}`;
+
+/** How much it read and changed so far, once there is something. */
+export function soFar({ read, changed }: Working): string | null {
+    if (read === 0) return changed.length === 0 ? null : `Changed ${files(changed.length)}`;
+    return `Read ${files(read)}${changed.length > 0 ? `, changed ${changed.length}` : ''}`;
+}
+
+/** Why it stopped and what to do about it. */
+export function whyItStopped({ why, title, detail, said }: Stopped): { title: string; text: string } {
+    const it = title ? `“${title}”` : 'Claude Code';
+    switch (why) {
+        case 'asked':
+            return { title: 'You stopped Claude Code', text: 'What it did so far is kept.' };
+        case 'share':
+            return { title: 'Claude Code stopped at your share of the plan', text: detail ?? 'What it did is kept.' };
+        case 'nothing_left':
+            return {
+                title: 'Your Claude plan has nothing left for now',
+                text: 'What it did is kept. Go on once the plan resets.',
+            };
+        case 'signed_out':
+            return {
+                title: 'Claude Code isn’t signed in on this computer',
+                text: 'Open a terminal once, type claude, and then /login. After that, go on here.',
+            };
+        case 'too_long':
+            return {
+                title: `${it} took longer than an agent may`,
+                text: 'What it did is kept. It may need a smaller task, or a hint.',
+            };
+        case 'refused':
+            return {
+                title: `${it} changed what your rules keep from it`,
+                text: 'Go on, and Tollgate puts these files back first. Claude Code is told to do without them.',
+            };
+        case 'nothing':
+            return {
+                title: said
+                    ? 'Claude Code has a question, or found nothing to change'
+                    : 'Claude Code ended without a change',
+                text: said ? 'Read what it says. Answer it here, and go on.' : 'Tell it more about the task, and go on.',
+            };
+        case 'failed':
+            return {
+                title: `${it} stopped with an error`,
+                text: detail ?? 'What it did is kept. Going on often helps.',
+            };
+        case 'gone':
+            return {
+                title: 'Claude Code ended without a word',
+                text: 'This computer was switched off, or something ended it. What it did is kept.',
+            };
+    }
+}
+
+/** What asks its person to add something to the task. */
+export const asksFor = (stopped: Stopped | null) => (stopped?.why === 'nothing' ? 'Your answer' : 'Anything to add?');

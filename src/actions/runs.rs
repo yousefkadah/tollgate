@@ -2916,7 +2916,7 @@ pub fn stored_patch(run: &AgentRun) -> laravel::Result<Patch> {
     Ok(Patch::new(bytes.clone(), digest(tree, "patch tree")?))
 }
 
-fn user_identity(user_id: u64) -> String {
+pub(crate) fn user_identity(user_id: u64) -> String {
     format!("user:{user_id}")
 }
 

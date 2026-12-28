@@ -7,12 +7,15 @@ use laravel::console::{Choice, Console, PromptError};
 use laravel::task;
 use tollgate_core::sandbox::Exit;
 
-use super::claude::{PULSE, ended, follow, show, take_on as take_on_one};
+use super::claude::{PULSE, follow, hold, open as open_one, show};
 use super::handing_over;
 use super::proof::Proving;
-use crate::actions::own_computer::{self, Decided, Made, Running, Session, Turn};
+use crate::actions::claude_sessions::told;
+use crate::actions::own_computer::{self, Decided, Session, Turn};
+use crate::actions::unattended::{Agents, Board, Came, Ended, For, Next};
 use crate::actions::{runs, teams};
 use crate::models::{AgentRun, TeamPlan, User};
+use crate::support::heap;
 
 /// How long to stay while Tollgate is busy and no agent has anything to do.
 const STAYS: Duration = Duration::from_secs(30);
@@ -24,28 +27,36 @@ enum Retry {
     GiveUp,
 }
 
-/// One part's Claude Code while it works.
-struct Working {
-    session: Session,
-    title: String,
-    claude: Running,
-    since: Instant,
-}
-
 /// Works on the run `id` with its team until its agents are done, or its person leaves it.
 pub(super) async fn take_on(console: &mut Console, id: u64, version: &str) -> laravel::Result<u8> {
     let mut waited: Option<Instant> = None;
     let mut proof = Proving::default();
+    let mut held = None;
     loop {
         let run = AgentRun::find_or_fail(id).await?;
         let turn = own_computer::turn(&run).await?;
         if !matches!(turn, Turn::Wait) {
             waited = None;
         }
+        // Before that there may be no source, and nothing to have to itself.
+        if held.is_none() && matches!(turn, Turn::Lead | Turn::Work(_)) {
+            held = hold(console, &run).await?;
+            if held.is_none() {
+                return Ok(1);
+            }
+        }
+        // The run's page says what they do as well.
+        let board = Board::default();
         let left = match turn {
-            Turn::Lead => plan(console, &run, version, &mut proof).await?,
-            Turn::Decide(team) => decide(console, &run, *team).await?,
-            Turn::Work(parts) => work(console, &run, parts, version, &mut proof).await?,
+            Turn::Lead => {
+                let planning = heap(|| plan(console, &run, version, &mut proof, &board));
+                told(id, &board, planning).await?
+            }
+            Turn::Decide(team) => heap(|| decide(console, &run, *team)).await?,
+            Turn::Work(parts) => {
+                let working = heap(|| work(console, &run, parts, version, &mut proof, &board));
+                told(id, &board, working).await?
+            }
             Turn::Wait => {
                 if waited.get_or_insert_with(Instant::now).elapsed() > STAYS {
                     console.info(format!(
@@ -58,7 +69,7 @@ pub(super) async fn take_on(console: &mut Console, id: u64, version: &str) -> la
                     None
                 }
             }
-            Turn::Done => Some(follow(console, run, version, &mut proof).await?),
+            Turn::Done => Some(heap(|| follow(console, run, version, &mut proof)).await?),
         };
         if let Some(code) = left {
             return Ok(code);
@@ -82,6 +93,7 @@ async fn plan(
     run: &AgentRun,
     version: &str,
     proof: &mut Proving,
+    board: &Board,
 ) -> laravel::Result<Option<u8>> {
     let Some(session) = open(console, run, version).await? else {
         return Ok(Some(1));
@@ -93,20 +105,38 @@ async fn plan(
         run.ticket.lines().next().unwrap_or_default()
     ));
     console.info("Claude Code reads the code and plans who does what. It changes nothing. This takes a few minutes.");
-    let started = Instant::now();
-    match session.plan().await? {
-        Ok(answer) => {
-            let made = session.made().await?;
-            let handed = session
-                .hand_over(made, Exit::Code(0), started.elapsed(), Some(answer))
+    let mut agents = Agents::on(run, board.clone());
+    let withheld = own_computer::withheld().await?;
+    agents.start(session, None, For::Plan, None, &withheld).await?;
+    let lead = loop {
+        match agents.next().await? {
+            Next::Ended(lead) => break *lead,
+            Next::Still => {}
+            Next::Over | Next::Nobody => return Ok(None),
+        }
+    };
+    match lead.came {
+        // It could only read, so there is nothing the rules refuse.
+        Came::Done(made) | Came::Refused(made) => {
+            let handed = lead
+                .session
+                .hand_over(made, Exit::Code(0), lead.worked, lead.words)
                 .await?;
             handing_over::wait(console, handed, version, proof).await?;
             Ok(None)
         }
-        Err(why) => {
-            console.error(format!("There is no plan: {why}."));
+        Came::Stopped(why) => {
+            console.error(format!("There is no plan. {}", why.says()));
+            quote(console, lead.words.as_deref());
             retry(console, run).await
         }
+    }
+}
+
+/// What Claude Code said last, for whoever reads why it stopped.
+fn quote(console: &mut Console, words: Option<&str>) {
+    for line in words.into_iter().flat_map(str::lines).take(10) {
+        console.line(format!("  {line}"));
     }
 }
 
@@ -181,6 +211,7 @@ async fn work(
     parts: Vec<AgentRun>,
     version: &str,
     proof: &mut Proving,
+    board: &Board,
 ) -> laravel::Result<Option<u8>> {
     if let [only] = &parts[..]
         && !teams::unattended(only).await?
@@ -189,7 +220,7 @@ async fn work(
         if run.tests_first {
             console.info("The tests are there. Claude Code writes the code for them now, and can’t change them.");
         }
-        return take_on_one(console, only.id, version).await.map(Some);
+        return heap(|| open_one(console, only.id, version)).await.map(Some);
     }
 
     let mut sessions = Vec::new();
@@ -199,81 +230,47 @@ async fn work(
         };
         sessions.push((session, teams::title_of(part).await?.unwrap_or_default()));
     }
-    let Some(_held) = own_computer::hold(run)? else {
-        console.error("Another terminal is at work on this team. Go on there, or close it first.");
-        return Ok(Some(1));
-    };
     for (session, _) in &sessions {
         session.begin_again().await?;
     }
     let withheld = own_computer::withheld().await?;
-    let mut working = Vec::new();
+    let mut agents = Agents::on(run, board.clone());
     for (session, title) in sessions {
-        let claude = Running(session.unattended(&withheld)?.spawn()?);
         console.info(format!("Working on “{title}”"));
-        working.push(Working {
-            session,
-            title,
-            claude,
-            since: Instant::now(),
-        });
+        agents.start(session, Some(title), For::Work, None, &withheld).await?;
     }
     console.line(format!("  Follow it on {}", runs::run_url(run.id)));
 
     let mut failed = false;
-    let mut looked = Instant::now();
-    while !working.is_empty() {
-        let mut still = Vec::new();
-        for mut one in working {
-            let exit = match one.claude.0.try_wait()? {
-                Some(status) => ended(status),
-                None if one.since.elapsed() > one.session.patience() => Exit::Signal,
-                None => {
-                    still.push(one);
-                    continue;
-                }
-            };
-            failed |= !finish(console, one, exit, version, proof).await?;
-        }
-        working = still;
-        if looked.elapsed() > Duration::from_secs(1) {
-            looked = Instant::now();
+    loop {
+        match agents.next().await? {
+            Next::Ended(ended) => failed |= !heap(|| finish(console, *ended, version, proof)).await?,
+            Next::Still => {}
             // Stopped in the browser, or by a part that was refused.
-            if runs::is_over(run.id).await? {
-                drop(working);
-                own_computer::tidy().await?;
-                return Ok(None);
-            }
-            for one in &working {
-                one.session.watch().await?;
-            }
+            Next::Over => return Ok(None),
+            Next::Nobody => break,
         }
-        task::sleep(PULSE).await;
     }
     if failed { retry(console, run).await } else { Ok(None) }
 }
 
 /// Takes what one part's Claude Code made, unless it stopped early or did what the rules or
 /// its part don't allow.
-async fn finish(
-    console: &mut Console,
-    one: Working,
-    exit: Exit,
-    version: &str,
-    proof: &mut Proving,
-) -> laravel::Result<bool> {
-    drop(one.claude);
-    let made: Made = one.session.made().await?;
-    let title = one.title;
-    if exit != Exit::Code(0) {
-        console.error(format!("“{title}” stopped before it was done."));
-        return Ok(false);
-    }
-    if !made.inspection.report.passed() {
-        console.error(format!("“{title}” changed what it may not:"));
-        show(console, &made);
-        return Ok(false);
-    }
+async fn finish(console: &mut Console, one: Ended, version: &str, proof: &mut Proving) -> laravel::Result<bool> {
+    let title = one.title.unwrap_or_default();
+    let made = match one.came {
+        Came::Done(made) => made,
+        Came::Refused(made) => {
+            console.error(format!("“{title}” changed what it may not:"));
+            show(console, &made);
+            return Ok(false);
+        }
+        Came::Stopped(why) => {
+            console.error(format!("“{title}” stopped before it was done. {}", why.says()));
+            quote(console, one.words.as_deref());
+            return Ok(false);
+        }
+    };
     console.success(format!(
         "“{title}” is done, with {}",
         match made.inspection.changes.len() {
@@ -282,8 +279,10 @@ async fn finish(
             files => format!("{files} files changed"),
         }
     ));
-    let said = one.session.said();
-    let handed = one.session.hand_over(made, exit, one.since.elapsed(), said).await?;
+    let handed = one
+        .session
+        .hand_over(made, Exit::Code(0), one.worked, one.words)
+        .await?;
     handing_over::wait(console, handed, version, proof).await?;
     Ok(true)
 }

@@ -4,6 +4,7 @@ import { type ReactNode, useRef, useState } from 'react';
 import { agentName } from '../agents';
 import { headline, left } from '../checks/words';
 import { Icon, type IconName } from '../icons';
+import { doesNow } from '../ownComputer/words';
 import { type StepperItem, Stepper } from '../progress';
 import { useChoice } from '../projects/choice';
 import { useWindow } from '../road/RoadBox';
@@ -348,6 +349,8 @@ export function MapButton({
 function waitsFor({ run, canApprove, approvedByYou, ownComputer, requester, steps, team, home }: Told): string {
     if (run.status === 'awaiting_plan') return team?.can_start ? 'You' : requester.name;
     if (run.status === 'awaiting_approval') return canApprove && !approvedByYou ? 'You' : 'Another person';
+    // What a page started needs nobody.
+    if (ownComputer?.claude?.at_work?.by === 'page') return 'Nobody';
     if (ownComputer) return ownComputer.yours ? 'You' : requester.name;
     if (steps.some((step) => step.key === 'merged' && step.state === 'current')) return 'The merge';
     // An approved change for a folder is its owner's to take home. Merging it can be a team's.
@@ -378,10 +381,17 @@ function agentDoes({ run, steps, ownComputer, next }: Told): string {
     if (key === 'plan' && state === 'current' && !ownComputer) return 'Planning';
     if (key === 'agent' || key === 'tests' || key === 'plan') {
         if (state === 'failed') return 'Stopped';
-        if (ownComputer) return ownComputer.opened ? 'Open' : 'Not open yet';
+        if (ownComputer) return onTheirComputer(ownComputer);
         return key === 'tests' ? 'On the tests' : 'Working';
     }
     return run.status === 'rejected' ? 'Stopped' : 'Finished';
+}
+
+function onTheirComputer({ opened, begun, claude }: NonNullable<Told['ownComputer']>): string {
+    const { at_work: working = null, stopped = null } = claude ?? {};
+    if (working?.by === 'page') return working.agents.length === 1 ? doesNow(working.agents[0]) : 'Working';
+    if (opened) return 'Open';
+    return stopped || begun ? 'Stopped' : 'Not started yet';
 }
 
 /** The moment the road shows, in words, with what the journal recorded of it. */

@@ -23,7 +23,7 @@ export interface PlacedRun {
         | 'finished'
         | 'audit';
     since: string;
-    /** Whether it still waits for its person to open Claude Code on their computer. */
+    /** Whether it waits for its person, because nobody has Claude Code at work on it. */
     unopened: boolean;
     /** How many files it changed, once its agent is done. */
     files: number | null;
@@ -93,8 +93,8 @@ export function doing(run: PlacedRun, yours: boolean): string {
         case 'agent':
             if (run.status === 'awaiting_plan') return yours ? 'Its plan waits for you' : 'Its plan waits for a person';
             if (run.agent !== OWN_COMPUTER) return 'Working';
-            if (run.unopened) return yours ? 'Waits for you to open Claude Code' : 'Waits for its person';
-            return yours ? 'Open on your computer' : 'On its person’s computer';
+            if (run.unopened) return yours ? 'Waits for you and your Claude Code' : 'Waits for its person';
+            return 'At work on its person’s computer';
         case 'scope':
             return 'At the gate';
         case 'verified':
