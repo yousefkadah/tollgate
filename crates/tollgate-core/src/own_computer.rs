@@ -10,6 +10,10 @@
 //! more than a worker's answer: the change is rebuilt on the seal (`bundle`), checked
 //! against the scope (`scope`) and verified in a sandbox (`verify`) like any other.
 //!
+//! They start it in a terminal, or with a button on the run's page. The button starts whichever
+//! Claude Code the computer has, with nobody beside it, so it is only for a Tollgate that one
+//! person has to themselves ([`may_start`]).
+//!
 //! A plan has two limits: one for each five hours and one for each week ([`Window`]). Claude
 //! Code reports how much of each is used. A person can set a share of either at which it
 //! stops ([`share_reached`]), to keep the rest for themselves.
@@ -42,13 +46,17 @@ pub fn allowed(levels: &[Level]) -> bool {
         && levels.iter().all(|level| level.says.unwrap_or(!level.restricts))
 }
 
-/// Why a run can't happen on a person's own computer.
+/// Why a run can't happen on a person's own computer, or not from its page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     /// The rules don't say it may.
     NotAllowed,
     /// The run would only report findings, and only a change comes back.
     NothingToHandBack,
+    /// Someone else started the run, and it works on their plan.
+    NotTheirRun,
+    /// Others have accounts on this Tollgate, so its computer's Claude Code may be anyone's.
+    SharedComputer,
 }
 
 impl fmt::Display for Refusal {
@@ -59,6 +67,10 @@ impl fmt::Display for Refusal {
             }
             Refusal::NothingToHandBack => {
                 "Claude Code on your own computer hands back a change, so choose assist or build."
+            }
+            Refusal::NotTheirRun => "Only whoever started a run can start Claude Code for it: it works on their plan.",
+            Refusal::SharedComputer => {
+                "Other people have accounts on this Tollgate, so the Claude Code on its computer may not be yours. Open yours in a terminal."
             }
         })
     }
@@ -72,6 +84,20 @@ pub fn may_run(allowed: bool, mode: Mode) -> Result<(), Refusal> {
     }
     if !mode.writes() {
         return Err(Refusal::NothingToHandBack);
+    }
+    Ok(())
+}
+
+/// Whether a page may start the Claude Code on Tollgate's own computer for a run. `theirs` says
+/// whether whoever asks started the run, and `accounts` how many people have an account on this
+/// Tollgate in all. With one, the computer and the plan Claude Code is signed in to are that
+/// person's. With more, nobody can tell whose they are.
+pub fn may_start(theirs: bool, accounts: u64) -> Result<(), Refusal> {
+    if !theirs {
+        return Err(Refusal::NotTheirRun);
+    }
+    if accounts != 1 {
+        return Err(Refusal::SharedComputer);
     }
     Ok(())
 }

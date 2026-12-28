@@ -1,10 +1,9 @@
-use std::pin::Pin;
-
 use laravel::queue::Queueable;
 use laravel::workflow::{Run, workflow};
 
 use crate::actions::{reviewers, runs};
 use crate::models::{JobKind, RunMode};
+use crate::support::heap;
 use crate::workers::{coordinator, finished};
 
 /// One agent run, start to finish: seal, run the agent once, check scope, verify
@@ -116,11 +115,4 @@ pub(super) async fn after_the_agent(run: &Run, id: u64, mode: RunMode, on_worker
     run.step("deliver", heap(|| runs::deliver(id, approval_id))).await?;
 
     Ok(())
-}
-
-/// Makes a step's future on the heap, in a stack frame that is gone once it is made.
-/// Approval resumes the workflow on the request's own stack, which `handle` would
-/// otherwise fill with room for every step.
-pub(super) fn heap<F: Future>(step: impl FnOnce() -> F) -> Pin<Box<F>> {
-    Box::pin(step())
 }

@@ -2,6 +2,7 @@ import type { ChangeReader, RunEvent, StepState, TeamPart } from '../../types';
 import { agentShort } from '../agents';
 import { inWords, lasting } from '../map/LoopScene';
 import type { Told } from '../map/story';
+import { type Working, doesNow, soFar } from '../ownComputer/words';
 import { verdict } from '../proof/words';
 import { OWN_COMPUTER } from '../rules/summary';
 import { standing } from '../security/types';
@@ -125,14 +126,16 @@ function lead(told: Told): Member {
     };
 }
 
-function writer({ run }: Told, part: TeamPart, place: number): Member {
+function writer({ run, ownComputer }: Told, part: TeamPart, place: number): Member {
+    // Whoever has it on their own computer can leave it, and then nobody is at work on it.
+    const left = part.state === 'working' && ownComputer !== null && !ownComputer.opened;
     return {
         ...nobody,
         key: `part:${place}`,
         role: part.tests ? 'tests' : 'coder',
         name: part.tests ? 'Test writer' : part.title,
         agent: run.agent,
-        state: partStates[part.state],
+        state: left ? 'waiting' : partStates[part.state],
         part,
         took: part.since && part.until ? Date.parse(part.until) - Date.parse(part.since) : null,
         why: part.failure,
@@ -216,6 +219,12 @@ function readersOf(told: Told): Member[] {
     );
 }
 
+/** The Claude Code that works as this agent on its person's own computer, where the page hears of it. */
+function claudeOf({ role, part }: Member, { run, ownComputer }: Told): Working | undefined {
+    const agents = ownComputer?.claude?.at_work?.agents ?? [];
+    return agents.find((agent) => (role === 'lead' ? agent.plans : agent.run === (part?.run ?? run.id)));
+}
+
 /** Something a card says of an agent: the paths it names, and then what there is to say of it. */
 export interface Row {
     label: string;
@@ -287,10 +296,13 @@ export function cardOf(member: Member, told: Told, cast: Cast, over = isOver(tol
         items: items.filter((item): item is string => !!item),
     });
     const wrong = state === 'nothing' || state === 'failed';
+    const claude = state === 'working' ? claudeOf(member, told) : undefined;
     return {
         does: doesHere(member, told),
         says: says(member, over),
         rows: [
+            row('Now', claude && doesNow(claude)),
+            row('So far', claude && soFar(claude)),
             row(state === 'ahead' || state === 'waiting' ? 'Gets' : 'Got', ...got(member, told, cast)),
             { label: 'May change', ...mayChange(member, told, cast) },
             wrong ? row('Why', member.why) : row('Handed over', handedOver(member, told, cast)),

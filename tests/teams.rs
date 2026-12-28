@@ -36,7 +36,7 @@ use tollgate_core::rules::DataClass;
 use tollgate_core::sandbox::Stop;
 use tollgate_core::tree::Manifest;
 
-use common::{Scratch, active_rules, demo_repo, docker_ready, member, org_rules, project, unique_dir};
+use common::{Scratch, active_rules, answered, demo_repo, docker_ready, member, org_rules, project, unique_dir};
 
 fn local_app() -> Application {
     app::testing::configure()
@@ -878,8 +878,9 @@ fn claude(scratch: &mut Scratch, agent: &str) -> PathBuf {
          printf '%s\\n' \"$@\" > '{seen}'/arguments.$$\n\
          TOLLGATE_TICKET=$(cat)\n\
          case \"$*\" in *Edit,Write*) TOLLGATE_MODE=build; sleep 1 ;; *) TOLLGATE_MODE=analyze ;; esac\n\
-         {agent}\n",
-        seen = seen.display()
+         {answered}\n",
+        seen = seen.display(),
+        answered = answered(agent)
     );
     let program = seen.join("bin/claude");
     fs::write(&program, script).unwrap();
@@ -984,7 +985,7 @@ async fn a_part_that_went_wrong_on_a_persons_computer_waits_for_them(app: Applic
     let parts = teams::parts(run.id).await?;
     assert_eq!(statuses(&parts), [RunStatus::Completed, RunStatus::Running]);
 
-    // It goes on where it stopped, with that part from the start.
+    // It goes on where it stopped, without what that part may not change.
     claude(&mut scratch, &agent(&plan(), "exit 1", README, GUIDE));
     app.command("tollgate:claude")
         .await
@@ -1214,10 +1215,12 @@ async fn one_terminal_at_a_time_works_on_a_team(app: Application) -> laravel::Re
     claude(&mut scratch, &agent(&plan(), SUM, README, GUIDE));
     answer(&run, &plan().to_string(), |_| {}).await?;
 
-    let held = app::actions::own_computer::hold(&run)?.expect("nobody else is at work");
+    let held = app::actions::own_computer::hold(&run)
+        .await?
+        .expect("nobody else is at work");
     app.command(&format!("tollgate:claude {}", run.id))
         .await
-        .assert_error_output_contains("Another terminal is at work on this team");
+        .assert_error_output_contains("Another terminal is at work on this run");
     drop(held);
     app.command(&format!("tollgate:claude {}", run.id))
         .await

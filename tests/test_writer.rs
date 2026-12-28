@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 use tollgate_core::rules::DataClass;
 use tollgate_core::sandbox::Stop;
 
-use common::{Scratch, active_rules, demo_repo, docker_ready, member, project, unique_dir};
+use common::{Scratch, active_rules, answered, demo_repo, docker_ready, member, project, unique_dir};
 
 fn local_app() -> Application {
     app_with(&[("TOLLGATE_SANDBOX", "local")])
@@ -687,8 +687,9 @@ fn claude(scratch: &mut Scratch, agent: &str) -> PathBuf {
          *) for last in \"$@\"; do TOLLGATE_TICKET=$last; done; echo beside >> '{seen}'/started ;;\n\
          esac\n\
          printf '%s\\n' \"$TOLLGATE_TICKET\" >> '{seen}'/told\n\
-         {agent}\n",
-        seen = seen.display()
+         {answered}\n",
+        seen = seen.display(),
+        answered = answered(agent)
     );
     let program = seen.join("bin/claude");
     fs::write(&program, script).unwrap();

@@ -5,7 +5,8 @@
 mod common;
 
 use app::actions::agents::Agent;
-use app::actions::{journal, rules};
+use app::actions::runs::RunDirs;
+use app::actions::{journal, own_computer, rules};
 use app::integrations::{DeliveryRecord, Outcome, OutcomeState};
 use app::models::{
     AgentRun, ClaudeAccount, CodeHost, GuideSpec, Improvement, ImprovementKind, ImprovementState, Integration, JobKind,
@@ -351,18 +352,20 @@ async fn the_dashboard_places_every_run_where_it_is_now(app: Application) -> lar
 }
 
 #[laravel::test(app = common::app)]
-async fn an_agent_nobody_has_opened_yet_is_not_at_work(app: Application) -> laravel::Result<()> {
+async fn an_agent_that_nobody_has_open_is_not_at_work(app: Application) -> laravel::Result<()> {
     let mut scratch = Scratch::new();
     let organization = Organization::factory().create().await?;
     let project = project(&organization, &demo_repo(&mut scratch), &["true"]).await?;
     let engineer = member(&organization, Role::Engineer).await?;
     run(&project, &engineer, "In a sandbox", RunStatus::Running, &["sealed"]).await?;
-    for (title, opened) in [("Opened", true), ("Not opened", false)] {
+    let mut held = Vec::new();
+    for title in ["Open", "Closed again", "Not opened"] {
         let mut own = run(&project, &engineer, title, RunStatus::Running, &["sealed"]).await?;
         update!(own {
             agent: Agent::OWN_COMPUTER
         })
         .await?;
+        let opened = title != "Not opened";
         create!(WorkerJob {
             agent_run_id: own.id,
             organization_id: organization.id,
@@ -371,15 +374,24 @@ async fn an_agent_nobody_has_opened_yet_is_not_at_work(app: Application) -> lara
             claimed_at: opened.then(laravel::now),
         })
         .await?;
+        if title == "Open" {
+            std::fs::create_dir_all(scratch.keep(RunDirs::of(own.id).root))?;
+            held.push(own_computer::hold(&own).await?.expect("nobody else has it"));
+        }
     }
 
     let page = app.get("/dashboard").acting_as(&engineer).await;
     let page = page.assert_ok().assert_inertia();
-    page.equals("map.runs.0.title", "Not opened")
-        .equals("map.runs.0.unopened", true)
-        .equals("map.runs.1.title", "Opened")
-        .equals("map.runs.1.unopened", false)
-        .equals("map.runs.2.unopened", false);
+    let expected = [
+        ("Not opened", true),
+        ("Closed again", true),
+        ("Open", false),
+        ("In a sandbox", false),
+    ];
+    for (place, (title, waits)) in expected.into_iter().enumerate() {
+        page.equals(&format!("map.runs.{place}.title"), title)
+            .equals(&format!("map.runs.{place}.unopened"), waits);
+    }
     Ok(())
 }
 

@@ -81,6 +81,23 @@ pub enum Violation {
     },
 }
 
+impl Violation {
+    /// The changed path that is the reason, unless it is the change as a whole.
+    pub fn path(&self) -> Option<&str> {
+        match self {
+            Violation::Protected { path, .. }
+            | Violation::NotWritable { path, .. }
+            | Violation::NothingWritable { path }
+            | Violation::Symlink { path }
+            | Violation::ReadOnlyRun { path }
+            | Violation::Submodule { path, .. }
+            | Violation::SubmoduleSources { path }
+            | Violation::SameName { path, .. } => Some(path),
+            Violation::TooManyFiles { .. } => None,
+        }
+    }
+}
+
 impl fmt::Display for Violation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

@@ -60,6 +60,7 @@ pub mod rule_version_files;
 pub mod rule_version_replays;
 pub mod rule_versions;
 pub mod run_approvals;
+pub mod run_claude_sessions;
 pub mod run_declines;
 pub mod run_evidence;
 pub mod run_follows;

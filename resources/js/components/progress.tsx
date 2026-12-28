@@ -151,8 +151,11 @@ const doing: Record<string, string> = {
     finished: 'Finishing',
 };
 
-/** Where a run is now, in a few words: the step it is on or stopped at, or that it ended. */
-export function whereItIs(run: Pick<AgentRun, 'status' | 'agent'>, steps: RunStep[]): string {
+/**
+ * Where a run is now, in a few words: the step it is on or stopped at, or that it ended. `leftAlone`
+ * says whether its agent is on a person's own computer and they haven't got it at work.
+ */
+export function whereItIs(run: Pick<AgentRun, 'status'>, steps: RunStep[], leftAlone = false): string {
     const current = steps.find((step) => step.state === 'current');
     const failed = steps.find((step) => step.state === 'failed');
     if (failed) {
@@ -173,15 +176,13 @@ export function whereItIs(run: Pick<AgentRun, 'status' | 'agent'>, steps: RunSte
         if (run.status === 'queued') return 'Queued';
         if (current.key === 'approved') return run.status === 'running' ? 'Reviewers at work' : 'Waiting for approval';
         if (current.key === 'merged') return 'Open for review';
-        if (current.key === 'plan') {
-            if (run.status === 'awaiting_plan') return 'The plan waits for a person';
-            return run.agent === OWN_COMPUTER ? 'Waiting for Claude Code on a person’s computer' : 'The lead plans';
-        }
-        if (current.key === 'tests' && run.agent !== OWN_COMPUTER) return 'One agent writes the tests';
-        if (current.key === 'agent' || current.key === 'tests') {
-            if (isTeam(steps) && run.agent !== OWN_COMPUTER) return 'Agents at work';
-            if (isTested(steps) && run.agent !== OWN_COMPUTER) return 'Another agent writes the code';
-            return run.agent === OWN_COMPUTER ? 'Waiting for Claude Code on a person’s computer' : 'Agent at work';
+        if (current.key === 'plan' && run.status === 'awaiting_plan') return 'The plan waits for a person';
+        if (['plan', 'tests', 'agent'].includes(current.key)) {
+            if (leftAlone) return 'Claude Code waits for a person';
+            if (current.key === 'plan') return 'The lead plans';
+            if (current.key === 'tests') return 'One agent writes the tests';
+            if (isTeam(steps)) return 'Agents at work';
+            return isTested(steps) ? 'Another agent writes the code' : 'Agent at work';
         }
         return doing[current.key] ?? `${current.label}…`;
     }
@@ -229,6 +230,10 @@ export const groupOf: Record<RunStatus, RunGroup> = {
     sent_back: 'stopped',
     stopped: 'stopped',
 };
+
+/** Its group. One of `leftAlone` waits until a person starts their own Claude Code. */
+export const groupFor = ({ id, status }: Pick<AgentRun, 'id' | 'status'>, leftAlone: number[]): RunGroup =>
+    leftAlone.includes(id) ? 'awaiting_approval' : groupOf[status];
 
 export const groups: { key: RunGroup; label: string; icon: IconName; dot: string }[] = [
     { key: 'in_progress', label: 'In progress', icon: 'progress', dot: 'bg-live' },

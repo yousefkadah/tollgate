@@ -2,10 +2,11 @@ use laravel::queue::Queueable;
 use laravel::time::ToSpan;
 use laravel::workflow::{Run, workflow};
 
-use super::run_agent::{after_the_agent, heap};
+use super::run_agent::after_the_agent;
 use crate::actions::runs;
 use crate::actions::teams::{self, Led};
 use crate::models::{JobKind, RunMode};
+use crate::support::heap;
 use crate::workers::{coordinator, finished};
 
 /// A run whose task several agents share: seal, have the lead plan the parts, wait for a

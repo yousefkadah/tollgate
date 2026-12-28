@@ -420,6 +420,11 @@ fn kinds(violations: &[Violation]) -> BTreeSet<(String, &'static str)> {
             Violation::Submodule { path, .. } => (path.clone(), "submodule"),
             Violation::SubmoduleSources { path } => (path.clone(), "submodule sources"),
         })
+        .zip(violations)
+        .map(|(kind, violation)| {
+            assert_eq!(violation.path().unwrap_or_default(), kind.0);
+            kind
+        })
         .collect()
 }
 

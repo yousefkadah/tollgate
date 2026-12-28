@@ -1,6 +1,7 @@
 mod ask;
 mod backup;
 mod claude;
+mod claude_alone;
 mod claude_start;
 mod claude_team;
 mod go_on;

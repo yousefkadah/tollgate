@@ -1,22 +1,26 @@
 //! Claude Code on the computer of whoever started a run, signed in as them.
 //!
 //! `tollgate:claude` lays a run's sealed source out in a folder, starts the person's own
-//! Claude Code there with the task, and takes the change back when they leave it. Tollgate
-//! never reads, keeps or passes on their sign-in, and their Claude Code gets none of
-//! Tollgate's own secrets. What comes back is worth no more than a worker's answer: the
-//! control plane rebuilds it on its own seal, checks its scope and verifies it.
+//! Claude Code there with the task, and takes the change back when they leave it. The button on
+//! the run's page does the same without a terminal (`claude_sessions`). Tollgate never reads,
+//! keeps or passes on their sign-in, and their Claude Code gets none of Tollgate's own secrets.
+//! What comes back is worth no more than a worker's answer: the control plane rebuilds it on
+//! its own seal, checks its scope and verifies it.
 //!
-//! While it runs, Claude Code's status line says how much of the person's five hours and
-//! week is used. Its hooks stop it once either reaches the share the person set. Both only
-//! move files in a folder beside the source; the decision is the trust core's. The person
-//! is told when a limit is reached, and when it has reset.
+//! While it runs in a terminal, Claude Code's status line says how much of the person's five
+//! hours and week is used. Its hooks stop it once either reaches the share the person set. Both
+//! only move files in a folder beside the source; the decision is the trust core's. One that
+//! nobody sits beside says it in the messages it prints (`unattended`). The person is told when
+//! a limit is reached, and when it has reset.
 
 use std::collections::BTreeSet;
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
+use std::io::ErrorKind;
 use std::os::unix::fs::{DirBuilderExt, symlink};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 
 use laravel::db::Builder;
 use laravel::model::{create, update};
@@ -33,14 +37,15 @@ use tollgate_core::scope::{self, Inspection};
 use tollgate_core::tree::{Manifest, remove_tree};
 
 use crate::actions::agents::Agent;
+use crate::actions::rules::Rules;
 use crate::actions::runs::{self, AgentRan, RunDirs};
-use crate::actions::{guides, journal, lessons, notifications, proofs, rules, teams};
+use crate::actions::{claude_sessions, guides, journal, lessons, notifications, proofs, rules, teams};
 use crate::models::{
     AgentRun, ByItself, ClaudeAccount, JobKind, JobStatus, ModelRoute, Project, RunStatus, Study, TeamPlan, User,
     WorkerJob, resets_in,
 };
 use crate::support::artifacts::exit_code;
-use crate::support::{apart, program_here};
+use crate::support::{apart, program_here, programs};
 use crate::workers::coordinator;
 
 /// What Claude Code and the system leave in a folder that is never part of a change.
@@ -56,6 +61,34 @@ const EDITS_ONLY: [&str; 6] = [
     "--permission-mode=acceptEdits",
     "--tools=Read,Grep,Glob,Edit,Write",
 ];
+
+/// Has it print what it does as it goes along, one message in a line (`support::stream`).
+const TELLS: [&str; 2] = ["--output-format=stream-json", "--verbose"];
+
+/// What a Claude Code finds in its environment when another one started the program that starts
+/// it, such as this Tollgate. It would take itself for a part of that one.
+const ANOTHERS: [&str; 5] = [
+    "CLAUDECODE",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_BRIDGE_SESSION_ID",
+    "CLAUDE_CODE_ENTRYPOINT",
+];
+
+/// Where Tollgate keeps its own files, beside the source.
+const CONTROL: &str = ".tollgate";
+
+/// What says that Claude Code worked in a folder: with someone, whose status line it reports to,
+/// or by itself. The last of the two is there.
+const TALKED: &str = "status.json";
+const ALONE: &str = "alone";
+
+/// Which Claude Code is at work in a folder, for when whoever waits for it is gone first.
+const AT_WORK: &str = "at-work";
+
+/// What the hooks of one in a terminal find once it has to stop.
+const STOP_TOOL: &str = "stop-tool.json";
+const STOP_PROMPT: &str = "stop-prompt.json";
 
 /// Said when a session is opened again with nothing done in it. Claude Code may stop before
 /// it has begun, for example when it restarts itself, and would then only wait.
@@ -75,6 +108,14 @@ pub struct Session {
     /// Where Claude Code's status line and hooks exchange files with Tollgate.
     control: PathBuf,
     job: WorkerJob,
+    /// Whether nobody sits beside its Claude Code.
+    unattended: bool,
+    /// Whether it was started from the run's page, so there is no terminal either.
+    alone: bool,
+    /// The files an earlier Claude Code changed here, which the next one goes on from.
+    pub already: BTreeSet<String>,
+    /// What its person added to the task.
+    notes: Vec<String>,
 }
 
 /// What a session made, ready to hand over.
@@ -108,13 +149,13 @@ pub enum Next {
     GiveUp,
 }
 
-/// What the agents of a team, all on their person's computer, need from them now.
+/// What a run on its person's computer needs from them, or from their Claude Code, now.
 pub enum Turn {
-    /// The lead's job: to read the code and plan.
+    /// The lead of a team reads the code and plans.
     Lead,
-    /// Someone reads the plan and decides about it.
+    /// Someone reads the team's plan and decides about it.
     Decide(Box<TeamPlan>),
-    /// The agents of these parts work, at the same time.
+    /// Claude Code works on the run, or on these parts of it at the same time.
     Work(Vec<AgentRun>),
     /// Tollgate is busy with what was handed over.
     Wait,
@@ -135,9 +176,27 @@ pub async fn waiting() -> laravel::Result<Vec<AgentRun>> {
     Ok(runs)
 }
 
-/// The ones that wait for `user`.
+/// The ones that wait for `user`. One that their Claude Code is at work on doesn't.
 pub async fn waiting_for(user: &User) -> laravel::Result<Vec<AgentRun>> {
-    waiting_in(AgentRun::query().filter(AgentRun::requested_by_id.eq(user.id))).await
+    left_alone(AgentRun::query().filter(AgentRun::requested_by_id.eq(user.id))).await
+}
+
+/// The ones of `runs` that wait for their person while nobody's Claude Code is at work on them.
+pub async fn left_alone(runs: Builder<AgentRun>) -> laravel::Result<Vec<AgentRun>> {
+    let mut alone = Vec::new();
+    for run in waiting_in(runs).await? {
+        if claude_sessions::at_work(&run).await?.is_none() {
+            alone.push(run);
+        }
+    }
+    Ok(alone)
+}
+
+/// The IDs of those among `runs`.
+pub async fn left_alone_among(runs: &[AgentRun]) -> laravel::Result<Vec<u64>> {
+    let ids: Vec<u64> = runs.iter().map(|run| run.id).collect();
+    let alone = left_alone(AgentRun::query().filter(AgentRun::id.is_in(ids))).await?;
+    Ok(alone.iter().map(|run| run.id).collect())
 }
 
 async fn waiting_in(runs: Builder<AgentRun>) -> laravel::Result<Vec<AgentRun>> {
@@ -158,47 +217,89 @@ async fn waiting_in(runs: Builder<AgentRun>) -> laravel::Result<Vec<AgentRun>> {
         .await
 }
 
-/// A team that this terminal alone works on, until this is dropped.
-pub struct Held(fs::File);
+/// A run that whoever has this works on alone until it is dropped: a terminal, or the program
+/// behind the button on the run's page. Two of them in one folder would undo each other's work.
+pub struct Held(Option<File>);
 
 impl Drop for Held {
     /// Closing the file isn't enough: a program that is just being started has a copy of it for a
     /// moment, and the lock would last as long.
     fn drop(&mut self) {
-        let _ = self.0.unlock();
-    }
-}
-
-/// Has this terminal alone work on the team of `run`. `None` if another one does.
-pub fn hold(run: &AgentRun) -> laravel::Result<Option<Held>> {
-    let held = fs::File::open(RunDirs::of(run.id).root)?;
-    match held.try_lock() {
-        Ok(()) => Ok(Some(Held(held))),
-        Err(fs::TryLockError::WouldBlock) => Ok(None),
-        Err(fs::TryLockError::Error(error)) => Err(error.into()),
-    }
-}
-
-/// Whose turn it is in the team of `run`.
-pub async fn turn(run: &AgentRun) -> laravel::Result<Turn> {
-    let Some(team) = teams::of(run.id).await? else {
-        return Ok(Turn::Done);
-    };
-    match run.status {
-        RunStatus::AwaitingPlan => return Ok(Turn::Decide(Box::new(team))),
-        RunStatus::Queued => return Ok(Turn::Wait),
-        RunStatus::Running => {}
-        _ => return Ok(Turn::Done),
-    }
-    if coordinator::persons_job(run).await?.is_some() {
-        return Ok(Turn::Lead);
-    }
-    let mut open = Vec::new();
-    for part in teams::parts(run.id).await? {
-        if coordinator::persons_job(&part).await?.is_some() {
-            open.push(part);
+        if let Some(held) = &self.0 {
+            let _ = held.unlock();
         }
     }
+}
+
+/// How long whoever only looks may stand in the way of someone who wants to work.
+const LOOKED_AT: Duration = Duration::from_secs(2);
+
+/// Has whoever asks work on `run` alone, with all of its parts. `None` if another does.
+pub async fn hold(run: &AgentRun) -> laravel::Result<Option<Held>> {
+    let Some(held) = folder_of(run)? else {
+        return Ok(Some(Held(None)));
+    };
+    let began = Instant::now();
+    loop {
+        match held.try_lock() {
+            Ok(()) => return Ok(Some(Held(Some(held)))),
+            Err(TryLockError::WouldBlock) if began.elapsed() < LOOKED_AT => {
+                task::sleep(Duration::from_millis(50)).await;
+            }
+            Err(TryLockError::WouldBlock) => return Ok(None),
+            Err(TryLockError::Error(error)) => return Err(error.into()),
+        }
+    }
+}
+
+/// Whether someone works on `run`.
+pub fn is_held(run: &AgentRun) -> laravel::Result<bool> {
+    let Some(held) = folder_of(run)? else {
+        return Ok(false);
+    };
+    // Any number may look at once.
+    match held.try_lock_shared() {
+        Ok(()) => {
+            held.unlock()?;
+            Ok(false)
+        }
+        Err(TryLockError::WouldBlock) => Ok(true),
+        Err(TryLockError::Error(error)) => Err(error.into()),
+    }
+}
+
+/// The folder of the whole run, which it has from when its source is sealed until it is over.
+fn folder_of(run: &AgentRun) -> laravel::Result<Option<File>> {
+    match File::open(RunDirs::of(run.team_run_id.unwrap_or(run.id)).root) {
+        Ok(folder) => Ok(Some(folder)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Whose turn it is in `run`, a whole one.
+pub async fn turn(run: &AgentRun) -> laravel::Result<Turn> {
+    if !run.on_own_computer() {
+        return Ok(Turn::Done);
+    }
+    let team = teams::of(run.id).await?;
+    match (run.status, &team) {
+        (RunStatus::AwaitingPlan, Some(team)) => return Ok(Turn::Decide(Box::new(team.clone()))),
+        (RunStatus::Queued, _) => return Ok(Turn::Wait),
+        (RunStatus::Running, _) => {}
+        _ => return Ok(Turn::Done),
+    }
+    let waits = coordinator::persons_job(run).await?.is_some();
+    let Some(team) = team else {
+        return Ok(match waits {
+            true => Turn::Work(vec![run.clone()]),
+            false => Turn::Wait,
+        });
+    };
+    if waits {
+        return Ok(Turn::Lead);
+    }
+    let open = open_parts(run).await?;
     if !open.is_empty() {
         return Ok(Turn::Work(open));
     }
@@ -211,6 +312,17 @@ pub async fn turn(run: &AgentRun) -> laravel::Result<Turn> {
         Some(steps) if joined >= steps => Turn::Done,
         _ => Turn::Wait,
     })
+}
+
+/// The parts of `run` that wait for its person's Claude Code.
+pub async fn open_parts(run: &AgentRun) -> laravel::Result<Vec<AgentRun>> {
+    let mut open = Vec::new();
+    for part in teams::parts(run.id).await? {
+        if coordinator::persons_job(&part).await?.is_some() {
+            open.push(part);
+        }
+    }
+    Ok(open)
 }
 
 /// The attempt Tollgate prepared by itself after run `id` failed its checks, if it waits for
@@ -259,10 +371,32 @@ pub fn version() -> Option<String> {
     (output.status.success() && !version.is_empty()).then(|| version.chars().take(100).collect())
 }
 
-/// Lays the run's source out for its person, or finds it as they left it. Refuses a run
-/// that isn't waiting for them. Once a share they set is reached, it opens only a run
-/// with a change to hand over.
+/// Whether this computer seems to have a Claude Code. It is quick enough for a page, and only
+/// [`version`] knows whether it starts.
+pub fn is_here() -> bool {
+    let claude = runs::settings().claude;
+    if claude.contains('/') {
+        return Path::new(&claude).is_file();
+    }
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|folder| folder.join(&claude).is_file()))
+}
+
+/// Lays the run's source out for its person's terminal, or finds it as they left it. Refuses a
+/// run that isn't waiting for them. Once a share they set is reached, it opens only a run with a
+/// change to hand over. Whoever opens a run has it to themselves (`hold`).
 pub async fn open(run_id: u64, claude_version: &str) -> laravel::Result<Session> {
+    let session = open_for(run_id, claude_version, false).await?;
+    claude_sessions::leave_to_terminal(&session.run).await?;
+    Ok(session)
+}
+
+/// The same for the Claude Code that was started from the run's page, with nobody beside it.
+pub async fn open_alone(run_id: u64, claude_version: &str) -> laravel::Result<Session> {
+    open_for(run_id, claude_version, true).await
+}
+
+async fn open_for(run_id: u64, claude_version: &str, alone: bool) -> laravel::Result<Session> {
     let run = AgentRun::find(run_id)
         .await?
         .ok_or_else(|| laravel::abort_with(404, format!("There is no run {run_id}.")))?;
@@ -273,18 +407,25 @@ pub async fn open(run_id: u64, claude_version: &str) -> laravel::Result<Session>
         ));
     };
     let project = Project::find_or_fail(run.project_id).await?;
+    let notes = claude_sessions::notes(&claude_sessions::whole(&run).await?).await?;
     let root = own_dir()?.join(folder_name(&run)?);
     let session = Session {
         folder: root.join(plain_name(&project.name)),
-        control: root.join(".tollgate"),
+        control: root.join(CONTROL),
         root,
+        unattended: alone || teams::unattended(&run).await?,
+        alone,
         run,
         project,
         job: job.clone(),
+        already: BTreeSet::new(),
+        notes,
     };
+    // One that outlived whoever waited for it would go on changing these files.
+    programs::end(&session.control.join(AT_WORK)).await?;
     let account = account(session.run.requested_by_id).await?;
     if let Some(account) = account.filter(ClaudeAccount::stopped)
-        && session.left().await?.is_none()
+        && (session.unattended || session.left().await?.is_none())
     {
         return Err(laravel::abort_with(409, stop_reason(&account)));
     }
@@ -297,12 +438,11 @@ pub async fn open(run_id: u64, claude_version: &str) -> laravel::Result<Session>
             claimed_at: Some(laravel::now()),
         })
         .await?;
-        journal::record(
-            &session.run,
-            "own_computer.opened",
-            json!({ "job": job.id, "claude_code": claude_version }),
-        )
-        .await?;
+        let mut opened = json!({ "job": job.id, "claude_code": claude_version });
+        if alone {
+            opened["alone"] = json!(true);
+        }
+        journal::record(&session.run, "own_computer.opened", opened).await?;
     }
     Ok(session)
 }
@@ -325,16 +465,7 @@ impl Session {
         })
         .await??;
         let read_only = teams::read_only(&self.run, &rules, self.folder.clone()).await?;
-
-        let unattended = teams::unattended(&self.run).await?;
-        // Nobody records what is said to a person, so what it learned goes to a file.
-        let place = if unattended { Where::Answer } else { Where::File };
-        let mut task = runs::agent_task(&self.run).await?;
-        task.push_str(&lessons::ask(&self.run, &rules, place).await?);
-        fs::write(
-            self.control.join("task.md"),
-            prompt(&self.run, &self.project, &read_only, &task, unattended),
-        )?;
+        self.write_task(&rules, &read_only, "").await?;
         fs::write(
             self.control.join("settings.json"),
             self.settings(&read_only)?.to_string(),
@@ -346,13 +477,80 @@ impl Session {
                 "d={control}\ncat > \"$d/status.$$\" && mv -f \"$d/status.$$\" \"$d/status.json\"\ncat \"$d/line\" 2>/dev/null\nexit 0\n"
             ),
         )?;
-        for (script, answer) in [("on-tool.sh", "stop-tool.json"), ("on-prompt.sh", "stop-prompt.json")] {
+        for (script, answer) in [("on-tool.sh", STOP_TOOL), ("on-prompt.sh", STOP_PROMPT)] {
             fs::write(
                 self.control.join(script),
                 format!("cat {control}/{answer} 2>/dev/null\nexit 0\n"),
             )?;
         }
         Ok(())
+    }
+
+    /// Writes the task as Claude Code reads it, after what is there `already` and what its person
+    /// added.
+    async fn write_task(&self, rules: &Rules, read_only: &[String], already: &str) -> laravel::Result<()> {
+        // Nobody records what is said to a person, so what it learned goes to a file.
+        let place = if self.unattended { Where::Answer } else { Where::File };
+        let mut task = runs::agent_task(&self.run).await?;
+        task.push_str(&lessons::ask(&self.run, rules, place).await?);
+        let head = head(&self.run, &self.project, read_only, self.unattended);
+        let added = added(&self.notes);
+        Ok(fs::write(
+            self.control.join("task.md"),
+            format!("{head}{already}{added}\nThe task:\n\n{task}"),
+        )?)
+    }
+
+    /// Gets the folder ready for a Claude Code that nobody sits beside: from the source if it
+    /// starts `afresh`, or else as an earlier one left it, and then it is told what is there.
+    pub async fn ready(&mut self, afresh: bool) -> laravel::Result<()> {
+        if afresh && self.is_begun() {
+            // Throws away whatever was made here and lays the source out again.
+            remove_tree(&self.root)?;
+            return self.lay_out().await;
+        }
+        let Some(already) = self.put_in_order().await? else {
+            return Ok(());
+        };
+        let rules = rules::for_run(&self.run).await?;
+        let read_only = teams::read_only(&self.run, &rules, self.folder.clone()).await?;
+        self.write_task(&rules, &read_only, &already).await
+    }
+
+    /// Puts back what an earlier Claude Code changed and the rules refuse. Returns what the next
+    /// one is told about that and about the rest, if there is anything.
+    async fn put_in_order(&mut self) -> laravel::Result<Option<String>> {
+        if !self.is_begun() {
+            return Ok(None);
+        }
+        let Inspection { changes, report } = self.made().await?.inspection;
+        let refused: BTreeSet<String> = report
+            .violations
+            .iter()
+            .filter_map(|violation| violation.path().map(String::from))
+            .collect();
+        let (sealed, folder, paths) = (RunDirs::of(self.run.id).sealed, self.folder.clone(), refused.clone());
+        task::spawn_blocking(move || paths.iter().try_for_each(|path| put_back(&sealed, &folder, path))).await??;
+
+        self.already = changes
+            .iter()
+            .map(|change| change.path.to_string())
+            .filter(|path| !refused.contains(path))
+            .collect();
+        let mut told = there_already(&self.already).unwrap_or_default();
+        if !refused.is_empty() {
+            let refused: Vec<&str> = refused.iter().map(String::as_str).collect();
+            told.push_str(&format!(
+                "It also changed files the rules keep from this run, and Tollgate put them back: {}. Do the task without changing those.\n",
+                named(&refused)
+            ));
+        }
+        for whole in report.violations.iter().filter(|violation| violation.path().is_none()) {
+            told.push_str(&format!(
+                "The rules refuse the change as it was left: {whole}. Take back what the task doesn’t need.\n"
+            ));
+        }
+        Ok(Some(told).filter(|told| !told.is_empty()))
     }
 
     /// What Tollgate asks of this session, on top of the person's own settings: report what is
@@ -393,14 +591,25 @@ impl Session {
         }))
     }
 
+    /// Whether someone's conversation with Claude Code was the last thing that happened here.
+    fn was_talked_to(&self) -> bool {
+        self.control.join(TALKED).exists()
+    }
+
+    /// Whether the last Claude Code here worked by itself. What it left isn't done: it would have
+    /// handed that over.
+    pub fn worked_alone(&self) -> bool {
+        self.is_begun() && !self.was_talked_to()
+    }
+
     /// Whether Claude Code has worked here before.
-    fn begun(&self) -> bool {
-        self.control.join("status.json").exists()
+    fn is_begun(&self) -> bool {
+        self.was_talked_to() || self.control.join(ALONE).exists()
     }
 
     /// The change an earlier session left behind, if there is one.
     pub async fn left(&self) -> laravel::Result<Option<Made>> {
-        if !self.begun() {
+        if !self.is_begun() {
             return Ok(None);
         }
         Ok(Some(self.made().await?).filter(|made| !made.inspection.changes.is_empty()))
@@ -408,20 +617,27 @@ impl Session {
 
     /// The person's own Claude Code, in the run's folder: with the task the first time, and
     /// going on with the conversation after that. Once something has changed, what to do
-    /// next is theirs to say. It gets their environment without what Tollgate added to it.
+    /// next is theirs to say. After one that worked here by itself there is no conversation, so
+    /// it gets the task and is told what is there. It gets their environment without what
+    /// Tollgate added to it.
     pub async fn command(&self, withheld: &BTreeSet<String>) -> laravel::Result<Command> {
         let mut command = Command::new(runs::settings().claude);
         command
             .current_dir(&self.folder)
             .arg("--settings")
             .arg(self.control.join("settings.json"));
-        if self.begun() {
+        if self.was_talked_to() {
             command.arg("--continue");
             if self.made().await?.inspection.changes.is_empty() {
                 command.arg(GO_ON);
             }
         } else {
-            command.arg(fs::read_to_string(self.control.join("task.md"))?);
+            let mut task = fs::read_to_string(self.control.join("task.md"))?;
+            if let Some(left) = self.left().await? {
+                let left = left.inspection.changes.iter().map(|change| change.path.to_string());
+                task = format!("{}\n{task}", there_already(&left.collect()).unwrap_or_default());
+            }
+            command.arg(task);
         }
         for name in withheld {
             command.env_remove(name);
@@ -429,43 +645,66 @@ impl Session {
         Ok(command)
     }
 
-    /// Has Claude Code plan a team's work in the run's folder, where it can only read.
-    /// Returns its answer, or why there is none.
-    pub async fn plan(&self) -> laravel::Result<Result<String, String>> {
+    /// Claude Code for the lead of a team, in the run's folder, where it can only read. It
+    /// answers with the plan, and prints what it does.
+    pub async fn planning(&self, withheld: &BTreeSet<String>) -> laravel::Result<Command> {
         let rules = rules::for_run(&self.run).await?;
-        let task = teams::lead_task(&self.run, &runs::agent_task(&self.run).await?, &rules);
-        fs::write(self.root.join("task"), task)?;
-        guides::ask(&self.root, &self.folder, self.patience()).await
+        let mut task = runs::agent_task(&self.run).await?;
+        task.push_str(&added(&self.notes));
+        let at = self.root.join("task");
+        fs::write(&at, teams::lead_task(&self.run, &task, &rules))?;
+        let mut command = Command::new(runs::settings().claude);
+        command.args(guides::READ_ONLY);
+        self.says_what_it_does(command, &at, withheld)
     }
 
-    /// Claude Code for one of a team's parts, in that part's own folder. Nobody sits beside
-    /// it to say yes to anything, so it can read and edit files there and has nothing to run
-    /// a command with. It starts without the settings and instructions that are in the folder.
-    pub fn unattended(&self, withheld: &BTreeSet<String>) -> laravel::Result<Command> {
+    /// Claude Code in the folder of its run or part. Nobody sits beside it to say yes to
+    /// anything, so it can read and edit files there and has nothing to run a command with. It
+    /// starts without the settings and instructions that are in the folder, and prints what it
+    /// does.
+    pub fn working(&self, withheld: &BTreeSet<String>) -> laravel::Result<Command> {
+        // What stopped one in a terminal says nothing about this one, which prints what it uses.
+        for old in [TALKED, STOP_TOOL, STOP_PROMPT] {
+            put(&self.control.join(old), None)?;
+        }
+        put(&self.control.join(ALONE), Some(""))?;
         let mut command = Command::new(runs::settings().claude);
         command
             .args(EDITS_ONLY)
             .arg("--settings")
-            .arg(self.control.join("settings.json"))
+            .arg(self.control.join("settings.json"));
+        self.says_what_it_does(command, &self.control.join("task.md"), withheld)
+    }
+
+    fn says_what_it_does(
+        &self,
+        mut command: Command,
+        task: &Path,
+        withheld: &BTreeSet<String>,
+    ) -> laravel::Result<Command> {
+        command
+            .args(TELLS)
             .current_dir(&self.folder)
-            .stdin(File::open(self.control.join("task.md"))?)
-            .stdout(File::create(self.said_at())?)
+            .stdin(File::open(task)?)
+            .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        // One in a terminal ends with that, as everything there does.
+        if self.alone {
+            command.process_group(0);
+        }
         for name in withheld {
             command.env_remove(name);
         }
         Ok(command)
     }
 
-    fn said_at(&self) -> PathBuf {
-        self.control.join("said")
-    }
-
-    /// What an unattended Claude Code said last.
-    pub fn said(&self) -> Option<String> {
-        let said = fs::read(self.said_at()).ok()?;
-        let kept = &said[..said.len().min(MAX_ANSWER)];
-        Some(String::from_utf8_lossy(kept).into_owned()).filter(|said| !said.trim().is_empty())
+    /// Starts `claude`, which is one of the commands above.
+    pub fn start(&self, claude: &mut Command) -> laravel::Result<Child> {
+        let program = claude.spawn()?;
+        if let Err(error) = programs::remember(&self.control.join(AT_WORK), &program) {
+            tracing::warn!(%error, run = self.run.id, "could not write down which Claude Code is at work");
+        }
+        Ok(program)
     }
 
     /// How long nobody waits for more than.
@@ -473,16 +712,10 @@ impl Session {
         Duration::from_secs(runs::settings().agent_timeout_seconds)
     }
 
-    /// Throws away whatever was made here and lays the source out again.
-    pub async fn begin_again(&self) -> laravel::Result<()> {
-        remove_tree(&self.root)?;
-        self.lay_out().await
-    }
-
     /// Reads what Claude Code last reported, keeps it, and tells it whether to stop.
     pub async fn watch(&self) -> laravel::Result<()> {
         let user_id = self.run.requested_by_id;
-        record(user_id, &reported(&self.control.join("status.json"))).await?;
+        record(user_id, &reported(&self.control.join(TALKED))).await?;
         let account = account(user_id).await?;
         let stopped = account.as_ref().filter(|account| account.stopped());
         let reason = stopped.map(stop_reason);
@@ -500,7 +733,7 @@ impl Session {
         let prompt = reason
             .as_ref()
             .map(|reason| json!({ "decision": "block", "reason": reason }));
-        for (file, answer) in [("stop-tool.json", tool), ("stop-prompt.json", prompt)] {
+        for (file, answer) in [(STOP_TOOL, tool), (STOP_PROMPT, prompt)] {
             put(
                 &self.control.join(file),
                 answer.map(|answer| answer.to_string()).as_deref(),
@@ -625,19 +858,36 @@ impl HandedOver {
     }
 }
 
+/// How a program ended.
+pub fn ended(status: ExitStatus) -> Exit {
+    status.code().map_or(Exit::Signal, Exit::Code)
+}
+
 /// A Claude Code that never outlives whoever waits for it.
 pub struct Running(pub Child);
 
 impl Drop for Running {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        // What one that came to its end left at work, such as an update of itself, may go on.
+        if !matches!(self.0.try_wait(), Ok(Some(status)) if status.success()) {
+            programs::end_now(&mut self.0);
+        }
     }
 }
 
 /// Stops a run whose agent runs on its person's computer, and removes it from this one.
 pub async fn give_up(run: &AgentRun, by: &User) -> laravel::Result<()> {
+    // Whoever works on it notices by themselves. What they hold is gone once the run is over.
+    let held = is_held(run)?;
     runs::stop(run, by).await?;
+    if !held {
+        let whole = run.team_run_id.unwrap_or(run.id);
+        let parts = AgentRun::query().filter(AgentRun::id.eq(whole) | AgentRun::team_run_id.eq(whole));
+        for part in parts.get().await? {
+            let control = own_dir()?.join(folder_name(&part)?).join(CONTROL);
+            programs::end(&control.join(AT_WORK)).await?;
+        }
+    }
     tidy().await
 }
 
@@ -696,6 +946,7 @@ pub async fn standing(run: &AgentRun) -> laravel::Result<Option<Value>> {
         "command": typed_for("tollgate:claude", run.team_run_id.unwrap_or(run.id))?,
         "opened_at": job.claimed_at,
         "waits_until": job.created_at + coordinator::patience(JobKind::Person),
+        "left_alone": claude_sessions::at_work(&claude_sessions::whole(run).await?).await?.is_none(),
     })))
 }
 
@@ -754,6 +1005,17 @@ pub async fn may_read(project: &Project) -> laravel::Result<bool> {
 pub async fn stopped(user_id: u64) -> laravel::Result<Option<String>> {
     let account = account(user_id).await?;
     Ok(account.filter(ClaudeAccount::stopped).as_ref().map(stop_reason))
+}
+
+/// Keeps what someone's Claude Code said of their plan, and tells them once a limit is reached.
+/// Returns why it has to stop, if it does.
+pub async fn heard(user_id: u64, limits: &[PlanUse]) -> laravel::Result<Option<String>> {
+    record(user_id, limits).await?;
+    let Some(account) = account(user_id).await? else {
+        return Ok(None);
+    };
+    tell_reached(&account).await?;
+    Ok(account.stopped().then(|| stop_reason(&account)))
 }
 
 pub async fn account(user_id: u64) -> laravel::Result<Option<ClaudeAccount>> {
@@ -933,9 +1195,40 @@ fn line(run_id: u64, account: Option<&ClaudeAccount>) -> String {
     line
 }
 
-/// The task as Claude Code gets it. It never starts with the ticket's own words, so a
-/// ticket can't pass for a command or an option.
-fn prompt(run: &AgentRun, project: &Project, read_only: &[String], task: &str, unattended: bool) -> String {
+/// What a Claude Code is told of the files an earlier one left, if there are any. It never sees
+/// what they were before.
+fn there_already(files: &BTreeSet<String>) -> Option<String> {
+    let files: Vec<&str> = files.iter().map(String::as_str).collect();
+    (!files.is_empty()).then(|| {
+        format!(
+            "An earlier session worked in this folder and stopped before the task was done. It changed {}. Read what is there first, and finish the task from there.\n",
+            named(&files)
+        )
+    })
+}
+
+/// What someone adds to the task as Claude Code reads it.
+fn added(notes: &[String]) -> String {
+    match notes {
+        [] => String::new(),
+        [note] => format!("\nThe person who started this run adds:\n\n{note}\n"),
+        notes => format!(
+            "\nThe person who started this run adds, the latest last:\n\n{}\n",
+            notes.join("\n\n")
+        ),
+    }
+}
+
+/// The first of `paths`, and that there are more.
+fn named(paths: &[&str]) -> String {
+    let shown = &paths[..paths.len().min(40)];
+    let more = if paths.len() > shown.len() { " and more" } else { "" };
+    format!("{}{more}", shown.join(", "))
+}
+
+/// What Claude Code is told before the task. The task never starts with the ticket's own words,
+/// so a ticket can't pass for a command or an option.
+fn head(run: &AgentRun, project: &Project, read_only: &[String], unattended: bool) -> String {
     let then = match unattended {
         true => {
             "Nobody is here to answer, so decide what you must and go on until it is done. You can read and edit files and run nothing: Tollgate runs the checks."
@@ -947,25 +1240,53 @@ fn prompt(run: &AgentRun, project: &Project, read_only: &[String], task: &str, u
         run.id, project.name
     );
     if !read_only.is_empty() {
-        let shown: Vec<&str> = read_only.iter().take(40).map(String::as_str).collect();
+        let paths: Vec<&str> = read_only.iter().map(String::as_str).collect();
         // What is closed to one agent of several may be another's to change.
         let closed = match run.is_part() {
             true => "Your part of the work may not touch these paths, though another agent's may",
             false => "The rules protect these paths",
         };
         text.push_str(&format!(
-            "{closed}. A change that touches one is refused: {}{}\n",
-            shown.join(", "),
-            if read_only.len() > shown.len() {
-                " and more."
-            } else {
-                "."
-            }
+            "{closed}. A change that touches one is refused: {}.\n",
+            named(&paths)
         ));
     }
-    text.push_str("\nThe task:\n\n");
-    text.push_str(task);
     text
+}
+
+/// Puts `path` in `folder` back to how it is in `sealed`, or takes it away if it isn't there.
+/// What is in its place, or in the place of a folder it is in, goes, and is never followed.
+fn put_back(sealed: &Path, folder: &Path, path: &str) -> laravel::Result<()> {
+    let mut at = folder.to_path_buf();
+    let mut parts = path.split('/').peekable();
+    while let Some(part) = parts.next() {
+        at.push(part);
+        if parts.peek().is_none() {
+            break;
+        }
+        match fs::symlink_metadata(&at) {
+            Ok(found) if found.is_dir() => continue,
+            Ok(_) => fs::remove_file(&at)?,
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        fs::create_dir(&at)?;
+    }
+    match fs::symlink_metadata(&at) {
+        Ok(found) if found.is_dir() => remove_tree(&at)?,
+        Ok(_) => fs::remove_file(&at)?,
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    let from = sealed.join(path);
+    match fs::symlink_metadata(&from) {
+        Ok(found) if found.is_symlink() => symlink(fs::read_link(&from)?, &at)?,
+        Ok(found) if found.is_dir() => fs::create_dir(&at)?,
+        Ok(_) => fs::copy(&from, &at).map(drop)?,
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    Ok(())
 }
 
 /// Copies what may be part of the change from `folder` to `outgoing`, never following a
@@ -1076,10 +1397,11 @@ fn unignored(folder: &Path, control: &Path) -> laravel::Result<Vec<String>> {
 }
 
 /// The variables Claude Code must not inherit: whatever Tollgate's `.env` added, Tollgate's
-/// own settings, and every key its model routes use. With one of those keys Claude Code
-/// would spend the organization's money instead of the person's plan.
+/// own settings, what another Claude Code left there, and every key its model routes use. With
+/// one of those keys Claude Code would spend the organization's money instead of the person's
+/// plan.
 pub async fn withheld() -> laravel::Result<BTreeSet<String>> {
-    let mut names: BTreeSet<String> = SECRETS.iter().map(ToString::to_string).collect();
+    let mut names: BTreeSet<String> = SECRETS.iter().chain(&ANOTHERS).map(ToString::to_string).collect();
     if let Ok(file) = fs::read_to_string(".env") {
         names.extend(assigned(&file));
     }
@@ -1155,7 +1477,7 @@ fn put(path: &Path, content: Option<&str>) -> laravel::Result<()> {
             Ok(fs::rename(next, path)?)
         }
         None => match fs::remove_file(path) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+            Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
             _ => Ok(()),
         },
     }

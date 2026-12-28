@@ -1,17 +1,19 @@
 use std::ops::ControlFlow::{self, Break, Continue};
-use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
 use laravel::console::{Choice, Console, command};
 use laravel::task;
 use tollgate_core::sandbox::Exit;
+use tollgate_core::ticket;
 use tollgate_core::tree::ChangeKind;
 
 use super::proof::Proving;
 use super::{claude_start, claude_team, guide, handing_over, security, take_home};
-use crate::actions::own_computer::{self, Made, Next, Session};
+use crate::actions::claude_sessions::{self, Who};
+use crate::actions::own_computer::{self, Held, Made, Next, Session, ended};
 use crate::actions::runs;
 use crate::models::{AgentRun, ByItself, CodeHost, Project, RunStatus, User};
+use crate::support::heap;
 
 /// How often a session reads what Claude Code reported.
 pub(super) const PULSE: Duration = Duration::from_millis(250);
@@ -58,8 +60,8 @@ pub async fn claude(
     }
     loop {
         let code = match AgentRun::find(id).await? {
-            Some(run) if run.has_parts() => claude_team::take_on(console, id, &version).await?,
-            _ => take_on(console, id, &version).await?,
+            Some(run) if run.has_parts() => heap(|| claude_team::take_on(console, id, &version)).await?,
+            _ => heap(|| take_on(console, id, &version)).await?,
         };
         let Some(next) = own_computer::next_attempt(id).await? else {
             return Ok(code);
@@ -76,8 +78,36 @@ pub async fn claude(
     }
 }
 
+/// Has this terminal alone work on `run`, a whole one, or says who does.
+pub(super) async fn hold(console: &mut Console, run: &AgentRun) -> laravel::Result<Option<Held>> {
+    if let Some(held) = own_computer::hold(run).await? {
+        return Ok(Some(held));
+    }
+    console.error(match claude_sessions::at_work(run).await? {
+        Some(Who::Page(_)) => format!(
+            "Claude Code is at work on run {} by itself, started from its page. Watch it there, or stop it first: {}",
+            run.id,
+            runs::run_url(run.id)
+        ),
+        _ => "Another terminal is at work on this run. Go on there, or close it first.".to_string(),
+    });
+    Ok(None)
+}
+
 /// Opens run `id` for its person, until they hand it over, leave it for later or give it up.
-pub(super) async fn take_on(console: &mut Console, id: u64, version: &str) -> laravel::Result<u8> {
+async fn take_on(console: &mut Console, id: u64, version: &str) -> laravel::Result<u8> {
+    let _held = match AgentRun::find(id).await? {
+        Some(run) => match hold(console, &run).await? {
+            Some(held) => Some(held),
+            None => return Ok(1),
+        },
+        None => None,
+    };
+    open(console, id, version).await
+}
+
+/// The same for a run, or a part of one, that this terminal has to itself already.
+pub(super) async fn open(console: &mut Console, id: u64, version: &str) -> laravel::Result<u8> {
     let session = match own_computer::open(id, version).await {
         Ok(session) => session,
         Err(error) => {
@@ -111,6 +141,15 @@ pub(super) async fn take_on(console: &mut Console, id: u64, version: &str) -> la
             "The change's pull request was answered, so Tollgate prepared this attempt by itself. Claude Code is told which checks failed and what your team wrote. Once you approve it, it goes to the same pull request.",
         );
     }
+    let mut half_done = session.worked_alone();
+    if half_done {
+        let words = claude_sessions::last_words(&session.run).await?;
+        console.info(match &words {
+            Some(_) => "Claude Code worked on this by itself before and didn't get it done. It said last:",
+            None => "Claude Code worked on this by itself before and didn't get it done.",
+        });
+        quote(console, words.as_deref());
+    }
     let mut worked = Duration::ZERO;
     let mut left = session.left().await?;
     loop {
@@ -121,10 +160,11 @@ pub(super) async fn take_on(console: &mut Console, id: u64, version: &str) -> la
             let started = Instant::now();
             let exit = work(&session).await?;
             worked += started.elapsed();
+            half_done = false;
             (exit, session.made().await?)
         };
         show(console, &made);
-        match next(console, &made).await? {
+        match next(console, &made, half_done).await? {
             Next::GoOn => continue,
             Next::Later => {
                 console.info(format!(
@@ -195,9 +235,19 @@ pub(super) fn not_here(console: &mut Console) -> u8 {
 /// The run to open when none was named: one that waits, for `person` if they said who they
 /// are, or else a new one. Breaks with the exit code if there is none.
 async fn choose(console: &mut Console, person: Option<User>) -> laravel::Result<ControlFlow<u8, u64>> {
-    let mut waiting = own_computer::waiting().await?;
-    if let Some(person) = &person {
-        waiting.retain(|run| run.requested_by_id == person.id);
+    let mut waiting = Vec::new();
+    for run in own_computer::waiting().await? {
+        if person.as_ref().is_some_and(|person| run.requested_by_id != person.id) {
+            continue;
+        }
+        match claude_sessions::at_work(&run).await? {
+            Some(Who::Page(_)) => console.info(format!(
+                "Claude Code is at work on run {} by itself: {}",
+                run.id,
+                runs::run_url(run.id)
+            )),
+            _ => waiting.push(run),
+        }
     }
     match &waiting[..] {
         [] => return claude_start::start(console, person).await,
@@ -218,7 +268,7 @@ async fn choose(console: &mut Console, person: Option<User>) -> laravel::Result<
 /// Starts Claude Code and stays beside it until the person leaves it.
 async fn work(session: &Session) -> laravel::Result<Exit> {
     session.watch().await?;
-    let mut claude = session.command(&own_computer::withheld().await?).await?.spawn()?;
+    let mut claude = session.start(&mut session.command(&own_computer::withheld().await?).await?)?;
     let mut warned = false;
     let status = loop {
         if let Some(status) = claude.try_wait()? {
@@ -238,8 +288,13 @@ async fn work(session: &Session) -> laravel::Result<Exit> {
     Ok(ended(status))
 }
 
-pub(super) fn ended(status: ExitStatus) -> Exit {
-    status.code().map_or(Exit::Signal, Exit::Code)
+/// What Claude Code said last. Nothing in it is hidden or tells the terminal what to do.
+pub(super) fn quote(console: &mut Console, words: Option<&str>) {
+    let words = ticket::inspect(words.unwrap_or_default()).visible;
+    for line in words.lines().take(10) {
+        let line: String = line.chars().filter(|c| !c.is_control() || *c == '\t').collect();
+        console.line(format!("  {line}"));
+    }
 }
 
 pub(super) fn show(console: &mut Console, made: &Made) {
@@ -268,7 +323,8 @@ pub(super) fn show(console: &mut Console, made: &Made) {
     }
 }
 
-async fn next(console: &mut Console, made: &Made) -> laravel::Result<Next> {
+/// Asks what to do with what is `made`, which isn't all there is to do if it is `half_done`.
+async fn next(console: &mut Console, made: &Made, half_done: bool) -> laravel::Result<Next> {
     let unchanged = made.inspection.changes.is_empty();
     let refused = !made.inspection.report.passed();
     let mut choices = Vec::new();
@@ -280,7 +336,9 @@ async fn next(console: &mut Console, made: &Made) -> laravel::Result<Next> {
         Choice::new(Next::Later, "Leave it for later").hint("Your work is kept"),
         Choice::new(Next::GiveUp, "Give the run up").hint("Your work is deleted"),
     ]);
-    let usual = if unchanged || refused {
+    let usual = if half_done {
+        Next::GoOn
+    } else if unchanged || refused {
         Next::Later
     } else {
         Next::HandOver

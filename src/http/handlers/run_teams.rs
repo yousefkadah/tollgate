@@ -3,6 +3,7 @@ use laravel::validation::invalid;
 use serde::{Deserialize, Serialize};
 
 use crate::actions::teams::{self, Choice};
+use crate::http::handlers::run_claude_sessions::go_on;
 use crate::models::{AgentRun, AgentRunPolicy, StoredPlan, User};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
@@ -36,5 +37,7 @@ pub async fn store(
         (Start::Changed, None) => invalid!(plan => "There is no plan to start."),
     };
     teams::begin(&agent_run, &user, choice).await?;
-    Ok(Redirect::back().with("status", "The team started."))
+    let id = agent_run.id;
+    let status = go_on("The team started.".into(), agent_run, id, user).await?;
+    Ok(Redirect::back().with("status", status))
 }

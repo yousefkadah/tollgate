@@ -41,8 +41,8 @@ use crate::actions::agents::{Agent, Gateway};
 use crate::actions::checking::{self, Board};
 use crate::actions::rules::Rules;
 use crate::actions::{
-    budgets, evidence, journal, lessons, notifications, outside_checks, people, reviewers, rules, security, studies,
-    teams,
+    budgets, claude_sessions, evidence, journal, lessons, notifications, outside_checks, people, reviewers, rules,
+    security, studies, teams,
 };
 use crate::config::tollgate::Tollgate;
 use crate::integrations::code_host::{self, Earlier, Proposal};
@@ -176,6 +176,8 @@ struct NextAttempt {
     updates: Option<u64>,
     /// Whether the agent finds the previous attempt's change in its copy and goes on from it.
     carries_on: bool,
+    /// Whether its person opens their own Claude Code in a terminal.
+    in_terminal: bool,
     /// The run whose tests it keeps, if nobody is to write them again.
     tests_from: Option<u64>,
 }
@@ -384,6 +386,7 @@ async fn record(
         team: new.team.is_some(),
         tests_first,
         carries_on: attempt.as_ref().is_some_and(|next| next.carries_on),
+        in_terminal: attempt.as_ref().is_some_and(|next| next.in_terminal),
         lessons: (!told.is_empty()).then(|| laravel::db::Json(told.clone())),
         security: security.clone().map(laravel::db::Json),
     })
@@ -1100,6 +1103,8 @@ pub async fn agent_finished(run: &mut AgentRun, ran: &AgentRan, worker: Option<&
             findings: (!said.trim().is_empty()).then_some(said),
         })
         .await?;
+    } else if run.on_own_computer() && !run.has_parts() {
+        claude_sessions::keep_words(run, &said).await?;
     }
 
     if let Some(failure) = &ran.failure {
@@ -1841,6 +1846,7 @@ async fn attempt_after(
         base_commit,
         updates,
         carries_on: carries_on(run, &rules)?,
+        in_terminal: run.in_terminal,
         tests_from: match keeps_tests {
             true => teams::tests_of(run, &rules).await?,
             false => None,
@@ -2440,6 +2446,7 @@ pub async fn send_back(run: &AgentRun, by: &User, notes: &str) -> laravel::Resul
         base_commit,
         updates: run.updates_run_id,
         carries_on,
+        in_terminal: run.in_terminal,
         // The notes may be about the tests, so whoever writes those reads them first.
         tests_from: None,
     };
@@ -2916,7 +2923,7 @@ pub fn stored_patch(run: &AgentRun) -> laravel::Result<Patch> {
     Ok(Patch::new(bytes.clone(), digest(tree, "patch tree")?))
 }
 
-fn user_identity(user_id: u64) -> String {
+pub(crate) fn user_identity(user_id: u64) -> String {
     format!("user:{user_id}")
 }
 

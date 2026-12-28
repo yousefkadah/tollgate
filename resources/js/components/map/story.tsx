@@ -18,6 +18,8 @@ import type { UsingProject } from '../changes/UsedBy';
 import { readPatch } from '../changes/patch';
 import { type Checking, left, time } from '../checks/words';
 import type { RunLessons } from '../lessons/types';
+import { StartClaude } from '../ownComputer/Start';
+import { type Claude, atWork as titleOf, closed, doesNow, soFar, startsHere, whyItStopped } from '../ownComputer/words';
 import { LinkPaths } from '../projects/LeftOut';
 import type { RunProof } from '../proof/words';
 import { OWN_COMPUTER, dollars } from '../rules/summary';
@@ -40,8 +42,12 @@ export interface Told {
     checksSecurity: boolean;
     /** How much of their week the person reading this used, when their own plan pays for the run. */
     week: { used_percent: number | null; limit_percent: number | null } | null;
-    /** How the agent's work on a person's own computer stands: whether it is this person's, and open. */
-    ownComputer: { yours: boolean; opened: boolean } | null;
+    /**
+     * How the agent's work on a person's own computer stands: whether it is this person's, whether
+     * Claude Code is open or at work there, whether it was before, and what they can do with it
+     * from this page.
+     */
+    ownComputer: { yours: boolean; opened: boolean; begun?: boolean; claude?: Claude | null } | null;
     requester: { name: string; you: boolean };
     /** Who approved the change, in the order they did. */
     approvers: string[];
@@ -271,28 +277,64 @@ function sealed({ run, events }: Told, now: boolean, failed: boolean, why: strin
     };
 }
 
-/** What a team on someone's own computer needs from them, unless Claude Code is open there. */
-function waitsForTerminal({ ownComputer, requester, team }: Told): Part | null {
+/** Leads to where the page says more of the person's own Claude Code. */
+const below = (says: string) => (
+    <a href="#own-computer" className={button}>
+        {says}
+    </a>
+);
+const command = below('Show the command');
+
+/** What a run on someone's own computer needs from them, unless Claude Code is open there. */
+function waitsForThem({ run, ownComputer, requester, team }: Told): Part | null {
     if (!ownComputer || ownComputer.opened) return null;
-    const { yours } = ownComputer;
+    const { yours, begun, claude } = ownComputer;
+    if (!yours) {
+        return {
+            tag: 'Waiting',
+            tone: 'you',
+            title: `Waiting for ${requester.name}`,
+            text: 'It runs on their own computer and Claude plan, once they start it.',
+            action: below('See what it waits for'),
+        };
+    }
+    const part = { tag: 'Your turn', tone: 'you' as Tone };
+    if (claude?.stopped) return { ...part, ...whyItStopped(claude.stopped), action: below('See what to do') };
+    const here = startsHere(claude);
+    if (begun) {
+        return { ...part, ...closed(here), action: here ? <StartClaude runId={run.id} says="Go on" /> : command };
+    }
+    // Nobody asked for this one, and the panel below has the ticket's text above its button.
+    if (here && run.by_itself === 'marked_ticket') {
+        return {
+            ...part,
+            title: 'Read the ticket first',
+            text: 'A marked ticket became this run. Once you have read it, start Claude Code there.',
+            action: below('Read the ticket'),
+        };
+    }
+    const led = team?.led ?? false;
+    if (here) {
+        return {
+            ...part,
+            title: led ? 'Start your team' : 'Start Claude Code',
+            text: led
+                ? 'One agent plans who does what, and the others work at the same time, on your own Claude plan.'
+                : team
+                  ? 'One agent writes the tests, and then another the code, on your own Claude plan.'
+                  : 'It works in its own copy of the project, on your own Claude plan. Watch it here, or close this page.',
+            action: <StartClaude runId={run.id} />,
+        };
+    }
     return {
-        tag: yours ? 'Your turn' : 'Waiting',
-        tone: 'you',
-        title: !yours
-            ? `Waiting for ${requester.name}`
-            : team?.led
-              ? 'Start your team in a terminal'
-              : 'Start it in a terminal',
-        text: `${
-            team?.led
-                ? 'One command plans, runs every agent and hands the change over'
-                : 'One command has the tests written, and then opens Claude Code for the code'
-        }, on ${yours ? 'your' : 'their'} own Claude plan.`,
-        action: (
-            <a href="#own-computer" className={button}>
-                {yours ? 'Show the command' : 'See what it waits for'}
-            </a>
-        ),
+        ...part,
+        title: led ? 'Start your team in a terminal' : 'Open Claude Code to start',
+        text: led
+            ? 'One command plans, runs every agent and hands the change over, on your own Claude plan.'
+            : team
+              ? 'One command has the tests written, and then opens Claude Code for the code, on your own Claude plan.'
+              : 'One command opens it on your computer, with the task and a sealed copy of the project.',
+        action: command,
     };
 }
 
@@ -316,8 +358,8 @@ function planning(told: Told, team: Team | null, now: boolean, failed: boolean, 
             ),
         };
     }
-    const terminal = now ? waitsForTerminal(told) : null;
-    if (terminal) return { facts, ...terminal };
+    const theirs = now ? waitsForThem(told) : null;
+    if (theirs) return { facts, ...theirs };
     return {
         facts,
         title: now
@@ -338,7 +380,7 @@ function testing(told: Told, now: boolean, failed: boolean, why: string): Part {
     const writer = team?.plan?.parts.find((part) => part.tests);
     const kept = writer?.state === 'kept';
     const own = run.agent === OWN_COMPUTER;
-    const terminal = now ? waitsForTerminal(told) : null;
+    const theirs = now ? waitsForThem(told) : null;
     const tried = team?.tests ?? null;
     const found = tried ? proofs(tried, run.report) : [];
     return {
@@ -373,14 +415,14 @@ function testing(told: Told, now: boolean, failed: boolean, why: string): Part {
                 See the tests and the code
             </a>
         ),
-        ...terminal,
+        ...theirs,
     };
 }
 
 /** The agents of a team at work, each on its part. */
 function together(told: Told, team: Team, now: boolean, failed: boolean, why: string): Part {
     const { run } = told;
-    const terminal = now ? waitsForTerminal(told) : null;
+    const theirs = now ? waitsForThem(told) : null;
     const parts = team.plan?.parts ?? [];
     const done = parts.filter((part) => isDone(part.state)).length;
     const own = run.agent === OWN_COMPUTER;
@@ -430,7 +472,7 @@ function together(told: Told, team: Team, now: boolean, failed: boolean, why: st
                 {team.led ? 'See who does what' : 'See the tests and the code'}
             </a>
         ),
-        ...terminal,
+        ...theirs,
     };
 }
 
@@ -439,9 +481,16 @@ function atWork(step: RunStep, told: Told, now: boolean, failed: boolean, why: s
     const name = agentName(run.agent);
     const own = run.agent === OWN_COMPUTER;
     const facts: [string, ReactNode][] = [];
-    const since = told.steps.find((other) => other.key === 'sealed')?.at;
+    const working = ownComputer?.claude?.at_work;
+    const agents = working?.agents.filter((agent) => agent.run === run.id) ?? [];
+    const since = working?.since ?? told.steps.find((other) => other.key === 'sealed')?.at;
     const took = entry(events, 'agent.finished').duration_ms;
-    if (now && since) facts.push([own ? 'Waiting for' : 'Working for', lasting(since)]);
+    if (now && since) facts.push([own && !working ? 'Waiting for' : 'Working for', lasting(since)]);
+    if (now && agents.length > 0) {
+        facts.push(['Now', doesNow(agents[0])]);
+        const far = soFar(agents[0]);
+        if (far) facts.push(['So far', far]);
+    }
     if (!now && typeof took === 'number' && took >= 1000) facts.push(['Worked for', inWords(Math.round(took / 1000))]);
     if (gateway.length > 0) {
         const used = gateway.reduce((sum, call) => sum + (call.input_tokens ?? 0) + (call.output_tokens ?? 0), 0);
@@ -462,27 +511,22 @@ function atWork(step: RunStep, told: Told, now: boolean, failed: boolean, why: s
     };
     if (failed) return { ...part, title: `${name} stopped`, text: why };
     if (own && now) {
+        const waits = waitsForThem(told);
+        if (waits) return { ...part, ...waits };
         const yours = ownComputer?.yours ?? requester.you;
+        const page = working?.by === 'page';
         return {
             ...part,
-            tag: yours ? 'Your turn' : 'Waiting',
-            tone: 'you',
-            title: ownComputer?.opened
-                ? `Claude Code is open on ${yours ? 'your' : `${requester.name}’s`} computer`
-                : yours
-                  ? 'Open Claude Code to start'
-                  : `Waiting for ${requester.name}`,
-            text: ownComputer?.opened
-                ? 'Tollgate hears from it again when the change is handed over.'
-                : 'It runs on their own computer and Claude plan. One command opens it, with the task and a sealed copy of the project.'.replace(
-                      'their',
-                      yours ? 'your' : 'their',
-                  ),
-            action: ownComputer ? (
-                <a href="#own-computer" className={button}>
-                    {yours ? 'Show the command' : 'See what it waits for'}
-                </a>
-            ) : undefined,
+            ...(page ? {} : { tag: yours ? 'Your turn' : 'Waiting', tone: 'you' as Tone }),
+            title: page
+                ? working.stopping
+                    ? 'Claude Code is stopping'
+                    : titleOf(agents)
+                : `Claude Code is open on ${yours ? 'your' : `${requester.name}’s`} computer`,
+            text: page
+                ? 'It works in its own copy of the project. You can watch it here, or close this page.'
+                : 'Tollgate hears from it again when the change is handed over.',
+            action: page ? below('Watch what it does') : ownComputer ? below('See how to go on') : undefined,
         };
     }
     if (now) {

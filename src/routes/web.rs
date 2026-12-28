@@ -12,9 +12,10 @@ use crate::http::handlers::{
     organization_rule_packs, password_resets, passwords, people, policy_repository_checks, project_accounts,
     project_people, project_restorations, project_suggestions, project_uses, projects, restorations,
     rule_draft_proposals, rule_drafts, rule_sets, rule_version_approvals, rule_version_files, rule_version_replays,
-    rule_versions, run_approvals, run_declines, run_evidence, run_follows, run_send_backs, run_stops, run_teams, runs,
-    second_steps, security, security_checkups, security_topics, session_codes, sessions, setups, single_sign_on,
-    studies, suggested_projects, suggestion_dismissals, ticket_watch_checks, ticket_watches, you,
+    rule_versions, run_approvals, run_claude_sessions, run_declines, run_evidence, run_follows, run_send_backs,
+    run_stops, run_teams, runs, second_steps, security, security_checkups, security_topics, session_codes, sessions,
+    setups, single_sign_on, studies, suggested_projects, suggestion_dismissals, ticket_watch_checks, ticket_watches,
+    you,
 };
 use crate::http::middleware::{require_browser_session, still_vouched_for};
 
@@ -109,6 +110,8 @@ pub fn routes(route: &mut Router) {
             route.get("/runs/{agent_run}/evidence", run_evidence::show);
             route.post("/runs/{agent_run}/stop", run_stops::store);
             route.post("/runs/{agent_run}/team", run_teams::store);
+            route.post("/runs/{agent_run}/claude", run_claude_sessions::store);
+            route.delete("/runs/{agent_run}/claude", run_claude_sessions::destroy);
             route.delete("/runs/{agent_run}/follows", run_follows::destroy);
 
             route.get("/autopilot", autopilot::index);

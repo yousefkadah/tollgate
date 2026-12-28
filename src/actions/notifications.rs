@@ -7,10 +7,11 @@ use tollgate_core::own_computer::Window;
 use tollgate_core::review::{Assessment, Shortfall};
 use tollgate_core::ticket;
 
+use crate::actions::claude_sessions::Stop;
 use crate::actions::runs;
 use crate::models::{
     AgentRun, ByItself, Improvement, Membership, NotificationChannel, NotificationEvent, Organization, Project,
-    Reached, Role, RuleLevel, RuleSet, RuleVersion, RunStatus, User, resets_in,
+    Reached, Role, RuleLevel, RuleSet, RuleVersion, RunStatus, SessionEnd, User, resets_in,
 };
 use crate::notifications::{Notice, Person, PlanNotice, Subject};
 use crate::support::artifacts::StoredAssessment;
@@ -43,18 +44,18 @@ pub async fn change_waiting(run: &AgentRun, assessment: &Assessment) {
     log(NotificationEvent::RunAwaitingApproval, result.await);
 }
 
-/// A run Tollgate started by itself waits for its person to open Claude Code on their
+/// A run Tollgate started by itself waits for its person to start Claude Code on their
 /// computer: tell them. Whoever started one themselves knows.
 pub async fn person_wanted(run: &AgentRun) {
     let needed = match run.by_itself {
         Some(ByItself::MarkedTicket) => {
-            "A marked ticket became this run. Read the task, then open Claude Code with the command on the run's page."
+            "A marked ticket became this run. Read the task, then start Claude Code from the run's page."
         }
         Some(ByItself::FailedChecks) => {
-            "Its checks failed, so Tollgate prepared another attempt that is told why. Open Claude Code with the command on the run's page."
+            "Its checks failed, so Tollgate prepared another attempt that is told why. To go on, start Claude Code from the run's page."
         }
         Some(ByItself::AnsweredRequest) => {
-            "Its pull request was answered, so Tollgate prepared another attempt that is told how. Open Claude Code with the command on the run's page."
+            "Its pull request was answered, so Tollgate prepared another attempt that is told how. To go on, start Claude Code from the run's page."
         }
         None => return,
     };
@@ -63,6 +64,35 @@ pub async fn person_wanted(run: &AgentRun) {
         let project = Project::find_or_fail(run.project_id).await?;
         let person = User::find_or_fail(run.requested_by_id).await?;
         let notice = run_notice(run, &project, event, needed.to_string(), None).await?;
+        tell(notice, vec![person]).await
+    };
+    log(event, result.await);
+}
+
+/// The Claude Code that a run's person started from its page stopped before its work was done:
+/// tell them why, and what they can do.
+pub async fn claude_stopped(run: &AgentRun, stop: &Stop) {
+    let why = match stop.why {
+        SessionEnd::SignedOut => {
+            "it isn’t signed in on your computer. Open a terminal, start claude, type /login, and go on on the run's page"
+        }
+        SessionEnd::NothingLeft => "your Claude plan has nothing left for now. Go on on the run's page once it resets",
+        SessionEnd::Refused => {
+            "your rules refuse what it changed. Open the run to see why, and let it go on without that"
+        }
+        SessionEnd::Nothing => "it changed nothing. Open the run to read what it said, and answer it there",
+        SessionEnd::TooLong => "it took longer than an agent may. What it did is kept, and it can go on",
+        _ => "something went wrong. Open the run to see what. What it did is kept",
+    };
+    let which = match &stop.title {
+        Some(title) => format!("Claude Code stopped at “{title}”"),
+        None => "Claude Code stopped".to_string(),
+    };
+    let event = NotificationEvent::RunWaitingForPerson;
+    let result = async {
+        let project = Project::find_or_fail(run.project_id).await?;
+        let person = User::find_or_fail(run.requested_by_id).await?;
+        let notice = run_notice(run, &project, event, format!("{which}: {why}."), None).await?;
         tell(notice, vec![person]).await
     };
     log(event, result.await);

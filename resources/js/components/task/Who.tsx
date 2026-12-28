@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 
+import { Said } from '../Said';
 import { agentName } from '../agents';
 import { Icon, type IconName } from '../icons';
 import type { Told } from '../map/story';
@@ -116,9 +117,9 @@ function Words({ title, children }: { title: string; children: string }) {
     return (
         <details className="border-t border-rule py-2 text-sm">
             <summary className="cursor-pointer font-medium hover:text-sign">{title}</summary>
-            <p className="mt-1.5 max-h-60 overflow-y-auto rounded-lg bg-paper p-3 break-words whitespace-pre-wrap">
-                {children}
-            </p>
+            <div className="mt-1.5 max-h-60 overflow-y-auto rounded-lg bg-paper p-3">
+                <Said text={children} />
+            </div>
         </details>
     );
 }

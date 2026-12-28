@@ -36,7 +36,7 @@ export function LoopStrip({
             who: marked ? 'self' : 'person',
         },
         ownComputer
-            ? { icon: 'terminal', label: 'Agent works', note: 'You open Claude Code', who: 'person' }
+            ? { icon: 'terminal', label: 'Agent works', note: 'You start Claude Code', who: 'person' }
             : { icon: 'build', label: 'Agent works', note: 'In a sandbox', who: 'always' },
         { icon: 'check', label: 'Checks run', note: 'On Tollgate’s own copy', who: 'always' },
         {

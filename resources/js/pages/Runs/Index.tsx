@@ -5,7 +5,7 @@ import Layout from '../../components/Layout';
 import { Icon } from '../../components/icons';
 import { Logo, agentLogos } from '../../components/logos';
 import { Dot, FilterTabs } from '../../components/overview';
-import { type RunGroup, StepStrip, ago, groupOf, groups, whereItIs } from '../../components/progress';
+import { type RunGroup, StepStrip, ago, groupFor, groupOf, groups, whereItIs } from '../../components/progress';
 import { ProjectName } from '../../components/projects/Mark';
 import { Elsewhere } from '../../components/projects/Switcher';
 import { useChoice } from '../../components/projects/choice';
@@ -17,6 +17,8 @@ interface Props {
     steps: Record<number, RunStep[]>;
     /** How many agents share the task of each team's run, once it is planned. */
     agents: Record<number, number>;
+    /** The runs on people's own computers that wait for them. */
+    leftAlone: number[];
     /** The organization this person may add a project to here, if there is one. */
     addProject: number | null;
 }
@@ -30,14 +32,14 @@ const asked = (url: string) => {
     return groups.find((group) => group.key === wanted)?.key ?? 'all';
 };
 
-export default function Index({ runs, projects, steps, agents, addProject }: Props) {
+export default function Index({ runs, projects, steps, agents, leftAlone, addProject }: Props) {
     const { url } = usePage();
     const [filter, setFilter] = useState<RunGroup | 'all'>(asked(url));
     const { project: narrowed } = useChoice();
     const live = runs.some((run) => groupOf[run.status] === 'in_progress');
     const { start, stop } = usePoll(
         REFRESH_MS,
-        { only: ['runs', 'steps', 'agents', 'guide', 'choice'] },
+        { only: ['runs', 'steps', 'agents', 'leftAlone', 'guide', 'choice'] },
         { autoStart: false },
     );
     useEffect(() => {
@@ -46,8 +48,8 @@ export default function Index({ runs, projects, steps, agents, addProject }: Pro
         return stop;
     }, [live, start, stop]);
 
-    const shown = filter === 'all' ? runs : runs.filter((run) => groupOf[run.status] === filter);
-    const listed = (group: RunGroup) => runs.filter((run) => groupOf[run.status] === group).length;
+    const among = (group: RunGroup) => runs.filter((run) => groupFor(run, leftAlone) === group);
+    const shown = filter === 'all' ? runs : among(filter);
 
     return (
         <Layout title="Runs">
@@ -100,7 +102,7 @@ export default function Index({ runs, projects, steps, agents, addProject }: Pro
                     <FilterTabs
                         tabs={[
                             { key: 'all' as const, label: 'All', count: runs.length },
-                            ...groups.map((g) => ({ key: g.key, label: g.label, count: listed(g.key) })),
+                            ...groups.map((g) => ({ key: g.key, label: g.label, count: among(g.key).length })),
                         ]}
                         value={filter}
                         onChange={setFilter}
@@ -113,7 +115,7 @@ export default function Index({ runs, projects, steps, agents, addProject }: Pro
                     ) : (
                         <ul className="divide-y divide-rule overflow-hidden rounded-xl border border-rule bg-white shadow-sm">
                             {shown.map((run) => {
-                                const group = groups.find((g) => g.key === groupOf[run.status])!;
+                                const group = groups.find((g) => g.key === groupFor(run, leftAlone))!;
                                 const runSteps = steps[run.id] ?? [];
                                 return (
                                     <li key={run.id}>
@@ -174,7 +176,7 @@ export default function Index({ runs, projects, steps, agents, addProject }: Pro
                                                 <StepStrip steps={runSteps} />
                                                 <span className="text-xs font-medium">
                                                     <span className="sr-only">{group.label}: </span>
-                                                    {whereItIs(run, runSteps)}
+                                                    {whereItIs(run, runSteps, leftAlone.includes(run.id))}
                                                 </span>
                                             </span>
                                         </Link>

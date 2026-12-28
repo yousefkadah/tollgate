@@ -131,7 +131,7 @@ export default function Setup() {
                                         checked={ownComputer}
                                         onChange={setOwnComputer}
                                         label="Let me use my own Claude plan"
-                                        description="You run Claude Code yourself, on this computer and outside Tollgate's sandbox. You can change this in the rules."
+                                        description="Your own Claude Code does the work, on this computer and outside Tollgate's sandbox. You can change this in the rules."
                                     />
                                 </div>
                                 <input type="hidden" name="own_computer" value={ownComputer ? '1' : '0'} />

@@ -11,11 +11,11 @@ use tollgate_core::rules::{ALWAYS_PROTECTED, EffectiveScope};
 use crate::actions::checking::{self, Checking};
 use crate::actions::progress::{self, Step, StepState};
 use crate::actions::rules::{self, Rules};
-use crate::actions::{audits, studies, waiting};
+use crate::actions::{audits, own_computer, studies, waiting};
 use crate::integrations::OutcomeState;
 use crate::models::{
-    AgentRun, CodeHost, Improvement, ImprovementState, Integration, JobKind, JobStatus, Organization, Project,
-    Provider, RunStatus, TicketWatch, WorkerJob,
+    AgentRun, CodeHost, Improvement, ImprovementState, Integration, Organization, Project, Provider, RunStatus,
+    TicketWatch,
 };
 
 /// How many runs of a kind are placed, newest first.
@@ -197,7 +197,7 @@ pub struct Placed {
     pub at: &'static str,
     /// Since when it is there.
     pub since: Timestamp,
-    /// Whether it still waits for its person to open Claude Code on their computer.
+    /// Whether it waits for its person, because nobody has Claude Code at work on it.
     pub unopened: bool,
     /// How many files it changed, once its agent is done.
     pub files: Option<usize>,
@@ -348,14 +348,8 @@ async fn placed(projects: &[Project], ids: &[u64]) -> laravel::Result<Vec<Placed
 
     let hosts: BTreeMap<u64, CodeHost> = projects.iter().map(|p| (p.id, p.code_host)).collect();
     let steps = progress::of_each(&active, &hosts).await?;
-    let unopened = WorkerJob::query()
-        .filter(
-            WorkerJob::agent_run_id.is_in(active.iter().map(|run| run.id).collect::<Vec<_>>())
-                & WorkerJob::kind.eq(JobKind::Person)
-                & WorkerJob::status.eq(JobStatus::Queued),
-        )
-        .pluck(WorkerJob::agent_run_id)
-        .await?;
+    let on_the_way = AgentRun::query().filter(AgentRun::id.is_in(active.iter().map(|run| run.id).collect::<Vec<_>>()));
+    let unopened = own_computer::left_alone(on_the_way).await?;
     let place = |run: &AgentRun, at: &'static str, since: Timestamp| Placed {
         id: run.id,
         title: waiting::title(run),
@@ -366,7 +360,7 @@ async fn placed(projects: &[Project], ids: &[u64]) -> laravel::Result<Vec<Placed
         status: run.status,
         at,
         since,
-        unopened: unopened.contains(&run.id),
+        unopened: unopened.iter().any(|one| one.id == run.id),
         files: run.changes.as_ref().map(|changes| changes.0.len()),
         usually: None,
         checks: None,

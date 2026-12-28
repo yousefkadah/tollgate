@@ -15,7 +15,9 @@ use super::instructions;
 use crate::actions::notifications::app_url;
 use crate::actions::runs::run_url;
 use crate::actions::waiting::{self, Kind};
-use crate::actions::{checking, lessons, metrics, own_computer, progress, proofs, rules, studies, take_home, teams};
+use crate::actions::{
+    checking, claude_sessions, lessons, metrics, own_computer, progress, proofs, rules, studies, take_home, teams,
+};
 use crate::models::{
     AgentRun, AgentRunPolicy, Improvement, ImprovementState, LessonState, Organization, OrganizationPolicy, Project,
     RuleSet, RuleVersion, RuleVersionPolicy, RunEvent, RunStatus, StudyKind, User,
@@ -241,6 +243,7 @@ async fn run(organization: &Organization, user: &User, id: u64) -> laravel::Resu
     let checks = run.report.as_ref().map_or(&[][..], |report| &report.checks);
     let changes = run.changes.as_ref().map_or(&[][..], |changes| &changes.0);
     let proof = proofs::explained(&run).await?;
+    let (claude, claude_said) = claude_sessions::explained(&run, user).await?;
     let facts = json!({
         "run": run.id,
         "page": run_url(run.id),
@@ -249,6 +252,7 @@ async fn run(organization: &Organization, user: &User, id: u64) -> laravel::Resu
         "steps": steps,
         "mode": run.mode,
         "agent": run.agent,
+        "their_own_claude_code": claude,
         "attempt": run.attempt,
         "attempts_allowed": review.as_ref().map(|review| review.attempts()),
         "may_be_sent_back": waits && review.is_some_and(|review| review.may_send_back(attempt)),
@@ -334,7 +338,10 @@ async fn run(organization: &Organization, user: &User, id: u64) -> laravel::Resu
         true => teams::of(run.id).await?,
         false => None,
     };
-    let plan = team.as_ref().and_then(|team| team.plan.as_ref()).map(|plan| {
+    let plan = team.as_ref().and_then(|team| Some((team, team.plan.as_ref()?)));
+    let plan = plan.map(|(team, plan)| {
+        // The lead's sentence is about its own plan, not about what a person made of it.
+        let summary = (!team.changed).then(|| plan.summary.clone());
         let parts = plan.parts.iter().map(|part| {
             format!(
                 "Step {}: {}\nMay change only {}\n{}",
@@ -344,11 +351,7 @@ async fn run(organization: &Organization, user: &User, id: u64) -> laravel::Resu
                 part.task
             )
         });
-        [plan.summary.clone()]
-            .into_iter()
-            .chain(parts)
-            .collect::<Vec<_>>()
-            .join("\n\n")
+        summary.into_iter().chain(parts).collect::<Vec<_>>().join("\n\n")
     });
     let mut parts = vec![
         Part::of("The task", Some(&run.ticket), TASK),
@@ -361,6 +364,7 @@ async fn run(organization: &Organization, user: &User, id: u64) -> laravel::Resu
         Part::of("The notes it was sent back with", run.notes.as_deref(), TASK),
         Part::of("Why it stopped", Some(&stopped), PRINTED),
         Part::of("What the agent found", run.findings.as_deref(), TASK),
+        Part::of("What their own Claude Code said last", claude_said.as_deref(), TASK),
         Part::of("The files it changed", Some(&files.join("\n")), TASK),
         Part::of(
             "The files in the person's folder that aren't as they were approved",

@@ -6,12 +6,22 @@ pub mod docker;
 pub mod e2b;
 pub mod meanwhile;
 pub mod postgres;
+pub mod programs;
+pub mod stream;
 
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 
 use laravel::prelude::*;
 
 use crate::actions::runs;
+
+/// Makes a future on the heap, in a stack frame that is gone once it is made. Whatever waits for
+/// one step after the other would otherwise need room for all of them on its own stack: a
+/// workflow that a request resumes, and a command that stays for a whole run.
+pub fn heap<F: Future>(step: impl FnOnce() -> F) -> Pin<Box<F>> {
+    Box::pin(step())
+}
 
 /// This program as someone types it in the folder it runs from, such as `./tollgate`, or
 /// `None` if it is somewhere else.

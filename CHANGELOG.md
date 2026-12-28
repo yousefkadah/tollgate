@@ -4,6 +4,16 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 ## Not released yet
 
+**Start Claude Code from the page**
+
+- **A button on the run's page starts your own Claude Code,** on the Claude plan you have. You need no terminal for it any more. Choose "It works by itself" when you start a run, and it begins with the run. You see what it reads, changes and says, and you can close the page.
+- **It can't run a command.** Nobody sits beside it to allow one, so it can only read and edit files, in its own copy of the project. Tollgate runs your checks once it is done.
+- **It goes on by itself** where your rules retry failed checks, told what failed. A change you send back goes on the same way, and so does a team once you started its plan. You still approve every change.
+- **Stop it whenever you like.** What it did is kept, and it goes on from there, or starts over if you say so. What you add to the task once is told to every attempt after it, and the page lists it. You can go on with the same run in a terminal, and back on the page.
+- **If it stops before it is done, the page says why and you get a message:** it has a question, it isn't signed in, your plan has nothing left, or it changed a file your rules keep from it. That file is put back before it goes on.
+- **What it says when it is done stands above its change,** marked as its own words. It often says what it left open.
+- **Only your press starts it,** and only on a Tollgate where you have the one account. A marked ticket waits until you have read it. With more accounts, on a server, or whenever you want to talk with it while it works, the command for the terminal is there as before.
+
 **See the bug before the fix, and gone with it**
 
 - **For a bug fix, the run's page shows the bug on the old code and on the new,** side by side where you approve: what was done, what came out and what should have. Until now you saw a change and green checks, and the checks had been green with the bug in the code.
@@ -44,7 +54,11 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - While the last seconds of the checks run, the terminal says "Any moment now", as the page does.
 - On a phone, the words over the dashboard's road no longer run into each other.
 - How to use Tollgate has a guide of its own, [docs/GUIDE.md](docs/GUIDE.md), in the order you need it. It used to fill the README. Every download brings the guides along, in `docs`.
-- The database gets a new table, so run `./tollgate migrate` when you upgrade.
+- The agents of a team on your Claude plan say how much of it is used while they work, and stop at your share. So far only a Claude Code with someone beside it did.
+- What an AI writes is laid out for reading, with its titles, lists and code. Nothing in it can be clicked, and hidden characters show.
+- The list of runs counts a run that waits for you to start your Claude Code under "Waiting for a person". It used to say "In progress".
+- For development without a sandbox: a check that takes too long now ends with everything it started, on Ubuntu 24.04 too.
+- The database gets new tables, so run `./tollgate migrate` when you upgrade.
 
 ## 1.3.0 (December 2026)
 

@@ -7,12 +7,13 @@ use laravel::validation::invalid;
 use serde::Serialize;
 use serde_json::json;
 
+use crate::actions::claude_sessions::Asked;
 use crate::actions::live_map::LoopRules;
 use crate::actions::project_choice::Choice;
 use crate::actions::runs::{self as stages, NewRun};
 use crate::actions::{
-    change_sets, checking, guides, lessons, own_computer, plans, progress, project_uses, proofs, rules, security,
-    studies, take_home, teams,
+    change_sets, checking, claude_sessions, guides, lessons, own_computer, plans, progress, project_uses, proofs,
+    rules, security, studies, take_home, teams,
 };
 use crate::integrations::{Connection, TicketSource, tickets};
 use crate::models::{
@@ -79,6 +80,9 @@ pub struct StartRun {
     /// The security lists the person added to those the task touches by its words.
     #[serde(default)]
     security: Vec<String>,
+    /// Whether their own Claude Code starts with the run, with nobody beside it.
+    #[serde(default)]
+    alone: bool,
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
@@ -107,9 +111,10 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
 
     let add_project = where_to_add(&user).await?;
     let agents = teams::sizes(&runs).await?;
+    let left_alone = own_computer::left_alone_among(&runs).await?;
     Ok(inertia::render(
         "Runs/Index",
-        props! { runs, projects, steps, agents, addProject => add_project },
+        props! { runs, projects, steps, agents, leftAlone => left_alone, addProject => add_project },
     ))
 }
 
@@ -314,6 +319,7 @@ pub async fn create(
             securityLists => lists,
             previewError => preview_error,
             ownComputer => own_computer,
+            claudeWaits => claude_sessions::why_not(true, &user).await?,
             teamSizes => team_sizes,
             testWriters => test_writers,
             lessons => told,
@@ -452,7 +458,22 @@ pub async fn store(
         .await?;
     }
 
-    Ok(redirect!(show, &run).with("status", "Run started."))
+    if run.on_own_computer() && !form.alone {
+        update!(run { in_terminal: true }).await?;
+    }
+    // The run is there either way, and its page has the button.
+    let status = match form.alone && run.on_own_computer() {
+        true => {
+            let run = run.clone();
+            let start = async move { claude_sessions::start(&run, &user, Asked::default()).await };
+            match stages::carry_out(start).await? {
+                Ok(()) => "Run started. Claude Code is at work, and you can close this page.".to_string(),
+                Err(why) => format!("The run started, but Claude Code didn’t: {why}"),
+            }
+        }
+        false => "Run started.".to_string(),
+    };
+    Ok(redirect!(show, &run).with("status", status))
 }
 
 pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Result<Page> {
@@ -538,12 +559,13 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
         .get()
         .await?;
     let steps = progress::of(&agent_run, project.code_host, &events);
-    // The command names folders on this machine, so only whoever runs it sees it.
     let mut own_computer = own_computer::standing(&agent_run).await?;
-    if let Some(standing) = &mut own_computer
-        && agent_run.requested_by_id != user.id
-    {
-        standing["command"] = json!(null);
+    if let Some(standing) = &mut own_computer {
+        // The command names folders on this machine, so only whoever runs it sees it.
+        if agent_run.requested_by_id != user.id {
+            standing["command"] = json!(null);
+        }
+        standing["claude"] = json!(claude_sessions::shown(&agent_run, &user).await?);
     }
     // How much of a plan is used is its owner's to see.
     let week = match agent_run.on_own_computer() && agent_run.requested_by_id == user.id {
@@ -580,12 +602,12 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             }));
         }
     }
-    // What works on a worker, or in a person's own Claude Code, doesn't work here.
-    let lid_open = agent_run.status == RunStatus::Running
-        && own_computer.is_none()
-        && !stages::settings().uses_workers()?
-        && awake::is_kept()
-        && awake::has_lid();
+    // What works on a worker, or in a person's own terminal, isn't Tollgate's to keep awake.
+    let works_here = match &own_computer {
+        Some(standing) => standing["claude"]["at_work"]["by"] == "page",
+        None => !stages::settings().uses_workers()?,
+    };
+    let lid_open = agent_run.status == RunStatus::Running && works_here && awake::is_kept() && awake::has_lid();
     let may_let_go = agent_run.follows_run_id.is_some() && user.can(AgentRunPolicy::approve, &agent_run).await?;
     let home = match take_home::is_for(&agent_run, &project) {
         true => {
@@ -620,6 +642,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             gateway,
             planTokens => plan_tokens,
             ownComputer => own_computer,
+            fromPage => claude_sessions::from_page(&agent_run).await?,
             checking => checking::of(&agent_run).await?,
             lidOpen => lid_open,
             battery => lid_open.then(awake::on_battery).flatten(),
