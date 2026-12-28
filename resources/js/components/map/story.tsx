@@ -304,6 +304,15 @@ function waitsForThem({ run, ownComputer, requester, team }: Told): Part | null 
     if (begun) {
         return { ...part, ...closed(here), action: here ? <StartClaude runId={run.id} says="Go on" /> : command };
     }
+    // Nobody asked for this one, and the panel below has the ticket's text above its button.
+    if (here && run.by_itself === 'marked_ticket') {
+        return {
+            ...part,
+            title: 'Read the ticket first',
+            text: 'A marked ticket became this run. Once you have read it, start Claude Code there.',
+            action: below('Read the ticket'),
+        };
+    }
     const led = team?.led ?? false;
     if (here) {
         return {

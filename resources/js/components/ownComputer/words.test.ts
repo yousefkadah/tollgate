@@ -166,8 +166,10 @@ describe('why it stopped', () => {
 
     it('names the agent of a team it is about, and gives the reason there is', () => {
         expect(whyItStopped(stopped('refused', { title: 'The page' })).title).toBe(
-            '“The page” changed what your rules keep from it',
+            'Your rules refuse what “The page” changed',
         );
+        // It may be a file it had to leave alone, or too many of those it may change.
+        expect(whyItStopped(stopped('refused')).text).toContain('Files your rules keep from it');
         const reason = 'You let agents use 80% of your week, and 81% is used.';
         expect(whyItStopped(stopped('share', { detail: reason })).text).toBe(reason);
         expect(whyItStopped(stopped('nothing', { said: 'Which page do you mean?' })).title).toBe(

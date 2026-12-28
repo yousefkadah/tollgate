@@ -103,14 +103,11 @@ impl Heard {
             Some("result") => {
                 // Any other ending than `success` has no words, and is one that went wrong.
                 let went_wrong = message["is_error"] == true || message["subtype"] != "success";
-                let says = message["result"].as_str().unwrap_or_default().trim();
+                let says = words(&message["result"]).unwrap_or_default();
                 if went_wrong && self.trouble.is_none() {
-                    self.trouble = trouble_in(says);
+                    self.trouble = trouble_in(&says);
                 }
-                self.end = Some(End {
-                    says: says.to_string(),
-                    went_wrong,
-                });
+                self.end = Some(End { says, went_wrong });
             }
             _ => {}
         }
@@ -126,8 +123,7 @@ impl Heard {
             match part["type"].as_str() {
                 Some("tool_use") => self.hear_step(part),
                 Some("text") => {
-                    let words = part["text"].as_str().unwrap_or_default().trim();
-                    if !words.is_empty() {
+                    if let Some(words) = words(&part["text"]) {
                         self.says = Some(words.chars().take(LONGEST_WORDS).collect());
                     }
                 }
@@ -144,12 +140,10 @@ impl Heard {
             Some("Glob" | "Grep") => (Does::Searches, &tool["input"]["pattern"]),
             _ => return,
         };
-        let Some(what) = what.as_str().filter(|what| !what.trim().is_empty()) else {
-            return;
-        };
+        let Some(what) = words(what) else { return };
         let what = match does {
-            Does::Searches => what.to_string(),
-            _ => self.inside(what),
+            Does::Searches => what,
+            _ => self.inside(&what),
         };
         let what: String = what.chars().take(LONGEST_NAME).collect();
         match does {
@@ -201,6 +195,13 @@ impl Heard {
         let end = self.end.as_ref().map(|end| end.says.clone());
         end.filter(|says| !says.is_empty()).or_else(|| self.says.clone())
     }
+}
+
+/// The words in `value`, if there are any. Postgres keeps no text with a zero character in it.
+fn words(value: &Value) -> Option<String> {
+    let words = value.as_str()?.replace('\0', "");
+    let words = words.trim();
+    (!words.is_empty()).then(|| words.to_string())
 }
 
 /// What keeps it from working, in its own words for people.
@@ -396,6 +397,18 @@ mod tests {
             r#"{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"seven_day":{"utilization":"0.5","resetsAt":1}}}}"#,
         ]);
         assert_eq!(heard, Heard::nothing(Path::new("/work/shop")));
+    }
+
+    // Postgres refuses it in a text, and with it everything that is kept beside it.
+    #[test]
+    fn no_zero_character_gets_through() {
+        let heard = heard(&[
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Half\u0000 way."},{"type":"tool_use","name":"Read","input":{"file_path":"/work/shop/a\u0000b"}}]}}"#,
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"\u0000Done."}"#,
+        ]);
+        assert_eq!(heard.says.as_deref(), Some("Half way."));
+        assert_eq!(heard.steps[0].what, "ab");
+        assert_eq!(heard.last_words().as_deref(), Some("Done."));
     }
 
     #[test]

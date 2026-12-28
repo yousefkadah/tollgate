@@ -223,21 +223,9 @@ async fn work(
         return heap(|| open_one(console, only.id, version)).await.map(Some);
     }
 
-    let mut sessions = Vec::new();
-    for part in &parts {
-        let Some(session) = open(console, part, version).await? else {
-            return Ok(Some(1));
-        };
-        sessions.push((session, teams::title_of(part).await?.unwrap_or_default()));
-    }
-    for (session, _) in &sessions {
-        session.begin_again().await?;
-    }
-    let withheld = own_computer::withheld().await?;
     let mut agents = Agents::on(run, board.clone());
-    for (session, title) in sessions {
-        console.info(format!("Working on “{title}”"));
-        agents.start(session, Some(title), For::Work, &withheld).await?;
+    if !heap(|| start(console, &mut agents, parts, version)).await? {
+        return Ok(Some(1));
     }
     console.line(format!("  Follow it on {}", runs::run_url(run.id)));
 
@@ -245,13 +233,43 @@ async fn work(
     loop {
         match agents.next().await? {
             Next::Ended(ended) => failed |= !heap(|| finish(console, *ended, version, proof)).await?,
-            Next::Still => {}
+            Next::Still if failed => {}
+            Next::Still => {
+                let missing = agents.missing(run).await?;
+                failed = !heap(|| start(console, &mut agents, missing, version)).await?;
+            }
             // Stopped in the browser, or by a part that was refused.
             Next::Over => return Ok(None),
             Next::Nobody => break,
         }
     }
     if failed { retry(console, run).await } else { Ok(None) }
+}
+
+/// Starts an agent on each of `parts`, from where an earlier one left it. Returns whether it could.
+async fn start(
+    console: &mut Console,
+    agents: &mut Agents,
+    parts: Vec<AgentRun>,
+    version: &str,
+) -> laravel::Result<bool> {
+    let mut sessions = Vec::new();
+    for part in &parts {
+        let Some(mut session) = open(console, part, version).await? else {
+            return Ok(false);
+        };
+        session.ready(false).await?;
+        sessions.push((session, teams::title_of(part).await?.unwrap_or_default()));
+    }
+    if sessions.is_empty() {
+        return Ok(true);
+    }
+    let withheld = own_computer::withheld().await?;
+    for (session, title) in sessions {
+        console.info(format!("Working on “{title}”"));
+        agents.start(session, Some(title), For::Work, &withheld).await?;
+    }
+    Ok(true)
 }
 
 /// Takes what one part's Claude Code made, unless it stopped early or did what the rules or

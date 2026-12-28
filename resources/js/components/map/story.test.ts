@@ -55,6 +55,23 @@ describe('what a run on someone’s own computer says it needs', () => {
         expect(says({ yours: false, opened: false }).title).toBe('Waiting for Sam');
     });
 
+    it('is to read the ticket that nobody read yet, before Claude Code does', () => {
+        const steps = stepsTo('agent', 'current');
+        const at = (begun: boolean) =>
+            tell(
+                steps.find(({ key }) => key === 'agent')!,
+                told({
+                    run: { agent: 'claude-code-local', by_itself: 'marked_ticket' },
+                    steps,
+                    more: { ownComputer: { yours: true, opened: false, begun, claude: claude() } },
+                }),
+                null,
+            );
+        expect(at(false).title).toBe('Read the ticket first');
+        expect(at(false).action).toMatchObject({ props: { href: '#own-computer' } });
+        expect(at(true).title).toBe('Claude Code isn’t open any more');
+    });
+
     it('is nothing while Claude Code is at work', () => {
         const at = says({ yours: true, opened: true, begun: true, claude: claude({ at_work: working }) });
         expect(at.tone).toBe('now');

@@ -119,8 +119,8 @@ pub struct AgentRun {
     /// parts of such a run.
     #[default]
     pub tests_first: bool,
-    /// Whether its person chose to open their own Claude Code in a terminal and work with it,
-    /// instead of starting it from the run's page.
+    /// Whether its person works on it with their own Claude Code in a terminal, instead of
+    /// starting it from the run's page: they chose to, or did so last.
     #[default]
     pub in_terminal: bool,
     /// The project's lessons as its agents were told them. `None` if there were none, and on

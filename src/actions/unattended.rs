@@ -8,7 +8,7 @@
 //! for anything else. What it made is read from its files, and the rules hold for that.
 
 use std::collections::BTreeSet;
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -22,14 +22,12 @@ use tollgate_core::sandbox::Exit;
 use crate::actions::own_computer::{self, Made, Running, Session};
 use crate::actions::runs;
 use crate::models::AgentRun;
+use crate::support::programs::{GRACE, ask_to_end};
 use crate::support::stream::{Heard, Listener, Step, Trouble};
 
 /// How often it looks whether one of them ended, and how often at everything else.
 const PULSE: Duration = Duration::from_millis(250);
 const LOOKS: Duration = Duration::from_secs(1);
-
-/// How long one that is asked to end has to do so by itself.
-const GRACE: Duration = Duration::from_secs(5);
 
 /// The most files that are named of those one has changed.
 const FILES: usize = 100;
@@ -201,7 +199,7 @@ impl Agents {
             For::Plan => session.planning(withheld).await?,
             For::Work => session.working(withheld)?,
         };
-        let mut claude = Running(command.spawn()?);
+        let mut claude = Running(session.start(&mut command)?);
         let says = claude.0.stdout.take();
         let says = says.ok_or_else(|| laravel::Error::msg("nobody hears what Claude Code says"))?;
         self.at_work.push(Agent {
@@ -217,6 +215,18 @@ impl Agents {
         });
         self.write_down();
         Ok(())
+    }
+
+    /// The parts of `run` that nobody is at work on yet. Tollgate lays those of one step out one
+    /// after the other, and in a big repository each takes a while.
+    pub async fn missing(&self, run: &AgentRun) -> laravel::Result<Vec<AgentRun>> {
+        let mut parts = own_computer::open_parts(run).await?;
+        parts.retain(|part| self.at_work.iter().all(|agent| agent.session.run.id != part.id));
+        // Nobody is started at the share that whoever is at work is ended for.
+        if !parts.is_empty() && own_computer::stopped(self.person_id).await?.is_some() {
+            parts.clear();
+        }
+        Ok(parts)
     }
 
     /// Waits for the next one that ends, for a second at most.
@@ -377,16 +387,6 @@ impl Agent {
 
 fn is_at_work(claude: &mut Child) -> bool {
     matches!(claude.try_wait(), Ok(None))
-}
-
-/// Asks a program to end, as closing its window would. Rust has no way of its own to.
-fn ask_to_end(claude: &Child) {
-    let _ = Command::new("kill")
-        .args(["-s", "TERM", &claude.id().to_string()])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
 }
 
 /// No answer is longer than one that Tollgate keeps.

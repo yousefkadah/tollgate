@@ -6,6 +6,7 @@ pub mod docker;
 pub mod e2b;
 pub mod meanwhile;
 pub mod postgres;
+pub mod programs;
 pub mod stream;
 
 use std::path::{Path, PathBuf};

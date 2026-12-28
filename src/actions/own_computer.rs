@@ -44,7 +44,7 @@ use crate::models::{
     WorkerJob, resets_in,
 };
 use crate::support::artifacts::exit_code;
-use crate::support::{apart, program_here};
+use crate::support::{apart, program_here, programs};
 use crate::workers::coordinator;
 
 /// What Claude Code and the system leave in a folder that is never part of a change.
@@ -78,6 +78,13 @@ const ANOTHERS: [&str; 5] = [
 /// or by itself. The last of the two is there.
 const TALKED: &str = "status.json";
 const ALONE: &str = "alone";
+
+/// Which Claude Code is at work in a folder, for when whoever waits for it is gone first.
+const AT_WORK: &str = "at-work";
+
+/// What the hooks of one in a terminal find once it has to stop.
+const STOP_TOOL: &str = "stop-tool.json";
+const STOP_PROMPT: &str = "stop-prompt.json";
 
 /// Said when a session is opened again with nothing done in it. Claude Code may stop before
 /// it has begun, for example when it restarts itself, and would then only wait.
@@ -286,12 +293,7 @@ pub async fn turn(run: &AgentRun) -> laravel::Result<Turn> {
     if waits {
         return Ok(Turn::Lead);
     }
-    let mut open = Vec::new();
-    for part in teams::parts(run.id).await? {
-        if coordinator::persons_job(&part).await?.is_some() {
-            open.push(part);
-        }
-    }
+    let open = open_parts(run).await?;
     if !open.is_empty() {
         return Ok(Turn::Work(open));
     }
@@ -304,6 +306,17 @@ pub async fn turn(run: &AgentRun) -> laravel::Result<Turn> {
         Some(steps) if joined >= steps => Turn::Done,
         _ => Turn::Wait,
     })
+}
+
+/// The parts of `run` that wait for its person's Claude Code.
+pub async fn open_parts(run: &AgentRun) -> laravel::Result<Vec<AgentRun>> {
+    let mut open = Vec::new();
+    for part in teams::parts(run.id).await? {
+        if coordinator::persons_job(&part).await?.is_some() {
+            open.push(part);
+        }
+    }
+    Ok(open)
 }
 
 /// The attempt Tollgate prepared by itself after run `id` failed its checks, if it waits for
@@ -363,14 +376,16 @@ pub fn is_here() -> bool {
         .is_some_and(|path| std::env::split_paths(&path).any(|folder| folder.join(&claude).is_file()))
 }
 
-/// Lays the run's source out for its person, or finds it as they left it. Refuses a run
-/// that isn't waiting for them. Once a share they set is reached, it opens only a run
-/// with a change to hand over.
+/// Lays the run's source out for its person's terminal, or finds it as they left it. Refuses a
+/// run that isn't waiting for them. Once a share they set is reached, it opens only a run with a
+/// change to hand over. Whoever opens a run has it to themselves (`hold`).
 pub async fn open(run_id: u64, claude_version: &str) -> laravel::Result<Session> {
-    open_for(run_id, claude_version, false).await
+    let session = open_for(run_id, claude_version, false).await?;
+    claude_sessions::leave_to_terminal(&session.run).await?;
+    Ok(session)
 }
 
-/// The same for a Claude Code that nobody sits beside, whatever it works on.
+/// The same for the Claude Code that was started from the run's page, with nobody beside it.
 pub async fn open_alone(run_id: u64, claude_version: &str) -> laravel::Result<Session> {
     open_for(run_id, claude_version, true).await
 }
@@ -386,6 +401,7 @@ async fn open_for(run_id: u64, claude_version: &str, alone: bool) -> laravel::Re
         ));
     };
     let project = Project::find_or_fail(run.project_id).await?;
+    let notes = claude_sessions::notes(&claude_sessions::whole(&run).await?).await?;
     let root = own_dir()?.join(folder_name(&run)?);
     let session = Session {
         folder: root.join(plain_name(&project.name)),
@@ -396,11 +412,13 @@ async fn open_for(run_id: u64, claude_version: &str, alone: bool) -> laravel::Re
         project,
         job: job.clone(),
         already: BTreeSet::new(),
-        notes: Vec::new(),
+        notes,
     };
+    // One that outlived whoever waited for it would go on changing these files.
+    programs::end(&session.control.join(AT_WORK)).await?;
     let account = account(session.run.requested_by_id).await?;
     if let Some(account) = account.filter(ClaudeAccount::stopped)
-        && (alone || session.left().await?.is_none())
+        && (session.unattended || session.left().await?.is_none())
     {
         return Err(laravel::abort_with(409, stop_reason(&account)));
     }
@@ -452,7 +470,7 @@ impl Session {
                 "d={control}\ncat > \"$d/status.$$\" && mv -f \"$d/status.$$\" \"$d/status.json\"\ncat \"$d/line\" 2>/dev/null\nexit 0\n"
             ),
         )?;
-        for (script, answer) in [("on-tool.sh", "stop-tool.json"), ("on-prompt.sh", "stop-prompt.json")] {
+        for (script, answer) in [("on-tool.sh", STOP_TOOL), ("on-prompt.sh", STOP_PROMPT)] {
             fs::write(
                 self.control.join(script),
                 format!("cat {control}/{answer} 2>/dev/null\nexit 0\n"),
@@ -461,35 +479,35 @@ impl Session {
         Ok(())
     }
 
-    /// Writes the task as Claude Code reads it, after whatever it is told `besides`.
-    async fn write_task(&self, rules: &Rules, read_only: &[String], besides: &str) -> laravel::Result<()> {
+    /// Writes the task as Claude Code reads it, after what is there `already` and what its person
+    /// added.
+    async fn write_task(&self, rules: &Rules, read_only: &[String], already: &str) -> laravel::Result<()> {
         // Nobody records what is said to a person, so what it learned goes to a file.
         let place = if self.unattended { Where::Answer } else { Where::File };
         let mut task = runs::agent_task(&self.run).await?;
         task.push_str(&lessons::ask(&self.run, rules, place).await?);
         let head = head(&self.run, &self.project, read_only, self.unattended);
+        let added = added(&self.notes);
         Ok(fs::write(
             self.control.join("task.md"),
-            format!("{head}{besides}\nThe task:\n\n{task}"),
+            format!("{head}{already}{added}\nThe task:\n\n{task}"),
         )?)
     }
 
     /// Gets the folder ready for a Claude Code that nobody sits beside: from the source if it
-    /// starts `afresh`, or else as an earlier one left it. It is told what is there and what its
-    /// person added in `notes`.
-    pub async fn ready(&mut self, afresh: bool, notes: Vec<String>) -> laravel::Result<()> {
+    /// starts `afresh`, or else as an earlier one left it, and then it is told what is there.
+    pub async fn ready(&mut self, afresh: bool) -> laravel::Result<()> {
         if afresh && self.is_begun() {
-            self.begin_again().await?;
+            // Throws away whatever was made here and lays the source out again.
+            remove_tree(&self.root)?;
+            return self.lay_out().await;
         }
-        let mut besides = self.put_in_order().await?.unwrap_or_default();
-        besides.push_str(&added(&notes));
-        self.notes = notes;
-        if besides.is_empty() {
+        let Some(already) = self.put_in_order().await? else {
             return Ok(());
-        }
+        };
         let rules = rules::for_run(&self.run).await?;
         let read_only = teams::read_only(&self.run, &rules, self.folder.clone()).await?;
-        self.write_task(&rules, &read_only, &besides).await
+        self.write_task(&rules, &read_only, &already).await
     }
 
     /// Puts back what an earlier Claude Code changed and the rules refuse. Returns what the next
@@ -632,7 +650,10 @@ impl Session {
     /// starts without the settings and instructions that are in the folder, and prints what it
     /// does.
     pub fn working(&self, withheld: &BTreeSet<String>) -> laravel::Result<Command> {
-        put(&self.control.join(TALKED), None)?;
+        // What stopped one in a terminal says nothing about this one, which prints what it uses.
+        for old in [TALKED, STOP_TOOL, STOP_PROMPT] {
+            put(&self.control.join(old), None)?;
+        }
         put(&self.control.join(ALONE), Some(""))?;
         let mut command = Command::new(runs::settings().claude);
         command
@@ -660,15 +681,18 @@ impl Session {
         Ok(command)
     }
 
+    /// Starts `claude`, which is one of the commands above.
+    pub fn start(&self, claude: &mut Command) -> laravel::Result<Child> {
+        let program = claude.spawn()?;
+        if let Err(error) = programs::remember(&self.control.join(AT_WORK), &program) {
+            tracing::warn!(%error, run = self.run.id, "could not write down which Claude Code is at work");
+        }
+        Ok(program)
+    }
+
     /// How long nobody waits for more than.
     pub fn patience(&self) -> Duration {
         Duration::from_secs(runs::settings().agent_timeout_seconds)
-    }
-
-    /// Throws away whatever was made here and lays the source out again.
-    pub async fn begin_again(&self) -> laravel::Result<()> {
-        remove_tree(&self.root)?;
-        self.lay_out().await
     }
 
     /// Reads what Claude Code last reported, keeps it, and tells it whether to stop.
@@ -692,7 +716,7 @@ impl Session {
         let prompt = reason
             .as_ref()
             .map(|reason| json!({ "decision": "block", "reason": reason }));
-        for (file, answer) in [("stop-tool.json", tool), ("stop-prompt.json", prompt)] {
+        for (file, answer) in [(STOP_TOOL, tool), (STOP_PROMPT, prompt)] {
             put(
                 &self.control.join(file),
                 answer.map(|answer| answer.to_string()).as_deref(),

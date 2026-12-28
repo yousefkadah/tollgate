@@ -19,8 +19,9 @@ use app::actions::teams::{self, Choice, Wanted};
 use app::actions::{own_computer, tokens, waiting};
 use app::config::tollgate::Tollgate;
 use app::models::{
-    AgentRun, AutomaticDocument, CheckSpec, ClaudeAccount, ClaudeSession, Organization, Project, ReviewDocument, Role,
-    RuleDocument, RuleLevel, RuleSet, RuleStatus, RuleVersion, RunEvent, RunMode, RunStatus, Scope, SessionEnd, User,
+    AgentRun, AutomaticDocument, ChannelKind, CheckSpec, ClaudeAccount, ClaudeSession, JobStatus, NotificationChannel,
+    NotificationEvent, Organization, Project, ReviewDocument, Role, RuleDocument, RuleLevel, RuleSet, RuleStatus,
+    RuleVersion, RunEvent, RunMode, RunStatus, Scope, SessionEnd, User, WorkerJob,
 };
 use laravel::model::{create, update};
 use laravel::task;
@@ -28,6 +29,7 @@ use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 use laravel::workflow;
 use serde_json::{Value, json};
+use tollgate_core::own_computer::{PlanUse, Window};
 
 use common::place::{KEY, Place};
 use common::terminal::{self, Held, Terminal, beside, until};
@@ -62,6 +64,21 @@ fn rules() -> RuleDocument {
         own_computer: Some(true),
         checks: vec![tests()],
         ..org_rules()
+    }
+}
+
+/// The same, with one more attempt after failed checks.
+fn retrying() -> RuleDocument {
+    RuleDocument {
+        automatic: Some(AutomaticDocument {
+            retry_checks: Some(true),
+            ..AutomaticDocument::default()
+        }),
+        review: Some(ReviewDocument {
+            attempts: Some(2),
+            ..ReviewDocument::default()
+        }),
+        ..rules()
     }
 }
 
@@ -173,6 +190,12 @@ async fn page(app: &Application, run: &AgentRun, user: &User) -> Value {
     let page = app.get(format!("/runs/{}", run.id)).acting_as(user).await;
     page.assert_ok();
     page.assert_inertia().prop("ownComputer").cloned().unwrap_or_default()
+}
+
+/// What that page says of the Claude Code that was started from it.
+async fn from_page(app: &Application, run: &AgentRun, user: &User) -> Value {
+    let page = app.get(format!("/runs/{}", run.id)).acting_as(user).await;
+    page.assert_inertia().prop("fromPage").cloned().unwrap_or_default()
 }
 
 /// What Claude Code reads of `run` when its person asks it for help.
@@ -302,19 +325,8 @@ async fn claude_code_does_a_run_by_itself() -> laravel::Result<()> {
 // on with it. Nobody has to come back for that.
 #[laravel::test]
 async fn it_goes_on_after_failed_checks() -> laravel::Result<()> {
-    on_its_own(async |place, _app, scratch| {
-        let retrying = RuleDocument {
-            automatic: Some(AutomaticDocument {
-                retry_checks: Some(true),
-                ..AutomaticDocument::default()
-            }),
-            review: Some(ReviewDocument {
-                attempts: Some(2),
-                ..ReviewDocument::default()
-            }),
-            ..rules()
-        };
-        let here = here(scratch, retrying).await?;
+    on_its_own(async |place, app, scratch| {
+        let here = here(scratch, retrying()).await?;
         let run = runs::submit(&here.project, &here.person, asked("Fix add")).await?;
         let seen = claude(
             place,
@@ -332,6 +344,7 @@ async fn it_goes_on_after_failed_checks() -> laravel::Result<()> {
         assert_eq!(next.status, RunStatus::Completed, "{:?} {}", next.failure, program.said());
         let started: Vec<u64> = sessions().await?.iter().map(|session| session.agent_run_id).collect();
         assert_eq!(started, [run.id, next.id]);
+        assert_eq!(from_page(app, &run, &here.person).await["goes_on"], true);
         // What its person said once holds for the next attempt too.
         let told = noted(&seen, "task");
         assert_eq!(told.len(), 2);
@@ -589,6 +602,181 @@ async fn it_stops_at_the_share_of_the_plan_its_person_set() -> laravel::Result<(
     .await
 }
 
+// In a terminal the share of the plan is kept to by what Claude Code's hooks find in the folder.
+// Raised since, or in a new week, that says nothing about the next one.
+#[laravel::test]
+async fn what_stopped_one_in_a_terminal_stops_no_other() -> laravel::Result<()> {
+    on_its_own(async |place, _app, scratch| {
+        let here = here(scratch, rules()).await?;
+        own_computer::save_shares(here.person.id, Some(50), None).await?;
+        let run = runs::submit(&here.project, &here.person, asked("Fix add")).await?;
+        let resets_at = (laravel::now() + 30.hours()).timestamp().as_second();
+        let control = "control=$(dirname \"$(printf '%s\\n' \"$@\" | grep '/settings.json$')\")";
+        let limits = json!({ "rate_limits": { "seven_day": { "used_percentage": 55, "resets_at": resets_at } } });
+        claude(
+            place,
+            &format!(
+                "{control}\necho '{limits}' | sh \"$control/status.sh\" > /dev/null\nn=0; until [ -e \"$control/stop-prompt.json\" ] || [ $n -ge 200 ]; do sleep 0.05; n=$((n+1)); done"
+            ),
+        );
+        let mut terminal = Terminal::types(place, &["tollgate:claude", &run.id.to_string()]);
+        terminal.ends();
+        assert!(terminal.said().contains("Kept in"), "{}", terminal.said());
+
+        own_computer::save_shares(here.person.id, Some(80), None).await?;
+        // The real one asks its hooks before it reads the task, and before each step.
+        claude(
+            place,
+            &format!(
+                "{control}\n[ -n \"$(sh \"$control/on-prompt.sh\"; sh \"$control/on-tool.sh\")\" ] && {{ ends 'A hook said no.'; exit; }}\n{FIX}; ends done"
+            ),
+        );
+        let (_, mut program) = press(place, &run, Asked::default()).await?;
+        program.ends();
+        assert_eq!(reloaded(&run).await?.status, RunStatus::Completed, "{}", program.said());
+        Ok(())
+    })
+    .await
+}
+
+// Whoever opens the run in a terminal goes on from the page: with all they said, and without what
+// Claude Code asked them there.
+#[laravel::test]
+async fn a_terminal_takes_the_run_over_with_what_its_person_said() -> laravel::Result<()> {
+    on_its_own(async |place, app, scratch| {
+        let here = here(scratch, rules()).await?;
+        let run = runs::submit(&here.project, &here.person, asked("Fix add")).await?;
+        claude(place, "ends 'Which add do you mean?'");
+        let asks = Asked {
+            note: Some("Leave the readme alone.".into()),
+            ..Asked::default()
+        };
+        press(place, &run, asks).await?.1.ends();
+        let standing = page(app, &run, &here.person).await["claude"].clone();
+        assert_eq!(standing["stopped"]["why"], "nothing", "{standing}");
+
+        let held = Held::new(scratch);
+        let seen = claude(place, &held.script("true"));
+        let mut terminal = Terminal::types(place, &["tollgate:claude", &run.id.to_string()]);
+        until("the terminal never opened it", async || held.began()).await;
+        let told = noted(&seen, "arguments").pop().unwrap();
+        assert!(told.contains("Leave the readme alone."), "{told}");
+        let standing = page(app, &run, &here.person).await["claude"].clone();
+        assert_eq!(standing["at_work"]["by"], "terminal", "{standing}");
+        held.let_go();
+        terminal.ends();
+
+        let standing = page(app, &run, &here.person).await["claude"].clone();
+        assert_eq!(
+            (&standing["at_work"], &standing["stopped"], &standing["in_terminal"]),
+            (&json!(null), &json!(null), &json!(true))
+        );
+        assert_eq!(standing["notes"], json!(["Leave the readme alone."]));
+        assert_eq!(from_page(app, &run, &here.person).await, json!(null));
+        let read = read_by_the_helper(&here, &run).await?;
+        assert!(!read.contains("Which add do you mean?"), "{read}");
+        // It works by itself again once they press the button.
+        claude(place, &format!("{FIX}; ends 'add adds now.'"));
+        press(place, &run, Asked::default()).await?.1.ends();
+        assert_eq!(from_page(app, &run, &here.person).await["said"], "add adds now.");
+        Ok(())
+    })
+    .await
+}
+
+// The command for a run that needs nobody any more opens nothing, so nothing about it changes.
+#[laravel::test]
+async fn a_terminal_that_opens_nothing_changes_nothing() -> laravel::Result<()> {
+    on_its_own(async |place, app, scratch| {
+        let here = here(scratch, rules()).await?;
+        let run = runs::submit(&here.project, &here.person, asked("Fix add")).await?;
+        claude(place, &format!("{FIX}; ends 'add adds now.'"));
+        press(place, &run, Asked::default()).await?.1.ends();
+        let mut terminal = Terminal::types(place, &["tollgate:claude", &run.id.to_string()]);
+        terminal.ends();
+        assert!(
+            terminal.said().contains("is not waiting for Claude Code"),
+            "{}",
+            terminal.said()
+        );
+        assert_eq!(from_page(app, &run, &here.person).await["said"], "add adds now.");
+        assert!(!reloaded(&run).await?.in_terminal);
+        Ok(())
+    })
+    .await
+}
+
+// Its work was done when its person stopped it, so what it said of that is there to read. The next
+// attempt waits for them: whatever would have gone on with it has ended.
+#[laravel::test]
+async fn stopped_during_the_checks_it_keeps_what_it_said() -> laravel::Result<()> {
+    on_its_own(async |place, app, scratch| {
+        let checks = Held::new(scratch);
+        let rules = RuleDocument {
+            checks: vec![checks.check("tests", "false")],
+            ..retrying()
+        };
+        let here = here(scratch, rules).await?;
+        let run = runs::submit(&here.project, &here.person, asked("Fix add")).await?;
+        claude(place, &format!("{FIX}; ends 'add adds now.'"));
+        let (session, mut program) = press(place, &run, Asked::default()).await?;
+        until("the checks never began", async || checks.began()).await;
+        claude_sessions::stop(&run, &here.person).await?.unwrap();
+        program.ends();
+        checks.let_go();
+        until("nobody prepared the next attempt", async || {
+            own_computer::waiting_for(&here.person).await.unwrap().len() == 1
+        })
+        .await;
+        let stopped = ClaudeSession::find_or_fail(session.id).await?;
+        assert_eq!(stopped.stopped, Some(SessionEnd::Asked), "{}", program.said());
+        assert_eq!(reloaded(&run).await?.status, RunStatus::Failed);
+        assert_eq!(
+            from_page(app, &run, &here.person).await,
+            json!({ "said": "add adds now.", "goes_on": false })
+        );
+        task::sleep(Duration::from_millis(200)).await;
+        Ok(())
+    })
+    .await
+}
+
+// The message may take a while to be sent. Whoever reads the page meanwhile can go on already.
+#[laravel::test]
+async fn nobody_waits_until_a_message_is_sent() -> laravel::Result<()> {
+    on_its_own(async |place, app, scratch| {
+        let here = here(scratch, rules()).await?;
+        let run = runs::submit(&here.project, &here.person, asked("Fix add")).await?;
+        let slow = std::net::TcpListener::bind("127.0.0.1:0")?;
+        slow.set_nonblocking(true)?;
+        create!(NotificationChannel {
+            organization_id: here.organization.id,
+            kind: ChannelKind::Webhook,
+            name: "One that never answers",
+            url: format!("http://{}/", slow.local_addr()?),
+            secret: Some("a secret of thirty-two characters".to_string()),
+            hint: "127.0.0.1",
+            events: vec![NotificationEvent::RunWaitingForPerson],
+        })
+        .await?;
+        claude(place, "ends 'Which add do you mean?'");
+        let (_, mut program) = press(place, &run, Asked::default()).await?;
+        let mut message = None;
+        until("nobody was told", async || {
+            message = slow.accept().ok();
+            message.is_some()
+        })
+        .await;
+        let standing = page(app, &run, &here.person).await["claude"].clone();
+        assert_eq!(standing["at_work"], json!(null), "{standing}");
+        assert_eq!(standing["stopped"]["why"], "nothing");
+        drop((message, slow));
+        program.ends();
+        Ok(())
+    })
+    .await
+}
+
 // Nobody is there who would end one that hangs.
 #[laravel::test]
 async fn it_stops_when_it_takes_longer_than_an_agent_may() -> laravel::Result<()> {
@@ -614,6 +802,11 @@ async fn it_stops_when_it_takes_longer_than_an_agent_may() -> laravel::Result<()
 
 /// The plan of the team, and what each of its agents does.
 fn team() -> String {
+    team_that(FIX, "echo 'add adds' >> README.md")
+}
+
+/// The same team, with what the agent for the sum does, and the one for the readme.
+fn team_that(sum: &str, readme: &str) -> String {
     let plan = json!({ "team": {
         "summary": "The sum and the readme.",
         "parts": [
@@ -624,7 +817,7 @@ fn team() -> String {
     let answer = serde_json::to_string(&plan.to_string()).unwrap();
     let ends = format!("{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":{answer}}}");
     format!(
-        "case \"$*\" in\n*Edit,Write*) case \"$task\" in *'this is yours, \"The sum\"'*) {FIX} ;; *) echo 'add adds' >> README.md ;; esac; ends done ;;\n*) cat <<'PLAN'\n{ends}\nPLAN\n;;\nesac"
+        "case \"$*\" in\n*Edit,Write*) case \"$task\" in *'this is yours, \"The sum\"'*) {sum} ;; *) {readme} ;; esac; ends done ;;\n*) cat <<'PLAN'\n{ends}\nPLAN\n;;\nesac"
     )
 }
 
@@ -672,6 +865,117 @@ async fn a_team_works_by_itself_once_its_plan_is_read() -> laravel::Result<()> {
     .await
 }
 
+// Tollgate lays the copies of a step's agents out one after the other, and in a big repository each
+// takes a while. An agent begins as soon as its own copy is there, whoever is at work already.
+#[laravel::test]
+async fn the_agents_of_a_step_work_at_the_same_time() -> laravel::Result<()> {
+    on_its_own(async |place, _app, scratch| {
+        let here = here(scratch, rules()).await?;
+        for from_the_page in [true, false] {
+            let new = NewRun {
+                team: Some(Wanted { see_first: true }),
+                ..asked("Fix add and say so")
+            };
+            let run = runs::submit(&here.project, &here.person, new).await?;
+            claude(place, &team());
+            press(place, &run, Asked::default()).await?.1.ends();
+            teams::begin(&reloaded(&run).await?, &here.person, Choice::AsPlanned).await?;
+            let late = teams::parts(run.id).await?[1].id;
+            let the_second_is = async |status| {
+                update!(WorkerJob::query().filter(WorkerJob::agent_run_id.eq(late)) { status: status }).await
+            };
+            the_second_is(JobStatus::Expired).await?;
+
+            // Each waits for the other one.
+            let here_too = format!("at-work-{}", run.id);
+            let together = |does: &str| {
+                format!(
+                    "touch \"$seen/{here_too}.$$\"; n=0; until [ $(ls \"$seen\" | grep -c '^{here_too}') -ge 2 ]; do [ $n -ge 200 ] && fails 'Nobody else came.'; sleep 0.05; n=$((n+1)); done; {does}"
+                )
+            };
+            let seen = claude(
+                place,
+                &team_that(&together(FIX), &together("echo 'add adds' >> README.md")),
+            );
+            let mut program = match from_the_page {
+                true => press(place, &run, Asked::default()).await?.1,
+                false => Terminal::types(place, &["tollgate:claude", &run.id.to_string()]),
+            };
+            until("nobody began", async || noted(&seen, &here_too).len() == 1).await;
+            the_second_is(JobStatus::Queued).await?;
+            program.ends();
+            let done = reloaded(&run).await?;
+            assert_eq!(done.status, RunStatus::Completed, "{:?} {}", done.failure, program.said());
+        }
+        Ok(())
+    })
+    .await
+}
+
+// What a team had done when it was stopped on the page is there for the agents that the terminal
+// starts. At its person's share of the plan it starts none.
+#[laravel::test]
+async fn a_team_stopped_on_its_page_goes_on_in_a_terminal() -> laravel::Result<()> {
+    on_its_own(async |place, _app, scratch| {
+        let here = here(scratch, rules()).await?;
+        let new = NewRun {
+            team: Some(Wanted { see_first: false }),
+            ..asked("Fix add and say so")
+        };
+        let run = runs::submit(&here.project, &here.person, new).await?;
+        let held = Held::new(scratch);
+        let then_waits = |does: &str| format!("{does}; touch \"$seen/begun.$$\"; {}", held.script("true"));
+        let seen = claude(
+            place,
+            &team_that(&then_waits(FIX), &then_waits("echo 'add adds' >> README.md")),
+        );
+        let asks = Asked {
+            note: Some("Keep it short.".into()),
+            ..Asked::default()
+        };
+        let (_, mut program) = press(place, &run, asks).await?;
+        until("they never began", async || noted(&seen, "begun").len() == 2).await;
+        claude_sessions::stop(&reloaded(&run).await?, &here.person)
+            .await?
+            .unwrap();
+        program.ends();
+
+        let seen = claude(place, &team_that("true", "true"));
+        let id = run.id.to_string();
+        own_computer::save_shares(here.person.id, Some(50), None).await?;
+        let now = u64::try_from(laravel::now().timestamp().as_second()).unwrap();
+        let used = PlanUse::reported(Window::Week, 55.0, now + 86_400, now).unwrap();
+        own_computer::heard(here.person.id, &[used]).await?;
+        let mut terminal = Terminal::types(place, &["tollgate:claude", &id]);
+        terminal.ends();
+        assert!(terminal.said().contains("to stop at 50%"), "{}", terminal.said());
+        assert_eq!(noted(&seen, "task").len(), 3, "the lead and the two before");
+
+        own_computer::save_shares(here.person.id, None, None).await?;
+        let mut terminal = Terminal::types(place, &["tollgate:claude", &id]);
+        terminal.ends();
+        let told = noted(&seen, "task").split_off(3);
+        assert_eq!(told.len(), 2);
+        for told in told {
+            assert!(
+                told.contains("An earlier session") && told.contains("Keep it short."),
+                "{told}"
+            );
+        }
+        let done = reloaded(&run).await?;
+        assert_eq!(
+            done.status,
+            RunStatus::Completed,
+            "{:?} {}",
+            done.failure,
+            terminal.said()
+        );
+        assert!(done.patch_text().unwrap().contains("+add adds"));
+        Ok(())
+    })
+    .await
+}
+
 // Two of them in one folder would undo each other's work.
 #[laravel::test]
 async fn only_one_works_on_a_run_at_a_time() -> laravel::Result<()> {
@@ -711,6 +1015,43 @@ async fn only_one_works_on_a_run_at_a_time() -> laravel::Result<()> {
     .await
 }
 
+// Two tabs, pressed at the same moment: the second looked before the first had left its session.
+#[laravel::test]
+async fn two_presses_at_once_start_one() -> laravel::Result<()> {
+    on_its_own(async |place, app, scratch| {
+        let here = here(scratch, rules()).await?;
+        let run = runs::submit(&here.project, &here.person, asked("Fix add")).await?;
+        let held = Held::new(scratch);
+        claude(place, &format!("{}\nends done", held.script(FIX)));
+        let stand_in = place.work.join("claude");
+        let slow = format!(
+            "#!/bin/sh\n[ \"$1\" = --version ] && {{ mkdir '{}' 2>/dev/null || sleep 1; }}",
+            place.work.join("asked").display()
+        );
+        fs::write(
+            &stand_in,
+            fs::read_to_string(&stand_in)?.replacen("#!/bin/sh", &slow, 1),
+        )?;
+
+        let ask = || claude_sessions::ask(&run, &here.person, Asked::default());
+        let (first, second) = task::try_join!(ask(), ask())?;
+        let begin =
+            |session: &ClaudeSession| Terminal::types(place, &["tollgate:claude-alone", &session.id.to_string()]);
+        let mut at_work = begin(&first);
+        until("it never began", async || held.began()).await;
+        begin(&second).ends();
+        assert_eq!(sessions().await?.len(), 1, "the second has nothing to do");
+        let standing = page(app, &run, &here.person).await["claude"].clone();
+        assert_eq!(standing["at_work"]["by"], "page", "{standing}");
+
+        held.let_go();
+        at_work.ends();
+        assert_eq!(reloaded(&run).await?.status, RunStatus::Completed, "{}", at_work.said());
+        Ok(())
+    })
+    .await
+}
+
 // The Mac was switched off, or the program was killed. The page notices, and the run goes on.
 #[laravel::test]
 async fn one_that_is_gone_without_a_word_can_be_started_again() -> laravel::Result<()> {
@@ -742,6 +1083,61 @@ async fn one_that_is_gone_without_a_word_can_be_started_again() -> laravel::Resu
             ClaudeSession::find_or_fail(gone.id).await?.stopped,
             Some(SessionEnd::Gone)
         );
+        Ok(())
+    })
+    .await
+}
+
+// Killed alone, the program leaves its Claude Code at work, and a real one goes on to the end of
+// the task. Whoever has the run next ends it first: both would write into the same files.
+#[laravel::test]
+async fn one_that_outlives_its_program_is_ended_before_the_next_begins() -> laravel::Result<()> {
+    on_its_own(async |place, app, scratch| {
+        let here = here(scratch, rules()).await?;
+        for by in ["page", "terminal"] {
+            let run = runs::submit(&here.project, &here.person, asked("Fix add")).await?;
+            let old = Held::new(scratch);
+            claude(
+                place,
+                &format!("uses Edit README.md\n{}", old.script("echo '// late' >> README.md")),
+            );
+            let (_, mut program) = press(place, &run, Asked::default()).await?;
+            until("the page never said what it does", async || {
+                old.began()
+                    && page(app, &run, &here.person).await["claude"]["at_work"]["agents"][0]["changed"]
+                        == json!(["README.md"])
+            })
+            .await;
+            program.crashes();
+
+            let new = Held::new(scratch);
+            claude(
+                place,
+                &format!(
+                    "touch '{}'; sleep 1\n{}\nends done",
+                    old.0.join("go").display(),
+                    new.script(FIX)
+                ),
+            );
+            let mut next = match by {
+                "page" => press(place, &run, Asked::default()).await?.1,
+                _ => Terminal::types(place, &["tollgate:claude", &run.id.to_string()]),
+            };
+            until("the next one never began", async || new.began()).await;
+            let at_work = page(app, &run, &here.person).await["claude"]["at_work"].clone();
+            assert_eq!(at_work["by"], by);
+            if by == "terminal" {
+                assert_eq!(at_work["agents"], json!([]), "that was the one before");
+            }
+            new.let_go();
+            next.ends();
+            let done = reloaded(&run).await?;
+            assert_eq!(done.status, RunStatus::Completed, "{:?} {}", done.failure, next.said());
+            assert!(
+                !done.patch_text().unwrap().contains("late"),
+                "both of them were at work"
+            );
+        }
         Ok(())
     })
     .await
@@ -1091,14 +1487,13 @@ async fn a_change_that_is_sent_back_goes_on_as_it_was_started(app: Application) 
             in_terminal: !from_its_page,
         })
         .await?;
-        if from_its_page {
-            create!(ClaudeSession {
-                agent_run_id: fixture.run.id,
-                started_by_id: fixture.engineer.id,
-                ended_at: laravel::now(),
-            })
-            .await?;
-        }
+        // They started it from the page once, and may have gone on in a terminal after that.
+        create!(ClaudeSession {
+            agent_run_id: fixture.run.id,
+            started_by_id: fixture.engineer.id,
+            ended_at: laravel::now(),
+        })
+        .await?;
         let _workflow = waiting_workflow(&app, &fixture.run, &fixture.candidate).await;
         let _next = workflow::fake();
         let sent = app
@@ -1196,12 +1591,12 @@ async fn a_run_at_work_waits_for_nobody() -> laravel::Result<()> {
         let (_, mut program) = press(place, &run, Asked::default()).await?;
         until("it never began", async || held.began()).await;
         assert_eq!(count().await?, 0);
-        assert_eq!(listed(&[]).await, Some(json!({ "said": null })));
+        assert_eq!(listed(&[]).await, Some(json!({ "said": null, "goes_on": false })));
         held.let_go();
         program.ends();
         assert_eq!(count().await?, 1, "it stopped with a question");
         // The question is where it can be answered.
-        assert_eq!(listed(&[run.id]).await, Some(json!({ "said": null })));
+        assert_eq!(listed(&[run.id]).await, Some(json!({ "said": null, "goes_on": false })));
         assert!(RunDirs::of(run.id).root.exists());
         Ok(())
     })

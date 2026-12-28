@@ -130,6 +130,34 @@ async fn latest(run_id: u64) -> laravel::Result<Option<ClaudeSession>> {
         .await
 }
 
+/// The latest session of `run`, a whole one, unless its person went on with it in a terminal.
+async fn from_its_page(run: &AgentRun) -> laravel::Result<Option<ClaudeSession>> {
+    match run.in_terminal {
+        true => Ok(None),
+        false => latest(run.id).await,
+    }
+}
+
+/// The sessions of run `run_id` that nobody ended.
+async fn open_in(run_id: u64) -> laravel::Result<Vec<u64>> {
+    let open = ClaudeSession::query()
+        .filter(ClaudeSession::agent_run_id.eq(run_id) & ClaudeSession::ended_at.is_null())
+        .get()
+        .await?;
+    Ok(open.iter().map(|session| session.id).collect())
+}
+
+/// Ends `sessions`, whose program is gone without a word.
+async fn are_gone(sessions: Vec<u64>) -> laravel::Result<()> {
+    let gone = ClaudeSession::query().filter(ClaudeSession::id.is_in(sessions) & ClaudeSession::ended_at.is_null());
+    update!(gone {
+        stopped: Some(SessionEnd::Gone),
+        ended_at: Some(laravel::now()),
+    })
+    .await
+    .map(drop)
+}
+
 /// Who works on `run`, a whole one that waits for its person's Claude Code. `None` if nobody does.
 pub async fn at_work(run: &AgentRun) -> laravel::Result<Option<Who>> {
     let open = latest(run.id)
@@ -196,7 +224,7 @@ pub async fn shown(run: &AgentRun, user: &User) -> laravel::Result<Option<Value>
     let who = at_work(&run).await?;
     let kept = cache::get::<Kept>(&key(run.id)).await?;
     let agents = kept.map(|kept| kept.agents).unwrap_or_default();
-    let stopped = match (&who, latest(run.id).await?) {
+    let stopped = match (&who, from_its_page(&run).await?) {
         (None, Some(session)) => stopped(&session, &agents),
         _ => None,
     };
@@ -221,7 +249,7 @@ pub async fn shown(run: &AgentRun, user: &User) -> laravel::Result<Option<Value>
 
 /// What its person added to the task of `run`, a whole one, in the order they did: for this
 /// attempt and for the ones before it. Whoever goes on with it is told all of that.
-async fn notes(run: &AgentRun) -> laravel::Result<Vec<String>> {
+pub async fn notes(run: &AgentRun) -> laravel::Result<Vec<String>> {
     let mut attempts = vec![run.id];
     let mut before = run.previous_run_id;
     while let Some(id) = before {
@@ -237,16 +265,22 @@ async fn notes(run: &AgentRun) -> laravel::Result<Vec<String>> {
 }
 
 /// What the page of `run` says of the Claude Code that was started from it: what it said when it was
-/// done. `None` where its person worked in a terminal, which may still be open for it.
+/// done, and whether it goes on with the attempt after this one by itself. `None` where its person
+/// worked in a terminal, which may still be open for it.
 pub async fn from_page(run: &AgentRun) -> laravel::Result<Option<Value>> {
     if !run.on_own_computer() {
         return Ok(None);
     }
-    let session = latest(run.team_run_id.unwrap_or(run.id)).await?;
-    Ok(session.map(|session| {
-        let said = session.said.filter(|_| session.stopped.is_none() && !run.is_part());
-        json!({ "said": said })
-    }))
+    let Some(session) = from_its_page(&whole(run).await?).await? else {
+        return Ok(None);
+    };
+    // Before there is a change, what it says is a question, and asked where it can be answered.
+    let said = session.said.filter(|_| run.patch_hash.is_some() && !run.is_part());
+    let goes_on = match AgentRun::first_where(AgentRun::previous_run_id.eq(run.id)).await? {
+        Some(next) => takes_up(&next).await? || from_its_page(&next).await?.is_some(),
+        None => false,
+    };
+    Ok(Some(json!({ "said": said, "goes_on": goes_on })))
 }
 
 /// Keeps what the Claude Code of `run` said when it was done. Its person has no terminal to read
@@ -272,7 +306,7 @@ pub async fn explained(run: &AgentRun, user: &User) -> laravel::Result<(Value, O
         true => at_work(&run).await?,
         false => None,
     };
-    let session = latest(run.id).await?;
+    let session = from_its_page(&run).await?;
     let stopped = session.as_ref().filter(|_| waits && who.is_none()).and_then(why);
     let facts = json!({
         "waits_for_them_to_start_it": waits && who.is_none(),
@@ -333,6 +367,8 @@ pub async fn ask(run: &AgentRun, user: &User, asked: Asked) -> laravel::Result<C
         }
         Turn::Lead | Turn::Work(_) | Turn::Wait => {}
     }
+    // Read before anyone is asked who is at work: another press may leave its session any moment.
+    let open = open_in(run.id).await?;
     match at_work(run).await? {
         Some(Who::Page(_)) => return refuse("Claude Code is at work on this run already.".into()),
         Some(Who::Terminal) => {
@@ -344,15 +380,9 @@ pub async fn ask(run: &AgentRun, user: &User, asked: Asked) -> laravel::Result<C
     if task::spawn_blocking(own_computer::version).await?.is_none() {
         return refuse(not_here());
     }
-    let gone =
-        ClaudeSession::query().filter(ClaudeSession::agent_run_id.eq(run.id) & ClaudeSession::ended_at.is_null());
-    update!(gone {
-        stopped: Some(SessionEnd::Gone),
-        ended_at: Some(laravel::now()),
-    })
-    .await?;
+    are_gone(open).await?;
     // They may have wanted a terminal before.
-    let mut run = run.clone();
+    let mut run = AgentRun::find_or_fail(run.id).await?;
     update!(run { in_terminal: false }).await?;
     let note = asked
         .note
@@ -404,7 +434,8 @@ pub async fn start(run: &AgentRun, user: &User, asked: Asked) -> laravel::Result
 /// from its page, by `user`. Returns `None` if it wasn't, and otherwise what [`start`] does.
 pub async fn go_on(run: &AgentRun, before: u64, user: &User) -> laravel::Result<Option<Result<(), String>>> {
     let theirs = run.on_own_computer() && run.requested_by_id == user.id;
-    if !theirs || latest(before).await?.is_none() {
+    let before = AgentRun::find_or_fail(before).await?;
+    if !theirs || from_its_page(&before).await?.is_none() {
         return Ok(None);
     }
     // It has just moved on, and whoever asks may have read it before that.
@@ -467,13 +498,20 @@ pub async fn stop(run: &AgentRun, user: &User) -> laravel::Result<Result<(), Str
     Ok(Ok(()))
 }
 
-/// Forgets the sessions of `run`, which its person goes on with in a terminal.
-pub async fn forget(run: &AgentRun) -> laravel::Result<()> {
-    ClaudeSession::query()
-        .filter(ClaudeSession::agent_run_id.eq(run.id))
-        .delete()
-        .await
-        .map(drop)
+/// Leaves `run`, or the team it is a part of, to the terminal that its person opened it in, until
+/// they press the button again.
+pub async fn leave_to_terminal(run: &AgentRun) -> laravel::Result<()> {
+    let mut run = whole(run).await?;
+    // The terminal has the run to itself, so no program is at work on it any more.
+    let gone = open_in(run.id).await?;
+    if !gone.is_empty() {
+        are_gone(gone).await?;
+        cache::forget(&key(run.id)).await?;
+    }
+    if !run.in_terminal {
+        update!(run { in_terminal: true }).await?;
+    }
+    Ok(())
 }
 
 /// Has Claude Code do what the session `id` asks for, and then what the attempts after it ask for.
@@ -499,10 +537,13 @@ pub async fn carry_out(id: u64, shutdown: &Shutdown) -> laravel::Result<()> {
         let board = program.board.clone();
         let went = told(session.agent_run_id, &board, program.work()).await;
         // Whoever looks before the session is ended still finds the run held.
-        let _held = program.held.take();
-        match went {
-            Ok(Went::Elsewhere) => session.delete().await?,
-            Ok(Went::Stopped(stop)) => end(&session, Some(stop)).await?,
+        let held = program.held.take();
+        let (stop, error) = match went {
+            Ok(Went::Elsewhere) => {
+                session.delete().await?;
+                continue;
+            }
+            Ok(Went::Stopped(stop)) => (Some(stop), None),
             Ok(Went::Through) => {
                 if let Some(attempt) = next_attempt(session.agent_run_id).await? {
                     let session = create!(ClaudeSession {
@@ -511,15 +552,25 @@ pub async fn carry_out(id: u64, shutdown: &Shutdown) -> laravel::Result<()> {
                     });
                     next = Some(session.await?);
                 }
-                end(&session, None).await?;
+                (None, None)
             }
             Err(error) => {
                 // Its person is nowhere near the log.
                 let detail = Some(error.to_string());
                 let failed = Stop::because(SessionEnd::Failed);
-                end(&session, Some(Stop { detail, ..failed })).await?;
-                return Err(error);
+                (Some(Stop { detail, ..failed }), Some(error))
             }
+        };
+        end(&session, stop.as_ref()).await?;
+        // A message may take a while to be sent, and they can go on without waiting for that.
+        drop(held);
+        if let Some(stop) = &stop
+            && is_news(stop.why, session.started_by_id).await?
+        {
+            notifications::claude_stopped(&AgentRun::find_or_fail(session.agent_run_id).await?, stop).await;
+        }
+        if let Some(error) = error {
+            return Err(error);
         }
     }
     Ok(())
@@ -541,32 +592,28 @@ async fn next_attempt(run_id: u64) -> laravel::Result<Option<AgentRun>> {
     }
 }
 
-/// Ends `session`, and tells its person if it stopped before they could expect that.
-async fn end(session: &ClaudeSession, stop: Option<Stop>) -> laravel::Result<()> {
+/// Ends `session`, because of `stop` if its work wasn't done.
+async fn end(session: &ClaudeSession, stop: Option<&Stop>) -> laravel::Result<()> {
     let run = AgentRun::find_or_fail(session.agent_run_id).await?;
-    if let Some(stop) = &stop {
-        journal::record(&run, "own_computer.stopped", json!({ "why": stop.why })).await?;
-    }
-    let mut session = session.clone();
-    let Some(stop) = &stop else {
+    // It may have handed its change over since, with what it said of that.
+    let mut session = ClaudeSession::find_or_fail(session.id).await?;
+    let Some(stop) = stop else {
         return update!(session {
             ended_at: Some(laravel::now())
         })
         .await;
     };
+    journal::record(&run, "own_computer.stopped", json!({ "why": stop.why })).await?;
+    let said = shortened(stop.said.as_deref()).or_else(|| session.said.clone());
     update!(session {
         ended_at: Some(laravel::now()),
         stopped: Some(stop.why),
         agent_title: stop.title.clone(),
         detail: shortened(stop.detail.as_deref()),
-        said: shortened(stop.said.as_deref()),
+        said: said,
         changed: Json(stop.changed.clone()),
     })
-    .await?;
-    if is_news(stop.why, session.started_by_id).await? {
-        notifications::claude_stopped(&run, stop).await;
-    }
-    Ok(())
+    .await
 }
 
 /// Whether someone hears that their Claude Code stopped: not if they did it themselves, and not
@@ -679,18 +726,8 @@ impl Program<'_> {
                 ..share
             }));
         }
-        let notes = notes(run).await?;
-        let mut ready = Vec::new();
-        for part in parts {
-            let mut session = own_computer::open_alone(part.id, version).await?;
-            session.ready(self.session.afresh, notes.clone()).await?;
-            ready.push((session, teams::title_of(&part).await?));
-        }
-        let withheld = own_computer::withheld().await?;
         let mut agents = Agents::on(run, self.board.clone());
-        for (session, title) in ready {
-            agents.start(session, title, what, &withheld).await?;
-        }
+        self.start(&mut agents, what, parts, version).await?;
         // Whatever stops one of them, the others get to the end of their work.
         let mut stopped = None;
         loop {
@@ -705,6 +742,10 @@ impl Program<'_> {
                             ..stop
                         }));
                     }
+                    if what == For::Work && stopped.is_none() {
+                        let missing = agents.missing(run).await?;
+                        self.start(&mut agents, what, missing, version).await?;
+                    }
                 }
                 Next::Ended(ended) => {
                     let stop = self.take(run, *ended).await?;
@@ -714,6 +755,29 @@ impl Program<'_> {
                 Next::Nobody => return Ok(stopped),
             }
         }
+    }
+
+    /// Starts one of `agents` on each of `parts`.
+    async fn start(&self, agents: &mut Agents, what: For, parts: Vec<AgentRun>, version: &str) -> laravel::Result<()> {
+        let mut ready = Vec::new();
+        for part in parts {
+            let mut session = match own_computer::open_alone(part.id, version).await {
+                Ok(session) => session,
+                // Someone stopped the run at the same moment.
+                Err(_) if runs::is_over(part.id).await? => continue,
+                Err(error) => return Err(error),
+            };
+            session.ready(self.session.afresh).await?;
+            ready.push((session, teams::title_of(&part).await?));
+        }
+        if ready.is_empty() {
+            return Ok(());
+        }
+        let withheld = own_computer::withheld().await?;
+        for (session, title) in ready {
+            agents.start(session, title, what, &withheld).await?;
+        }
+        Ok(())
     }
 
     /// Hands over what one of them made, or says why there is nothing to hand over.

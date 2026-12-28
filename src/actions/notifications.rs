@@ -78,7 +78,7 @@ pub async fn claude_stopped(run: &AgentRun, stop: &Stop) {
         }
         SessionEnd::NothingLeft => "your Claude plan has nothing left for now. Go on on the run's page once it resets",
         SessionEnd::Refused => {
-            "it changed what the rules protect. Open the run to see what, and let it go on without that"
+            "your rules refuse what it changed. Open the run to see why, and let it go on without that"
         }
         SessionEnd::Nothing => "it changed nothing. Open the run to read what it said, and answer it there",
         SessionEnd::TooLong => "it took longer than an agent may. What it did is kept, and it can go on",

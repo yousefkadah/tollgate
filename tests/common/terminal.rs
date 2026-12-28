@@ -101,6 +101,12 @@ impl Terminal {
         did(Command::new("kill").args(["-s", signal, "--", &group]));
     }
 
+    /// Ends the program alone, without a word to it or to whatever it started.
+    pub fn crashes(&mut self) {
+        self.program.kill().unwrap();
+        self.ends();
+    }
+
     pub fn ends(&mut self) {
         let began = Instant::now();
         while self.program.try_wait().unwrap().is_none() {

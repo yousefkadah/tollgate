@@ -226,8 +226,8 @@ export function whyItStopped({ why, title, detail, said }: Stopped): { title: st
             };
         case 'refused':
             return {
-                title: `${it} changed what your rules keep from it`,
-                text: 'Go on, and Tollgate puts these files back first. Claude Code is told to do without them.',
+                title: `Your rules refuse what ${it} changed`,
+                text: 'Go on, and it is told why. Files your rules keep from it are put back first.',
             };
         case 'nothing':
             return {

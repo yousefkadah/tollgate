@@ -121,8 +121,8 @@ interface Props {
     planTokens: number | null;
     /** Set while the run waits for its requester to run Claude Code themselves. */
     ownComputer: OwnComputer | null;
-    /** Set where its Claude Code was started from a page, so that no terminal belongs to it: what it said when it was done. */
-    fromPage: { said: string | null } | null;
+    /** Set where its Claude Code was started from a page, so that no terminal belongs to it: what it said when it was done, and whether it goes on with the next attempt. */
+    fromPage: { said: string | null; goes_on: boolean } | null;
     /** How far the required checks are, while they run. */
     checking: Checking | null;
     /** Whether the run works on a Mac whose lid has to stay open meanwhile. */
@@ -455,7 +455,7 @@ export default function Show({
                                       ? 'One agent goes on from what the team made. It was told what failed.'
                                       : 'The next attempt was told what failed, and starts from the same source.'}
                                 {run.agent === OWN_COMPUTER &&
-                                    (fromPage
+                                    (fromPage?.goes_on
                                         ? ' Claude Code goes on with it by itself.'
                                         : ' It waits for whoever started this one.')}
                             </p>

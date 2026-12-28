@@ -80,7 +80,6 @@ pub async fn claude(
 /// Has this terminal alone work on `run`, a whole one, or says who does.
 pub(super) async fn hold(console: &mut Console, run: &AgentRun) -> laravel::Result<Option<Held>> {
     if let Some(held) = own_computer::hold(run).await? {
-        claude_sessions::forget(run).await?;
         return Ok(Some(held));
     }
     console.error(match claude_sessions::at_work(run).await? {
@@ -258,7 +257,7 @@ async fn choose(console: &mut Console, person: Option<User>) -> laravel::Result<
 /// Starts Claude Code and stays beside it until the person leaves it.
 async fn work(session: &Session) -> laravel::Result<Exit> {
     session.watch().await?;
-    let mut claude = session.command(&own_computer::withheld().await?).await?.spawn()?;
+    let mut claude = session.start(&mut session.command(&own_computer::withheld().await?).await?)?;
     let mut warned = false;
     let status = loop {
         if let Some(status) = claude.try_wait()? {

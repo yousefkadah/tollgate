@@ -985,7 +985,7 @@ async fn a_part_that_went_wrong_on_a_persons_computer_waits_for_them(app: Applic
     let parts = teams::parts(run.id).await?;
     assert_eq!(statuses(&parts), [RunStatus::Completed, RunStatus::Running]);
 
-    // It goes on where it stopped, with that part from the start.
+    // It goes on where it stopped, without what that part may not change.
     claude(&mut scratch, &agent(&plan(), "exit 1", README, GUIDE));
     app.command("tollgate:claude")
         .await
