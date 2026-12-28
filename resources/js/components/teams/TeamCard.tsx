@@ -31,6 +31,10 @@ export function TeamCard({
     const { led, plan } = team;
     const ended = ending(run, team);
     const own = run.agent === OWN_COMPUTER;
+    // The lead's sentence is about its own plan, not about what a person made of it.
+    const about = !led
+        ? 'Neither can change what the other writes, so nobody grades their own work.'
+        : !team.changed && (draft ?? plan)?.summary;
 
     const start = (choice: { start: 'as_planned' | 'alone' } | { start: 'changed'; plan: TeamPlan }) =>
         router.post(`/runs/${run.id}/team`, choice as never, {
@@ -70,11 +74,7 @@ export function TeamCard({
                     <Icon name={led ? 'team' : 'lock'} className="size-5 shrink-0 text-sign" />
                     {heading(run, team, (draft ?? plan)?.parts ?? [])}
                 </h2>
-                <p className="mt-1 text-sm break-words text-muted">
-                    {led
-                        ? (draft ?? plan)?.summary
-                        : 'Neither can change what the other writes, so nobody grades their own work.'}
-                </p>
+                {about && <p className="mt-1 text-sm break-words text-muted">{about}</p>}
                 {(ended ?? waits) && (
                     <p className="mt-2 text-sm">
                         {ended ??

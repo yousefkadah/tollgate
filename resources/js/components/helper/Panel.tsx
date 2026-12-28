@@ -2,6 +2,7 @@ import { Link, usePage } from '@inertiajs/react';
 import { type KeyboardEvent, useEffect, useRef } from 'react';
 
 import type { Guide, SharedProps } from '../../types';
+import { Said } from '../Said';
 import { GuideBar, GuideSteps, NextStep } from '../guide';
 import { Icon } from '../icons';
 import { Logo } from '../logos';
@@ -34,31 +35,6 @@ const starters: Record<string, Ask[]> = {
 const SOON_MS = 2000;
 const LATER_MS = 6000;
 
-/** What the model wrote, as plain words: paragraphs, lists, `code` and **bold**, and nothing it can click. */
-function Words({ text }: { text: string }) {
-    const inline = (line: string) =>
-        line.split(/(`[^`]+`|\*\*[^*]+\*\*)/).map((part, index) =>
-            part.startsWith('`') && part.length > 2 ? (
-                <code key={index} className="rounded bg-ink/5 px-1 py-0.5 font-mono text-[0.85em] break-words">
-                    {part.slice(1, -1)}
-                </code>
-            ) : part.startsWith('**') && part.length > 4 ? (
-                <strong key={index}>{part.slice(2, -2)}</strong>
-            ) : (
-                part
-            ),
-        );
-    return (
-        <div className="space-y-2">
-            {text.split(/\n{2,}/).map((block, index) => (
-                <p key={index} className="break-words whitespace-pre-wrap">
-                    {inline(block.replace(/^[-*] /gm, '• '))}
-                </p>
-            ))}
-        </div>
-    );
-}
-
 function Message({ message }: { message: HelperMessage }) {
     if (message.from_person) {
         return (
@@ -79,7 +55,7 @@ function Message({ message }: { message: HelperMessage }) {
                 <span className="sr-only">Helper: </span>
             )}
             <div className="rounded-2xl rounded-bl-md bg-white px-3.5 py-2.5 shadow-sm ring-1 ring-rule">
-                <Words text={message.text} />
+                <Said text={message.text} />
             </div>
             {message.draft && <DraftCard draft={message.draft} />}
             {message.refused && (

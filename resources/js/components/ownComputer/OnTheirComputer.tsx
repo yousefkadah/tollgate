@@ -3,14 +3,15 @@ import { type ReactNode, useState } from 'react';
 
 import type { AgentRun, Team } from '../../types';
 import CommandBox from '../CommandBox';
+import { Said } from '../Said';
 import { StopRun } from '../StopRun';
 import { LidOpen, OnBattery } from '../checks/ChecksUnderWay';
 import { Icon, type IconName } from '../icons';
 import { Logo } from '../logos';
 import { lasting } from '../map/LoopScene';
 import { ago } from '../progress';
-import { AtWork } from './AtWork';
-import { type OwnComputer, type State, type Stopped, asksFor, heading, stateOf } from './words';
+import { AtWork, Changed } from './AtWork';
+import { type OwnComputer, type State, type Stopped, asksFor, heading, kept, startsHere, stateOf } from './words';
 
 const primary =
     'flex items-center justify-center gap-2 rounded-lg bg-sign px-5 py-2.5 font-medium text-white shadow-sm hover:bg-sign-deep disabled:opacity-60';
@@ -44,6 +45,10 @@ export function OnTheirComputer({
     const stopped = state === 'stopped' ? (claude?.stopped ?? null) : null;
     const since = claude?.at_work?.since;
     const yours = command !== null;
+    const here = startsHere(claude);
+    const ask = yours && claude?.may_start && !open && (
+        <Ask run={run} state={state} stopped={stopped} notes={claude.notes} team={team} week={week} />
+    );
     return (
         <section
             aria-labelledby="own-computer"
@@ -85,13 +90,10 @@ export function OnTheirComputer({
             {(!open || canStop) && state !== 'working' && (
                 <div className="space-y-5 border-t border-rule p-4 sm:p-5">
                     {yours && state === 'new' && <WhyItIsHere run={run} />}
-                    {stopped && <WhatItSaid stopped={stopped} />}
-                    {yours && claude?.may_start && !open && (
-                        <Ask run={run} state={state} stopped={stopped} team={team} week={week} />
-                    )}
-                    {yours && (
-                        <InTerminal command={command} state={state} team={team} instead={claude?.may_start === true} />
-                    )}
+                    {stopped && <WhatItLeft stopped={stopped} />}
+                    {here && ask}
+                    {yours && <InTerminal command={command} state={state} team={team} instead={here} />}
+                    {!here && ask && <Folded says="Let it work by itself instead">{ask}</Folded>}
                     {yours && claude?.why_not && !open && (
                         <p className="text-xs break-words text-muted">
                             Tollgate can’t start it for you from this page. {claude.why_not}
@@ -167,12 +169,19 @@ function WhyItIsHere({ run }: { run: AgentRun }) {
     }
 }
 
-/** Its own last words, and which files the rules refuse. */
-function WhatItSaid({ stopped }: { stopped: Stopped }) {
+/** What it leaves: the files it changed, those the rules refuse, and its last words. */
+function WhatItLeft({ stopped }: { stopped: Stopped }) {
     const refused = stopped.why === 'refused' ? (stopped.detail?.split('\n') ?? []) : [];
-    if (refused.length === 0 && !stopped.said) return null;
+    const changed = refused.length === 0 ? stopped.changed : [];
+    if (refused.length === 0 && changed.length === 0 && !stopped.said) return null;
     return (
-        <div className="space-y-3 text-sm">
+        <div className="space-y-4 text-sm">
+            {changed.length > 0 && (
+                <div className="space-y-2">
+                    <p className="font-medium">{kept(changed.length)}</p>
+                    <Changed files={changed} />
+                </div>
+            )}
             {refused.length > 0 && (
                 <ul className="space-y-1 rounded-lg bg-stop/5 p-3">
                     {refused.map((line) => (
@@ -186,9 +195,9 @@ function WhatItSaid({ stopped }: { stopped: Stopped }) {
             {stopped.said && (
                 <div>
                     <p className="font-medium">What it said last</p>
-                    <p className="mt-1.5 max-h-60 overflow-y-auto rounded-lg bg-paper p-3 break-words whitespace-pre-wrap">
-                        {stopped.said}
-                    </p>
+                    <div className="mt-1.5 max-h-60 overflow-y-auto rounded-lg bg-paper p-3">
+                        <Said text={stopped.said} />
+                    </div>
                 </div>
             )}
         </div>
@@ -200,12 +209,14 @@ function Ask({
     run,
     state,
     stopped,
+    notes,
     team,
     week,
 }: {
     run: AgentRun;
     state: State;
     stopped: Stopped | null;
+    notes: string[];
     team: Team | null;
     week: { used_percent: number | null; limit_percent: number | null } | null;
 }) {
@@ -218,6 +229,21 @@ function Ask({
             {({ errors, processing }) => (
                 <>
                     {!again && <WhatItMayDo team={team} />}
+                    {notes.length > 0 && (
+                        <div className="mb-4 text-sm">
+                            <p className="font-medium">You told it already</p>
+                            <ul className="mt-1.5 max-h-48 space-y-2 overflow-y-auto">
+                                {notes.map((note, index) => (
+                                    <li
+                                        key={index}
+                                        className="border-l-2 border-rule pl-3 break-words whitespace-pre-wrap"
+                                    >
+                                        {note}
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
+                    )}
                     <label htmlFor="claude-note" className="block text-sm font-medium">
                         {asksFor(stopped)}
                     </label>
@@ -226,7 +252,7 @@ function Ask({
                         name="note"
                         rows={2}
                         maxLength={4000}
-                        placeholder="It is told this with the task. You can leave it empty."
+                        placeholder={`It is told this with the task.${stopped?.why === 'nothing' ? '' : ' You can leave it empty.'}`}
                         className="mt-1.5 block w-full rounded-lg border border-rule p-3 text-sm"
                     />
                     {errors.note && <p className="mt-1 text-sm text-stop">{errors.note}</p>}
@@ -321,16 +347,16 @@ function InTerminal({
             </p>
         </>
     );
-    if (state !== 'terminal' && !instead) return <div>{shown}</div>;
-    return (
-        <details className="text-sm">
-            <summary className="cursor-pointer font-medium hover:text-sign">
-                {state === 'terminal' ? 'Closed the terminal?' : 'Work with it in a terminal instead'}
-            </summary>
-            <div className="mt-3">{shown}</div>
-        </details>
-    );
+    if (state === 'terminal') return <Folded says="Closed the terminal?">{shown}</Folded>;
+    return instead ? <Folded says="Work with it in a terminal instead">{shown}</Folded> : <div>{shown}</div>;
 }
+
+const Folded = ({ says, children }: { says: string; children: ReactNode }) => (
+    <details className="text-sm">
+        <summary className="cursor-pointer font-medium hover:text-sign">{says}</summary>
+        <div className="mt-3">{children}</div>
+    </details>
+);
 
 function GiveUp({ runId }: { runId: number }) {
     const [asking, setAsking] = useState(false);

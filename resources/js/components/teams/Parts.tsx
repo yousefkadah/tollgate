@@ -1,6 +1,7 @@
 import { Link } from '@inertiajs/react';
 
 import type { PartState, TeamPart } from '../../types';
+import { Said } from '../Said';
 import { Icon, type IconName } from '../icons';
 import { lasting } from '../map/LoopScene';
 import { Face } from './Face';
@@ -120,9 +121,9 @@ function Part({
                     {part.said && (
                         <div className="min-w-0">
                             <p className="text-xs text-muted">What it said when it was done</p>
-                            <p className="mt-1 max-h-72 overflow-y-auto rounded-lg border border-rule bg-white p-3 break-words whitespace-pre-wrap">
-                                {part.said}
-                            </p>
+                            <div className="mt-1 max-h-72 overflow-y-auto rounded-lg border border-rule bg-white p-3">
+                                <Said text={part.said} />
+                            </div>
                         </div>
                     )}
                 </div>

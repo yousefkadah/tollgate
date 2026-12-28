@@ -219,9 +219,13 @@ pub struct Listener {
 }
 
 impl Listener {
-    /// Listens to what `says` prints about its work in `folder`.
-    pub fn to(says: impl Read + Send + 'static, folder: &Path) -> Listener {
-        let heard = Arc::new(Mutex::new(Heard::nothing(folder)));
+    /// Listens to what `says` prints about its work in `folder`, where the files `changed` are
+    /// changed already.
+    pub fn to(says: impl Read + Send + 'static, folder: &Path, changed: BTreeSet<String>) -> Listener {
+        let heard = Arc::new(Mutex::new(Heard {
+            changed,
+            ..Heard::nothing(folder)
+        }));
         let told = Arc::clone(&heard);
         let listens = thread::spawn(move || {
             let mut says = BufReader::new(says);
@@ -410,7 +414,8 @@ mod tests {
 
     #[test]
     fn it_listens_until_the_end() {
-        let listener = Listener::to(std::io::Cursor::new(WORK.join("\n")), Path::new("/work/shop"));
+        let before = BTreeSet::from(["README.md".to_string()]);
+        let listener = Listener::to(std::io::Cursor::new(WORK.join("\n")), Path::new("/work/shop"), before);
         let everything = listener.everything();
         assert_eq!(everything.steps.len(), 4);
         assert!(everything.end.is_some());

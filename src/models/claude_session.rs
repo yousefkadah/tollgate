@@ -1,3 +1,4 @@
+use laravel::db::Json;
 use laravel::model::{BelongsTo, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
@@ -30,6 +31,8 @@ pub struct ClaudeSession {
     pub detail: Option<String>,
     /// What Claude Code said last.
     pub said: Option<String>,
+    /// The files it had changed by then, as it told itself.
+    pub changed: Option<Json<Vec<String>>>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

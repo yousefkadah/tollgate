@@ -5,7 +5,7 @@ import Layout from '../../components/Layout';
 import { Icon } from '../../components/icons';
 import { Logo, agentLogos } from '../../components/logos';
 import { Dot, FilterTabs } from '../../components/overview';
-import { type RunGroup, StepStrip, ago, groupOf, groups, whereItIs } from '../../components/progress';
+import { type RunGroup, StepStrip, ago, groupFor, groupOf, groups, whereItIs } from '../../components/progress';
 import { ProjectName } from '../../components/projects/Mark';
 import { Elsewhere } from '../../components/projects/Switcher';
 import { useChoice } from '../../components/projects/choice';
@@ -39,7 +39,7 @@ export default function Index({ runs, projects, steps, agents, leftAlone, addPro
     const live = runs.some((run) => groupOf[run.status] === 'in_progress');
     const { start, stop } = usePoll(
         REFRESH_MS,
-        { only: ['runs', 'steps', 'agents', 'guide', 'choice'] },
+        { only: ['runs', 'steps', 'agents', 'leftAlone', 'guide', 'choice'] },
         { autoStart: false },
     );
     useEffect(() => {
@@ -48,8 +48,8 @@ export default function Index({ runs, projects, steps, agents, leftAlone, addPro
         return stop;
     }, [live, start, stop]);
 
-    const shown = filter === 'all' ? runs : runs.filter((run) => groupOf[run.status] === filter);
-    const listed = (group: RunGroup) => runs.filter((run) => groupOf[run.status] === group).length;
+    const among = (group: RunGroup) => runs.filter((run) => groupFor(run, leftAlone) === group);
+    const shown = filter === 'all' ? runs : among(filter);
 
     return (
         <Layout title="Runs">
@@ -102,7 +102,7 @@ export default function Index({ runs, projects, steps, agents, leftAlone, addPro
                     <FilterTabs
                         tabs={[
                             { key: 'all' as const, label: 'All', count: runs.length },
-                            ...groups.map((g) => ({ key: g.key, label: g.label, count: listed(g.key) })),
+                            ...groups.map((g) => ({ key: g.key, label: g.label, count: among(g.key).length })),
                         ]}
                         value={filter}
                         onChange={setFilter}
@@ -115,7 +115,7 @@ export default function Index({ runs, projects, steps, agents, leftAlone, addPro
                     ) : (
                         <ul className="divide-y divide-rule overflow-hidden rounded-xl border border-rule bg-white shadow-sm">
                             {shown.map((run) => {
-                                const group = groups.find((g) => g.key === groupOf[run.status])!;
+                                const group = groups.find((g) => g.key === groupFor(run, leftAlone))!;
                                 const runSteps = steps[run.id] ?? [];
                                 return (
                                     <li key={run.id}>

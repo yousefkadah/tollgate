@@ -1,6 +1,7 @@
 import { Form, Link, usePage, usePoll } from '@inertiajs/react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
+import { Said } from '../../components/Said';
 import { StopRun } from '../../components/StopRun';
 import StillNeeded from '../../components/approval/StillNeeded';
 import { lastIsYours } from '../../components/approval/needed';
@@ -120,8 +121,8 @@ interface Props {
     planTokens: number | null;
     /** Set while the run waits for its requester to run Claude Code themselves. */
     ownComputer: OwnComputer | null;
-    /** Whether its Claude Code was started from this page, so that no terminal belongs to it. */
-    fromPage: boolean;
+    /** Set where its Claude Code was started from a page, so that no terminal belongs to it: what it said when it was done. */
+    fromPage: { said: string | null } | null;
     /** How far the required checks are, while they run. */
     checking: Checking | null;
     /** Whether the run works on a Mac whose lid has to stay open meanwhile. */
@@ -590,6 +591,8 @@ export default function Show({
                 </div>
             )}
 
+            {fromPage?.said && patch && <LastWords said={fromPage.said} />}
+
             <ChangeSet changes={changeSet} run={run.id} mayLetGo={mayLetGo} />
 
             {patch && (
@@ -819,9 +822,9 @@ export default function Show({
 
             {!study && run.findings && (
                 <Section title={part ? 'What the agent said' : 'Findings'}>
-                    <pre className="overflow-x-auto rounded-lg border border-rule bg-white p-4 font-mono text-xs whitespace-pre-wrap">
-                        {run.findings}
-                    </pre>
+                    <div className="rounded-lg border border-rule bg-white p-4 text-sm">
+                        <Said text={run.findings} />
+                    </div>
                 </Section>
             )}
 
@@ -882,6 +885,24 @@ export default function Show({
                 </ol>
             </Section>
         </Layout>
+    );
+}
+
+/** What the person's own Claude Code said when it was done, which they would have read in a terminal. */
+function LastWords({ said }: { said: string }) {
+    return (
+        <section className="mb-6 flex items-start gap-3 rounded-xl border border-rule bg-white px-4 py-3 text-sm shadow-sm">
+            <Logo service="claude" name="Claude Code" size="size-8" />
+            <div className="min-w-0">
+                <h2 className="font-medium">What Claude Code says</h2>
+                <div className="mt-1 max-h-80 overflow-y-auto">
+                    <Said text={said} />
+                </div>
+                <p className="mt-2 text-xs text-muted">
+                    These are its own words. What it really changed is below, as Tollgate rebuilt and checked it.
+                </p>
+            </div>
+        </section>
     );
 }
 

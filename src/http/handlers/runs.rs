@@ -458,6 +458,9 @@ pub async fn store(
         .await?;
     }
 
+    if run.on_own_computer() && !form.alone {
+        update!(run { in_terminal: true }).await?;
+    }
     // The run is there either way, and its page has the button.
     let status = match form.alone && run.on_own_computer() {
         true => {
@@ -639,7 +642,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             gateway,
             planTokens => plan_tokens,
             ownComputer => own_computer,
-            fromPage => claude_sessions::is_from_page(&agent_run).await?,
+            fromPage => claude_sessions::from_page(&agent_run).await?,
             checking => checking::of(&agent_run).await?,
             lidOpen => lid_open,
             battery => lid_open.then(awake::on_battery).flatten(),

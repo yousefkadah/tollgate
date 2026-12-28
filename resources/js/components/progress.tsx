@@ -178,7 +178,7 @@ export function whereItIs(run: Pick<AgentRun, 'status'>, steps: RunStep[], leftA
         if (current.key === 'merged') return 'Open for review';
         if (current.key === 'plan' && run.status === 'awaiting_plan') return 'The plan waits for a person';
         if (['plan', 'tests', 'agent'].includes(current.key)) {
-            if (leftAlone) return 'Waiting for Claude Code on a person’s computer';
+            if (leftAlone) return 'Claude Code waits for a person';
             if (current.key === 'plan') return 'The lead plans';
             if (current.key === 'tests') return 'One agent writes the tests';
             if (isTeam(steps)) return 'Agents at work';
@@ -230,6 +230,10 @@ export const groupOf: Record<RunStatus, RunGroup> = {
     sent_back: 'stopped',
     stopped: 'stopped',
 };
+
+/** Its group. One of `leftAlone` waits until a person starts their own Claude Code. */
+export const groupFor = ({ id, status }: Pick<AgentRun, 'id' | 'status'>, leftAlone: number[]): RunGroup =>
+    leftAlone.includes(id) ? 'awaiting_approval' : groupOf[status];
 
 export const groups: { key: RunGroup; label: string; icon: IconName; dot: string }[] = [
     { key: 'in_progress', label: 'In progress', icon: 'progress', dot: 'bg-live' },

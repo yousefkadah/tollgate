@@ -44,6 +44,8 @@ export interface Stopped {
     detail: string | null;
     /** What Claude Code said last. */
     said: string | null;
+    /** The files it had changed by then, all of them since the last start from the source. */
+    changed: string[];
     at: string;
 }
 
@@ -52,6 +54,8 @@ export interface Claude {
     may_start: boolean;
     /** Why Tollgate can't start it, if it can't. */
     why_not: string | null;
+    /** Whether its person would rather open it in a terminal and work with it. */
+    in_terminal: boolean;
     at_work: {
         by: 'page' | 'terminal';
         since: string | null;
@@ -60,6 +64,8 @@ export interface Claude {
         agents: Working[];
     } | null;
     stopped: Stopped | null;
+    /** What its person added to the task so far, the latest last. It is told all of that. */
+    notes: string[];
 }
 
 /** How a run stands with whoever runs its agent on their own computer. */
@@ -73,6 +79,9 @@ export interface OwnComputer {
     /** Null for anyone but the requester. */
     claude: Claude | null;
 }
+
+/** Whether its person starts it here, and not in a terminal: because they can't, or would rather not. */
+export const startsHere = (claude: Claude | null | undefined) => claude?.may_start === true && !claude.in_terminal;
 
 /** What its person has to know first: who has it, or what they can do. */
 export type State = 'new' | 'working' | 'terminal' | 'stopped' | 'left';
@@ -97,7 +106,7 @@ export function heading(standing: OwnComputer, requester: string, team: boolean)
                   text: 'Their own Claude Code has it. The change comes here once it is done.',
               };
     }
-    const can = claude?.may_start ?? false;
+    const here = startsHere(claude);
     switch (stateOf(standing)) {
         case 'working':
             return claude?.at_work?.stopping
@@ -114,10 +123,10 @@ export function heading(standing: OwnComputer, requester: string, team: boolean)
         case 'stopped':
             return whyItStopped(claude!.stopped!);
         case 'left':
-            return closed(can);
+            return closed(here);
         case 'new':
             return {
-                title: can
+                title: here
                     ? `Your turn: start ${team ? 'your team' : 'Claude Code'}`
                     : `Your turn: ${team ? 'run your team' : 'open Claude Code'}`,
                 text: 'It works on this computer, signed in as you, on your own Claude plan.',
@@ -125,10 +134,10 @@ export function heading(standing: OwnComputer, requester: string, team: boolean)
     }
 }
 
-/** It was open, and nobody has it now. `can` says whether the page can have it go on. */
-export const closed = (can: boolean) => ({
+/** It was open, and nobody has it now. `here` says whether it goes on from this page. */
+export const closed = (here: boolean) => ({
     title: 'Claude Code isn’t open any more',
-    text: can
+    text: here
         ? 'What it did is kept. Go on here, or in a terminal.'
         : 'What it did is kept. The same command goes on where it was.',
 });
@@ -149,8 +158,16 @@ const verbs: Record<Step['does'], { icon: IconName; now: string; before: string 
     writes: { icon: 'plus', now: 'Writes', before: 'Wrote' },
 };
 
+/** What a search looks for. `null` for a pattern that every file matches, which tells nobody anything. */
+export const lookedFor = (pattern: string) => (/^[\s.*/^$+?]*$/.test(pattern) ? null : pattern.replace(/^\*\*\//, ''));
+
 /** One step in words. The latest one goes on. */
-export const told = ({ does }: Step, latest: boolean) => (latest ? verbs[does].now : verbs[does].before);
+export function told({ does, what }: Step, latest: boolean): string {
+    if (does === 'searches' && lookedFor(what) === null) {
+        return latest ? 'Looks through the project' : 'Looked through the project';
+    }
+    return latest ? verbs[does].now : verbs[does].before;
+}
 export const iconOf = ({ does }: Step) => verbs[does].icon;
 
 /** A path as its folder and its name. The end of a long folder tells more than its start. */
@@ -180,6 +197,9 @@ export function soFar({ read, changed }: Working): string | null {
     if (read === 0) return changed.length === 0 ? null : `Changed ${files(changed.length)}`;
     return `Read ${files(read)}${changed.length > 0 ? `, changed ${changed.length}` : ''}`;
 }
+
+/** How many files are in its folder as it changed them. */
+export const kept = (count: number) => `${files(count)} changed so far`;
 
 /** Why it stopped and what to do about it. */
 export function whyItStopped({ why, title, detail, said }: Stopped): { title: string; text: string } {

@@ -1,7 +1,7 @@
 use laravel::db::Transaction;
 
 /// Each time a person starts their own Claude Code from a run's page: what they asked it, whether
-/// they want it to stop, and why it did.
+/// they want it to stop, and why it did. And whether they would rather open it in a terminal.
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("claude_sessions", |table| {
@@ -17,9 +17,15 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.string("agent_title").nullable();
             table.text("detail").nullable();
             table.text("said").nullable();
+            table.json("changed").nullable();
             table.timestamps();
 
             table.index("agent_run_id");
+        })
+        .await?;
+    tx.schema()
+        .alter("agent_runs", |table| {
+            table.boolean("in_terminal").default(false);
         })
         .await
 }

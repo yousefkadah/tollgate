@@ -13,6 +13,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use app::actions::claude_sessions::{self, Asked};
+use app::actions::helper::look::{self, Look};
 use app::actions::runs::{self, NewRun, RunDirs};
 use app::actions::teams::{self, Choice, Wanted};
 use app::actions::{own_computer, tokens, waiting};
@@ -174,6 +175,13 @@ async fn page(app: &Application, run: &AgentRun, user: &User) -> Value {
     page.assert_inertia().prop("ownComputer").cloned().unwrap_or_default()
 }
 
+/// What Claude Code reads of `run` when its person asks it for help.
+async fn read_by_the_helper(here: &Here, run: &AgentRun) -> laravel::Result<String> {
+    Ok(look::at(Look::Run(run.id), &here.organization, &here.person)
+        .await?
+        .unwrap())
+}
+
 fn folder(place: &Place) -> usize {
     fs::read_dir(place.work.join("runs")).map_or(0, Iterator::count)
 }
@@ -231,6 +239,9 @@ async fn claude_code_does_a_run_by_itself() -> laravel::Result<()> {
         // It waits for nobody, and nobody else may work on it.
         assert!(own_computer::waiting_for(&here.person).await?.is_empty());
         assert!(own_computer::hold(&run).await?.is_none());
+        let read = read_by_the_helper(&here, &run).await?;
+        assert!(read.contains("started from the run's page"), "{read}");
+        assert!(read.contains("\"waits_for_them_to_start_it\": false"), "{read}");
 
         held.let_go();
         program.ends();
@@ -246,6 +257,13 @@ async fn claude_code_does_a_run_by_itself() -> laravel::Result<()> {
         let session = sessions().await?.pop().unwrap();
         assert!(session.ended_at.is_some());
         assert_eq!(session.stopped, None);
+        // Its last words would have been in the terminal.
+        app.get(format!("/runs/{}", run.id))
+            .acting_as(&here.person)
+            .await
+            .assert_inertia()
+            .equals("fromPage.said", "add adds now.");
+        assert!(read_by_the_helper(&here, &run).await?.contains("add adds now."));
         assert_eq!(folder(place), 0, "source was left on this computer");
         assert_eq!(journaled(&run, "own_computer.started").await?.len(), 1);
         assert_eq!(journaled(&run, "own_computer.opened").await?[0]["alone"], true);
@@ -302,7 +320,11 @@ async fn it_goes_on_after_failed_checks() -> laravel::Result<()> {
             place,
             &format!("case \"$task\" in *'tests'*failed*|*failed*tests*) {FIX} ;; *) echo '// soon' >> src/lib.rs ;; esac\nends done"),
         );
-        let (_, mut program) = press(place, &run, Asked::default()).await?;
+        let asks = Asked {
+            note: Some("Keep it short.".into()),
+            ..Asked::default()
+        };
+        let (_, mut program) = press(place, &run, asks).await?;
         program.ends();
 
         assert_eq!(reloaded(&run).await?.status, RunStatus::Failed, "{}", program.said());
@@ -310,7 +332,10 @@ async fn it_goes_on_after_failed_checks() -> laravel::Result<()> {
         assert_eq!(next.status, RunStatus::Completed, "{:?} {}", next.failure, program.said());
         let started: Vec<u64> = sessions().await?.iter().map(|session| session.agent_run_id).collect();
         assert_eq!(started, [run.id, next.id]);
-        assert_eq!(noted(&seen, "task").len(), 2);
+        // What its person said once holds for the next attempt too.
+        let told = noted(&seen, "task");
+        assert_eq!(told.len(), 2);
+        assert!(told.iter().all(|told| told.contains("Keep it short.")), "{told:?}");
         assert_eq!(folder(place), 0);
         Ok(())
     })
@@ -327,7 +352,7 @@ async fn it_stops_when_its_person_says_so_and_goes_on_from_there() -> laravel::R
         claude(
             place,
             &format!(
-                "echo '// begun' >> README.md; words 'Half way.'\n{}\nends done",
+                "uses Edit README.md; echo '// begun' >> README.md; words 'Half way.'\n{}\nends done",
                 held.script("true")
             ),
         );
@@ -348,19 +373,31 @@ async fn it_stops_when_its_person_says_so_and_goes_on_from_there() -> laravel::R
         assert_eq!(standing["at_work"], json!(null));
         assert_eq!(standing["stopped"]["why"], "asked");
         assert_eq!(standing["stopped"]["said"], "Half way.");
+        assert_eq!(standing["stopped"]["changed"], json!(["README.md"]));
         assert_eq!(standing["may_start"], true);
+        let read = read_by_the_helper(&here, &run).await?;
+        assert!(
+            read.contains("\"stopped_because\": \"asked\"") && read.contains("\"the_run_page_can_start_it\": true"),
+            "{read}"
+        );
         assert_eq!(
             own_computer::waiting_for(&here.person).await?.len(),
             1,
             "it waits for its person again"
         );
 
-        let seen = claude(place, &format!("{FIX}; ends done"));
+        let held = Held::new(scratch);
+        let seen = claude(place, &format!("{}\n{FIX}; ends done", held.script("true")));
         let asks = Asked {
             note: Some("Leave the readme alone.".into()),
             ..Asked::default()
         };
         let (_, mut program) = press(place, &run, asks).await?;
+        until("the page forgot what is there already", async || {
+            page(app, &run, &here.person).await["claude"]["at_work"]["agents"][0]["changed"] == json!(["README.md"])
+        })
+        .await;
+        held.let_go();
         program.ends();
         let told = noted(&seen, "task").pop().unwrap();
         assert!(
@@ -391,7 +428,11 @@ async fn it_starts_over_when_asked_to() -> laravel::Result<()> {
         let here = here(scratch, rules()).await?;
         let run = runs::submit(&here.project, &here.person, asked("Fix add")).await?;
         claude(place, "echo '// begun' >> README.md; fails 'API Error: 500'");
-        let (_, mut program) = press(place, &run, Asked::default()).await?;
+        let asks = Asked {
+            note: Some("Leave the readme alone.".into()),
+            ..Asked::default()
+        };
+        let (_, mut program) = press(place, &run, asks).await?;
         program.ends();
         let failed = sessions().await?.pop().unwrap();
         assert_eq!(failed.stopped, Some(SessionEnd::Failed), "{}", program.said());
@@ -400,7 +441,7 @@ async fn it_starts_over_when_asked_to() -> laravel::Result<()> {
         let seen = claude(place, &format!("{FIX}; ends done"));
         let asks = Asked {
             afresh: true,
-            ..Asked::default()
+            note: Some("Only the code.".into()),
         };
         let (_, mut program) = press(place, &run, asks).await?;
         program.ends();
@@ -413,7 +454,9 @@ async fn it_starts_over_when_asked_to() -> laravel::Result<()> {
             program.said()
         );
         assert!(!done.patch_text().unwrap().contains("begun"));
-        assert!(!noted(&seen, "task").pop().unwrap().contains("An earlier session"));
+        let told = noted(&seen, "task").pop().unwrap();
+        assert!(!told.contains("An earlier session"), "{told}");
+        assert!(told.contains("Leave the readme alone.\n\nOnly the code."), "{told}");
         Ok(())
     })
     .await
@@ -652,13 +695,20 @@ async fn one_that_is_gone_without_a_word_can_be_started_again() -> laravel::Resu
         let here = here(scratch, rules()).await?;
         let run = runs::submit(&here.project, &here.person, asked("Fix add")).await?;
         let held = Held::new(scratch);
-        claude(place, &format!("{}\nends done", held.script("true")));
+        claude(
+            place,
+            &format!("uses Edit README.md\n{}\nends done", held.script("true")),
+        );
         let (gone, mut program) = press(place, &run, Asked::default()).await?;
-        until("it never began", async || held.began()).await;
+        until("the page never said what it does", async || {
+            page(app, &run, &here.person).await["claude"]["at_work"]["agents"][0]["changed"] == json!(["README.md"])
+        })
+        .await;
         program.send("KILL");
         program.ends();
         let standing = page(app, &run, &here.person).await["claude"].clone();
         assert_eq!(standing["stopped"]["why"], "gone", "{standing}");
+        assert_eq!(standing["stopped"]["changed"], json!(["README.md"]));
         assert_eq!(own_computer::waiting_for(&here.person).await?.len(), 1);
 
         claude(place, &format!("{FIX}; ends done"));
@@ -1014,7 +1064,8 @@ async fn a_change_that_is_sent_back_goes_on_as_it_was_started(app: Application) 
     for from_its_page in [true, false] {
         let mut fixture = awaiting_approval_under(&mut scratch, rules()).await?;
         update!(fixture.run {
-            agent: "claude-code-local"
+            agent: "claude-code-local",
+            in_terminal: !from_its_page,
         })
         .await?;
         if from_its_page {
@@ -1038,7 +1089,40 @@ async fn a_change_that_is_sent_back_goes_on_as_it_was_started(app: Application) 
             true => status.starts_with(&format!("{back} Claude Code didn’t start: Other people")),
             false => status == back,
         });
+        let next = AgentRun::first_where(AgentRun::previous_run_id.eq(fixture.run.id))
+            .await?
+            .unwrap();
+        assert_eq!(next.in_terminal, !from_its_page);
     }
+    Ok(())
+}
+
+// Whoever wants to talk with it while it works gets the command for a terminal first. That holds
+// until they press the button after all.
+#[laravel::test(app = own_app)]
+async fn whoever_chose_a_terminal_gets_its_command_first(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let here = here(&mut scratch, rules()).await?;
+    installed(&mut scratch);
+    app.post("/runs")
+        .acting_as(&here.person)
+        .form([
+            ("project_id", here.project.id.to_string().as_str()),
+            ("ticket", "Fix add"),
+            ("mode", "assist"),
+            ("agent", "claude-code-local"),
+        ])
+        .await
+        .assert_session_has("status", "Run started.");
+    let run = AgentRun::query().first_or_fail().await?;
+    let claude = page(&app, &run, &here.person).await["claude"].clone();
+    assert_eq!(
+        (&claude["in_terminal"], &claude["may_start"]),
+        (&json!(true), &json!(true))
+    );
+
+    claude_sessions::ask(&run, &here.person, Asked::default()).await?;
+    assert!(!reloaded(&run).await?.in_terminal);
     Ok(())
 }
 
@@ -1083,17 +1167,18 @@ async fn a_run_at_work_waits_for_nobody() -> laravel::Result<()> {
                 .cloned()
         };
         assert_eq!(count().await?, 1);
-        assert_eq!(listed(&[run.id]).await, Some(json!(false)));
+        assert_eq!(listed(&[run.id]).await, Some(json!(null)));
         let held = Held::new(scratch);
         claude(place, &format!("{}\nends 'What do you mean?'", held.script("true")));
         let (_, mut program) = press(place, &run, Asked::default()).await?;
         until("it never began", async || held.began()).await;
         assert_eq!(count().await?, 0);
-        assert_eq!(listed(&[]).await, Some(json!(true)));
+        assert_eq!(listed(&[]).await, Some(json!({ "said": null })));
         held.let_go();
         program.ends();
         assert_eq!(count().await?, 1, "it stopped with a question");
-        assert_eq!(listed(&[run.id]).await, Some(json!(true)));
+        // The question is where it can be answered.
+        assert_eq!(listed(&[run.id]).await, Some(json!({ "said": null })));
         assert!(RunDirs::of(run.id).root.exists());
         Ok(())
     })

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 
 import type { RunStep } from '../types';
-import { whereItIs } from './progress';
+import { groupFor, whereItIs } from './progress';
 
 const steps = (...keys: string[]): RunStep[] =>
     keys.map((key, index) => ({
@@ -22,14 +22,14 @@ describe('where a run is', () => {
         expect(whereItIs(running, steps('sealed', 'tests', 'agent'))).toBe('Another agent writes the code');
     });
 
-    it('says when it waits for Claude Code on a person’s computer, whatever is next', () => {
+    it('says when a person has to start their Claude Code, whatever is next', () => {
         for (const next of ['plan', 'tests', 'agent']) {
-            expect(whereItIs(running, steps('sealed', next), true)).toBe(
-                'Waiting for Claude Code on a person’s computer',
-            );
+            expect(whereItIs(running, steps('sealed', next), true)).toBe('Claude Code waits for a person');
         }
         expect(whereItIs({ status: 'awaiting_plan' }, steps('sealed', 'plan'), true)).toBe(
             'The plan waits for a person',
         );
+        const run = { ...running, id: 7 };
+        expect([groupFor(run, []), groupFor(run, [7])]).toEqual(['in_progress', 'awaiting_approval']);
     });
 });

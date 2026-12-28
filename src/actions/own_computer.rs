@@ -99,6 +99,10 @@ pub struct Session {
     job: WorkerJob,
     /// Whether nobody sits beside its Claude Code.
     unattended: bool,
+    /// The files an earlier Claude Code changed here, which the next one goes on from.
+    pub already: BTreeSet<String>,
+    /// What its person added to the task.
+    notes: Vec<String>,
 }
 
 /// What a session made, ready to hand over.
@@ -391,6 +395,8 @@ async fn open_for(run_id: u64, claude_version: &str, alone: bool) -> laravel::Re
         run,
         project,
         job: job.clone(),
+        already: BTreeSet::new(),
+        notes: Vec::new(),
     };
     let account = account(session.run.requested_by_id).await?;
     if let Some(account) = account.filter(ClaudeAccount::stopped)
@@ -470,13 +476,14 @@ impl Session {
 
     /// Gets the folder ready for a Claude Code that nobody sits beside: from the source if it
     /// starts `afresh`, or else as an earlier one left it. It is told what is there and what its
-    /// person adds in `note`.
-    pub async fn ready(&self, afresh: bool, note: Option<&str>) -> laravel::Result<()> {
+    /// person added in `notes`.
+    pub async fn ready(&mut self, afresh: bool, notes: Vec<String>) -> laravel::Result<()> {
         if afresh && self.is_begun() {
             self.begin_again().await?;
         }
         let mut besides = self.put_in_order().await?.unwrap_or_default();
-        besides.push_str(&note.map(added).unwrap_or_default());
+        besides.push_str(&added(&notes));
+        self.notes = notes;
         if besides.is_empty() {
             return Ok(());
         }
@@ -487,7 +494,7 @@ impl Session {
 
     /// Puts back what an earlier Claude Code changed and the rules refuse. Returns what the next
     /// one is told about that and about the rest, if there is anything.
-    async fn put_in_order(&self) -> laravel::Result<Option<String>> {
+    async fn put_in_order(&mut self) -> laravel::Result<Option<String>> {
         if !self.is_begun() {
             return Ok(None);
         }
@@ -500,12 +507,12 @@ impl Session {
         let (sealed, folder, paths) = (RunDirs::of(self.run.id).sealed, self.folder.clone(), refused.clone());
         task::spawn_blocking(move || paths.iter().try_for_each(|path| put_back(&sealed, &folder, path))).await??;
 
-        let kept: Vec<&str> = changes
+        self.already = changes
             .iter()
-            .map(|change| change.path.as_str())
-            .filter(|path| !refused.contains(*path))
+            .map(|change| change.path.to_string())
+            .filter(|path| !refused.contains(path))
             .collect();
-        let mut told = there_already(&kept).unwrap_or_default();
+        let mut told = there_already(&self.already).unwrap_or_default();
         if !refused.is_empty() {
             let refused: Vec<&str> = refused.iter().map(String::as_str).collect();
             told.push_str(&format!(
@@ -596,13 +603,8 @@ impl Session {
         } else {
             let mut task = fs::read_to_string(self.control.join("task.md"))?;
             if let Some(left) = self.left().await? {
-                let left: Vec<&str> = left
-                    .inspection
-                    .changes
-                    .iter()
-                    .map(|change| change.path.as_str())
-                    .collect();
-                task = format!("{}\n{task}", there_already(&left).unwrap_or_default());
+                let left = left.inspection.changes.iter().map(|change| change.path.to_string());
+                task = format!("{}\n{task}", there_already(&left.collect()).unwrap_or_default());
             }
             command.arg(task);
         }
@@ -614,10 +616,10 @@ impl Session {
 
     /// Claude Code for the lead of a team, in the run's folder, where it can only read. It
     /// answers with the plan, and prints what it does.
-    pub async fn planning(&self, note: Option<&str>, withheld: &BTreeSet<String>) -> laravel::Result<Command> {
+    pub async fn planning(&self, withheld: &BTreeSet<String>) -> laravel::Result<Command> {
         let rules = rules::for_run(&self.run).await?;
         let mut task = runs::agent_task(&self.run).await?;
-        task.push_str(&note.map(added).unwrap_or_default());
+        task.push_str(&added(&self.notes));
         let at = self.root.join("task");
         fs::write(&at, teams::lead_task(&self.run, &task, &rules))?;
         let mut command = Command::new(runs::settings().claude);
@@ -1142,18 +1144,26 @@ fn line(run_id: u64, account: Option<&ClaudeAccount>) -> String {
 
 /// What a Claude Code is told of the files an earlier one left, if there are any. It never sees
 /// what they were before.
-fn there_already(files: &[&str]) -> Option<String> {
+fn there_already(files: &BTreeSet<String>) -> Option<String> {
+    let files: Vec<&str> = files.iter().map(String::as_str).collect();
     (!files.is_empty()).then(|| {
         format!(
             "An earlier session worked in this folder and stopped before the task was done. It changed {}. Read what is there first, and finish the task from there.\n",
-            named(files)
+            named(&files)
         )
     })
 }
 
 /// What someone adds to the task as Claude Code reads it.
-fn added(note: &str) -> String {
-    format!("\nThe person who started this run adds:\n\n{}\n", note.trim())
+fn added(notes: &[String]) -> String {
+    match notes {
+        [] => String::new(),
+        [note] => format!("\nThe person who started this run adds:\n\n{note}\n"),
+        notes => format!(
+            "\nThe person who started this run adds, the latest last:\n\n{}\n",
+            notes.join("\n\n")
+        ),
+    }
 }
 
 /// The first of `paths`, and that there are more.

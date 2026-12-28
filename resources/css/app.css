@@ -127,9 +127,9 @@
     }
 }
 
+/* It moves only. Fading in would leave it invisible for as long as nothing is drawn. */
 @keyframes step-in {
     from {
         transform: translateY(-6px);
-        opacity: 0;
     }
 }

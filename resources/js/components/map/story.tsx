@@ -19,7 +19,7 @@ import { readPatch } from '../changes/patch';
 import { type Checking, left, time } from '../checks/words';
 import type { RunLessons } from '../lessons/types';
 import { StartClaude } from '../ownComputer/Start';
-import { type Claude, atWork as titleOf, closed, doesNow, soFar, whyItStopped } from '../ownComputer/words';
+import { type Claude, atWork as titleOf, closed, doesNow, soFar, startsHere, whyItStopped } from '../ownComputer/words';
 import { LinkPaths } from '../projects/LeftOut';
 import type { RunProof } from '../proof/words';
 import { OWN_COMPUTER, dollars } from '../rules/summary';
@@ -300,10 +300,12 @@ function waitsForThem({ run, ownComputer, requester, team }: Told): Part | null 
     }
     const part = { tag: 'Your turn', tone: 'you' as Tone };
     if (claude?.stopped) return { ...part, ...whyItStopped(claude.stopped), action: below('See what to do') };
-    const can = claude?.may_start ?? false;
-    if (begun) return { ...part, ...closed(can), action: can ? <StartClaude runId={run.id} says="Go on" /> : command };
+    const here = startsHere(claude);
+    if (begun) {
+        return { ...part, ...closed(here), action: here ? <StartClaude runId={run.id} says="Go on" /> : command };
+    }
     const led = team?.led ?? false;
-    if (can) {
+    if (here) {
         return {
             ...part,
             title: led ? 'Start your team' : 'Start Claude Code',

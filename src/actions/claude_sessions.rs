@@ -13,6 +13,7 @@ use std::process::Child;
 use std::time::{Duration, Instant};
 
 use laravel::console::Shutdown;
+use laravel::db::Json;
 use laravel::model::{create, update};
 use laravel::time::Timestamp;
 use laravel::{cache, task};
@@ -82,6 +83,8 @@ pub struct Stop {
     pub detail: Option<String>,
     /// What Claude Code said last.
     pub said: Option<String>,
+    /// The files it had changed by then.
+    pub changed: Vec<String>,
 }
 
 impl Stop {
@@ -91,6 +94,7 @@ impl Stop {
             title: None,
             detail: None,
             said: None,
+            changed: Vec::new(),
         }
     }
 }
@@ -190,13 +194,10 @@ pub async fn shown(run: &AgentRun, user: &User) -> laravel::Result<Option<Value>
     let run = whole(run).await?;
     let why_not = why_not(true, user).await?;
     let who = at_work(&run).await?;
-    let kept = match who {
-        Some(_) => cache::get::<Kept>(&key(run.id)).await?,
-        None => None,
-    };
+    let kept = cache::get::<Kept>(&key(run.id)).await?;
     let agents = kept.map(|kept| kept.agents).unwrap_or_default();
     let stopped = match (&who, latest(run.id).await?) {
-        (None, Some(session)) => stopped(&session),
+        (None, Some(session)) => stopped(&session, &agents),
         _ => None,
     };
     let at_work = who.map(|who| match who {
@@ -211,29 +212,101 @@ pub async fn shown(run: &AgentRun, user: &User) -> laravel::Result<Option<Value>
     Ok(Some(json!({
         "may_start": why_not.is_none(),
         "why_not": why_not,
+        "in_terminal": run.in_terminal,
         "at_work": at_work,
         "stopped": stopped,
+        "notes": notes(&run).await?,
     })))
 }
 
-/// Whether the person of `run` last started its Claude Code from the page, so that no terminal of
-/// theirs is open for it.
-pub async fn is_from_page(run: &AgentRun) -> laravel::Result<bool> {
-    Ok(run.on_own_computer() && latest(run.team_run_id.unwrap_or(run.id)).await?.is_some())
+/// What its person added to the task of `run`, a whole one, in the order they did: for this
+/// attempt and for the ones before it. Whoever goes on with it is told all of that.
+async fn notes(run: &AgentRun) -> laravel::Result<Vec<String>> {
+    let mut attempts = vec![run.id];
+    let mut before = run.previous_run_id;
+    while let Some(id) = before {
+        attempts.push(id);
+        before = AgentRun::find(id).await?.and_then(|run| run.previous_run_id);
+    }
+    let sessions = ClaudeSession::query()
+        .filter(ClaudeSession::agent_run_id.is_in(attempts) & ClaudeSession::note.is_not_null())
+        .order_by(ClaudeSession::id.asc())
+        .get()
+        .await?;
+    Ok(sessions.into_iter().filter_map(|session| session.note).collect())
+}
+
+/// What the page of `run` says of the Claude Code that was started from it: what it said when it was
+/// done. `None` where its person worked in a terminal, which may still be open for it.
+pub async fn from_page(run: &AgentRun) -> laravel::Result<Option<Value>> {
+    if !run.on_own_computer() {
+        return Ok(None);
+    }
+    let session = latest(run.team_run_id.unwrap_or(run.id)).await?;
+    Ok(session.map(|session| {
+        let said = session.said.filter(|_| session.stopped.is_none() && !run.is_part());
+        json!({ "said": said })
+    }))
+}
+
+/// Keeps what the Claude Code of `run` said when it was done. Its person has no terminal to read
+/// that in where they started it from the page, and where they have one it is between the two.
+pub async fn keep_words(run: &AgentRun, said: &str) -> laravel::Result<()> {
+    let session = latest(run.id).await?.filter(|session| session.ended_at.is_none());
+    let said = shortened(Some(said.trim())).filter(|said| !said.is_empty());
+    if let (Some(mut session), Some(said)) = (session, said) {
+        update!(session { said: Some(said) }).await?;
+    }
+    Ok(())
+}
+
+/// How it stands with the Claude Code of `user` in `run`, for the helper that explains the run to
+/// them, and what Claude Code said last.
+pub async fn explained(run: &AgentRun, user: &User) -> laravel::Result<(Value, Option<String>)> {
+    if !run.on_own_computer() || run.requested_by_id != user.id {
+        return Ok((json!(null), None));
+    }
+    let run = whole(run).await?;
+    let waits = own_computer::standing(&run).await?.is_some();
+    let who = match waits {
+        true => at_work(&run).await?,
+        false => None,
+    };
+    let session = latest(run.id).await?;
+    let stopped = session.as_ref().filter(|_| waits && who.is_none()).and_then(why);
+    let facts = json!({
+        "waits_for_them_to_start_it": waits && who.is_none(),
+        "at_work": who.map(|who| match who {
+            Who::Page(_) => "started from the run's page, with nobody beside it",
+            Who::Terminal => "open in a terminal",
+        }),
+        "stopped_because": stopped,
+        "the_run_page_can_start_it": waits && why_not(true, user).await?.is_none(),
+    });
+    Ok((facts, session.and_then(|session| session.said)))
 }
 
 /// Why `session`, which nobody is at work on any more, ended before its work was done.
-fn stopped(session: &ClaudeSession) -> Option<Value> {
-    // One that is gone couldn't say so.
-    let why = match session.ended_at {
-        Some(_) => session.stopped?,
-        None => SessionEnd::Gone,
+fn why(session: &ClaudeSession) -> Option<SessionEnd> {
+    match session.ended_at {
+        Some(_) => session.stopped,
+        // One that is gone couldn't say so.
+        None => Some(SessionEnd::Gone),
+    }
+}
+
+/// How `session` stopped, for the run's page, with what was last heard of its `agents`.
+fn stopped(session: &ClaudeSession, agents: &[AtWork]) -> Option<Value> {
+    let changed = match &session.changed {
+        Some(changed) => changed.0.clone(),
+        None => agents.iter().flat_map(|agent| agent.changed.clone()).collect(),
     };
     Some(json!({
-        "why": why,
+        "why": why(session)?,
         "title": session.agent_title,
         "detail": session.detail,
         "said": session.said,
+        "changed": changed,
         "at": session.ended_at.unwrap_or(session.updated_at),
     }))
 }
@@ -278,6 +351,9 @@ pub async fn ask(run: &AgentRun, user: &User, asked: Asked) -> laravel::Result<C
         ended_at: Some(laravel::now()),
     })
     .await?;
+    // They may have wanted a terminal before.
+    let mut run = run.clone();
+    update!(run { in_terminal: false }).await?;
     let note = asked
         .note
         .map(|note| note.trim().to_string())
@@ -290,7 +366,7 @@ pub async fn ask(run: &AgentRun, user: &User, asked: Asked) -> laravel::Result<C
     })
     .await?;
     journal::record(
-        run,
+        &run,
         "own_computer.started",
         json!({ "by": user_identity(user.id), "note": note, "afresh": asked.afresh }),
     )
@@ -472,17 +548,22 @@ async fn end(session: &ClaudeSession, stop: Option<Stop>) -> laravel::Result<()>
         journal::record(&run, "own_computer.stopped", json!({ "why": stop.why })).await?;
     }
     let mut session = session.clone();
+    let Some(stop) = &stop else {
+        return update!(session {
+            ended_at: Some(laravel::now())
+        })
+        .await;
+    };
     update!(session {
         ended_at: Some(laravel::now()),
-        stopped: stop.as_ref().map(|stop| stop.why),
-        agent_title: stop.as_ref().and_then(|stop| stop.title.clone()),
-        detail: stop.as_ref().and_then(|stop| shortened(stop.detail.as_deref())),
-        said: stop.as_ref().and_then(|stop| shortened(stop.said.as_deref())),
+        stopped: Some(stop.why),
+        agent_title: stop.title.clone(),
+        detail: shortened(stop.detail.as_deref()),
+        said: shortened(stop.said.as_deref()),
+        changed: Json(stop.changed.clone()),
     })
     .await?;
-    if let Some(stop) = &stop
-        && is_news(stop.why, session.started_by_id).await?
-    {
+    if is_news(stop.why, session.started_by_id).await? {
         notifications::claude_stopped(&run, stop).await;
     }
     Ok(())
@@ -598,17 +679,17 @@ impl Program<'_> {
                 ..share
             }));
         }
-        let note = self.session.note.as_deref();
+        let notes = notes(run).await?;
         let mut ready = Vec::new();
         for part in parts {
-            let session = own_computer::open_alone(part.id, version).await?;
-            session.ready(self.session.afresh, note).await?;
+            let mut session = own_computer::open_alone(part.id, version).await?;
+            session.ready(self.session.afresh, notes.clone()).await?;
             ready.push((session, teams::title_of(&part).await?));
         }
         let withheld = own_computer::withheld().await?;
         let mut agents = Agents::on(run, self.board.clone());
         for (session, title) in ready {
-            agents.start(session, title, what, note, &withheld).await?;
+            agents.start(session, title, what, &withheld).await?;
         }
         // Whatever stops one of them, the others get to the end of their work.
         let mut stopped = None;
@@ -616,8 +697,13 @@ impl Program<'_> {
             match agents.next().await? {
                 Next::Still => {
                     if let Some(stop) = self.called_off().await? {
-                        let (title, said) = agents.stop().await;
-                        return Ok(Some(Stop { title, said, ..stop }));
+                        let left = agents.stop().await;
+                        return Ok(Some(Stop {
+                            title: left.title,
+                            said: left.words,
+                            changed: left.changed,
+                            ..stop
+                        }));
                     }
                 }
                 Next::Ended(ended) => {
@@ -639,6 +725,7 @@ impl Program<'_> {
             came,
             worked,
             words: said,
+            changed,
         } = ended;
         let (why, detail) = match came {
             // A part may have nothing to change. A whole run without a change is a question.
@@ -666,6 +753,7 @@ impl Program<'_> {
             title,
             detail,
             said,
+            changed,
         }))
     }
 }

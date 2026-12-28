@@ -8,9 +8,11 @@ import {
     type Working,
     doesNow,
     heading,
+    lookedFor,
     placeOf,
     soFar,
     stateOf,
+    told,
     whyItStopped,
 } from './words';
 
@@ -38,6 +40,7 @@ const stopped = (why: Stopped['why'], more: Partial<Stopped> = {}): Stopped => (
     title: null,
     detail: null,
     said: null,
+    changed: [],
     at: '2026-12-28T10:00:00Z',
     ...more,
 });
@@ -47,7 +50,15 @@ const standing = (claude: Partial<Claude> | null = {}, more: Partial<OwnComputer
     opened_at: null,
     waits_until: '2027-01-04T10:00:00Z',
     left_alone: !claude?.at_work,
-    claude: claude && { may_start: true, why_not: null, at_work: null, stopped: null, ...claude },
+    claude: claude && {
+        may_start: true,
+        why_not: null,
+        in_terminal: false,
+        at_work: null,
+        stopped: null,
+        notes: [],
+        ...claude,
+    },
     ...more,
 });
 
@@ -70,12 +81,14 @@ describe('how a run stands with the Claude Code of whoever started it', () => {
         expect(title(standing(), true)).toBe('Your turn: start your team');
         const terminal = { may_start: false, why_not: 'Other people have accounts on this Tollgate.' };
         expect(title(standing(terminal))).toBe('Your turn: open Claude Code');
+        expect(title(standing({ in_terminal: true }))).toBe('Your turn: open Claude Code');
         expect(title(standing(terminal), true)).toBe('Your turn: run your team');
         expect(title(standing(null, { command: null }))).toBe('Waiting for Sam');
         expect(title(standing(null, { command: null, left_alone: false }))).toBe('At work on Sam’s computer');
         expect(title(standing({}, opened))).toBe('Claude Code isn’t open any more');
         expect(heading(standing({}, opened), 'Sam', false).text).toContain('Go on here');
         expect(heading(standing(terminal, opened), 'Sam', false).text).toContain('The same command');
+        expect(heading(standing({ in_terminal: true }, opened), 'Sam', false).text).toContain('The same command');
         expect(title(standing({ stopped: stopped('signed_out') }))).toBe(
             'Claude Code isn’t signed in on this computer',
         );
@@ -102,6 +115,15 @@ describe('what Claude Code does', () => {
         expect(doesNow(agent([reads]))).toBe('Reads total.sh');
         expect(doesNow(agent([reads, { does: 'changes', what: 'src/total.sh' }]))).toBe('Changes total.sh');
         expect(doesNow(agent([{ does: 'searches', what: '(foo|bar)+' }]))).toBe('Looks through the code');
+    });
+
+    it('names what it looks for, unless that is everything', () => {
+        const looks = (what: string, latest = true) => told({ does: 'searches', what }, latest);
+        expect(looks('**/*')).toBe('Looks through the project');
+        expect(looks('.*', false)).toBe('Looked through the project');
+        expect(looks('coupon')).toBe('Looks for');
+        expect(lookedFor('**/*.sh')).toBe('*.sh');
+        expect(lookedFor('src/**/*.rs')).toBe('src/**/*.rs');
     });
 
     it('counts what it read and changed so far', () => {

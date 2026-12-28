@@ -1,6 +1,7 @@
+import { Said } from '../Said';
 import { Icon } from '../icons';
 import { lasting } from '../map/LoopScene';
-import { type Step, type Working, iconOf, placeOf, soFar, told } from './words';
+import { type Step, type Working, iconOf, lookedFor, placeOf, soFar, told } from './words';
 
 /** How many changed files are named. The others are counted. */
 const NAMED = 6;
@@ -11,7 +12,10 @@ export function AtWork({ agents }: { agents: Working[] }) {
     return (
         <ul className={`grid gap-px border-t border-rule bg-rule ${several ? '@3xl:grid-cols-2' : ''}`}>
             {agents.map((agent) => (
-                <li key={agent.run} className="min-w-0 bg-white p-4 sm:p-5">
+                <li
+                    key={agent.run}
+                    className={`min-w-0 bg-white p-4 sm:p-5 ${several ? '@3xl:last:odd:col-span-2' : ''}`}
+                >
                     {several && (
                         <p className="mb-3 flex items-baseline justify-between gap-3">
                             <span className="min-w-0 font-semibold break-words">{agent.title ?? 'The lead'}</span>
@@ -70,9 +74,10 @@ function Steps({ steps, plans }: { steps: Step[]; plans: boolean }) {
 /** The file a step is about, or what it looked for. */
 function What({ step, now = false }: { step: Step; now?: boolean }) {
     if (step.does === 'searches') {
-        return (
+        const pattern = lookedFor(step.what);
+        return pattern === null ? null : (
             <span className={`block truncate font-mono ${now ? 'font-semibold' : 'text-xs'}`} title={step.what}>
-                {step.what}
+                {pattern}
             </span>
         );
     }
@@ -93,28 +98,34 @@ function Result({ agent }: { agent: Working }) {
     return (
         <div className="min-w-0 space-y-3 text-sm">
             {says && (
-                <p className="line-clamp-4 rounded-lg rounded-tl-none bg-paper px-3 py-2 break-words whitespace-pre-wrap">
-                    {says}
-                </p>
+                <div className="max-h-28 overflow-y-auto rounded-lg rounded-tl-none bg-paper px-3 py-2">
+                    <Said text={says} />
+                </div>
             )}
             {count && <p className="text-muted">{count}</p>}
-            {changed.length > 0 && (
-                <ul className="flex flex-wrap gap-1.5" aria-label="Changed files">
-                    {changed.slice(0, NAMED).map((path) => (
-                        <li
-                            key={path}
-                            title={path}
-                            className="flex max-w-full items-center gap-1.5 rounded-md border border-rule px-2 py-0.5 font-mono text-xs"
-                        >
-                            <Icon name="edit" className="size-3 text-sign" />
-                            <span className="truncate">{path}</span>
-                        </li>
-                    ))}
-                    {changed.length > NAMED && (
-                        <li className="px-1 py-0.5 text-xs text-muted">and {changed.length - NAMED} more</li>
-                    )}
-                </ul>
-            )}
+            <Changed files={changed} />
         </div>
+    );
+}
+
+/** The files it changed so far, by name. */
+export function Changed({ files }: { files: string[] }) {
+    if (files.length === 0) return null;
+    return (
+        <ul className="flex flex-wrap gap-1.5" aria-label="Changed files">
+            {files.slice(0, NAMED).map((path) => (
+                <li
+                    key={path}
+                    title={path}
+                    className="flex max-w-full items-center gap-1.5 rounded-md border border-rule px-2 py-0.5 font-mono text-xs"
+                >
+                    <Icon name="edit" className="size-3 text-sign" />
+                    <span className="truncate">{path}</span>
+                </li>
+            ))}
+            {files.length > NAMED && (
+                <li className="px-1 py-0.5 text-xs text-muted">and {files.length - NAMED} more</li>
+            )}
+        </ul>
     );
 }

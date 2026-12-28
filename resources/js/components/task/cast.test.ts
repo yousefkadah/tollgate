@@ -393,8 +393,10 @@ describe('what an agent on its person’s computer does this moment', () => {
         const claude: Claude = {
             may_start: true,
             why_not: null,
+            in_terminal: false,
             at_work: { by: 'page', since: null, stopping: false, agents },
             stopped: null,
+            notes: [],
         };
         return told({ ...given, more: { ...more, ownComputer: { yours: true, opened: true, claude } } });
     };

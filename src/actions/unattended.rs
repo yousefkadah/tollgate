@@ -128,6 +128,18 @@ pub struct Ended {
     pub worked: Duration,
     /// The last thing it said.
     pub words: Option<String>,
+    /// The files it has changed.
+    pub changed: Vec<String>,
+}
+
+/// What those who were still at work left behind when they were ended.
+#[derive(Default)]
+pub struct Left {
+    /// The last thing one of them said, and the title of its part.
+    pub words: Option<String>,
+    pub title: Option<String>,
+    /// The files they have changed.
+    pub changed: Vec<String>,
 }
 
 pub enum Next {
@@ -177,25 +189,23 @@ impl Agents {
         }
     }
 
-    /// Starts a Claude Code in the folder of `session`. Its person's `note` is for the lead here:
-    /// whoever works finds it in the task ([`Session::ready`]).
+    /// Starts a Claude Code in the folder of `session`.
     pub async fn start(
         &mut self,
         session: Session,
         title: Option<String>,
         what: For,
-        note: Option<&str>,
         withheld: &BTreeSet<String>,
     ) -> laravel::Result<()> {
         let mut command = match what {
-            For::Plan => session.planning(note, withheld).await?,
+            For::Plan => session.planning(withheld).await?,
             For::Work => session.working(withheld)?,
         };
         let mut claude = Running(command.spawn()?);
         let says = claude.0.stdout.take();
         let says = says.ok_or_else(|| laravel::Error::msg("nobody hears what Claude Code says"))?;
         self.at_work.push(Agent {
-            listener: Listener::to(says, &session.folder),
+            listener: Listener::to(says, &session.folder, session.already.clone()),
             session,
             title,
             what,
@@ -245,9 +255,8 @@ impl Agents {
         }
     }
 
-    /// Ends everyone who is still at work. What they did stays in their folders. Returns the last
-    /// thing one of them said, with the title of its part.
-    pub async fn stop(mut self) -> (Option<String>, Option<String>) {
+    /// Ends everyone who is still at work. What they did stays in their folders.
+    pub async fn stop(mut self) -> Left {
         for agent in &self.at_work {
             ask_to_end(&agent.claude.0);
         }
@@ -256,12 +265,18 @@ impl Agents {
         while asked.elapsed() < GRACE && at_work.iter_mut().any(|agent| is_at_work(&mut agent.claude.0)) {
             task::sleep(Duration::from_millis(50)).await;
         }
-        let said = at_work.into_iter().find_map(|agent| {
-            let words = agent.listener.so_far().last_words()?;
-            Some((agent.title, words))
-        });
+        let mut left = Left::default();
+        for agent in at_work {
+            let heard = agent.listener.so_far();
+            if left.words.is_none() {
+                left.words = heard.last_words();
+                left.title = left.words.is_some().then_some(agent.title).flatten();
+            }
+            left.changed.extend(heard.changed);
+        }
+        left.changed.truncate(FILES);
         self.write_down();
-        said.map_or((None, None), |(title, words)| (title, Some(words)))
+        left
     }
 
     /// Keeps what they said of their person's plan, and ends them all at the share that person
@@ -325,6 +340,7 @@ impl Agents {
             came,
             worked,
             words,
+            changed: heard.changed.into_iter().take(FILES).collect(),
         })
     }
 

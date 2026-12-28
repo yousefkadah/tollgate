@@ -36,17 +36,21 @@ describe('what a run on someone’s own computer says it needs', () => {
     const claude = (more: Partial<Claude> = {}): Claude => ({
         may_start: true,
         why_not: null,
+        in_terminal: false,
         at_work: null,
         stopped: null,
+        notes: [],
         ...more,
     });
-    const stopped: Stopped = { why: 'nothing', title: null, detail: null, said: 'Which page?', at: '' };
+    const stopped: Stopped = { why: 'nothing', title: null, detail: null, said: 'Which page?', changed: [], at: '' };
     const working = { by: 'page', since: null, stopping: false, agents: [] } as NonNullable<Claude['at_work']>;
 
     it('is their press, or their terminal where the page can’t start it', () => {
         const waits = { yours: true, opened: false };
         expect(says({ ...waits, claude: claude() })).toMatchObject({ title: 'Start Claude Code', tag: 'Your turn' });
-        expect(says({ ...waits, claude: claude({ may_start: false }) }).title).toBe('Open Claude Code to start');
+        for (const terminal of [{ may_start: false }, { in_terminal: true }]) {
+            expect(says({ ...waits, claude: claude(terminal) }).title).toBe('Open Claude Code to start');
+        }
         expect(says({ ...waits, begun: true, claude: claude() }).title).toBe('Claude Code isn’t open any more');
         expect(says({ yours: false, opened: false }).title).toBe('Waiting for Sam');
     });

@@ -107,7 +107,7 @@ async fn plan(
     console.info("Claude Code reads the code and plans who does what. It changes nothing. This takes a few minutes.");
     let mut agents = Agents::on(run, board.clone());
     let withheld = own_computer::withheld().await?;
-    agents.start(session, None, For::Plan, None, &withheld).await?;
+    agents.start(session, None, For::Plan, &withheld).await?;
     let lead = loop {
         match agents.next().await? {
             Next::Ended(lead) => break *lead,
@@ -237,7 +237,7 @@ async fn work(
     let mut agents = Agents::on(run, board.clone());
     for (session, title) in sessions {
         console.info(format!("Working on “{title}”"));
-        agents.start(session, Some(title), For::Work, None, &withheld).await?;
+        agents.start(session, Some(title), For::Work, &withheld).await?;
     }
     console.line(format!("  Follow it on {}", runs::run_url(run.id)));
 
