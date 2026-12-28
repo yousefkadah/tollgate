@@ -171,6 +171,15 @@ sudo systemctl start tollgate
 
 Both bring the database up to date before Tollgate starts. Update the workers to the same version right after. To go back, restore the backup with the version that made it: an older Tollgate doesn't read a newer database.
 
+## Connecting your services
+
+A chief engineer connects services on the Integrations page, as on a computer of their own. A service sends people back to the address they opened Tollgate at, and only to addresses it knows. Two things make that one press for everyone on the server:
+
+- **GitLab, Linear, Azure DevOps, Sentry and PagerDuty** have to be told about your Tollgate once. Press **Connect** there, and the page says where to do that and what to enter. Put the public ID you get into `.env` as `TOLLGATE_GITLAB_APP_ID`, `TOLLGATE_LINEAR_APP_ID`, `TOLLGATE_AZURE_DEVOPS_APP_ID`, `TOLLGATE_SENTRY_APP_ID` or `TOLLGATE_PAGERDUTY_APP_ID` (*next release*), and start Tollgate again. No secret goes with it.
+- **Jira** (*next release*) is connected through Atlassian's server for AI tools, which knows only computers of one's own by itself. An Atlassian administrator allows your server once: in Atlassian Administration, choose your organization, **Connectors**, **Atlassian MCP server**, then **Add domain**, and enter its address, such as `https://tollgate.example.com`. A token works without that.
+
+GitHub and Datadog need neither.
+
 ## What is open, and to whom
 
 | Port | Who reaches it | What it is |
@@ -179,4 +188,4 @@ Both bring the database up to date before Tollgate starts. Update the workers to
 | 8000 on the private address | Your workers only | The model gateway and the worker routes, without `https` |
 | Postgres | Nobody outside the Compose file | |
 
-Tollgate answers only the host in `APP_URL` and those in `TOLLGATE_HOSTS`. It believes only the proxies in `TOLLGATE_TRUSTED_PROXIES` about who is asking. The container runs as a user without rights, writes only to its own two folders, and has no way to Docker.
+Tollgate answers only the host in `APP_URL` and those in `TOLLGATE_HOSTS`. Where `APP_URL` is on `localhost`, it answers to `127.0.0.1` too (*next release*), because some services send people back only there. It believes only the proxies in `TOLLGATE_TRUSTED_PROXIES` about who is asking. The container runs as a user without rights, writes only to its own two folders, and has no way to Docker.

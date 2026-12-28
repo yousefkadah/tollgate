@@ -11,6 +11,9 @@
 //!   others install it too, and theirs aren't this organization's repositories.
 //! - An organization can connect several accounts, and each project's code goes through its
 //!   own ([`carries`]). Otherwise a company's code could travel with a personal account.
+//!
+//! Some services say themselves where their sign-in is. They are believed only about their
+//! own servers ([`is_at`]).
 
 /// How long the host's code works, and so how long an answer is waited for.
 pub const ANSWER_SECONDS: i64 = 3600;
@@ -53,6 +56,24 @@ pub fn accept(attempt: &Attempt<'_>, answer: &Answer<'_>) -> bool {
 /// Whether an app made on `owner` may be used where it is installed on `account`.
 pub fn counts(owner: &str, account: &str, suspended: bool) -> bool {
     !owner.is_empty() && !suspended && account.eq_ignore_ascii_case(owner)
+}
+
+/// Whether `address` is a page of `domain` or of a name below it, over HTTPS.
+///
+/// The person signs in at such an address, and what keeps them signed in is sent to one. So
+/// anything that two programs could read differently, such as a port, a user name or a
+/// backslash, is no address of the service.
+pub fn is_at(address: &str, domain: &str) -> bool {
+    let Some(rest) = address.strip_prefix("https://") else {
+        return false;
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+    let below = host.strip_suffix(domain).is_some_and(|name| name.ends_with('.'));
+    !domain.is_empty()
+        && (host == domain || below)
+        && host.split('.').all(|part| !part.is_empty() && part.bytes().all(plain))
+        && rest.bytes().all(|b| b.is_ascii_graphic() && b != b'\\')
 }
 
 /// An account an organization connected at a host.

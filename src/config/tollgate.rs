@@ -115,6 +115,8 @@ pub struct Tollgate {
     pub sentry_app_id: Option<String>,
     #[env("TOLLGATE_AZURE_DEVOPS_APP_ID")]
     pub azure_devops_app_id: Option<String>,
+    #[env("TOLLGATE_PAGERDUTY_APP_ID")]
+    pub pagerduty_app_id: Option<String>,
 
     /// The proxies in front of Tollgate, as IP addresses or networks separated by commas, or
     /// `*` for whichever calls it. Only they are believed about who is asking and whether

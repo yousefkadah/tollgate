@@ -18,6 +18,6 @@ pub async fn show(Authenticated(user): Authenticated<User>, organization: Organi
             "status",
             "Almost there: choose on GitHub which repositories Tollgate may use.",
         ),
-        Err(refused) => back.with("problem", refused.says()),
+        Err(problem) => back.with("problem", problem),
     })
 }

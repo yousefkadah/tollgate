@@ -3,33 +3,55 @@
 //!
 //! Tollgate is open source, so its apps have no secret. A sign-in is bound to a value
 //! that never leaves the server instead (PKCE), or to a code the service hands out
-//! (Sentry's device flow). Services that insist on a secret, or that review an app before
-//! others may use it, still take a token: Jira, Bitbucket, PagerDuty and Datadog.
+//! (Sentry's device flow). Bitbucket insists on a secret, and still takes a token.
+//!
+//! A service has to know an app before anyone can allow it. Jira and Datadog take Tollgate
+//! in by themselves, anew each time someone connects them. At the others a person told them
+//! about Tollgate once: whoever makes it, whoever runs this server, or whoever connects.
 //!
 //! Nothing here implements `Debug` over a token, and no error quotes a response body.
+
+use std::collections::BTreeMap;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use laravel::cache;
-use laravel::http::client::{self, Response};
+use laravel::http::client::{self, PendingRequest, Response};
 use laravel::model::update;
 use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tollgate_core::hash::sha256;
 
+use super::{datadog, jira, no_redirects};
 use crate::actions::restorations;
 use crate::config::tollgate::Tollgate;
 use crate::models::{Integration, Provider};
 
 /// The apps registered for Tollgate at the services' own clouds, which every copy of
-/// Tollgate signs in with. The IDs are public.
-const BUILT_IN: [(Provider, Option<&str>); 4] = [
+/// Tollgate signs in with where it [`fits`]. The IDs are public.
+const BUILT_IN: [(Provider, Option<&str>); 5] = [
     (Provider::Gitlab, None),
     (Provider::Linear, None),
     (Provider::Sentry, None),
     (Provider::AzureDevops, None),
+    (Provider::Pagerduty, None),
 ];
+
+/// The services a person can sign in to, in the order the page shows them.
+const SIGNS_IN: [Provider; 7] = [
+    Provider::Gitlab,
+    Provider::AzureDevops,
+    Provider::Jira,
+    Provider::Linear,
+    Provider::Sentry,
+    Provider::Pagerduty,
+    Provider::Datadog,
+];
+
+/// Where Tollgate runs for someone who uses it on their own computer, and the one address
+/// its apps at services that compare the port are registered with.
+const USUAL: &str = "http://localhost:8000";
 
 /// How long before it ends a sign-in is renewed.
 const RENEW_BEFORE_SECONDS: i64 = 5 * 60;
@@ -38,6 +60,7 @@ const RENEW_BEFORE_SECONDS: i64 = 5 * 60;
 const AZURE_DEVOPS: &str = "499b84ac-1321-427f-aa17-267ca6975798";
 
 /// Where a person signs in to a service, and what Tollgate asks for.
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Service {
     pub provider: Provider,
     /// The address given, if there was one.
@@ -46,6 +69,10 @@ pub struct Service {
     token: String,
     /// Where a code is handed out, for a service that takes those instead.
     device: Option<String>,
+    /// Where Tollgate introduces itself, at a service that takes apps in by itself.
+    register: Option<String>,
+    /// The server the sign-in is for, where a service has several behind one sign-in.
+    resource: Option<String>,
     scope: String,
 }
 
@@ -64,6 +91,10 @@ pub struct Tokens {
     refresh: Option<String>,
     /// In seconds since the epoch.
     expires_at: i64,
+    /// Which of the service's servers it is for, where it says so beside the tokens. That
+    /// goes into the integration's settings instead.
+    #[serde(skip)]
+    pub meant_for: Vec<String>,
 }
 
 impl Tokens {
@@ -73,6 +104,7 @@ impl Tokens {
             access: text("access_token")?,
             refresh: text("refresh_token"),
             expires_at: now() + body["expires_in"].as_i64().unwrap_or(3600).max(0),
+            meant_for: text("id_token").map(|token| audience(&token)).unwrap_or_default(),
         })
     }
 
@@ -81,63 +113,167 @@ impl Tokens {
     }
 }
 
+/// Who an ID token says it is for. It came from the service itself, over the connection that
+/// was asked for it, so its signature adds nothing here.
+fn audience(id_token: &str) -> Vec<String> {
+    let claims: Value = id_token
+        .split('.')
+        .nth(1)
+        .and_then(|part| URL_SAFE_NO_PAD.decode(part).ok())
+        .and_then(|json| serde_json::from_slice(&json).ok())
+        .unwrap_or_default();
+    match &claims["aud"] {
+        Value::String(one) => vec![one.clone()],
+        Value::Array(all) => all.iter().filter_map(|one| one.as_str().map(String::from)).collect(),
+        _ => Vec::new(),
+    }
+}
+
 impl Service {
     /// How to sign in to `provider` at `url`, or at its own cloud. `None` for a service
-    /// that takes only a token.
-    pub fn of(provider: Provider, url: Option<&str>) -> Option<Service> {
+    /// that takes only a token. `Err` says why it can't be done just now.
+    pub async fn find(provider: Provider, url: Option<&str>) -> Result<Option<Service>, String> {
+        let Some(service) = Service::of(provider, url) else {
+            return Ok(None);
+        };
+        // Atlassian says itself where its sign-in is, and may move it.
+        if provider == Provider::Jira {
+            let there = jira::sign_in().await?;
+            return Ok(Some(Service {
+                authorize: there.authorize,
+                token: there.token,
+                register: Some(there.register),
+                ..service
+            }));
+        }
+        Ok(Some(service))
+    }
+
+    fn of(provider: Provider, url: Option<&str>) -> Option<Service> {
         let url = url
             .map(|url| url.trim().trim_end_matches('/').to_string())
             .filter(|url| !url.is_empty());
         let at = |cloud: &str| url.clone().unwrap_or_else(|| cloud.to_string());
-        let (authorize, token, device, scope) = match provider {
+        let service = |authorize: &str, token: &str, scope: &str| Service {
+            provider,
+            url: url.clone(),
+            authorize: authorize.to_string(),
+            token: token.to_string(),
+            device: None,
+            register: None,
+            resource: None,
+            scope: scope.to_string(),
+        };
+        Some(match provider {
             Provider::Gitlab => {
                 let host = at("https://gitlab.com");
-                (
-                    format!("{host}/oauth/authorize"),
-                    format!("{host}/oauth/token"),
-                    None,
-                    "api".to_string(),
+                service(
+                    &format!("{host}/oauth/authorize"),
+                    &format!("{host}/oauth/token"),
+                    "api",
                 )
             }
-            Provider::Linear => (
-                "https://linear.app/oauth/authorize".to_string(),
-                "https://api.linear.app/oauth/token".to_string(),
-                None,
-                "read,write".to_string(),
+            Provider::Linear => service(
+                "https://linear.app/oauth/authorize",
+                "https://api.linear.app/oauth/token",
+                "read,write",
             ),
             Provider::AzureDevops => {
                 let microsoft = "https://login.microsoftonline.com/organizations/oauth2/v2.0";
-                (
-                    format!("{microsoft}/authorize"),
-                    format!("{microsoft}/token"),
-                    None,
-                    format!("{AZURE_DEVOPS}/vso.code_write {AZURE_DEVOPS}/vso.code_status offline_access"),
+                service(
+                    &format!("{microsoft}/authorize"),
+                    &format!("{microsoft}/token"),
+                    &format!("{AZURE_DEVOPS}/vso.code_write {AZURE_DEVOPS}/vso.code_status offline_access"),
                 )
             }
             Provider::Sentry => {
                 let host = at("https://sentry.io");
-                (
-                    String::new(),
-                    format!("{host}/oauth/token/"),
-                    Some(format!("{host}/oauth/device/code/")),
-                    "org:read project:read event:read".to_string(),
-                )
+                Service {
+                    device: Some(format!("{host}/oauth/device/code/")),
+                    ..service("", &format!("{host}/oauth/token/"), "org:read project:read event:read")
+                }
             }
-            _ => return None,
-        };
-        Some(Service {
-            provider,
-            url,
-            authorize,
-            token,
-            device,
-            scope,
+            Provider::Pagerduty => service(
+                "https://identity.pagerduty.com/oauth/authorize",
+                "https://identity.pagerduty.com/oauth/token",
+                "incidents.read services.read",
+            ),
+            Provider::Datadog => {
+                let site = at(datadog::USUAL_SITE);
+                let api = datadog::api_url(&site);
+                Service {
+                    register: Some(format!("{api}/api/v2/oauth2/register")),
+                    ..service(
+                        &format!("{site}/oauth2/v1/authorize"),
+                        &format!("{api}/api/v2/oauth2/token"),
+                        "monitors_read",
+                    )
+                }
+            }
+            // Its addresses are found when someone connects it.
+            Provider::Jira => Service {
+                resource: Some(jira::SERVER.to_string()),
+                ..service("", "", jira::SCOPES)
+            },
+            Provider::Github | Provider::Bitbucket => return None,
         })
     }
 
-    /// The app to sign in with: the one `given`, or else the one Tollgate has there. Its
-    /// app at a service's cloud is unknown to a server of someone's own.
-    pub fn client_id(&self, given: Option<&str>) -> Option<String> {
+    /// The service an integration's `settings` are signed in to, for renewing that.
+    fn kept(provider: Provider, settings: &Value) -> Option<Service> {
+        let service = Service::of(provider, settings["url"].as_str())?;
+        if provider == Provider::Jira {
+            let token = settings["token_url"].as_str().filter(|url| jira::is_atlassians(url))?;
+            return Some(Service {
+                token: token.to_string(),
+                ..service
+            });
+        }
+        Some(service)
+    }
+
+    /// Where its sign-in is renewed, for a service that says so itself.
+    pub fn renewed_at(&self) -> Option<&str> {
+        (self.provider == Provider::Jira).then_some(self.token.as_str())
+    }
+
+    /// Whether it takes Tollgate in by itself, so nobody needs an app's ID.
+    pub fn takes_apps_in(&self) -> bool {
+        self.register.is_some()
+    }
+
+    /// Tells the service about this Tollgate, and returns the ID it gets for sign-ins that
+    /// come back to `redirect_uri`.
+    pub async fn introduce(&self, redirect_uri: &str) -> Result<String, String> {
+        let mut about = json!({
+            "client_name": "Tollgate",
+            "redirect_uris": [redirect_uri],
+            "grant_types": ["authorization_code", "refresh_token"],
+        });
+        // Datadog takes every such app as one without a secret, and documents no more fields.
+        if self.provider != Provider::Datadog {
+            about["response_types"] = json!(["code"]);
+            about["token_endpoint_auth_method"] = json!("none");
+        }
+        let sent = request(self.register.as_deref().unwrap_or_default()).json(about).await;
+        let response = sent.map_err(|_| self.unanswered())?;
+        let body: Value = response.json().unwrap_or_default();
+        body["client_id"]
+            .as_str()
+            .filter(|id| response.successful() && is_client_id(id))
+            .map(String::from)
+            .ok_or_else(|| {
+                format!(
+                    "{} doesn't take Tollgate in just now. Try again in a moment, or connect it another way.",
+                    self.provider.label()
+                )
+            })
+    }
+
+    /// The app to sign in with from the page at `origin`: the one `given`, or else the one
+    /// Tollgate has there. Its app at a service's cloud is unknown to a server of someone's
+    /// own.
+    pub fn client_id(&self, given: Option<&str>, origin: &str) -> Option<String> {
         given
             .map(str::trim)
             .filter(|given| !given.is_empty())
@@ -148,7 +284,7 @@ impl Service {
                     Provider::Sentry => self.url.as_deref().is_none_or(|url| url == "https://sentry.io"),
                     _ => true,
                 };
-                registered_as(self.provider).filter(|_| cloud)
+                registered_as(self.provider, origin).filter(|_| cloud)
             })
     }
 
@@ -169,10 +305,15 @@ impl Service {
             ("code_challenge", challenge.as_str()),
             ("code_challenge_method", "S256"),
         ]
-        .iter()
+        .into_iter()
+        .chain(self.resource())
         .map(|(name, value)| format!("{name}={}", encode(value)))
         .collect();
         format!("{}?{}", self.authorize, query.join("&"))
+    }
+
+    fn resource(&self) -> Option<(&'static str, &str)> {
+        self.resource.as_deref().map(|resource| ("resource", resource))
     }
 
     /// Exchanges the one-time code the person came back with.
@@ -183,17 +324,14 @@ impl Service {
         verifier: &str,
         redirect_uri: &str,
     ) -> Result<Tokens, String> {
-        let sent = post(
-            &self.token,
-            [
-                ("grant_type", "authorization_code"),
-                ("client_id", client_id),
-                ("code", code),
-                ("code_verifier", verifier),
-                ("redirect_uri", redirect_uri),
-            ],
-        )
-        .await;
+        let form = [
+            ("grant_type", "authorization_code"),
+            ("client_id", client_id),
+            ("code", code),
+            ("code_verifier", verifier),
+            ("redirect_uri", redirect_uri),
+        ];
+        let sent = post(&self.token, form.into_iter().chain(self.resource())).await;
         let response = sent.map_err(|_| self.unanswered())?;
         let body: Value = response.json().unwrap_or_default();
         Tokens::read(&body)
@@ -264,28 +402,80 @@ impl Service {
     }
 }
 
-/// The services Tollgate has an app with at their own cloud.
-pub fn registered() -> Vec<Provider> {
-    BUILT_IN
+/// The services one press connects from the page at `origin`, with nothing to register.
+pub fn one_press(origin: &str) -> Vec<Provider> {
+    SIGNS_IN
         .into_iter()
-        .map(|(provider, _)| provider)
-        .filter(|provider| registered_as(*provider).is_some())
+        .filter(|provider| {
+            let takes_apps_in = matches!(provider, Provider::Jira | Provider::Datadog);
+            takes_apps_in || registered_as(*provider, origin).is_some()
+        })
         .collect()
 }
 
-fn registered_as(provider: Provider) -> Option<String> {
+fn registered_as(provider: Provider, origin: &str) -> Option<String> {
     let config = laravel::config().section::<Tollgate>().clone();
     let set = match provider {
         Provider::Gitlab => &config.gitlab_app_id,
         Provider::Linear => &config.linear_app_id,
         Provider::Sentry => &config.sentry_app_id,
         Provider::AzureDevops => &config.azure_devops_app_id,
+        Provider::Pagerduty => &config.pagerduty_app_id,
         _ => return None,
     };
     let built_in = BUILT_IN.iter().find(|(known, _)| *known == provider)?.1;
     set.clone()
         .filter(|id| is_client_id(id))
-        .or_else(|| built_in.map(String::from))
+        .or_else(|| built_in.filter(|_| fits(provider, origin)).map(String::from))
+}
+
+/// Whether the app Tollgate comes with at `provider` can send people back to `origin`. A
+/// service sends them only to the addresses it was told, and those are on their own computer.
+fn fits(provider: Provider, origin: &str) -> bool {
+    match provider {
+        // They allow a code there, and come back by themselves.
+        Provider::Sentry => true,
+        // These two ignore the port.
+        Provider::AzureDevops => origin.starts_with("http://localhost") && loopback(origin).is_some(),
+        Provider::Pagerduty => loopback(origin).is_some(),
+        _ => origin == USUAL,
+    }
+}
+
+/// The path that passes people on who come back to `127.0.0.1` but use Tollgate at
+/// `localhost`.
+pub const PASSED_ON: &str = "/integrations/back";
+pub const CALLBACK: &str = "/integrations/callback";
+
+/// Where `provider` sends someone back to who uses Tollgate at `origin`.
+///
+/// PagerDuty and Datadog accept `127.0.0.1` and refuse `localhost`, where a browser keeps a
+/// session of its own. So who uses Tollgate there comes back by way of [`PASSED_ON`].
+pub fn comes_back_to(provider: Provider, origin: &str) -> String {
+    let by_number = matches!(provider, Provider::Pagerduty | Provider::Datadog);
+    match loopback(origin).filter(|_| by_number && origin.starts_with("http://localhost")) {
+        Some(there) => format!("{there}{PASSED_ON}"),
+        None => format!("{origin}{CALLBACK}"),
+    }
+}
+
+/// [`comes_back_to`] for each service, which a person may have to tell it.
+pub fn all_come_back_to(origin: &str) -> BTreeMap<String, String> {
+    SIGNS_IN
+        .into_iter()
+        .map(|provider| {
+            let name = json!(provider).as_str().unwrap_or_default().to_string();
+            (name, comes_back_to(provider, origin))
+        })
+        .collect()
+}
+
+/// The same place on `127.0.0.1` as a page at `origin`, if that is on this computer.
+pub fn loopback(origin: &str) -> Option<String> {
+    let authority = origin.strip_prefix("http://")?;
+    let (host, port) = authority.split_once(':').unwrap_or((authority, "80"));
+    (matches!(host, "127.0.0.1" | "localhost") && port.parse::<u16>().is_ok())
+        .then(|| format!("http://127.0.0.1:{port}"))
 }
 
 /// Whether `text` is shaped like an app's ID.
@@ -370,10 +560,10 @@ enum Renewal {
 
 async fn renew(integration: &Integration, tokens: &Tokens) -> Renewal {
     let setting = |key: &str| integration.settings[key].as_str();
-    let (Some(refresh), Some(client_id), Some(at)) = (
+    let (Some(refresh), Some(client_id), Some(service)) = (
         tokens.refresh.as_deref(),
         setting("client_id"),
-        Service::of(integration.provider, setting("url")),
+        Service::kept(integration.provider, &integration.settings),
     ) else {
         return Renewal::Ended;
     };
@@ -386,7 +576,8 @@ async fn renew(integration: &Integration, tokens: &Tokens) -> Renewal {
     if let Some(redirect_uri) = setting("redirect_uri") {
         form.push(("redirect_uri", redirect_uri));
     }
-    let Ok(response) = post(&at.token, form).await else {
+    form.extend(service.resource());
+    let Ok(response) = post(&service.token, form).await else {
         return Renewal::Unanswered;
     };
     let body: Value = response.json().unwrap_or_default();
@@ -407,17 +598,16 @@ fn is_fresh(tokens: &Tokens) -> bool {
 }
 
 async fn post<'a>(address: &str, form: impl IntoIterator<Item = (&'a str, &'a str)>) -> laravel::Result<Response> {
-    let path = address
-        .find("://")
-        .and_then(|scheme| Some(scheme + 3 + address[scheme + 3..].find('/')?))
-        .unwrap_or(address.len());
     let form: Vec<(&str, &str)> = form.into_iter().collect();
-    Ok(client::base_url(&address[..path])
+    Ok(request(address).form(form).await?)
+}
+
+/// A request that posts to `address`, and to nowhere it might point on to.
+fn request(address: &str) -> PendingRequest {
+    client::post(address)
+        .configure_transport(no_redirects)
         .accept_json()
         .timeout(30.seconds())
-        .post(&address[path..])
-        .form(form)
-        .await?)
 }
 
 fn now() -> i64 {
@@ -433,4 +623,90 @@ fn encode(value: &str) -> String {
             _ => format!("%{b:02X}"),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_page_on_this_computer_is_returned_to_by_its_number() {
+        for (origin, there) in [
+            ("http://localhost:8000", "http://127.0.0.1:8000"),
+            ("http://127.0.0.1:3000", "http://127.0.0.1:3000"),
+            ("http://localhost", "http://127.0.0.1:80"),
+        ] {
+            assert_eq!(loopback(origin).as_deref(), Some(there));
+        }
+        for elsewhere in [
+            "https://localhost:8000",
+            "https://tollgate.example.com",
+            "http://localhost.evil.test:8000",
+            "http://localhost:8000@evil.test",
+            "http://127.0.0.1.evil.test",
+        ] {
+            assert_eq!(loopback(elsewhere), None, "{elsewhere}");
+        }
+    }
+
+    #[test]
+    fn people_come_back_to_where_they_were() {
+        let back = |provider, origin: &str| comes_back_to(provider, origin);
+        for origin in [
+            "http://localhost:8000",
+            "http://127.0.0.1:8000",
+            "https://tollgate.example.com",
+        ] {
+            assert_eq!(
+                back(Provider::Gitlab, origin),
+                format!("{origin}/integrations/callback")
+            );
+            assert_eq!(back(Provider::Jira, origin), format!("{origin}/integrations/callback"));
+        }
+        for provider in [Provider::Pagerduty, Provider::Datadog] {
+            for (origin, there) in [
+                ("http://localhost:8000", "http://127.0.0.1:8000/integrations/back"),
+                ("http://127.0.0.1:8000", "http://127.0.0.1:8000/integrations/callback"),
+                ("http://127.0.0.1", "http://127.0.0.1/integrations/callback"),
+                (
+                    "https://tollgate.example.com",
+                    "https://tollgate.example.com/integrations/callback",
+                ),
+            ] {
+                assert_eq!(back(provider, origin), there);
+            }
+        }
+    }
+
+    /// Where an app that Tollgate comes with doesn't fit, the person would be sent to an
+    /// error page. There the page asks for an app of their own instead.
+    #[test]
+    fn an_app_tollgate_comes_with_is_used_only_where_people_come_back_from() {
+        let fits_at = |origin: &str| -> Vec<Provider> {
+            BUILT_IN
+                .into_iter()
+                .map(|(provider, _)| provider)
+                .filter(|provider| fits(*provider, origin))
+                .collect()
+        };
+        use Provider::{AzureDevops, Gitlab, Linear, Pagerduty, Sentry};
+        assert_eq!(
+            fits_at("http://localhost:8000"),
+            [Gitlab, Linear, Sentry, AzureDevops, Pagerduty]
+        );
+        assert_eq!(fits_at("http://localhost:3000"), [Sentry, AzureDevops, Pagerduty]);
+        assert_eq!(fits_at("http://127.0.0.1:8000"), [Sentry, Pagerduty]);
+        assert_eq!(fits_at("https://tollgate.example.com"), [Sentry]);
+        assert_eq!(fits_at("http://localhost.evil.test"), [Sentry]);
+    }
+
+    #[test]
+    fn an_id_token_says_who_it_is_for() {
+        let token = |claims: Value| format!("e30.{}.x", URL_SAFE_NO_PAD.encode(claims.to_string()));
+        assert_eq!(audience(&token(json!({ "aud": "one" }))), ["one"]);
+        assert_eq!(audience(&token(json!({ "aud": ["one", 2, "two"] }))), ["one", "two"]);
+        for nothing in ["", "a.b.c", "one", &token(json!({}))] {
+            assert!(audience(nothing).is_empty(), "{nothing}");
+        }
+    }
 }

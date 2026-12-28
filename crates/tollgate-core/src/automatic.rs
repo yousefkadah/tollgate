@@ -376,6 +376,9 @@ impl Marked {
         if ticket.hidden {
             return Err(Held::HiddenText);
         }
+        if ticket.left_out {
+            return Err(Held::TextLeftOut);
+        }
         if ticket.empty {
             return Err(Held::Empty);
         }
@@ -408,6 +411,8 @@ pub struct Ticket<'a> {
     pub author: Author,
     /// Whether it hides text a reader wouldn't see.
     pub hidden: bool,
+    /// Whether the tracker left its text out, instead of saying that there is none.
+    pub left_out: bool,
     /// Whether nothing a reader would see is left.
     pub empty: bool,
 }
@@ -425,6 +430,8 @@ pub enum Held {
     UnknownAuthor,
     /// It hides text.
     HiddenText,
+    /// Its text is missing from what the tracker answered.
+    TextLeftOut,
     /// It says nothing.
     Empty,
     /// As many changes as the rules allow are under way.
@@ -453,6 +460,9 @@ impl fmt::Display for Held {
             }
             Held::HiddenText => {
                 f.write_str("It hides text a reader wouldn't see. Read what it hides, then start it yourself.")
+            }
+            Held::TextLeftOut => {
+                f.write_str("The tracker left out its text. Open it there, and describe the task yourself.")
             }
             Held::Empty => f.write_str("It says nothing an agent could work on."),
             Held::EnoughAtOnce { at_once: 1 } => {

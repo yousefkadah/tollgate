@@ -18,9 +18,10 @@ use serde_json::{Value, json};
 
 use crate::actions::{github_connection, journal, people, policy_repository, projects};
 use crate::integrations::accounts::{self, account_in, listed, together};
+use crate::integrations::mcp::Refusal;
 use crate::integrations::reach::{self, About, Problem, Reach};
 use crate::integrations::sign_in::{self, Service, Tokens};
-use crate::integrations::{Connection, TicketSource, sentry};
+use crate::integrations::{Connection, TicketSource, jira, pagerduty, sentry};
 use crate::models::{
     AgentRun, CodeHost, Integration, Organization, PolicyRepository, Project, Provider, TicketWatch, User,
 };
@@ -546,9 +547,8 @@ pub async fn check_due() -> laravel::Result<Checked> {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Attempt {
     asked: github_connection::Attempt,
-    pub provider: Provider,
-    /// The server's address, if it is one of their own or everyone has their own.
-    url: Option<String>,
+    /// Where they sign in, as it was when they started.
+    service: Service,
     client_id: String,
     verifier: String,
     redirect_uri: String,
@@ -572,30 +572,27 @@ pub struct Next {
 }
 
 impl Attempt {
-    /// Starts a sign-in to `service` from the page at `origin`.
+    /// Starts a sign-in to `service`, which sends the person back to `redirect_uri`.
     pub async fn begin(
         user: &User,
         organization: &Organization,
-        service: &Service,
+        service: Service,
         client_id: String,
-        origin: &str,
+        redirect_uri: String,
         integration_id: Option<u64>,
-    ) -> laravel::Result<Result<(Attempt, Next), String>> {
+    ) -> Result<(Attempt, Next), String> {
         let mut attempt = Attempt {
             asked: github_connection::Attempt::begin(user, organization),
-            provider: service.provider,
-            url: service.url.clone(),
+            service,
             client_id,
             verifier: str::random(64),
-            redirect_uri: format!("{origin}/integrations/callback"),
+            redirect_uri,
             device_code: None,
             integration_id,
         };
+        let service = &attempt.service;
         let next = if service.gives_codes() {
-            let given = match service.code(&attempt.client_id).await {
-                Ok(given) => given,
-                Err(problem) => return Ok(Err(problem)),
-            };
+            let given = service.code(&attempt.client_id).await?;
             attempt.device_code = Some(given.device_code);
             Next {
                 url: given.url,
@@ -614,7 +611,11 @@ impl Attempt {
                 every: None,
             }
         };
-        Ok(Ok((attempt, next)))
+        Ok((attempt, next))
+    }
+
+    pub fn provider(&self) -> Provider {
+        self.service.provider
     }
 
     pub fn organization_id(&self) -> u64 {
@@ -631,11 +632,6 @@ impl Attempt {
         self.asked.answered_by(Some(&self.asked.state), user, organization)
     }
 
-    fn service(&self) -> laravel::Result<Service> {
-        Service::of(self.provider, self.url.as_deref())
-            .ok_or_else(|| laravel::Error::msg("nobody signs in to that service"))
-    }
-
     /// Finishes with the `code` the service sent `user` back with, and returns what to tell
     /// them. `Err` says why nothing was connected.
     pub async fn exchange(
@@ -645,7 +641,7 @@ impl Attempt {
         code: &str,
     ) -> laravel::Result<Result<String, String>> {
         let tokens = self
-            .service()?
+            .service
             .exchange(&self.client_id, code, &self.verifier, &self.redirect_uri)
             .await;
         match tokens {
@@ -659,7 +655,7 @@ impl Attempt {
         let Some(device_code) = &self.device_code else {
             return Ok(Ok(false));
         };
-        Ok(match self.service()?.allowed(&self.client_id, device_code).await {
+        Ok(match self.service.allowed(&self.client_id, device_code).await {
             Ok(Some(tokens)) => self.keep(user, organization, tokens).await?.map(|_| true),
             Ok(None) => Ok(false),
             Err(problem) => Err(problem),
@@ -673,13 +669,24 @@ impl Attempt {
         organization: &Organization,
         tokens: Tokens,
     ) -> laravel::Result<Result<String, String>> {
-        let provider = self.provider;
+        let provider = self.provider();
         let mut settings = json!({
-            "url": self.url,
+            "url": self.service.url,
             "client_id": self.client_id,
             "redirect_uri": self.redirect_uri,
             "signed_in": true,
         });
+        match provider {
+            Provider::Jira => match self.site(&tokens.access).await {
+                Ok(site) => {
+                    settings["url"] = json!(site);
+                    settings["token_url"] = json!(self.service.renewed_at());
+                }
+                Err(problem) => return Ok(Err(problem)),
+            },
+            Provider::Pagerduty => settings["url"] = json!(pagerduty::region(&tokens.meant_for)),
+            _ => {}
+        }
         let mut connection = Connection::allowed(provider, &settings, tokens.access.clone());
         if provider == Provider::Sentry {
             // Sentry's sign-in is for one organization, which they chose there.
@@ -693,13 +700,7 @@ impl Attempt {
         }
         match reach::ask(&connection).await {
             Ok(reach) => note(&mut settings, &reach),
-            Err(problem) if problem.about == About::Token => {
-                return Ok(Err(format!(
-                    "{} signed you in, but doesn't let Tollgate do what it needs. Check that your account may, and \
-                     that the app was given the permissions.",
-                    provider.label()
-                )));
-            }
+            Err(problem) if problem.about == About::Token => return Ok(Err(kept_out(provider))),
             Err(problem) => return Ok(Err(problem.says)),
         }
         made(&mut settings);
@@ -716,4 +717,51 @@ impl Attempt {
             .map(|kept| kept.says())
             .map_err(|refused| refused.says()))
     }
+
+    /// The Jira site they let Tollgate use: the one they named, or the only one. `Err` says why
+    /// it is neither.
+    async fn site(&self, access: &str) -> Result<String, String> {
+        let sites = jira::sites(access).await.map_err(|refusal| match refusal {
+            Refusal::Unanswered => "Atlassian didn't say which Jira you use. Connect it again in a moment.".to_string(),
+            Refusal::NotAllowed | Refusal::Refused(_) => kept_out(Provider::Jira),
+        })?;
+        let named = |sites: &[String]| {
+            let hosts = sites.iter().map(|site| site.trim_start_matches("https://").to_string());
+            together(&hosts.collect::<Vec<_>>())
+        };
+        match (&self.service.url, sites.as_slice()) {
+            (_, []) => Err(
+                "Atlassian shows Tollgate no Jira for this account. Sign in there with the one that has your Jira."
+                    .to_string(),
+            ),
+            (Some(wanted), _) if sites.contains(wanted) => Ok(wanted.clone()),
+            (Some(wanted), _) => Err(format!(
+                "You let Tollgate use {}, not {}. Connect it again and choose that one there, or change the address \
+                 under Another way.",
+                named(&sites),
+                named(std::slice::from_ref(wanted))
+            )),
+            (None, [only]) => Ok(only.clone()),
+            (None, _) => Err(format!(
+                "You let Tollgate use several Jira sites: {}. Connect it again, and say which one under Another way.",
+                named(&sites)
+            )),
+        }
+    }
+}
+
+/// What to tell someone whom `provider` signed in and then didn't let Tollgate work for.
+fn kept_out(provider: Provider) -> String {
+    let check = match provider {
+        Provider::Jira => {
+            "Allow everything Atlassian's page asks for. If that doesn't help, someone switched off its server for AI \
+             tools (Rovo MCP) in your company's Atlassian settings. Then use a token, under Another way."
+        }
+        Provider::Datadog => "Check that your account may see monitors.",
+        _ => "Check that your account may, and that the app was given the permissions.",
+    };
+    format!(
+        "{} signed you in, but doesn't let Tollgate do what it needs. {check}",
+        provider.label()
+    )
 }

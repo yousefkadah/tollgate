@@ -26,17 +26,16 @@ import { Logo } from '../../components/logos';
 function Tile({
     provider,
     organization,
-    registered,
+    onePress,
     open,
 }: {
     provider: string;
     organization: number;
-    /** Whether Tollgate has an app there, so one press goes straight to it. */
-    registered: boolean;
+    onePress: boolean;
     open: (provider: string) => void;
 }) {
     const service = services[provider];
-    const { connect, busy, error } = useConnect({ provider, organization, registered, open });
+    const { connect, straight, busy, error } = useConnect({ provider, organization, onePress, open });
     return (
         <li className="group flex flex-col rounded-2xl border border-dashed border-muted/50 p-4 hover:border-solid hover:border-sign hover:bg-white">
             <div className="flex items-start gap-3">
@@ -54,7 +53,20 @@ function Tile({
                 </p>
             )}
             <div className="mt-auto flex items-center justify-between gap-3 pt-4">
-                <span className="text-xs text-muted">Not connected</span>
+                {straight ? (
+                    <button
+                        type="button"
+                        onClick={() => open(provider)}
+                        className="text-xs text-muted hover:text-sign hover:underline"
+                    >
+                        Another way
+                        <span className="sr-only"> to connect {service.name}</span>
+                    </button>
+                ) : (
+                    <span className="text-xs text-muted">
+                        {!service.signIn ? 'Needs a token' : !onePress && 'Set up once'}
+                    </span>
+                )}
                 <button
                     type="button"
                     onClick={() => void connect()}
@@ -63,7 +75,7 @@ function Tile({
                 >
                     {busy ? 'Opening…' : 'Connect'}
                     <span className="sr-only"> {service.name}</span>
-                    {service.app && !busy && <Icon name="arrow" className="size-3.5" />}
+                    {straight && !busy && <Icon name="arrow" className="size-3.5" />}
                 </button>
             </div>
         </li>
@@ -92,7 +104,8 @@ export default function Index({
     github_setups,
     adds_projects,
     without_account,
-    registered,
+    one_press,
+    comes_back_to,
 }: {
     organizations: Organization[];
     integrations: IntegrationRow[];
@@ -101,13 +114,16 @@ export default function Index({
     adds_projects: number[];
     /** Projects on a code host whose account is gone. */
     without_account: Waiting[];
-    /** The services Tollgate has an app with. */
-    registered: string[];
+    /** The services that know Tollgate, or take it in by themselves. */
+    one_press: string[];
+    /** Where each service sends people back to, for telling those that don't know Tollgate. */
+    comes_back_to: Record<string, string>;
 }) {
     const draft = useDraft('integration');
     const [chosen, setChosen] = useState(draft?.organization_id ?? organizations[0]?.id);
-    // GitHub needs no form filled in, unless it is a server of their own.
-    const oneClick = draft?.fields.provider === 'github' && !draft.fields.url;
+    // GitHub needs no form filled in.
+    const oneClick = draft?.fields.provider === 'github';
+    const server = oneClick ? draft?.fields.url : undefined;
     const [open, setOpen] = useState<{ provider: string; row?: IntegrationRow } | null>(
         draft && !oneClick ? { provider: draft.fields.provider } : null,
     );
@@ -129,8 +145,8 @@ export default function Index({
                 <div>
                     <h1 className="text-2xl font-semibold">Integrations</h1>
                     <p className="mt-1 max-w-2xl text-sm text-muted">
-                        Connect a service, and your projects can use it. You allow Tollgate there, and can take it back
-                        at any time.
+                        Press Connect, allow Tollgate there, and you come straight back. You can take it back at any
+                        time.
                     </p>
                 </div>
                 {organizations.length > 1 && (
@@ -168,6 +184,7 @@ export default function Index({
                                     key={`github-${chosen}`}
                                     organization={chosen}
                                     setup={setup}
+                                    at={server}
                                     byHand={() => show('github')}
                                 />
                             </section>
@@ -191,7 +208,7 @@ export default function Index({
                                             <Fragment key={id}>
                                                 <Connected
                                                     row={row}
-                                                    registered={registered.includes(provider)}
+                                                    onePress={one_press.includes(provider)}
                                                     addsProjects={adds_projects.includes(chosen)}
                                                     beside={there.length > 1}
                                                     open={show}
@@ -201,8 +218,9 @@ export default function Index({
                                                         provider={provider}
                                                         rows={there}
                                                         organization={chosen}
-                                                        registered={registered.includes(provider)}
+                                                        onePress={one_press.includes(provider)}
                                                         asked={provider === 'github' && oneClick}
+                                                        at={server}
                                                         open={show}
                                                     />
                                                 )}
@@ -229,6 +247,7 @@ export default function Index({
                                             key={`github-${chosen}`}
                                             organization={chosen}
                                             setup={undefined}
+                                            at={server}
                                             byHand={() => show('github')}
                                         />
                                     )}
@@ -244,7 +263,7 @@ export default function Index({
                                                         key={`${provider}-${chosen}`}
                                                         provider={provider}
                                                         organization={chosen}
-                                                        registered={registered.includes(provider)}
+                                                        onePress={one_press.includes(provider)}
                                                         open={show}
                                                     />
                                                 ))}
@@ -262,7 +281,8 @@ export default function Index({
                             organization={chosen}
                             row={opened ?? undefined}
                             beside={rows(open.provider).some((other) => other.id !== opened?.id)}
-                            registered={registered.includes(open.provider)}
+                            onePress={one_press.includes(open.provider)}
+                            comesBackTo={comes_back_to[open.provider]}
                             drafted={draft?.fields.provider === open.provider ? draft.fields : null}
                             close={() => setOpen(null)}
                         />

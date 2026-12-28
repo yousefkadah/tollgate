@@ -1,4 +1,5 @@
-//! PagerDuty: the incidents a service resolved, read with a read-only REST API key.
+//! PagerDuty: the incidents a service resolved, read by a sign-in or with a read-only REST
+//! API key.
 //!
 //! Only what a proposal may use is read from each incident: its ID, number, link, title,
 //! service name, urgency and times, and whether its first trigger came from a person or
@@ -12,6 +13,14 @@ use tollgate_core::improvement::{Incident, Opener};
 
 use super::{Connection, expect_success};
 use crate::models::Provider;
+
+/// PagerDuty's API for accounts in Europe. Everyone else's is the usual one.
+const IN_EUROPE: &str = "https://api.eu.pagerduty.com";
+
+/// The API that a sign-in is for, by the servers it names, if it isn't the usual one.
+pub fn region(meant_for: &[String]) -> Option<&'static str> {
+    meant_for.iter().any(|server| server == IN_EUROPE).then_some(IN_EUROPE)
+}
 
 /// How many days back resolved incidents are read.
 pub const DAYS: i64 = 14;

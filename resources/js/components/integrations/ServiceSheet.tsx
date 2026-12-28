@@ -8,6 +8,7 @@ import { Logo } from '../logos';
 import { Field, Step } from './fields';
 import SignIn from './SignIn';
 import { type IntegrationRow, services } from './services';
+import { canSignIn } from './ways';
 
 interface Connecting {
     provider: string;
@@ -22,13 +23,19 @@ interface Connecting {
 }
 
 /** Connects one service: by allowing Tollgate there where the service has that, else with a token. */
-export default function ServiceSheet({ registered, ...connecting }: Connecting & { registered: boolean }) {
+export default function ServiceSheet({
+    onePress,
+    comesBackTo,
+    ...connecting
+}: Connecting & { onePress: boolean; comesBackTo: string }) {
     const { provider, organization, row, beside, drafted, close } = connecting;
     const service = services[provider];
     const dialog = useRef<HTMLDialogElement>(null);
     const whose = row?.account && beside ? ` as ${row.account}` : '';
+    const settings = { ...row?.settings, ...drafted };
+    const signsIn = canSignIn(provider, settings);
     const [pasting, setPasting] = useState(
-        !service.app || Boolean(row?.has_token && !row.settings.signed_in && !row.settings.problem),
+        !signsIn || Boolean(row?.has_token && !row.settings.signed_in && !row.settings.problem),
     );
     useEffect(() => {
         const shown = dialog.current;
@@ -69,7 +76,7 @@ export default function ServiceSheet({ registered, ...connecting }: Connecting &
                 </header>
                 {pasting ? (
                     <TokenForm {...connecting}>
-                        {service.app && (
+                        {signsIn && (
                             <button
                                 type="button"
                                 onClick={() => setPasting(false)}
@@ -84,8 +91,9 @@ export default function ServiceSheet({ registered, ...connecting }: Connecting &
                         provider={provider}
                         organization={organization}
                         renews={row?.id}
-                        settings={{ ...row?.settings, ...drafted }}
-                        registered={registered}
+                        settings={settings}
+                        onePress={onePress}
+                        comesBackTo={comesBackTo}
                         drafted={drafted !== null}
                         byToken={() => setPasting(true)}
                     />

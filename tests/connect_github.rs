@@ -23,6 +23,7 @@ use laravel::time::ToSpan;
 use serde_json::Value;
 
 use common::member;
+use common::spans::Spans;
 
 const HOST: &str = "localhost:8000";
 
@@ -577,6 +578,278 @@ async fn an_app_for_a_github_organization_is_made_there(app: Application) -> lar
     for owner in ["acme/../../evil", "acme corp", "-acme", "acme?x=1", "a.b"] {
         begin(owner).await.assert_status(422);
     }
+    Ok(())
+}
+
+/// A company's own GitHub, which has its API elsewhere. `page` is the app's there, as it
+/// says itself.
+fn companys_own(api: &'static str, page: &'static str) -> HttpFake {
+    let key = private_key();
+    client::fake()
+        .with(
+            &format!("{api}/app-manifests/the-code/conversions"),
+            move |_: &Request| {
+                client::response().status(201).json(json!({
+                    "id": 12345,
+                    "slug": "tollgate-ab12cd",
+                    "pem": key,
+                    "html_url": page,
+                    "owner": { "login": "dev" },
+                }))
+            },
+        )
+        .with(
+            &format!("{api}/app/installations"),
+            json!([{
+                "id": 99,
+                "app_id": 12345,
+                "account": { "login": "dev" },
+                "repository_selection": "selected",
+                "html_url": format!("{}/settings/installations/99", origin(page)),
+                "suspended_at": null,
+            }]),
+        )
+        .with(
+            &format!("{api}/app/installations/99/access_tokens"),
+            json!({ "token": "ghs_installation" }),
+        )
+        // It shows nobody anything who isn't signed in.
+        .with(&format!("{api}/meta"), 401)
+        .prevent_stray_requests()
+}
+
+fn origin(page: &str) -> String {
+    page.split('/').take(3).collect::<Vec<_>>().join("/")
+}
+
+/// Presses Connect for the GitHub at `server`.
+async fn start_at(app: &Application, organization: &Organization, user: &User, server: &str) -> TestResponse {
+    app.post(app_path(organization))
+        .header("host", HOST)
+        .acting_as(user)
+        .json(json!({ "server": server }))
+        .await
+}
+
+fn code_for(started: &TestResponse) -> String {
+    started.assert_ok();
+    let answer = started.json();
+    let state = answer["url"].as_str().unwrap().split_once("?state=").unwrap().1;
+    format!("code=the-code&state={state}")
+}
+
+#[laravel::test(app = common::app)]
+async fn a_company_with_its_own_github_connects_it_the_same_way(app: Application) -> laravel::Result<()> {
+    for (typed, server, api, page) in [
+        (
+            "https://github.example.com/",
+            "https://github.example.com",
+            "github.example.com/api/v3",
+            "https://github.example.com/github-apps/tollgate-ab12cd",
+        ),
+        (
+            "https://acme.ghe.com",
+            "https://acme.ghe.com",
+            "api.acme.ghe.com",
+            "https://acme.ghe.com/apps/tollgate-ab12cd",
+        ),
+    ] {
+        let (organization, person) = alone().await?;
+        let http = companys_own(api, page);
+        let started = start_at(&app, &organization, &person, typed).await;
+        let query = code_for(&started);
+        let address = started.json()["url"].as_str().unwrap().to_string();
+        assert!(
+            address.starts_with(&format!("{server}/settings/apps/new?state=")),
+            "{address}"
+        );
+
+        // The key comes from that server, and nobody else is asked for it.
+        let choose = format!("{page}/installations/new");
+        come_back(&app, &started, &organization, &person, &query)
+            .await
+            .assert_redirect_to(&choose);
+        let waiting = app.get("/integrations").acting_as(&person).await;
+        waiting.assert_ok().assert_dont_see("PRIVATE KEY");
+        waiting.assert_inertia().equals("github_setups.0.install_url", choose);
+
+        app.get(installation_path(&organization))
+            .acting_as(&person)
+            .await
+            .assert_redirect_to("/integrations")
+            .assert_session_has("status", "GitHub is connected.");
+        let kept = integration(&organization).await?.expect("their GitHub is connected");
+        assert_eq!(kept.settings["url"], json!(server));
+        assert_eq!(
+            kept.settings["manage_url"],
+            json!(format!("{server}/settings/installations/99"))
+        );
+        assert_eq!(
+            kept.named(),
+            format!("dev on {}", server.trim_start_matches("https://"))
+        );
+        let connection = Connection::for_organization(organization.id, Provider::Github).await?;
+        assert_eq!(connection.api_url, format!("https://{api}"));
+        assert_eq!(setups().await?, 0);
+        http.assert_not_sent(|request| !request.url().starts_with(&format!("https://{api}/")));
+    }
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn an_app_is_only_made_at_a_servers_plain_address(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let github = Github::new();
+    for server in [
+        "http://github.example.com",
+        "github.example.com",
+        "https://",
+        "https://dev@github.example.com",
+        "https://github.example.com/acme",
+        "https://github.example.com?x=1",
+        "https://github.example.com#x",
+        "https://github.example.com\\@example.org",
+        "https://github example.com",
+        "https://github.example.com:port",
+        "https://github..example.com",
+        "javascript:alert(1)",
+    ] {
+        start_at(&app, &organization, &person, server)
+            .await
+            .assert_unprocessable()
+            .assert_invalid(&["server"]);
+    }
+    // Everyone's GitHub by its name is no server of their own.
+    for server in ["https://github.com", "https://GitHub.com/", " "] {
+        let started = start_at(&app, &organization, &person, server).await;
+        started.assert_ok();
+        let url = started.json()["url"].as_str().unwrap().to_string();
+        assert!(url.starts_with("https://github.com/settings/apps/new?state="), "{url}");
+    }
+    github.http.assert_nothing_sent();
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn no_app_is_made_at_a_github_tollgate_cant_reach(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    // The person's browser may reach it all the same.
+    let _http = client::fake()
+        .with("github.example.com/*", client::failed_connection())
+        .prevent_stray_requests();
+    start_at(&app, &organization, &person, "https://github.example.com")
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["server"])
+        .assert_see(OUT_OF_REACH);
+    Ok(())
+}
+
+const OUT_OF_REACH: &str = "Tollgate can't reach github.example.com from the computer it runs on. Check that computer's \
+                            connection, its VPN, and that it trusts the server's certificate.";
+
+#[laravel::test(app = common::app)]
+async fn a_github_that_falls_silent_meanwhile_leads_to_no_error_page(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let spans = Spans::default();
+    let _capture = spans.capture();
+    for (conversion, says) in [
+        (client::failed_connection(), OUT_OF_REACH),
+        // Something in front of it answers for it.
+        (
+            client::response()
+                .status(200)
+                .body("<h1>Sign in to the VPN</h1>")
+                .into(),
+            "GitHub did not hand over the app. Start again.",
+        ),
+    ] {
+        let _http = client::fake()
+            .with("github.example.com/api/v3/meta", 200)
+            .with("github.example.com/api/v3/app-manifests/*", conversion)
+            .prevent_stray_requests();
+        let started = start_at(&app, &organization, &person, "https://github.example.com").await;
+        come_back(&app, &started, &organization, &person, &code_for(&started))
+            .await
+            .assert_redirect_to("/integrations")
+            .assert_session_has("problem", says);
+        assert_eq!(setups().await?, 0);
+    }
+    let logged = spans.text();
+    assert!(logged.contains("github.example.com"), "the calls are traced");
+    assert!(!logged.contains("the-code"), "whoever has the code gets the app's key");
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn an_app_waits_while_its_github_doesnt_answer(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let http = companys_own(
+        "github.example.com/api/v3",
+        "https://github.example.com/github-apps/tollgate-ab12cd",
+    );
+    let started = start_at(&app, &organization, &person, "https://github.example.com").await;
+    come_back(&app, &started, &organization, &person, &code_for(&started)).await;
+    drop(http);
+
+    for answer in [client::failed_connection(), 503.into()] {
+        let _http = client::fake()
+            .with("github.example.com/*", answer)
+            .prevent_stray_requests();
+        app.get(installation_path(&organization))
+            .acting_as(&person)
+            .await
+            .assert_redirect_to("/integrations")
+            .assert_session_has(
+                "problem",
+                "github.example.com didn't say where the app is installed. Press \"I already chose them\" in a moment.",
+            );
+        assert_eq!(setups().await?, 1, "nothing has to be done again");
+    }
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn repositories_are_chosen_at_the_server_that_made_the_app(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    // It names a page of somebody else's.
+    let _http = companys_own(
+        "github.example.com/api/v3",
+        "https://example.org/github-apps/tollgate-ab12cd",
+    );
+    let started = start_at(&app, &organization, &person, "https://github.example.com").await;
+    come_back(&app, &started, &organization, &person, &code_for(&started))
+        .await
+        .assert_redirect_to("https://github.example.com/github-apps/tollgate-ab12cd/installations/new");
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn the_same_name_on_two_githubs_is_two_accounts(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let http = companys_own(
+        "github.example.com/api/v3",
+        "https://github.example.com/github-apps/tollgate-ab12cd",
+    );
+    let started = start_at(&app, &organization, &person, "https://github.example.com").await;
+    come_back(&app, &started, &organization, &person, &code_for(&started)).await;
+    assert_eq!(setups().await?, 1);
+    drop(http);
+
+    // Connecting dev on github.com doesn't settle the app made for dev on the company's.
+    let _github = Github::new();
+    let organization_id = organization.id.to_string();
+    app.post("/integrations")
+        .acting_as(&person)
+        .form([
+            ("organization_id", organization_id.as_str()),
+            ("provider", "github"),
+            ("token", "a-token"),
+        ])
+        .await
+        .assert_redirect();
+    assert!(integration(&organization).await?.is_some());
+    assert_eq!(setups().await?, 1);
     Ok(())
 }
 

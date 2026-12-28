@@ -1,8 +1,10 @@
 //! Acceptance: an answer from a code host connects it only for whoever started that
-//! connection, an app counts only on the account it was made on, and an account carries
-//! only the repositories it may.
+//! connection, an app counts only on the account it was made on, an account carries only
+//! the repositories it may, and a service names only its own pages for signing in.
 
-use tollgate_core::connect::{ANSWER_SECONDS, Account, Answer, Attempt, Mismatch, Repository, accept, carries, counts};
+use tollgate_core::connect::{
+    ANSWER_SECONDS, Account, Answer, Attempt, Mismatch, Repository, accept, carries, counts, is_at,
+};
 
 const ATTEMPT: Attempt<'static> = Attempt {
     state: "a-long-random-value",
@@ -120,4 +122,40 @@ fn nothing_is_carried_for_another_organization_or_on_another_host() {
         let elsewhere = Repository { host: "gitlab", ..SITE };
         assert_eq!(carries(&account, &elsewhere), Err(Mismatch::Host));
     }
+}
+
+#[test]
+fn a_service_names_only_pages_of_its_own() {
+    let own = |address: &str| is_at(address, "atlassian.com");
+    for address in [
+        "https://auth.atlassian.com/oauth/token",
+        "https://mcp.atlassian.com/v2/mcp",
+        "https://atlassian.com",
+        "https://a.b.atlassian.com/x?y=1#z",
+    ] {
+        assert!(own(address), "{address}");
+    }
+    for address in [
+        "http://auth.atlassian.com/oauth/token",
+        "https://atlassian.com.example.org/oauth/token",
+        "https://evilatlassian.com/oauth/token",
+        "https://.atlassian.com/oauth/token",
+        "https://a..atlassian.com/oauth/token",
+        "https://example.org/auth.atlassian.com",
+        "https://example.org?auth.atlassian.com",
+        "https://example.org#auth.atlassian.com",
+        "https://auth.atlassian.com@example.org/",
+        "https://example.org\\.atlassian.com/",
+        "https://auth.atlassian.com\\@example.org/",
+        "https://auth.atlassian.com:8443/oauth/token",
+        "https://AUTH.atlassian.com/oauth/token",
+        "https://auth.atlassian.com/a b",
+        "https://auth.atlassian.com/a\nb",
+        "https://\u{430}uth.atlassian.com/",
+        "https://",
+        "",
+    ] {
+        assert!(!own(address), "{address:?}");
+    }
+    assert!(!is_at("https://example.org/", ""));
 }

@@ -922,7 +922,7 @@ Autopilot refused the one agent a developer with a Claude plan and no API key ca
 
 ## 0069 Connect every service by going there, where it allows that
 
-**Decided:** December 2026. Changes 0062.
+**Decided:** December 2026. Changes 0062. Jira, PagerDuty and Datadog have changed since: see 0116.
 
 Only GitHub connected without a token. The owner asked that a person go to the service, allow Tollgate there and come back, with no token or key to copy. No other service makes an app on the spot, as GitHub does from a manifest. They have OAuth, where the vendor registers an app once and usually keeps a secret. Tollgate is open source and runs on people's own machines, so a secret in it would be no secret.
 
@@ -1813,3 +1813,42 @@ No dependency was added. The database has a table for the sessions, and a run re
 **Trade-off:** Claude Code can't try what it writes. A mistake that a test would have shown it at once now costs another attempt. A task that needs a command, such as one that adds a package, is still one for the terminal.
 
 See THREAT-MODEL.md, T64.
+
+## 0116 One press connects Jira, Datadog and a GitHub of one's own
+
+**Decided:** December 2026. Changes 0062 and 0069.
+
+The owner asked that no integration needs a token copied by hand: Tollgate opens the service, the person allows it there and comes back. 0069 had built that way and stopped a step short of it. A service has to know an app before anyone can allow it, and nobody had told any of them about Tollgate, so each person had to do that first. Jira, Datadog, PagerDuty and a GitHub of one's own took only a token.
+
+So we read again what each service asks of an app that can't keep a secret. Tollgate ships none, because in open source it would be no secret (0062).
+
+**Datadog takes such an app in by itself**, for the API that Tollgate already used. Its own command line signs in the same way. At each press Tollgate introduces itself there, gets an ID, and asks for one permission: to read monitors. Each of Datadog's sites is a world of its own, so the person presses the address they use. 0069 said that Datadog lets apps sign in only for AI tools, which was wrong.
+
+**Jira is asked through Atlassian's server for AI tools.** Atlassian's ordinary sign-in insists on a secret. This server takes an app in by itself, and what a person allows there works nowhere else. Tollgate has it do three things: search issues, read one, and comment on one. It asks for the permissions for these on Jira, and for none that deletes. A person with several Jira sites says which one. Without that, the only one counts, and never a guess.
+
+**What that server answers isn't documented, so nothing is guessed from it.** Who wrote an issue and what it hides decide whether a run may start by itself (0066). An issue whose title, text or state can't be read is refused, instead of being taken for an empty one. One that comes without its text starts no run, because an agent would get only its title. One that doesn't say who wrote it waits for a person. When someone connects, Tollgate searches once, and keeps nothing it couldn't read. Atlassian's users report that the server refuses some calls by mistake, so a question is asked again. A comment is asked for once, because it may be there in spite of the refusal.
+
+**PagerDuty signs people in without a secret too**, once somebody has told it about Tollgate, as at GitLab, Linear, Sentry and Azure DevOps (0069). It says itself which region an account is in, so nobody is asked.
+
+**A GitHub Enterprise server, and a company's address at ghe.com, make a private app like github.com does** (0062). The page asks for the address first. Tollgate first asks whether that server answers it, so that nobody makes an app whose key it can't collect. It keeps which GitHub made the app until its repositories are chosen, and signs in there with the app's own key.
+
+**Atlassian says where people sign in, and is believed only about its own servers.** The person logs in at one of these addresses, and what keeps them signed in is sent to another. The trust core's `connect::is_at` decides about each, also at every renewal.
+
+**One page passes people on from `127.0.0.1` to `localhost`.** PagerDuty and Datadog send people back only to the number, and a browser keeps another session there. The page hands the answer on as it came, on the same port, and does nothing else. It is the same server, and the answer is worth nothing without the session that asked for it. A Tollgate at `localhost` answers to `127.0.0.1` for this, in production too.
+
+**An ID that Tollgate comes with counts only where it fits.** Its owner can now register it once with GitLab, Linear, Sentry, PagerDuty and Azure DevOps, and then one press is enough there as well. PagerDuty reviews such an app first, and an administrator of each account installs it once. These services send people only to the addresses they were told. GitLab and Linear compare the port, so theirs fits `http://localhost:8000` alone. Anywhere else the page asks for an app of one's own, instead of sending the person to an error page. An operator's own `TOLLGATE_*_APP_ID` counts everywhere.
+
+**A press says where it leads.** With an arrow it goes straight to the service. Where something has to be set up or chosen first, the tile says so. A token still works everywhere, one press further away, also from the card of a connection that stopped. Whoever connected with one keeps it (STABLE.md), and Bitbucket, a Jira server of one's own and Datadog's sites for governments take nothing else.
+
+We decided against:
+
+- **A server of Tollgate's own that keeps the secrets, for now.** Bitbucket, Slack and Figma insist on one. Every sign-in would then pass through a server that somebody has to run, pay for and guard. That is a decision of its own.
+- **Linear through its server for AI tools.** It would work as with Jira. But Linear's ordinary sign-in needs no secret, only Tollgate registered there once, and its API is documented.
+
+**Tried only with stand-ins.** They answer as each service documents, and Atlassian's as its users report. Nobody has connected a real account this way yet. Until then we don't know whether Datadog takes in every app that asks, nor whether Atlassian's server still answers as reported. If one of them doesn't, the page says so, keeps nothing, and offers the token.
+
+No dependency was added. The database keeps the page of an app that a GitHub made.
+
+**Trade-off:** a signed-in Jira depends on a server that Atlassian can change, and that a company's administrator can switch off. On a server with an address of its own, that administrator has to allow the address first. A token goes to Jira's own API and depends on neither.
+
+See THREAT-MODEL.md, T38 and T65.

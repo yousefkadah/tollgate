@@ -20,13 +20,13 @@ const strong =
 /** One connected service: whose it is, which projects use it, and everything to do with it. */
 export default function Connected({
     row,
-    registered,
+    onePress,
     addsProjects,
     beside,
     open,
 }: {
     row: IntegrationRow;
-    registered: boolean;
+    onePress: boolean;
     addsProjects: boolean;
     /** Whether other accounts of the same service are connected. */
     beside: boolean;
@@ -38,7 +38,9 @@ export default function Connected({
     const named = beside && row.account !== null;
     const name = named ? `${service} as ${row.account}` : service;
     const problem = problemOf(row);
-    const { connect, error } = useConnect({ provider, organization, row, registered, open });
+    const { connect, straight, error } = useConnect({ provider, organization, row, onePress, open });
+    // What just went wrong says more than what did before.
+    const wrong = error ?? problem;
     const github = provider === 'github';
     const host = github || families[0].services.includes(provider);
     // GitHub's app has no token, and signs in with its own key.
@@ -82,9 +84,9 @@ export default function Connected({
                     </Link>
                 )}
             </div>
-            {(problem ?? error) && (
+            {wrong && (
                 <p role="alert" className="mt-4 text-sm text-stop">
-                    {problem ?? error}
+                    {wrong}
                 </p>
             )}
             <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
@@ -111,13 +113,19 @@ export default function Connected({
             <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-rule pt-4">
                 {problem &&
                     (github ? (
-                        <Connect organization={organization} label="Connect again" />
+                        <Connect organization={organization} label="Connect again" at={settings.url} />
                     ) : (
                         <button type="button" onClick={() => void connect()} className={strong}>
                             Connect again
                             <span className="sr-only"> {name}</span>
                         </button>
                     ))}
+                {problem && !github && straight && (
+                    <button type="button" onClick={() => open(provider, row)} className={plain}>
+                        Another way
+                        <span className="sr-only"> to connect {name}</span>
+                    </button>
+                )}
                 {settings.manage_url && (
                     <a href={settings.manage_url} className={plain}>
                         Change repositories
@@ -154,11 +162,11 @@ export default function Connected({
                     <Disconnect row={row} beside={beside} />
                 </span>
             </div>
-            {github && !byApp && !problem && !settings.url && (
+            {github && !byApp && !problem && (
                 <details className="mt-4 text-sm">
                     <summary className="cursor-pointer text-sign">Connect GitHub without a token</summary>
                     <div className="mt-3">
-                        <Connect organization={organization} label="Connect GitHub" />
+                        <Connect organization={organization} label="Connect GitHub" at={settings.url} />
                     </div>
                 </details>
             )}

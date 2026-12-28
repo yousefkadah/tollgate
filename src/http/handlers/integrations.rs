@@ -8,8 +8,7 @@ use crate::actions::github_connection;
 use crate::integrations::reach::{self, About};
 use crate::integrations::{accounts, datadog, sentry, sign_in};
 use crate::models::{
-    GithubAppSetup, Integration, IntegrationPolicy, Membership, Organization, OrganizationPolicy, Project, Provider,
-    User,
+    Integration, IntegrationPolicy, Membership, Organization, OrganizationPolicy, Project, Provider, User,
 };
 
 #[laravel::input]
@@ -58,7 +57,8 @@ pub fn names_an_organization(url: &str) -> bool {
         || url.ends_with(".visualstudio.com")
 }
 
-pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
+    let origin = request.origin();
     let mut managed = Vec::new();
     for membership in Membership::of(&user).await? {
         let organization = Organization::find_or_fail(membership.organization_id).await?;
@@ -68,13 +68,21 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     }
 
     let mut integrations = Vec::new();
-    let mut github_setups: Vec<GithubAppSetup> = Vec::new();
+    let mut github_setups = Vec::new();
     // Where this person may add a project from what they just connected.
     let mut adds_projects = Vec::new();
     // Whose account was disconnected, or never connected.
     let mut without_account = Vec::new();
     for organization in &managed {
-        github_setups.extend(github_connection::under_way(organization).await?);
+        if let Some(setup) = github_connection::under_way(organization).await? {
+            github_setups.push(json!({
+                "id": setup.id,
+                "organization_id": setup.organization_id,
+                "slug": setup.slug,
+                "owner": setup.owner,
+                "install_url": setup.install_url(),
+            }));
+        }
         if user.can(OrganizationPolicy::add_projects, organization).await?
             && organization.may_add_project(Source::CodeHost).await?.is_ok()
         {
@@ -117,8 +125,10 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             github_setups,
             adds_projects,
             without_account,
-            // The services Tollgate has an app with, so connecting them is one press.
-            registered => sign_in::registered(),
+            // The services Tollgate needs no app's ID for, so connecting them is one press.
+            one_press => sign_in::one_press(&origin),
+            // What to tell the others, where they ask for it.
+            comes_back_to => sign_in::all_come_back_to(&origin),
         },
     ))
 }

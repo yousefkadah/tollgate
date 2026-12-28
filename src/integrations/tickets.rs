@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use tollgate_core::hash::FieldHasher;
 use tollgate_core::ticket;
 
-use super::{Connection, TicketSource, expect_success};
+use super::{Connection, TicketSource, expect_success, jira};
 use crate::models::Provider;
 
 /// A ticket as the tracker returned it.
@@ -103,13 +103,7 @@ pub async fn fetch(connection: &Connection, reference: &str) -> laravel::Result<
         }
         Provider::Jira => {
             let key = key_reference(reference)?;
-            let response = connection
-                .api()
-                .get("/issue/{key}")
-                .url_parameters([("key", key.as_str())])
-                .query([("fields", "summary,description,reporter")])
-                .await?;
-            let issue: Value = expect_success(response, connection.provider, "show the issue")?.json()?;
+            let issue = jira::issue(connection, &key).await?;
             Ok(Ticket {
                 provider: connection.provider,
                 reference: key.clone(),
@@ -182,14 +176,7 @@ pub async fn comment(connection: &Connection, source: &TicketSource, message: &s
                 .json(json!({ "body": message }))
                 .await?
         }
-        Provider::Jira => {
-            connection
-                .api()
-                .post("/issue/{key}/comment")
-                .url_parameters([("key", source.reference.as_str())])
-                .json(json!({ "body": message }))
-                .await?
-        }
+        Provider::Jira => return jira::comment(connection, &source.reference, message).await,
         Provider::Linear => {
             let id = source
                 .internal_id

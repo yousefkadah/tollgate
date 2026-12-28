@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tollgate_core::automatic::{Author, Ticket as Seen};
 
 use super::tickets::{Ticket, is_key, is_repository, not_a_tracker, text};
-use super::{Connection, expect_success};
+use super::{Connection, expect_success, jira};
 use crate::models::Provider;
 
 /// The most tickets one check reads, oldest first.
@@ -25,6 +25,8 @@ pub struct MarkedIssue {
     pub labels: Vec<String>,
     pub open: bool,
     pub author: Author,
+    /// Whether the tracker left its text out, instead of saying that there is none.
+    pub left_out: bool,
 }
 
 impl MarkedIssue {
@@ -35,6 +37,7 @@ impl MarkedIssue {
             open: self.open,
             author: self.author,
             hidden: !self.ticket.source().hidden.is_empty(),
+            left_out: self.left_out,
             empty: self.ticket.agent_text().is_empty(),
         }
     }
@@ -110,6 +113,7 @@ async fn from_github(connection: &Connection, place: &str, labels: &[&str]) -> l
                 (Some(_), Some(_)) => Author::Outsider,
                 _ => Author::Unknown,
             },
+            left_out: false,
         })
         .collect())
 }
@@ -157,6 +161,7 @@ async fn from_gitlab(connection: &Connection, place: &str, labels: &[&str]) -> l
             labels: names(&issue["labels"]),
             open: issue["state"] == "opened",
             author,
+            left_out: false,
         });
     }
     Ok(marked)
@@ -196,23 +201,9 @@ async fn from_jira(connection: &Connection, place: &str, labels: &[&str]) -> lar
     wanted.extend(labels.iter().map(|label| format!("labels = \"{label}\"")));
     wanted.push("statusCategory != Done".to_string());
     let jql = format!("{} ORDER BY created ASC", wanted.join(" AND "));
-    // Jira Cloud, which signs in with an email address, has replaced the older search.
-    let path = if connection.email.is_some() {
-        "/search/jql"
-    } else {
-        "/search"
-    };
-    let response = connection
-        .api()
-        .get(path)
-        .query([
-            ("jql", jql.as_str()),
-            ("fields", "summary,description,reporter,labels,status"),
-            ("maxResults", &LISTED.to_string()),
-        ])
-        .await?;
-    let found: Value = expect_success(response, connection.provider, "search the issues")?.json()?;
-    Ok(items(&found["issues"])
+    let found = jira::search(connection, &jql, LISTED).await?;
+    Ok(found
+        .iter()
         .map(|issue| {
             let fields = &issue["fields"];
             let key = text(&issue["key"]);
@@ -237,6 +228,7 @@ async fn from_jira(connection: &Connection, place: &str, labels: &[&str]) -> lar
                     Some("customer" | "app") => Author::Outsider,
                     _ => Author::Unknown,
                 },
+                left_out: jira::leaves_out_the_text(connection, issue),
             }
         })
         .collect())
@@ -292,6 +284,7 @@ async fn from_linear(connection: &Connection, place: &str, labels: &[&str]) -> l
                 _ if issue["creator"].is_null() => Author::Unknown,
                 _ => Author::Outsider,
             },
+            left_out: false,
         })
         .collect())
 }

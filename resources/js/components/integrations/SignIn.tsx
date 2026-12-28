@@ -7,6 +7,7 @@ import DraftNote from '../helper/DraftNote';
 import { Icon } from '../icons';
 import { Field, Step } from './fields';
 import { type IntegrationRow, services } from './services';
+import { isOwnServer } from './ways';
 
 interface Next {
     url: string;
@@ -107,38 +108,104 @@ function Allow({ name, next, again }: { name: string; next: Next; again: () => v
     );
 }
 
-/** Goes to the service, where the person allows Tollgate. There is no token to copy. */
-export default function SignIn({
-    provider,
-    organization,
-    renews,
-    settings,
-    registered,
-    drafted,
-    byToken,
-}: {
+interface Asking {
     provider: string;
     organization: number;
     /** The connection it renews. */
     renews: number | undefined;
     settings: Partial<IntegrationRow['settings']>;
-    /** Whether Tollgate has an app at the service's own cloud. */
-    registered: boolean;
+    /** Whether the service's own cloud knows Tollgate, or takes it in by itself. */
+    onePress: boolean;
+    /** Where the service sends the person back to. */
+    comesBackTo: string;
     drafted: boolean;
     byToken: () => void;
-}) {
-    const service = services[provider];
-    const { app, address: asks, name } = service;
+}
+
+/** Goes to the service, where the person allows Tollgate. There is no token to copy. */
+export default function SignIn(asking: Asking) {
+    return services[asking.provider].signIn?.sites ? <Sites {...asking} /> : <Steps {...asking} />;
+}
+
+/** The service's sites. Pressing one goes there. */
+function Sites({ provider, organization, renews, settings, drafted, byToken }: Asking) {
+    const { name, signIn: how } = services[provider];
+    const [going, setGoing] = useState<string | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    const go = async (url: string) => {
+        setGoing(url);
+        setError(null);
+        try {
+            await signIn(organization, provider, { url, integration_id: renews });
+        } catch (problem) {
+            setError(words(problem));
+        }
+        setGoing(null);
+    };
+    return (
+        <div className="flex flex-1 flex-col">
+            <div className="flex-1 space-y-5 p-5">
+                {drafted && <DraftNote next={`Press the address you use for ${name}.`} />}
+                <div>
+                    <h3 className="font-medium">Which address do you use for {name}?</h3>
+                    <p className="mt-1 text-sm text-muted">
+                        Press it, and you go there. You allow Tollgate to read, and come straight back.
+                    </p>
+                </div>
+                <ul className="grid gap-2.5 sm:grid-cols-2">
+                    {how?.sites?.map((site) => {
+                        const used = settings.url === site.url;
+                        return (
+                            <li key={site.url}>
+                                <button
+                                    type="button"
+                                    onClick={() => void go(site.url)}
+                                    disabled={going !== null}
+                                    className={`flex w-full items-center justify-between gap-3 rounded-xl border bg-white px-4 py-3 text-left hover:border-sign hover:bg-tint/60 disabled:opacity-60 ${used ? 'border-sign' : 'border-rule'}`}
+                                >
+                                    <span className="min-w-0 flex-1">
+                                        <span className="block text-sm font-medium">{site.name}</span>
+                                        <span className="block text-xs break-all text-muted">
+                                            {site.url.replace('https://', '')}
+                                        </span>
+                                    </span>
+                                    <Icon name="arrow" className="size-4 text-sign" />
+                                </button>
+                            </li>
+                        );
+                    })}
+                </ul>
+                {error && (
+                    <p role="alert" className="text-sm text-stop">
+                        {error}
+                    </p>
+                )}
+            </div>
+            <footer className="sticky bottom-0 border-t border-rule bg-white p-5">
+                <button type="button" onClick={byToken} className="text-sm text-muted hover:text-sign hover:underline">
+                    Use keys instead
+                </button>
+            </footer>
+        </div>
+    );
+}
+
+/** What has to be said or set up first, if anything, and the button that goes there. */
+function Steps({ provider, organization, renews, settings, onePress, comesBackTo, drafted, byToken }: Asking) {
+    const { signIn: how, address: asks, name } = services[provider];
     const [address, setAddress] = useState(settings.url ?? '');
     const [clientId, setClientId] = useState(settings.client_id ?? '');
     const [next, setNext] = useState<Next | null>(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    if (!app) return null;
+    if (!how) return null;
 
-    const everyone = asks?.everyone ?? false;
+    const there = how.on ?? name;
+    const everyone = Boolean(asks?.everyone && !asks.found);
+    // Someone with several sites says which. The sign-in finds the only one by itself.
+    const several = Boolean(asks?.everyone && asks.found);
     // Tollgate's app at a service's cloud is unknown to a server of someone's own.
-    const needsApp = !registered || (!everyone && address.trim() !== '');
+    const app = !onePress || isOwnServer(provider, address) ? how.app : undefined;
     const go = async (event: FormEvent) => {
         event.preventDefault();
         setBusy(true);
@@ -146,7 +213,7 @@ export default function SignIn({
         try {
             const started = await signIn(organization, provider, {
                 url: address.trim() || undefined,
-                client_id: needsApp ? clientId.trim() : undefined,
+                client_id: app ? clientId.trim() : undefined,
                 integration_id: renews,
             });
             if (started.code) setNext(started);
@@ -168,20 +235,21 @@ export default function SignIn({
             inputMode="url"
             autoComplete="off"
             required={everyone}
+            hint={several ? 'Leave it empty if you have only one.' : undefined}
         />
     );
-    const first = everyone ? 2 : 1;
+    const first = everyone || several ? 2 : 1;
     return (
         <form onSubmit={(event) => void go(event)} className="flex flex-1 flex-col">
             <div className="flex-1 space-y-6 p-5">
-                {drafted && <DraftNote next={`Check it, then press Continue on ${name}.`} />}
+                {drafted && <DraftNote next={`Check it, then press Continue on ${there}.`} />}
                 <ol className="space-y-6">
-                    {everyone && (
-                        <Step number={1} title="Where is it?">
+                    {(everyone || several) && (
+                        <Step number={1} title={several ? `Which ${name}?` : 'Where is it?'}>
                             {place}
                         </Step>
                     )}
-                    {needsApp && (
+                    {app && (
                         <>
                             <Step number={first} title={`Tell ${name} about your Tollgate, once`}>
                                 <p className="text-sm text-muted">{app.how}</p>
@@ -196,12 +264,7 @@ export default function SignIn({
                                 </a>
                                 <ul className="divide-y divide-rule rounded-xl border border-rule bg-white">
                                     <Copied label="Name" value="Tollgate" />
-                                    {!app.code && (
-                                        <Copied
-                                            label="Address to come back to"
-                                            value={`${window.location.origin}/integrations/callback`}
-                                        />
-                                    )}
+                                    {!how.code && <Copied label="Address to come back to" value={comesBackTo} />}
                                     <Copied label="Permissions" value={app.permissions} />
                                 </ul>
                             </Step>
@@ -220,11 +283,11 @@ export default function SignIn({
                         </>
                     )}
                     <Step
-                        number={first + (needsApp ? 2 : 0)}
-                        title={app.code ? `Allow Tollgate on ${name}` : `Allow Tollgate on ${name}, and come back`}
+                        number={first + (app ? 2 : 0)}
+                        title={how.code ? `Allow Tollgate on ${there}` : `Allow Tollgate on ${there}, and come back`}
                     >
                         <p className="text-sm text-muted">
-                            {name} asks you to log in and say yes. There is no token to copy, and you can take it back
+                            {there} asks you to log in and say yes. There is no token to copy, and you can take it back
                             there at any time.
                         </p>
                         {error && (
@@ -234,7 +297,7 @@ export default function SignIn({
                         )}
                     </Step>
                 </ol>
-                {asks && !everyone && (
+                {asks && !asks.everyone && !asks.found && (
                     <details open={address !== ''} className="rounded-xl border border-rule bg-white p-4">
                         <summary className="cursor-pointer text-sm font-medium">You run your own server</summary>
                         <div className="mt-4">{place}</div>
@@ -247,7 +310,7 @@ export default function SignIn({
                     disabled={busy}
                     className="inline-flex items-center gap-2 rounded-lg bg-sign px-6 py-2.5 font-medium text-white hover:bg-sign-deep disabled:opacity-60"
                 >
-                    {busy ? `Opening ${name}…` : `Continue on ${name}`}
+                    {busy ? `Opening ${there}…` : `Continue on ${there}`}
                     {!busy && <Icon name="arrow" className="size-4" />}
                 </button>
                 <button type="button" onClick={byToken} className="text-sm text-muted hover:text-sign hover:underline">

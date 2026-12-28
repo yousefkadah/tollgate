@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tollgate_core::connect::{self, Answer};
 
-use crate::actions::connections::{self, Answered, Kept, NotKept, Place};
-use crate::integrations::github_app::{self, MadeApp};
+use crate::actions::connections::{self, Answered, Kept, Place};
+use crate::integrations::github_app::{self, GITHUB, MadeApp};
 use crate::models::{GithubAppSetup, Integration, Organization, Provider, User};
 
 /// A connection under way, kept in the person's session.
@@ -71,6 +71,7 @@ pub async fn give_up(organization: &Organization) -> laravel::Result<()> {
 pub async fn give_up_for(connection: &Integration) -> laravel::Result<()> {
     let under_way = GithubAppSetup::first_where(GithubAppSetup::organization_id.eq(connection.organization_id)).await?;
     if let Some(setup) = under_way
+        && connection.server() == setup.server()
         && connection
             .account()
             .is_none_or(|account| account.eq_ignore_ascii_case(&setup.owner))
@@ -88,6 +89,7 @@ pub async fn keep(organization: &Organization, app: MadeApp) -> laravel::Result<
         app_id: app.id,
         slug: app.slug,
         owner: app.owner,
+        page_url: app.page_url,
         private_key: app.private_key,
     })
     .await
@@ -99,12 +101,22 @@ pub async fn finish(
     organization: &Organization,
     by: &User,
     setup: GithubAppSetup,
-) -> laravel::Result<Result<Option<Kept>, NotKept>> {
+) -> laravel::Result<Result<Option<Kept>, String>> {
     let key = setup.private_key.to_string();
-    let Some(installation) = github_app::installation(&setup.app_id, &setup.owner, &key).await? else {
-        return Ok(Ok(None));
+    let server = setup.server();
+    let installation = match github_app::installation(&server, &setup.app_id, &setup.owner, &key).await {
+        Ok(Some(installation)) => installation,
+        Ok(None) => return Ok(Ok(None)),
+        Err(error) => {
+            tracing::warn!(%error, "a GitHub didn't say where its app is installed");
+            return Ok(Err(format!(
+                "{} didn't say where the app is installed. Press \"I already chose them\" in a moment.",
+                github_app::host_of(&server)
+            )));
+        }
     };
     let settings = json!({
+        "url": (server != GITHUB).then_some(server),
         "app_id": setup.app_id,
         "installation_id": installation.id,
         "app_slug": setup.slug,
@@ -121,5 +133,5 @@ pub async fn finish(
     if kept.is_ok() {
         setup.delete().await?;
     }
-    Ok(kept.map(Some))
+    Ok(kept.map(Some).map_err(|refused| refused.says()))
 }

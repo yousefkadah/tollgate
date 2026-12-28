@@ -2,7 +2,8 @@
 //! ten minutes, buys an installation token that expires within the hour and reaches only
 //! the repositories the App is installed on. The private key never leaves this process.
 //!
-//! The one-click connection has GitHub make that App itself, from a manifest.
+//! The one-click connection has GitHub make that App itself, from a manifest: github.com, or
+//! the GitHub a company has of its own.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -16,7 +17,7 @@ use laravel::str;
 use serde_json::{Value, json};
 use tollgate_core::connect;
 
-use super::expect_success;
+use super::{expect_success, no_redirects};
 use crate::models::Provider;
 
 /// The JWT that identifies the App itself, issued at `now` (seconds since the epoch).
@@ -56,8 +57,27 @@ pub async fn installation_token(
         .ok_or_else(|| laravel::Error::msg("GitHub returned no installation token"))
 }
 
-/// GitHub's own API. A GitHub Enterprise server has another.
-pub const API: &str = "https://api.github.com";
+/// The GitHub everyone shares.
+pub const GITHUB: &str = "https://github.com";
+
+/// The API of the GitHub at `server`: everyone's, one GitHub runs for a company at
+/// `ghe.com`, or a server the company runs itself.
+pub fn api_of(server: &str) -> String {
+    if is_run_by_github(server) {
+        format!("https://api.{}", host_of(server))
+    } else {
+        format!("{server}/api/v3")
+    }
+}
+
+/// What people call the GitHub at `server`: its address without the front.
+pub fn host_of(server: &str) -> &str {
+    server.trim_start_matches("https://")
+}
+
+fn is_run_by_github(server: &str) -> bool {
+    server == GITHUB || server.ends_with(".ghe.com")
+}
 
 /// An app GitHub just made, with the key that signs in as it. GitHub shows the key once.
 pub struct MadeApp {
@@ -65,6 +85,8 @@ pub struct MadeApp {
     pub slug: String,
     /// The account it was made on.
     pub owner: String,
+    /// Its own page there.
+    pub page_url: String,
     pub private_key: String,
 }
 
@@ -87,17 +109,24 @@ pub fn is_login(owner: &str) -> bool {
         && !owner.ends_with('-')
 }
 
-/// GitHub's page that makes an app from a manifest: for the person, or for `owner`.
-pub fn new_app_url(owner: Option<&str>, state: &str) -> String {
+/// The page at `server` that makes an app from a manifest: for the person, or for `owner`.
+pub fn new_app_url(server: &str, owner: Option<&str>, state: &str) -> String {
     match owner {
-        Some(owner) => format!("https://github.com/organizations/{owner}/settings/apps/new?state={state}"),
-        None => format!("https://github.com/settings/apps/new?state={state}"),
+        Some(owner) => format!("{server}/organizations/{owner}/settings/apps/new?state={state}"),
+        None => format!("{server}/settings/apps/new?state={state}"),
     }
 }
 
-/// The page where the person chooses the repositories an app may use.
-pub fn install_url(slug: &str) -> String {
-    format!("https://github.com/apps/{slug}/installations/new")
+/// The page of the app `slug` at `server`, which `named` is if it is one: the person is
+/// sent there, so what the server says counts only in the two forms GitHub has.
+fn page_url(server: &str, slug: &str, named: Option<&str>) -> String {
+    let [shared, own] = ["apps", "github-apps"].map(|place| format!("{server}/{place}/{slug}"));
+    match named {
+        Some(named) if named == shared => shared,
+        Some(named) if named == own => own,
+        _ if is_run_by_github(server) => shared,
+        _ => own,
+    }
 }
 
 /// What Tollgate asks GitHub for. `here` is the organization's address in this Tollgate,
@@ -129,40 +158,74 @@ pub fn manifest(here: &str) -> Value {
     })
 }
 
-/// Exchanges GitHub's code for the app it made. `None` when GitHub doesn't know the code:
-/// it works once, for an hour. The app's other secrets are not kept, since nothing uses them.
-pub async fn collect(code: &str) -> laravel::Result<Option<MadeApp>> {
-    let response = client::base_url(API)
+/// Whether the GitHub at `server` answers at all. One that shows nobody anything who isn't
+/// signed in does too.
+pub async fn answers(server: &str) -> bool {
+    let asked = client::base_url(api_of(server))
+        .configure_transport(no_redirects)
+        .timeout(10.seconds())
+        .get("/meta");
+    asked.await.is_ok()
+}
+
+/// What to tell someone whose browser reaches the GitHub at `server`, and whose Tollgate
+/// doesn't.
+pub fn out_of_reach(server: &str) -> String {
+    format!(
+        "Tollgate can't reach {} from the computer it runs on. Check that computer's connection, its VPN, and that it \
+         trusts the server's certificate.",
+        host_of(server)
+    )
+}
+
+/// Exchanges the code of the GitHub at `server` for the app it made. `Err` says why there is
+/// none: the code works once, for an hour. The app's other secrets are not kept, since
+/// nothing uses them.
+pub async fn collect(server: &str, code: &str) -> Result<MadeApp, String> {
+    let response = client::base_url(api_of(server))
+        .configure_transport(no_redirects)
         .timeout(30.seconds())
         .header("accept", "application/vnd.github+json")
         .header("x-github-api-version", "2022-11-28")
         .post("/app-manifests/{code}/conversions")
         .url_parameters([("code", code)])
-        .await?;
-    if !response.successful() {
-        return Ok(None);
-    }
-    let body: Value = response.json()?;
+        // Whoever has the code gets the app's key.
+        .redact_url()
+        .await
+        .map_err(|_| out_of_reach(server))?;
+    let body: Value = response
+        .json()
+        .ok()
+        .filter(|_| response.successful())
+        .unwrap_or_default();
     let text = |key: &str| body[key].as_str().unwrap_or_default().to_string();
     let owner = body["owner"]["login"].as_str().unwrap_or_default().to_string();
     let (id, slug, private_key) = (body["id"].as_u64(), text("slug"), text("pem"));
     // The slug becomes part of an address the person is sent to.
     let readable = !slug.is_empty() && slug.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
-    Ok(match id {
-        Some(id) if readable && !owner.is_empty() && parse_key(&private_key).is_ok() => Some(MadeApp {
+    match id {
+        Some(id) if readable && !owner.is_empty() && parse_key(&private_key).is_ok() => Ok(MadeApp {
             id: id.to_string(),
+            page_url: page_url(server, &slug, body["html_url"].as_str()),
             slug,
             owner,
             private_key,
         }),
-        _ => None,
-    })
+        _ => Err("GitHub did not hand over the app. Start again.".to_string()),
+    }
 }
 
-/// Where the app is installed on `owner`, the account it was made on, asked as the app
-/// itself.
-pub async fn installation(app_id: &str, owner: &str, private_key_pem: &str) -> laravel::Result<Option<Installation>> {
-    let response = as_app(API, app_id, private_key_pem)?.get("/app/installations").await?;
+/// Where the app is installed on `owner`, the account at `server` it was made on, asked as
+/// the app itself.
+pub async fn installation(
+    server: &str,
+    app_id: &str,
+    owner: &str,
+    private_key_pem: &str,
+) -> laravel::Result<Option<Installation>> {
+    let response = as_app(&api_of(server), app_id, private_key_pem)?
+        .get("/app/installations")
+        .await?;
     let found: Vec<Value> = expect_success(response, Provider::Github, "say where the app is installed")?.json()?;
     Ok(found.iter().find_map(|installation| {
         let suspended = !installation["suspended_at"].is_null();
@@ -175,7 +238,7 @@ pub async fn installation(app_id: &str, owner: &str, private_key_pem: &str) -> l
             repositories: installation["repository_selection"].as_str()?.to_string(),
             manage_url: installation["html_url"]
                 .as_str()
-                .filter(|url| url.starts_with("https://github.com/"))
+                .filter(|url| url.starts_with(&format!("{server}/")))
                 .map(String::from),
         })
     }))

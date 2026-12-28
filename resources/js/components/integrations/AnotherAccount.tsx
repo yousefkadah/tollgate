@@ -5,7 +5,7 @@ import { Icon } from '../icons';
 import { Logo } from '../logos';
 import { ProjectName } from '../projects/Mark';
 import { together } from './accounts';
-import { Connect } from './GitHubCard';
+import { Connect, Profile } from './GitHubCard';
 import { type IntegrationRow, services } from './services';
 import { useConnect } from './useConnect';
 
@@ -50,22 +50,25 @@ export default function AnotherAccount({
     provider,
     rows,
     organization,
-    registered,
+    onePress,
     asked,
+    at,
     open,
 }: {
     provider: string;
     /** The accounts connected there. */
     rows: IntegrationRow[];
     organization: number;
-    registered: boolean;
+    onePress: boolean;
     /** Whether the setup helper led here. */
     asked: boolean;
+    /** The GitHub server it filled in. */
+    at?: string;
     open: (provider: string) => void;
 }) {
     const [shown, setShown] = useState(asked);
     const { name } = services[provider];
-    const { connect, busy, error } = useConnect({ provider, organization, registered, open });
+    const { connect, straight, busy, error } = useConnect({ provider, organization, onePress, open });
     const named = rows.map((row) => row.account).filter((account) => account !== null);
     const those = named.length === rows.length ? together(named) : 'What is connected';
     const github = provider === 'github';
@@ -125,25 +128,7 @@ export default function AnotherAccount({
                     The projects you add from it
                 </Lane>
             </ul>
-            {github && (
-                <p className="mt-4 flex gap-2.5 text-sm">
-                    <Icon name="people" className="mt-0.5 size-4 shrink-0 text-sign" />
-                    <span>
-                        GitHub connects the account{' '}
-                        <a
-                            href="https://github.com/settings/profile"
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-sign hover:underline"
-                        >
-                            this browser is logged in with
-                        </a>
-                        . For another login, switch to it there first. For an organization you own, stay logged in and
-                        give its name below.
-                    </span>
-                </p>
-            )}
-            {!github && services[provider].app && (
+            {!github && services[provider].signIn && (
                 <p className="mt-4 text-sm text-muted">
                     {name} connects the account this browser is logged in with there. For another login, switch to it
                     first.
@@ -152,13 +137,28 @@ export default function AnotherAccount({
             <div className="mt-5 flex flex-wrap items-end justify-between gap-x-5 gap-y-3">
                 {github ? (
                     <>
-                        <Connect organization={organization} label="Connect the account" />
+                        <Connect
+                            organization={organization}
+                            label="Connect the account"
+                            at={at}
+                            note={(there) => (
+                                <p className="mb-4 flex gap-2.5 text-sm">
+                                    <Icon name="people" className="mt-0.5 size-4 shrink-0 text-sign" />
+                                    <span>
+                                        GitHub connects the account{' '}
+                                        <Profile at={there}>this browser is logged in with</Profile>. For another login,
+                                        switch to it there first. For an organization you own, stay logged in and give
+                                        its name below.
+                                    </span>
+                                </p>
+                            )}
+                        />
                         <button
                             type="button"
                             onClick={() => open(provider)}
                             className="text-sm text-muted hover:text-sign hover:underline"
                         >
-                            Use a token, or GitHub Enterprise
+                            Use a token instead
                         </button>
                     </>
                 ) : (
@@ -169,7 +169,7 @@ export default function AnotherAccount({
                         className="inline-flex items-center gap-2 rounded-lg bg-sign px-5 py-2.5 font-medium text-white hover:bg-sign-deep disabled:opacity-60"
                     >
                         {busy ? `Opening ${name}…` : 'Connect the account'}
-                        {!busy && <Icon name="arrow" className="size-4" />}
+                        {straight && !busy && <Icon name="arrow" className="size-4" />}
                     </button>
                 )}
             </div>

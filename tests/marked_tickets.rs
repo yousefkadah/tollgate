@@ -499,7 +499,12 @@ async fn jira_cloud_and_linear_list_marked_tickets_with_their_authors(_app: Appl
                     "labels": ["tollgate"], "status": { "statusCategory": { "key": "indeterminate" } },
                     "reporter": { "displayName": "Ada", "accountType": kind } } })
             };
-            client::response().json(json!({ "issues": [issue("ENG-1", "atlassian"), issue("ENG-2", "customer")] }))
+            // Jira leaves out a field that a project doesn't have.
+            let mut title_only = issue("ENG-3", "atlassian");
+            title_only["fields"].as_object_mut().unwrap().remove("description");
+            client::response().json(json!({
+                "issues": [issue("ENG-1", "atlassian"), issue("ENG-2", "customer"), title_only],
+            }))
         })
         .with("linear.test/*", |_: &Request| {
             client::response().json(json!({ "data": { "issues": { "nodes": [
@@ -518,8 +523,9 @@ async fn jira_cloud_and_linear_list_marked_tickets_with_their_authors(_app: Appl
         json!({ "url": "https://acme.atlassian.test", "email": "ada@example.com" }),
     );
     let found = app::integrations::marked::list(&jira, "eng", &["tollgate"]).await?;
-    assert_eq!(found.len(), 2);
+    assert_eq!(found.len(), 3);
     assert_eq!((found[0].author, found[1].author), (Author::Member, Author::Outsider));
+    assert_eq!((found[2].author, found[2].left_out), (Author::Member, false));
     assert_eq!(found[0].ticket.url, "https://acme.atlassian.test/browse/ENG-1");
     http.assert_sent(|request| {
         let url = request.url();

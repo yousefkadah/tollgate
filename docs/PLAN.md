@@ -973,6 +973,37 @@ Acceptance tests:
 - [x] Every state has words for its person and for everybody else (`resources/js/components/ownComputer/words.test.ts`, `resources/js/components/map/story.test.ts`)
 - [x] An AI's words can't be clicked, hide nothing and lose nothing (`resources/js/components/blocks.test.ts`)
 
+### V44 Connect with one press
+
+The owner asked that nobody has to log in somewhere, make a token and copy it. A press opens the service, the person allows Tollgate there, and comes back connected (0116).
+
+- [x] Jira and Datadog connect with one press and nothing to set up first
+- [x] A GitHub Enterprise server, and a company's address at ghe.com, make a private app like github.com does
+- [x] PagerDuty connects by allowing it there, once Tollgate is registered there
+- [x] The Integrations page says before a press whether it goes straight there, needs something set up once, or takes a token. The token stays, one press further away
+- [ ] Tollgate registered once by its owner at Sentry, GitLab, Linear and PagerDuty, so that one press is enough there for everyone
+- [ ] Bitbucket, Slack and Figma, which insist on a secret: whether Tollgate gets a small server for them
+- [ ] Each of them tried with a real account
+- [ ] A release with V44
+
+Acceptance tests:
+
+- [x] One press on Jira ends connected, with its site found and its sign-in renewed for the same server (`tests/connect_with_one_press.rs`)
+- [x] With several Jira sites the person says which, and never gets another one (`tests/connect_with_one_press.rs`)
+- [x] A sign-in that leads away from Atlassian is refused, whatever its server says (`tests/connect_with_one_press.rs`, `crates/tollgate-core/tests/connect.rs`)
+- [x] Issues are read, found by their label and commented on through Atlassian's server. One that can't be read, or comes without its text, is never taken for an empty one, and one without an author never starts by itself (`tests/connect_with_one_press.rs`, `src/integrations/jira.rs`, `crates/tollgate-core/tests/automatic.rs`)
+- [x] A refusal by mistake is asked again for a question, and never for a comment. A server that is down ends no sign-in (`tests/connect_with_one_press.rs`)
+- [x] A company that switched the server off is told about the token, and the card of a connection that stopped leads to it (`tests/connect_with_one_press.rs`, `resources/js/components/integrations/Connected.test.tsx`)
+- [x] Datadog needs only the site, and keys never go to an address that isn't Datadog's (`tests/connect_with_one_press.rs`)
+- [x] PagerDuty says itself which region an account is in (`tests/connect_with_one_press.rs`)
+- [x] Only `127.0.0.1` passes an answer on, only to `localhost`, and only the session that asked can use it (`tests/connect_with_one_press.rs`, `tests/server.rs`)
+- [x] An app is made at a company's own GitHub, installed there, and signs in there (`tests/connect_github.rs`)
+- [x] No app is made at a GitHub that Tollgate can't reach, and one whose server falls silent afterwards waits, instead of ending on an error page (`tests/connect_github.rs`)
+- [x] The same name on two GitHubs is two accounts (`tests/connect_github.rs`)
+- [x] An ID that Tollgate comes with is used only where people come back from (`src/integrations/sign_in.rs`)
+- [x] Connections by token work as before (`tests/connect_services.rs`, `tests/tickets.rs`, `tests/marked_tickets.rs`)
+- [x] A press goes straight there only where nothing has to be chosen or set up (`resources/js/components/integrations/ways.test.ts`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).
