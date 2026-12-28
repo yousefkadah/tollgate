@@ -325,7 +325,9 @@ pub async fn go_on(run: &AgentRun, before: u64, user: &User) -> laravel::Result<
     if !theirs || latest(before).await?.is_none() {
         return Ok(None);
     }
-    start(run, user, Asked::default()).await.map(Some)
+    // It has just moved on, and whoever asks may have read it before that.
+    let run = AgentRun::find_or_fail(run.id).await?;
+    start(&run, user, Asked::default()).await.map(Some)
 }
 
 /// Waits a moment until `program` begins with the session `id`. It takes longer where the source

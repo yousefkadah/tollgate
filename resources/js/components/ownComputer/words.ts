@@ -213,7 +213,9 @@ export function whyItStopped({ why, title, detail, said }: Stopped): { title: st
                 title: said
                     ? 'Claude Code has a question, or found nothing to change'
                     : 'Claude Code ended without a change',
-                text: said ? 'Read what it says. Answer it here, and go on.' : 'Tell it more about the task, and go on.',
+                text: said
+                    ? 'Read what it says. Answer it here, and go on.'
+                    : 'Tell it more about the task, and go on.',
             };
         case 'failed':
             return {

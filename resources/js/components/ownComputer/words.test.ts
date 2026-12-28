@@ -90,7 +90,8 @@ describe('how a run stands with the Claude Code of whoever started it', () => {
     });
 
     it('says who is at work', () => {
-        const by = (agents: Working[], stopping = false) => title(standing({ at_work: atWork('page', agents, stopping) }));
+        const by = (agents: Working[], stopping = false) =>
+            title(standing({ at_work: atWork('page', agents, stopping) }));
         expect(by([])).toBe('Claude Code is starting');
         expect(by([agent()])).toBe('Claude Code is at work');
         expect(by([agent([], { plans: true })])).toBe('Claude Code plans who does what');

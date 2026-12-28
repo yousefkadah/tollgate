@@ -27,7 +27,11 @@ describe('what a run on someone’s own computer says it needs', () => {
     const says = (ownComputer: Told['ownComputer'], more: Partial<Told> = {}) => {
         const steps = stepsTo('agent', 'current');
         const record = told({ run: { agent: 'claude-code-local' }, steps, more: { ownComputer, ...more } });
-        return tell(steps.find(({ key }) => key === 'agent')!, record, null);
+        return tell(
+            steps.find(({ key }) => key === 'agent')!,
+            record,
+            null,
+        );
     };
     const claude = (more: Partial<Claude> = {}): Claude => ({
         may_start: true,

@@ -154,8 +154,8 @@ function WhyItIsHere({ run }: { run: AgentRun }) {
             return (
                 <div className="rounded-lg bg-amber/20 p-3 text-sm">
                     <p className="flex items-start gap-2 font-medium">
-                        <Icon name="ticket" className="mt-0.5 size-4 shrink-0" />A marked ticket became this run. Read it
-                        before Claude Code does:
+                        <Icon name="ticket" className="mt-0.5 size-4 shrink-0" />A marked ticket became this run. Read
+                        it before Claude Code does:
                     </p>
                     <p className="mt-2 max-h-60 overflow-y-auto rounded-md bg-white p-3 break-words whitespace-pre-wrap">
                         {run.ticket}

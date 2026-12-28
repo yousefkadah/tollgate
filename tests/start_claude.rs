@@ -986,6 +986,7 @@ async fn a_team_goes_on_once_its_plan_is_started_on_the_page() -> laravel::Resul
             &format!("/runs/{}/team", run.id),
             &json!({ "start": "as_planned" }),
         );
+        assert_eq!(sessions().await?.len(), 2, "nobody presses a button for that");
         until("the agents never went to work", async || {
             reloaded(&run).await.unwrap().status == RunStatus::Completed
         })
@@ -998,7 +999,7 @@ async fn a_team_goes_on_once_its_plan_is_started_on_the_page() -> laravel::Resul
                 .all(|session| session.ended_at.is_some())
         })
         .await;
-        assert_eq!(sessions().await?.len(), 2);
+        assert!(sessions().await?.iter().all(|session| session.stopped.is_none()));
         server.ends();
         Ok(())
     })
