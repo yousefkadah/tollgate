@@ -937,6 +937,39 @@ Acceptance tests:
 - [x] Nobody is told that a change comes to them who may not approve it (`resources/js/components/task/whatif.test.ts`, `tests/approvals.rs`)
 - [x] The website has words for every moment of its task (`resources/js/site/task.test.ts`)
 
+### V43 No terminal needed
+
+The owner asked why they had to open a terminal to have Claude Code work. A press on the run's page starts it now, and the terminal is for whoever wants to talk with it (0115).
+
+- [x] The New run form, the run's road and its page start the person's own Claude Code, which then works by itself
+- [x] The page shows what it reads, changes and says, and can stop it and have it go on from there
+- [x] It goes on by itself after failed checks, after a change is sent back and after a team's plan is started
+- [x] However it ends, the page says why and what to do next, and a message does too
+- [x] What it says at the end stands above its change, as its own words
+- [x] A team's agents keep to the share of the plan their person set, in a terminal too
+- [x] Tried on a private copy with the real Claude Code and a real plan
+- [ ] The same button for having a change explained, for the security check, the proof and the study of the projects
+- [ ] Anthropic's conditions for products that run Claude Code gone through again before a release
+- [ ] Tried by the person it is for, on their own run
+- [ ] A release with V43
+
+Acceptance tests:
+
+- [x] One press goes from the task to a change that waits for approval, and the program it starts outlives the page (`tests/start_claude.rs`)
+- [x] It gets the task, its folder and what reads and edits files, nothing that runs a command, and none of Tollgate's secrets (`tests/start_claude.rs`, `tests/own_computer.rs`)
+- [x] Only whoever started the run can press it, only with the one account, and never with an API token (`crates/tollgate-core/tests/own_computer.rs`, `tests/start_claude.rs`)
+- [x] One at a time works on a run, whether it was started from the page or in a terminal (`tests/start_claude.rs`)
+- [x] Stopped, it keeps what it did and goes on from there. It starts over only when asked to (`tests/start_claude.rs`)
+- [x] What the rules refuse is put back before it goes on, and never handed over (`tests/start_claude.rs`)
+- [x] It stops at the share of the plan, at the time limit, and with its run (`tests/start_claude.rs`)
+- [x] One that is gone without a word is noticed, and can be started again (`tests/start_claude.rs`)
+- [x] It goes on after failed checks and after a change is sent back, and is told what failed and all its person added (`tests/start_claude.rs`)
+- [x] A team works by itself once its plan is read (`tests/start_claude.rs`)
+- [x] A run whose person chose a terminal shows the command first, and so does its next attempt (`tests/start_claude.rs`)
+- [x] While it works, the run waits for nobody, on every page (`tests/start_claude.rs`, `resources/js/components/progress.test.ts`)
+- [x] Every state has words for its person and for everybody else (`resources/js/components/ownComputer/words.test.ts`, `resources/js/components/map/story.test.ts`)
+- [x] An AI's words can't be clicked, hide nothing and lose nothing (`resources/js/components/blocks.test.ts`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

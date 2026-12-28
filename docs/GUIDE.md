@@ -59,7 +59,18 @@ A project may link to other repositories, as submodules for example. Those links
 
 ### Work with your Claude plan
 
-With a Claude plan and Tollgate on your own computer, your own Claude Code does the work, signed in as you. You need no API key. Choose **Claude Code on your computer** when you start a run, and paste the command from the run's page into a terminal. If it isn't among the agents, allow it in the rules first, under **Agents and models**.
+With a Claude plan and Tollgate on your own computer, your own Claude Code does the work, signed in as you. You need no API key. Choose **Claude Code on your computer** when you start a run. If it isn't among the agents, allow it in the rules first, under **Agents and models**. Then it works by itself, or with you in a terminal.
+
+**By itself** (*next release*). Choose **It works by itself** when you start the run, or press **Start Claude Code** on the run's page:
+
+1. Tollgate starts your own Claude Code in a copy of the source, with the task and anything you add to it.
+2. The page shows what it reads, what it changes and what it says. You can close the page. **Stop** ends it and keeps what it did, and **Go on** starts it again from there.
+3. When it is done, Tollgate holds the change to the rules and runs the checks in the sandbox. Where your rules retry failed checks, it goes on by itself, told what failed.
+4. You read the change, with Claude Code's closing words above it. Then you approve it, or send it back with notes, and it goes on with those.
+
+Nobody sits beside it to allow anything, so it can read and edit files in its copy and can run no command at all. If it stops before it is done, the page says why, such as a question it has, a plan with nothing left, or a file your rules keep from it. Answer it there, or give it a hint, and let it go on. This button is there when you are the only one with an account on your Tollgate.
+
+**With you, in a terminal.** Choose **You work with it**, and paste the command from the run's page:
 
 ```sh
 ./tollgate tollgate:claude
@@ -77,7 +88,7 @@ Good to know:
 - **Your Mac stays awake** while an agent or checks are at work, as long as its lid is open. `TOLLGATE_STAY_AWAKE=false` turns this off. On battery you are told to plug it in (*next release*).
 - **You set the limit.** On **Your accounts**, say how much of your plan it may reach in each 5 hours and in each week, such as 80%. Claude Code reports both as it works, and stops there. You alone are told when a limit is reached and when it has reset.
 
-Tollgate never reads your sign-in, and never starts Claude Code by itself. This agent runs outside Tollgate's sandbox. So read what Claude Code asks before you allow it, and use an agent in a sandbox for tickets from people you don't trust.
+Tollgate never reads your sign-in, and starts Claude Code only on a run you told it to. A marked ticket waits until you have read it. This agent runs outside Tollgate's sandbox. So in a terminal, read what Claude Code asks before you allow it, and use an agent in a sandbox for tickets from people you don't trust.
 
 ### Work with your ChatGPT plan
 
@@ -175,7 +186,7 @@ One agent is best for a small task. For a big one that splits well, such as an A
 
 If one part fails, the team stops, and its page says which part and why. If the checks fail, or you send the change back, one agent goes on from what the team made. A team uses more of your plan or budget than one agent would.
 
-With Claude Code on your computer, one command runs the whole team: it plans, shows you the plan in the terminal, and starts the agents side by side. Nobody sits beside them, so they can read and edit files in their own copy and can run nothing.
+With Claude Code on your computer, **Start Claude Code** on the run's page (*next release*) or one command runs the whole team: it plans, shows you the plan there, and starts the agents side by side. Nobody sits beside them, so they can read and edit files in their own copy and can run nothing.
 
 From a terminal or the API, use `--team` or `"team": true`, and `--start-at-once` or `"start_at_once": true` to skip reading the plan. The rules set how many agents may share a task: up to 8, 4 when none says, 1 for no teams.
 
@@ -208,6 +219,8 @@ Lessons are advice. They change no rule and no check, agents that review a chang
 ### Stop a run
 
 Press **Stop** on its page. Whoever started it can, and so can anyone who may decline its change. Its sandbox is killed within seconds, on this machine or on a worker, and it can't spend any more.
+
+With Claude Code on your own computer, **Stop** only stops Claude Code and keeps what it did (*next release*). **Give the run up** ends the run.
 
 ## Before you approve
 
@@ -313,7 +326,7 @@ It shows three switches for each project, all off until your rules turn them on:
 
 **Turn it on in the rules** opens the form with the switch already set. For marked tickets you then name the tracker and the agent, and runs start in your name: your budget pays, and where the rules say so, someone else approves.
 
-**With your own Claude plan, no API key needed.** Choose Claude Code on your computer as the agent. Tollgate prepares each run, shows it on your dashboard and sends you a message. Read the task, then open Claude Code with the one command the page shows. A run nobody opens ends after seven days.
+**With your own Claude plan, no API key needed.** Choose Claude Code on your computer as the agent. Tollgate prepares each run, shows it on your dashboard and sends you a message. Read the task, then press **Start Claude Code** on the run's page (*next release*), or open it with the one command there. A run nobody starts ends after seven days.
 
 `./tollgate serve` looks for marked tickets every minute and at open pull requests every five, with no cron entry needed. `./tollgate tollgate:start-marked` and `./tollgate tollgate:follow-up-requests` do each once.
 
@@ -362,7 +375,7 @@ Two weeks after the change merges, Tollgate asks the source once whether the err
 
 ### Notifications
 
-Tollgate tells people when they're needed, and only those who can act: when a change waits for someone who can approve it, when a rule version waits for a second admin, when a proposal waits to be started, when a run waits for them to read its plan or to open their own Claude Code, and when a run they started fails or is stopped.
+Tollgate tells people when they're needed, and only those who can act: when a change waits for someone who can approve it, when a rule version waits for a second admin, when a proposal waits to be started, when a run waits for them to read its plan or to start their own Claude Code, when that stopped and needs them (*next release*), and when a run they started fails or is stopped.
 
 On the **Notifications** page, each person picks what reaches them by email, and in Slack or Teams through an incoming webhook of their own. A chief engineer can share channels with the whole organization or one team. A message carries the title, the project, the risk score, what is still needed and a link. It never carries the change, the task or hidden text, and nothing can be approved from it.
 

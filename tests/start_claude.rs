@@ -589,6 +589,29 @@ async fn it_stops_at_the_share_of_the_plan_its_person_set() -> laravel::Result<(
     .await
 }
 
+// Nobody is there who would end one that hangs.
+#[laravel::test]
+async fn it_stops_when_it_takes_longer_than_an_agent_may() -> laravel::Result<()> {
+    on_its_own(async |place, _app, scratch| {
+        let here = here(scratch, rules()).await?;
+        let run = runs::submit(&here.project, &here.person, asked("Fix add")).await?;
+        let held = Held::new(scratch);
+        claude(
+            place,
+            &format!("uses Edit src/lib.rs; {FIX}\n{}\nends done", held.script("true")),
+        );
+        fs::write(place.work.join(".env"), "TOLLGATE_AGENT_TIMEOUT_SECONDS=1\n")?;
+        let (session, mut program) = press(place, &run, Asked::default()).await?;
+        program.ends();
+        let session = ClaudeSession::find_or_fail(session.id).await?;
+        assert_eq!(session.stopped, Some(SessionEnd::TooLong), "{}", program.said());
+        assert_eq!(session.changed.unwrap().0, ["src/lib.rs"], "what it did is kept");
+        assert_eq!(reloaded(&run).await?.status, RunStatus::Running);
+        Ok(())
+    })
+    .await
+}
+
 /// The plan of the team, and what each of its agents does.
 fn team() -> String {
     let plan = json!({ "team": {

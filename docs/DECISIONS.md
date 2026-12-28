@@ -1775,3 +1775,39 @@ We decided against:
 No dependency was added.
 
 **Trade-off:** about 2,700 lines draw one task, beside the 3,400 of the dashboard's road, and the two share what they can. The two pictures in `site/` are still copies, for the README and for browsers that can't draw the road.
+
+## 0115 A run's page starts Claude Code
+
+**Decided:** December 2026. Changes one part of 0059, where Tollgate never started Claude Code itself, and adds to 0088, 0094 and 0110.
+
+The owner asked why Claude Code couldn't be started from the page, and why they needed a terminal at all. The terminal was there so that a person could say yes or no to what Claude Code wants to run. The agents of a team (0088) had shown that it does a task well with nothing to run: Tollgate runs the checks anyway, in its sandbox, and says what failed.
+
+**A press starts the person's own Claude Code, signed in as them.** It is the program they installed, as it is, with every way to sign in that it has. As in 0059, Tollgate offers no sign-in, never sees one, and passes no request on. The usage is the person's own, and it stops at the share they set.
+
+**Nobody sits beside it, so there is nothing to say yes to.** It gets what reads and edits files in the run's copy of the project, and nothing that runs a command. The settings, hooks and servers a project brings aren't loaded, only Tollgate's own, which keep it out of the paths the rules protect. What it hands back is taken for no more than what a terminal hands over: the change is rebuilt on Tollgate's own seal, held to the rules, checked in the sandbox and approved by a person.
+
+**Only whoever started the run, and only where they have the one account.** Claude Code runs as whoever runs Tollgate. With several accounts, a press would spend someone else's plan on someone else's computer. The trust core decides (`own_computer::may_start`), at every press. An API token can't press it, and nothing presses it for a marked ticket or an answered pull request, because nobody has read those yet.
+
+**It works in a program of its own,** like the checks of 0110: `tollgate:claude-alone`, in a process group that neither a closed page nor a restart of Tollgate reaches. The press leaves a session in the database, and the program does nothing without one, so typing the command starts nothing. It holds a lock on the run, so a second press or a terminal can't work in the same folder.
+
+**It goes on by itself where someone said so.** After failed checks it takes the next attempt if the rules retry them (0066). It also goes on when its person starts a team's plan or sends the change back, if they started Claude Code from the page before. A run whose person chose a terminal keeps to that.
+
+**The page shows what Claude Code prints:** what it reads, looks for and changes, and what it says. That is for looking at. What it made is read from its files. The same words say how much of the plan is used, so agents with nobody beside them now stop at the share as well, those of a team in a terminal included.
+
+**Stopping is a normal way to end.** The page keeps one reason: its person stopped it, their share or the plan is used up, nobody is signed in, it took too long, it changed what the rules protect, it ended without a change, it failed, or it is gone without a word. What it did stays in its folder. When it goes on it gets the task again, what is there already, and everything its person ever added. Files the rules refuse are put back from the seal first, and it is told so. A message says so too, unless its person stopped it or was told already that a limit of the plan is reached.
+
+**What it says at the end stands above the change,** because there is no terminal to read it in, and marked as its own words. It names what it left open. It is also a text that wants to be believed, so it is laid out without anything to click, hidden characters show, and what Tollgate checked stands below it.
+
+Tried on 2026-12-28 with Claude Code 2.1.358 and a real plan, on a made-up shop. It did small tasks in about half a minute. Stopped in the middle, it went on without doing its work twice. A change that failed a check came back repaired, with nobody doing anything. A team of three worked at the same time and handed over one change. It also showed what was missing: the page didn't name the files of one that had stopped, and lost what it said at the end.
+
+We decided against:
+
+- **A chat on the page.** With its questions about commands it would be a terminal again, in a browser. Whoever wants to talk with Claude Code while it works opens one.
+- **Letting it run commands in Claude Code's own sandbox.** Anthropic says that this sandbox is no security boundary, and here nobody would be watching.
+- **The button on a shared server.** It would need everyone's Claude Code there, signed in as them. For a team there are agents in the sandbox, and the terminal on each person's computer.
+
+No dependency was added. The database has a table for the sessions, and a run remembers whether its person chose a terminal.
+
+**Trade-off:** Claude Code can't try what it writes. A mistake that a test would have shown it at once now costs another attempt. A task that needs a command, such as one that adds a package, is still one for the terminal.
+
+See THREAT-MODEL.md, T64.
