@@ -19,6 +19,7 @@ use tollgate_core::routing::Usage;
 
 use crate::actions::{journal, restorations};
 use crate::integrations::chatgpt::{self, Renewal, Tokens};
+use crate::integrations::sign_in::loopback;
 use crate::models::{AgentRun, ChatgptAccount, GatewayRequest, HelperCall, ReviewerRun, User};
 
 /// How long a person has to finish signing in.
@@ -105,15 +106,6 @@ impl Attempt {
 /// Seconds since the epoch.
 fn now() -> i64 {
     laravel::now().timestamp().as_second()
-}
-
-/// Where a page served from this computer can be sent back to: the same port on
-/// `127.0.0.1`, the only host OpenAI accepts. `None` for a page served from elsewhere.
-fn loopback(origin: &str) -> Option<String> {
-    let authority = origin.strip_prefix("http://")?;
-    let (host, port) = authority.split_once(':').unwrap_or((authority, "80"));
-    (matches!(host, "127.0.0.1" | "localhost") && port.parse::<u16>().is_ok())
-        .then(|| format!("http://127.0.0.1:{port}"))
 }
 
 /// How a sign-in ended.
@@ -484,31 +476,4 @@ pub async fn disconnect(mut account: ChatgptAccount) -> laravel::Result<bool> {
     })
     .await?;
     Ok(confirmed)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_page_on_this_computer_is_returned_to() {
-        assert_eq!(
-            loopback("http://localhost:8000").as_deref(),
-            Some("http://127.0.0.1:8000")
-        );
-        assert_eq!(
-            loopback("http://127.0.0.1:3000").as_deref(),
-            Some("http://127.0.0.1:3000")
-        );
-        assert_eq!(loopback("http://localhost").as_deref(), Some("http://127.0.0.1:80"));
-        for elsewhere in [
-            "https://localhost:8000",
-            "https://tollgate.example.com",
-            "http://localhost.evil.test:8000",
-            "http://localhost:8000@evil.test",
-            "http://127.0.0.1.evil.test",
-        ] {
-            assert_eq!(loopback(elsewhere), None, "{elsewhere}");
-        }
-    }
 }

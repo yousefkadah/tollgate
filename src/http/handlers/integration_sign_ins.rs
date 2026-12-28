@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use crate::actions::connections::{Attempt, Next};
 use crate::http::handlers::integrations;
 use crate::integrations::sign_in::{self, Service};
+use crate::integrations::{datadog, jira};
 use crate::models::{IntegrationPolicy, Organization, Provider, User};
 
 /// Where a person's session keeps the sign-in under way.
@@ -18,7 +19,8 @@ pub struct StartSignIn {
     organization_id: u64,
     #[validate(required)]
     provider: Provider,
-    /// Azure DevOps' organization, or a server of their own.
+    /// Azure DevOps' organization, Datadog's site, which Jira if they have several, or a server
+    /// of their own.
     #[validate(max_length(2048))]
     url: Option<String>,
     /// The ID of the app they made for Tollgate, where Tollgate has none.
@@ -51,18 +53,44 @@ pub async fn store(
     if form.provider == Provider::AzureDevops && !url.is_some_and(integrations::names_an_organization) {
         invalid!(url => integrations::AZURE_DEVOPS_ADDRESS);
     }
-    let Some(service) = Service::of(form.provider, url) else {
-        invalid!(provider => format!("{} takes only a token.", form.provider.label()));
+    if form.provider == Provider::Datadog && !url.is_none_or(datadog::signs_in_at) {
+        invalid!(url => "Choose one of Datadog's sites. For any other address, use keys instead.");
+    }
+    let site = url.filter(|_| form.provider == Provider::Jira).map(jira::site_of);
+    if site == Some(None) {
+        invalid!(url => "Give your Jira's address, such as https://your-company.atlassian.net.");
+    }
+    let site = site.flatten();
+    let service = match Service::find(form.provider, site.as_deref().or(url)).await {
+        Ok(Some(service)) => service,
+        Ok(None) => invalid!(provider => format!("{} takes only a token.", form.provider.label())),
+        Err(problem) => invalid!(provider => problem),
     };
-    let Some(client_id) = service.client_id(form.client_id.as_deref()) else {
-        invalid!(client_id => format!("Give the ID of the app you made on {}.", form.provider.label()));
+    let origin = form.request().origin();
+    let redirect_uri = sign_in::comes_back_to(form.provider, &origin);
+    let client_id = if service.takes_apps_in() {
+        match service.introduce(&redirect_uri).await {
+            Ok(client_id) => client_id,
+            Err(problem) => invalid!(provider => problem),
+        }
+    } else {
+        let Some(client_id) = service.client_id(form.client_id.as_deref(), &origin) else {
+            invalid!(client_id => format!("Give the ID of the app you made on {}.", form.provider.label()));
+        };
+        client_id
     };
     if !sign_in::is_client_id(&client_id) {
         invalid!(client_id => "That isn't an app's ID: it is letters and digits.");
     }
-    let origin = form.request().origin();
-    let started = Attempt::begin(&user, &organization, &service, client_id, &origin, form.integration_id).await?;
-    let (attempt, next) = match started {
+    let started = Attempt::begin(
+        &user,
+        &organization,
+        service,
+        client_id,
+        redirect_uri,
+        form.integration_id,
+    );
+    let (attempt, next) = match started.await {
         Ok(started) => started,
         Err(problem) => invalid!(provider => problem),
     };
@@ -112,7 +140,7 @@ pub async fn show(
     user.authorize(IntegrationPolicy::manage, &organization).await?;
     // It works once, whatever comes of it.
     session.forget(SESSION_KEY);
-    let name = attempt.provider.label();
+    let name = attempt.provider().label();
     let finished = match answer.code.filter(|code| !code.is_empty()) {
         Some(code) => attempt.exchange(&user, &organization, &code).await?,
         None if answer.error.as_deref() == Some("access_denied") => {

@@ -5,8 +5,9 @@
 use laravel::http::client::Response;
 use serde_json::{Value, json};
 
-use super::Connection;
 use super::code_host::browse;
+use super::mcp::Refusal;
+use super::{Connection, jira};
 use crate::models::Provider;
 
 /// What a connection that works reaches, in the words the page shows.
@@ -82,6 +83,7 @@ pub async fn ask(connection: &Connection) -> Result<Reach, Problem> {
         Provider::Github | Provider::Gitlab | Provider::AzureDevops | Provider::Bitbucket => {
             code_host(connection).await
         }
+        Provider::Jira if connection.signed_in => jira_site(connection).await,
         Provider::Jira => jira(connection).await,
         Provider::Linear => linear(connection).await,
         Provider::Sentry => sentry(connection).await,
@@ -150,6 +152,19 @@ async fn jira(connection: &Connection) -> Result<Reach, Problem> {
     })
 }
 
+/// Jira as someone reaches it who signed in: one site, whose address says all there is to say.
+async fn jira_site(connection: &Connection) -> Result<Reach, Problem> {
+    match jira::works(connection).await {
+        Ok(true) => Ok(Reach { who: None, what: None }),
+        Ok(false) => Err(Problem::refused(
+            About::Address,
+            "Tollgate can't read what Jira answers. Connect it with a token instead.".to_string(),
+        )),
+        Err(Refusal::Unanswered) => Err(Problem::unanswered(connection.provider)),
+        Err(Refusal::NotAllowed | Refusal::Refused(_)) => Err(not_accepted(connection.provider)),
+    }
+}
+
 async fn linear(connection: &Connection) -> Result<Reach, Problem> {
     let query =
         "query { viewer { name } organization { name } teams(first: 100) { nodes { key } pageInfo { hasNextPage } } }";
@@ -210,6 +225,10 @@ async fn pagerduty(connection: &Connection) -> Result<Reach, Problem> {
         .first()
         .and_then(|service| service["html_url"].as_str())
         .and_then(|url| url.strip_prefix("https://")?.split('.').next());
+    if connection.signed_in {
+        // PagerDuty leaves out a permission it doesn't give without a word.
+        get(connection, "/incidents", &[("limit", "1")]).await?;
+    }
     Ok(Reach {
         who: account.map(String::from),
         what: Some(counted(

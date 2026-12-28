@@ -55,6 +55,8 @@ export interface GithubSetup {
     organization_id: number;
     slug: string;
     owner: string;
+    /** The page that puts it on repositories, at the GitHub that made it. */
+    install_url: string;
 }
 
 export interface Service {
@@ -64,27 +66,41 @@ export interface Service {
     /** Whether Tollgate only ever reads it. */
     readOnly?: boolean;
     /** The address field: asked first where every customer has their own, else only for a server of one's own. */
-    address?: { label: string; placeholder: string; everyone?: boolean };
+    address?: {
+        label: string;
+        placeholder: string;
+        everyone?: boolean;
+        /** Whether a sign-in finds it by itself, so only a token needs it. */
+        found?: boolean;
+    };
     /** The service's own page for making the token, given the address as typed so far. */
     make: { label: string; at: (address: string) => string | null }[];
     /** What to press and pick there. */
     how: string;
     token: string;
-    /** For a service people sign in to: how to make Tollgate's app there, where Tollgate has none. */
-    app?: {
-        label: string;
-        at: (address: string) => string;
-        how: string;
-        /** What its form asks for, beside the name and the address to come back to. */
-        permissions: string;
-        /** What the service calls the app's ID. */
-        id: string;
+    /** For a service where people can allow Tollgate, instead of pasting a token. */
+    signIn?: {
+        /** Whose page that is, if it isn't called like the service. */
+        on?: string;
         /** Whether the person allows a code there, instead of being sent back. */
         code?: boolean;
+        /** Its sites, each a world of its own. A person picks the one they use. */
+        sites?: { name: string; url: string }[];
+        /** How to make Tollgate's app there, where Tollgate has none. A service without this takes it in by itself. */
+        app?: {
+            label: string;
+            at: (address: string) => string;
+            how: string;
+            /** What its form asks for, beside the name and the address to come back to. */
+            permissions: string;
+            /** What the service calls the app's ID. */
+            id: string;
+        };
     };
 }
 
-const https = (address: string) => {
+/** An address as typed, once it is one. */
+export const https = (address: string) => {
     const typed = address.trim().replace(/\/+$/, '');
     return typed.startsWith('https://') && typed.length > 'https://'.length ? typed : null;
 };
@@ -126,12 +142,14 @@ export const services: Record<string, Service> = {
         ],
         how: 'The name and the one permission it needs, api, are filled in. Press the button to create it.',
         token: 'Access token',
-        app: {
-            label: 'Open GitLab’s applications',
-            at: (address) => `${https(address) ?? 'https://gitlab.com'}/-/user_settings/applications`,
-            how: 'Press Add new application, fill in these, and untick Confidential.',
-            permissions: 'api',
-            id: 'Application ID',
+        signIn: {
+            app: {
+                label: 'Open GitLab’s applications',
+                at: (address) => `${https(address) ?? 'https://gitlab.com'}/-/user_settings/applications`,
+                how: 'Press Add new application, fill in these, and untick Confidential.',
+                permissions: 'api',
+                id: 'Application ID',
+            },
         },
     },
     azure_devops: {
@@ -149,12 +167,14 @@ export const services: Record<string, Service> = {
         ],
         how: 'Press New Token. Under Code, tick Read & write and Status.',
         token: 'Personal access token',
-        app: {
-            label: 'Open Microsoft Entra',
-            at: () => 'https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/CreateApplicationBlade',
-            how: 'Register an app for accounts in any organizational directory. Add the platform “Mobile and desktop applications” with this address, and the Azure DevOps permissions.',
-            permissions: 'vso.code_write, vso.code_status',
-            id: 'Application (client) ID',
+        signIn: {
+            app: {
+                label: 'Open Microsoft Entra',
+                at: () => 'https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/CreateApplicationBlade',
+                how: 'Register an app for accounts in any organizational directory. Add the platform “Mobile and desktop applications” with this address, and the Azure DevOps permissions.',
+                permissions: 'vso.code_write, vso.code_status',
+                id: 'Application (client) ID',
+            },
         },
     },
     bitbucket: {
@@ -172,7 +192,12 @@ export const services: Record<string, Service> = {
     jira: {
         name: 'Jira',
         purpose: 'Issues a run can start from',
-        address: { label: 'Your site’s address', placeholder: 'https://acme.atlassian.net', everyone: true },
+        address: {
+            label: 'Your site’s address',
+            placeholder: 'https://acme.atlassian.net',
+            everyone: true,
+            found: true,
+        },
         make: [
             {
                 label: 'Open Atlassian’s API tokens',
@@ -181,6 +206,7 @@ export const services: Record<string, Service> = {
         ],
         how: 'Press Create API token. On a Jira server of your own, make a personal access token in your profile there instead.',
         token: 'API token',
+        signIn: { on: 'Atlassian' },
     },
     linear: {
         name: 'Linear',
@@ -188,12 +214,14 @@ export const services: Record<string, Service> = {
         make: [{ label: 'Open Linear’s API keys', at: () => 'https://linear.app/settings/account/security' }],
         how: 'Under Personal API keys, make a new key that can read and write: Tollgate comments on the issue.',
         token: 'API key',
-        app: {
-            label: 'Open Linear’s new app form',
-            at: () => 'https://linear.app/settings/api/applications/new',
-            how: 'Fill in these and press Create. Tollgate doesn’t need the client secret it shows.',
-            permissions: 'read, write',
-            id: 'Client ID',
+        signIn: {
+            app: {
+                label: 'Open Linear’s new app form',
+                at: () => 'https://linear.app/settings/api/applications/new',
+                how: 'Fill in these and press Create. Tollgate doesn’t need the client secret it shows.',
+                permissions: 'read, write',
+                id: 'Client ID',
+            },
         },
     },
     sentry: {
@@ -209,20 +237,22 @@ export const services: Record<string, Service> = {
         ],
         how: 'Press Create New Token. Set Project, Issue & Event and Organization to Read, and nothing to write.',
         token: 'Auth token',
-        app: {
-            label: 'Open Sentry’s applications',
-            at: (address) => `${https(address) ?? 'https://sentry.io'}/settings/account/api/applications/`,
-            how: 'Press Create New Application and choose a public one, which has no secret.',
-            permissions: 'org:read, project:read, event:read',
-            id: 'Client ID',
+        signIn: {
             code: true,
+            app: {
+                label: 'Open Sentry’s applications',
+                at: (address) => `${https(address) ?? 'https://sentry.io'}/settings/account/api/applications/`,
+                how: 'Press Create New Application and choose a public one, which has no secret.',
+                permissions: 'org:read, project:read, event:read',
+                id: 'Client ID',
+            },
         },
     },
     pagerduty: {
         name: 'PagerDuty',
         purpose: 'Incidents propose alerts and runbooks',
         readOnly: true,
-        address: { label: 'API address', placeholder: 'https://api.eu.pagerduty.com' },
+        address: { label: 'API address', placeholder: 'https://api.eu.pagerduty.com', found: true },
         make: [
             {
                 label: 'See where PagerDuty keeps them',
@@ -231,6 +261,15 @@ export const services: Record<string, Service> = {
         ],
         how: 'In PagerDuty, open Integrations, then API Access Keys. Create a key and tick Read-only.',
         token: 'REST API key',
+        signIn: {
+            app: {
+                label: 'See how PagerDuty does it',
+                at: () => 'https://docs.pagerduty.com/developer/register-an-app',
+                how: 'In PagerDuty, open Integrations, Developer Tools, then App Registration, and press New App. Under Functionality add OAuth, choose Scoped OAuth and untick Confidential client. A manager or administrator can do this.',
+                permissions: 'incidents.read, services.read',
+                id: 'Client ID',
+            },
+        },
     },
     datadog: {
         name: 'Datadog',
@@ -254,6 +293,17 @@ export const services: Record<string, Service> = {
         ],
         how: 'Make one of each. The application key needs only monitors_read.',
         token: 'API key',
+        signIn: {
+            sites: [
+                { name: 'United States', url: 'https://app.datadoghq.com' },
+                { name: 'United States 3', url: 'https://us3.datadoghq.com' },
+                { name: 'United States 5', url: 'https://us5.datadoghq.com' },
+                { name: 'Europe', url: 'https://app.datadoghq.eu' },
+                { name: 'United Kingdom', url: 'https://uk1.datadoghq.com' },
+                { name: 'Japan', url: 'https://ap1.datadoghq.com' },
+                { name: 'Australia', url: 'https://ap2.datadoghq.com' },
+            ],
+        },
     },
 };
 

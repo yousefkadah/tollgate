@@ -1,18 +1,20 @@
 import { Link } from '@inertiajs/react';
-import { type FormEvent, type ReactNode, useState } from 'react';
+import { type FormEvent, type ReactNode, useId, useState } from 'react';
 
 import { send, words } from '../api';
 import { Icon } from '../icons';
 import { Logo } from '../logos';
-import type { GithubSetup } from './services';
+import { type GithubSetup, https } from './services';
+
+const GITHUB = 'https://github.com';
 
 /** Takes the person to GitHub, with everything the app needs filled in there. */
-async function allow(organization: number, owner: string) {
+async function allow(organization: number, given: { owner?: string; server?: string }) {
     const answer = await send(
         'POST',
         `/organizations/${organization}/github-app`,
         'Tollgate could not start this. Try again.',
-        owner ? { owner } : {},
+        given,
     );
     // GitHub takes the app's description only as a form a browser posts.
     const form = document.createElement('form');
@@ -73,18 +75,49 @@ function Way({ at }: { at: number }) {
 const primary =
     'inline-flex items-center justify-center gap-2 rounded-lg bg-sign px-5 py-2.5 font-medium text-white shadow-sm hover:bg-sign-deep disabled:opacity-60';
 
+const field = 'w-full rounded-lg px-1 py-2 font-mono text-sm';
+
+/** Links to the page of a GitHub that shows whose account this browser is logged in with. */
+export function Profile({ at, children }: { at: string | null; children: ReactNode }) {
+    if (!at) return children;
+    return (
+        <a href={`${at}/settings/profile`} target="_blank" rel="noreferrer" className="text-sign hover:underline">
+            {children}
+        </a>
+    );
+}
+
 /** Presses that take the person to GitHub, for their own account or an organization's. */
-export function Connect({ organization, label }: { organization: number; label: string }) {
+export function Connect({
+    organization,
+    label,
+    at,
+    note,
+}: {
+    organization: number;
+    label: string;
+    /** Their own GitHub server, where that is known. */
+    at?: string | null;
+    /** What to look at first, given the address of their GitHub once that is known. */
+    note?: (there: string | null) => ReactNode;
+}) {
+    const id = useId();
     const [team, setTeam] = useState(false);
     const [owner, setOwner] = useState('');
+    const [own, setOwn] = useState(Boolean(at));
+    const [server, setServer] = useState(at ?? '');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const there = own ? https(server) : GITHUB;
     const go = async (event: FormEvent) => {
         event.preventDefault();
         setBusy(true);
         setError(null);
         try {
-            await allow(organization, team ? owner.trim() : '');
+            await allow(organization, {
+                owner: team ? owner.trim() : undefined,
+                server: own ? server.trim() : undefined,
+            });
         } catch (problem) {
             setError(words(problem));
         }
@@ -92,16 +125,42 @@ export function Connect({ organization, label }: { organization: number; label: 
         setBusy(false);
     };
     return (
-        <form onSubmit={go}>
+        <form onSubmit={go} className="min-w-0">
+            {note?.(there)}
+            {own && (
+                <div className="mb-3 max-w-md">
+                    <label htmlFor={`${id}-server`} className="mb-1 block text-sm">
+                        Your GitHub’s address
+                    </label>
+                    <div className="flex items-center rounded-lg border border-rule bg-white px-2 focus-within:border-sign">
+                        <input
+                            id={`${id}-server`}
+                            value={server}
+                            onChange={(event) => setServer(event.target.value)}
+                            required
+                            inputMode="url"
+                            autoCapitalize="none"
+                            autoComplete="off"
+                            spellCheck={false}
+                            placeholder="https://github.example.com"
+                            className={field}
+                        />
+                    </div>
+                    <p className="mt-1 text-xs text-muted">The one you open it at. It may also end in ghe.com.</p>
+                </div>
+            )}
             {team && (
-                <div className="mb-3 max-w-sm">
-                    <label htmlFor="owner" className="mb-1 block text-sm">
+                <div className="mb-3 max-w-md">
+                    <label htmlFor={`${id}-owner`} className="mb-1 block text-sm">
                         The organization’s name on GitHub
                     </label>
-                    <div className="flex items-center rounded-lg border border-rule bg-white focus-within:border-sign">
-                        <span className="pl-3 text-sm text-muted">github.com/</span>
+                    <div className="flex items-center rounded-lg border border-rule bg-white pr-2 focus-within:border-sign">
+                        {/* Nobody typed the server's address yet: then only the name's own field. */}
+                        <span className={there ? 'max-w-[60%] truncate pl-3 text-sm text-muted' : 'pl-2'}>
+                            {there && `${there.replace('https://', '')}/`}
+                        </span>
                         <input
-                            id="owner"
+                            id={`${id}-owner`}
                             value={owner}
                             onChange={(event) => setOwner(event.target.value)}
                             required
@@ -110,7 +169,7 @@ export function Connect({ organization, label }: { organization: number; label: 
                             autoComplete="off"
                             spellCheck={false}
                             placeholder="acme"
-                            className="w-full rounded-lg px-1 py-2 font-mono text-sm"
+                            className={field}
                         />
                     </div>
                 </div>
@@ -129,6 +188,16 @@ export function Connect({ organization, label }: { organization: number; label: 
                     className="text-sm text-sign hover:underline"
                 >
                     {team ? 'Use my own account' : 'My repositories belong to an organization'}
+                </button>
+                <button
+                    type="button"
+                    onClick={() => {
+                        setOwn(!own);
+                        setError(null);
+                    }}
+                    className="text-sm text-sign hover:underline"
+                >
+                    {own ? 'Use github.com' : 'We have our own GitHub server'}
                 </button>
             </div>
             {error && (
@@ -157,17 +226,21 @@ function Fact({ children }: { children: ReactNode }) {
 export default function GitHubCard({
     organization,
     setup,
+    at,
     byHand,
 }: {
     organization: number;
     /** The app that is made, but on no repository yet. */
     setup: GithubSetup | undefined;
-    /** Opens the form for a token or a GitHub Enterprise server. */
+    /** The server the setup helper filled in. */
+    at?: string;
+    /** Opens the form for a token. */
     byHand: () => void;
 }) {
+    const madeAt = setup && new URL(setup.install_url).origin;
     const manual = (
         <button type="button" onClick={byHand} className="text-sm text-muted hover:text-sign hover:underline">
-            Use a token, or GitHub Enterprise
+            Use a token instead
         </button>
     );
     return (
@@ -189,7 +262,7 @@ export default function GitHubCard({
             {setup ? (
                 <div className="mt-5 space-y-5">
                     <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
-                        <a href={`https://github.com/apps/${setup.slug}/installations/new`} className={primary}>
+                        <a href={setup.install_url} className={primary}>
                             Choose repositories
                             <Icon name="arrow" className="size-4" />
                         </a>
@@ -204,28 +277,30 @@ export default function GitHubCard({
                     <details className="text-sm">
                         <summary className="cursor-pointer text-muted">Something went wrong? Start again</summary>
                         <div className="mt-3">
-                            <Connect organization={organization} label="Make a new app" />
+                            <Connect
+                                organization={organization}
+                                label="Make a new app"
+                                at={madeAt === GITHUB ? null : madeAt}
+                            />
                         </div>
                     </details>
                 </div>
             ) : (
                 <>
                     <div className="mt-5 flex flex-wrap items-end justify-between gap-x-5 gap-y-3">
-                        <Connect organization={organization} label="Connect GitHub" />
+                        <Connect
+                            organization={organization}
+                            label="Connect GitHub"
+                            at={at}
+                            note={(there) => (
+                                <p className="mb-4 text-sm text-muted">
+                                    First check that this browser is <Profile at={there}>logged in to GitHub</Profile>{' '}
+                                    with the account that has your repositories. GitHub may ask for your password.
+                                </p>
+                            )}
+                        />
                         {manual}
                     </div>
-                    <p className="mt-3 text-xs text-muted">
-                        First check that this browser is{' '}
-                        <a
-                            href="https://github.com/settings/profile"
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-sign hover:underline"
-                        >
-                            logged in to GitHub
-                        </a>{' '}
-                        with the account that has your repositories. GitHub may ask for your password.
-                    </p>
                     <Facts>
                         <Fact>It reaches only the repositories you choose.</Fact>
                         <Fact>It opens draft pull requests, and never merges.</Fact>

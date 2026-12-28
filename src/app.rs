@@ -56,6 +56,10 @@ pub fn configure() -> ApplicationBuilder {
             let host = host_of(&config.app.url);
             let tollgate = config.section::<Tollgate>();
             let mut hosts = tollgate.other_hosts();
+            if host == "localhost" {
+                // Where services that refuse `localhost` send people back to.
+                hosts.push("127.0.0.1".to_string());
+            }
             hosts.extend([format!("*.{host}"), host, GATEWAY_HOST.to_string()]);
             middleware.trust_hosts(hosts);
             let proxies = tollgate.trusted_proxies();

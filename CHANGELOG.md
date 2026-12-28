@@ -4,6 +4,16 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 ## Not released yet
 
+**Connect more services with one press**
+
+- **Jira and Datadog connect with one press.** Tollgate opens them, you allow it there, and you come back connected. There is no token to make or copy, and nothing to set up first. For Datadog you press the address you use. If you have several Jira sites, you say which one.
+- **Your company's own GitHub connects like github.com does:** a GitHub Enterprise server, or an address that ends in `ghe.com`. It used to take a token.
+- **PagerDuty connects by allowing it there** too, once somebody has told it about your Tollgate. The page says how. Whether your account is in the EU, it finds out by itself.
+- **The Integrations page says what a press does.** An arrow means that it takes you straight to the service. "Set up once" means that the service has to know your Tollgate first.
+- **Tokens still work.** What you connected with one stays as it is. Bitbucket, a Jira server of your own and Datadog's sites for governments take nothing else.
+- Jira goes through Atlassian's server for AI tools, because Atlassian lets apps without a secret in only there. A company's administrator can switch that off. Tollgate searches, reads and comments on issues there, and nothing more.
+- So far these were tried only with stand-ins that answer as each service does, not with real accounts.
+
 **Start Claude Code from the page**
 
 - **A button on the run's page starts your own Claude Code,** on the Claude plan you have. You need no terminal for it any more. Choose "It works by itself" when you start a run, and it begins with the run. You see what it reads, changes and says, and you can close the page.

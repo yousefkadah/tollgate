@@ -21,6 +21,17 @@ fn in_production() -> Application {
         .create()
 }
 
+fn on_ones_own_computer() -> Application {
+    app::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_envs([
+            ("APP_ENV", "production"),
+            ("APP_DEBUG", "false"),
+            ("APP_URL", "http://localhost:8000"),
+        ])
+        .create()
+}
+
 fn behind_a_proxy() -> Application {
     app::testing::configure()
         .with_env("TOLLGATE_TRUSTED_PROXIES", "10.0.0.0/8, 192.0.2.10")
@@ -56,6 +67,22 @@ async fn an_agent_reaches_the_gateway_by_the_name_it_knows(app: Application) -> 
     }
     // What watches a server asks by its address.
     app.get("/up").header("Host", "127.0.0.1:8000").await.assert_ok();
+    Ok(())
+}
+
+// OpenAI, Datadog and PagerDuty send people back to 127.0.0.1, whatever name they use.
+#[laravel::test(app = on_ones_own_computer)]
+async fn ones_own_computer_answers_by_its_number_too(app: Application) -> laravel::Result<()> {
+    app.get("/integrations/back?code=a&state=b")
+        .header("Host", "127.0.0.1:8000")
+        .await
+        .assert_redirect_to("http://localhost:8000/integrations/callback?code=a&state=b");
+    for (host, status) in [("localhost:8000", 404), ("elsewhere.example.org", 400)] {
+        app.get("/integrations/back")
+            .header("Host", host)
+            .await
+            .assert_status(status);
+    }
     Ok(())
 }
 

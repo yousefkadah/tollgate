@@ -10,7 +10,9 @@ pub mod code_host;
 pub mod datadog;
 pub mod exports;
 pub mod github_app;
+pub mod jira;
 pub mod marked;
+mod mcp;
 pub mod pagerduty;
 pub mod provider;
 pub mod reach;
@@ -32,6 +34,18 @@ use crate::models::{CodeHost, Integration, Provider};
 /// one would let whoever answers send them on to an address nobody here named.
 pub(crate) fn no_redirects(transport: client::reqwest::ClientBuilder) -> client::reqwest::ClientBuilder {
     transport.redirect(client::reqwest::redirect::Policy::none())
+}
+
+/// The server `typed` names, in one spelling, if it is a plain `https://` address: a name,
+/// perhaps a port, and nothing behind it.
+pub(crate) fn server_address(typed: &str) -> Option<String> {
+    let address = typed.trim().trim_end_matches('/').to_ascii_lowercase();
+    let authority = address.strip_prefix("https://")?;
+    let (host, port) = authority.split_once(':').unwrap_or((authority, "443"));
+    let named = host
+        .split('.')
+        .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
+    (named && port.parse::<u16>().is_ok()).then_some(address)
 }
 
 /// How to reach one provider on behalf of one organization.
@@ -100,8 +114,7 @@ impl Connection {
         };
         let web_url = setting("url").unwrap_or_else(|| provider.default_url().to_string());
         let api_url = setting("api_url").unwrap_or_else(|| match provider {
-            Provider::Github if web_url == "https://github.com" => github_app::API.into(),
-            Provider::Github => format!("{web_url}/api/v3"),
+            Provider::Github => github_app::api_of(&web_url),
             Provider::Gitlab => format!("{web_url}/api/v4"),
             Provider::Jira => format!("{web_url}/rest/api/2"),
             Provider::Linear => "https://api.linear.app/graphql".into(),
@@ -147,10 +160,15 @@ impl Connection {
             Provider::Gitlab | Provider::Bitbucket => request.token(token),
             // An internal integration's or a user's auth token, read-only.
             Provider::Sentry => request.token(token),
-            // A read-only REST API key.
-            Provider::Pagerduty => request
-                .header("authorization", format!("Token token={token}"))
-                .header("accept", "application/vnd.pagerduty+json;version=2"),
+            Provider::Pagerduty => {
+                let request = request.header("accept", "application/vnd.pagerduty+json;version=2");
+                match self.signed_in {
+                    true => request.token(token),
+                    // A read-only REST API key.
+                    false => request.header("authorization", format!("Token token={token}")),
+                }
+            }
+            Provider::Datadog if self.signed_in => request.token(token),
             // An API key and an application key, stored together as `api:application`.
             Provider::Datadog => match token.split_once(':') {
                 Some((api_key, application_key)) => request
@@ -210,7 +228,7 @@ impl Provider {
 
     fn default_url(self) -> &'static str {
         match self {
-            Provider::Github => "https://github.com",
+            Provider::Github => github_app::GITHUB,
             Provider::Gitlab => "https://gitlab.com",
             Provider::Jira => "https://jira.invalid",
             Provider::Linear => "https://linear.app",

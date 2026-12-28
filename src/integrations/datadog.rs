@@ -1,5 +1,5 @@
-//! Datadog: the monitors that fired for a project and have recovered, read with an API key
-//! and an application key.
+//! Datadog: the monitors that fired for a project and have recovered, read by a sign-in or
+//! with an API key and an application key.
 //!
 //! Only what a proposal may use is read from each monitor: its ID, name, type, query,
 //! status and when it last fired. Its message, which holds notification handles, its
@@ -107,6 +107,26 @@ pub async fn last_triggered(connection: &Connection, tag: &str, id: &str) -> lar
         }
     }
     Err(laravel::Error::msg(format!("Datadog has no monitor {id} tagged {tag}")))
+}
+
+/// The site most people are on.
+pub const USUAL_SITE: &str = "https://app.datadoghq.com";
+
+/// Datadog's sites, each a world of its own, where a person can sign in. Those it has for a
+/// government take only keys.
+const SITES: [&str; 7] = [
+    USUAL_SITE,
+    "https://us3.datadoghq.com",
+    "https://us5.datadoghq.com",
+    "https://app.datadoghq.eu",
+    "https://ap1.datadoghq.com",
+    "https://ap2.datadoghq.com",
+    "https://uk1.datadoghq.com",
+];
+
+/// Whether someone can sign in at `address`, which is one of Datadog's own.
+pub fn signs_in_at(address: &str) -> bool {
+    SITES.contains(&address.trim().trim_end_matches('/'))
 }
 
 /// The API's address for the Datadog site at `site`, such as `https://api.datadoghq.eu`
