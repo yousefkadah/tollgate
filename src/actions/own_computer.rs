@@ -17,6 +17,7 @@ use std::collections::BTreeSet;
 use std::fs::{self, File, TryLockError};
 use std::io::ErrorKind;
 use std::os::unix::fs::{DirBuilderExt, symlink};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -74,6 +75,9 @@ const ANOTHERS: [&str; 5] = [
     "CLAUDE_CODE_ENTRYPOINT",
 ];
 
+/// Where Tollgate keeps its own files, beside the source.
+const CONTROL: &str = ".tollgate";
+
 /// What says that Claude Code worked in a folder: with someone, whose status line it reports to,
 /// or by itself. The last of the two is there.
 const TALKED: &str = "status.json";
@@ -106,6 +110,8 @@ pub struct Session {
     job: WorkerJob,
     /// Whether nobody sits beside its Claude Code.
     unattended: bool,
+    /// Whether it was started from the run's page, so there is no terminal either.
+    alone: bool,
     /// The files an earlier Claude Code changed here, which the next one goes on from.
     pub already: BTreeSet<String>,
     /// What its person added to the task.
@@ -405,9 +411,10 @@ async fn open_for(run_id: u64, claude_version: &str, alone: bool) -> laravel::Re
     let root = own_dir()?.join(folder_name(&run)?);
     let session = Session {
         folder: root.join(plain_name(&project.name)),
-        control: root.join(".tollgate"),
+        control: root.join(CONTROL),
         root,
         unattended: alone || teams::unattended(&run).await?,
+        alone,
         run,
         project,
         job: job.clone(),
@@ -589,6 +596,12 @@ impl Session {
         self.control.join(TALKED).exists()
     }
 
+    /// Whether the last Claude Code here worked by itself. What it left isn't done: it would have
+    /// handed that over.
+    pub fn worked_alone(&self) -> bool {
+        self.is_begun() && !self.was_talked_to()
+    }
+
     /// Whether Claude Code has worked here before.
     fn is_begun(&self) -> bool {
         self.was_talked_to() || self.control.join(ALONE).exists()
@@ -675,6 +688,10 @@ impl Session {
             .stdin(File::open(task)?)
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        // One in a terminal ends with that, as everything there does.
+        if self.alone {
+            command.process_group(0);
+        }
         for name in withheld {
             command.env_remove(name);
         }
@@ -851,14 +868,26 @@ pub struct Running(pub Child);
 
 impl Drop for Running {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        // What one that came to its end left at work, such as an update of itself, may go on.
+        if !matches!(self.0.try_wait(), Ok(Some(status)) if status.success()) {
+            programs::end_now(&mut self.0);
+        }
     }
 }
 
 /// Stops a run whose agent runs on its person's computer, and removes it from this one.
 pub async fn give_up(run: &AgentRun, by: &User) -> laravel::Result<()> {
+    // Whoever works on it notices by themselves. What they hold is gone once the run is over.
+    let held = is_held(run)?;
     runs::stop(run, by).await?;
+    if !held {
+        let whole = run.team_run_id.unwrap_or(run.id);
+        let parts = AgentRun::query().filter(AgentRun::id.eq(whole) | AgentRun::team_run_id.eq(whole));
+        for part in parts.get().await? {
+            let control = own_dir()?.join(folder_name(&part)?).join(CONTROL);
+            programs::end(&control.join(AT_WORK)).await?;
+        }
+    }
     tidy().await
 }
 

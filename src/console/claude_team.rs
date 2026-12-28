@@ -7,7 +7,7 @@ use laravel::console::{Choice, Console, PromptError};
 use laravel::task;
 use tollgate_core::sandbox::Exit;
 
-use super::claude::{PULSE, follow, hold, open as open_one, show};
+use super::claude::{PULSE, follow, hold, open as open_one, quote, show};
 use super::handing_over;
 use super::proof::Proving;
 use crate::actions::claude_sessions::told;
@@ -130,13 +130,6 @@ async fn plan(
             quote(console, lead.words.as_deref());
             retry(console, run).await
         }
-    }
-}
-
-/// What Claude Code said last, for whoever reads why it stopped.
-fn quote(console: &mut Console, words: Option<&str>) {
-    for line in words.into_iter().flat_map(str::lines).take(10) {
-        console.line(format!("  {line}"));
     }
 }
 

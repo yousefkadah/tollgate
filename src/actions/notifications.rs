@@ -44,18 +44,18 @@ pub async fn change_waiting(run: &AgentRun, assessment: &Assessment) {
     log(NotificationEvent::RunAwaitingApproval, result.await);
 }
 
-/// A run Tollgate started by itself waits for its person to open Claude Code on their
+/// A run Tollgate started by itself waits for its person to start Claude Code on their
 /// computer: tell them. Whoever started one themselves knows.
 pub async fn person_wanted(run: &AgentRun) {
     let needed = match run.by_itself {
         Some(ByItself::MarkedTicket) => {
-            "A marked ticket became this run. Read the task, then open Claude Code with the command on the run's page."
+            "A marked ticket became this run. Read the task, then start Claude Code from the run's page."
         }
         Some(ByItself::FailedChecks) => {
-            "Its checks failed, so Tollgate prepared another attempt that is told why. Open Claude Code with the command on the run's page."
+            "Its checks failed, so Tollgate prepared another attempt that is told why. To go on, start Claude Code from the run's page."
         }
         Some(ByItself::AnsweredRequest) => {
-            "Its pull request was answered, so Tollgate prepared another attempt that is told how. Open Claude Code with the command on the run's page."
+            "Its pull request was answered, so Tollgate prepared another attempt that is told how. To go on, start Claude Code from the run's page."
         }
         None => return,
     };

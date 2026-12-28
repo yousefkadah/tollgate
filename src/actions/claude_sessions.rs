@@ -277,21 +277,32 @@ pub async fn from_page(run: &AgentRun) -> laravel::Result<Option<Value>> {
     // Before there is a change, what it says is a question, and asked where it can be answered.
     let said = session.said.filter(|_| run.patch_hash.is_some() && !run.is_part());
     let goes_on = match AgentRun::first_where(AgentRun::previous_run_id.eq(run.id)).await? {
-        Some(next) => takes_up(&next).await? || from_its_page(&next).await?.is_some(),
+        Some(next) => {
+            let session = from_its_page(&next).await?;
+            takes_up(&next).await?
+                || matches!(at_work(&next).await?, Some(Who::Page(_)))
+                || session.is_some_and(|session| why(&session).is_none())
+        }
         None => false,
     };
     Ok(Some(json!({ "said": said, "goes_on": goes_on })))
 }
 
-/// Keeps what the Claude Code of `run` said when it was done. Its person has no terminal to read
-/// that in where they started it from the page, and where they have one it is between the two.
+/// Keeps what the Claude Code of `run` said when it was done, also if its session has ended since.
+/// Its person has no terminal to read that in where they started it from the page, and where they
+/// have one it is between the two.
 pub async fn keep_words(run: &AgentRun, said: &str) -> laravel::Result<()> {
-    let session = latest(run.id).await?.filter(|session| session.ended_at.is_none());
     let said = shortened(Some(said.trim())).filter(|said| !said.is_empty());
-    if let (Some(mut session), Some(said)) = (session, said) {
+    if let (Some(mut session), Some(said)) = (from_its_page(run).await?, said) {
         update!(session { said: Some(said) }).await?;
     }
     Ok(())
+}
+
+/// What the Claude Code that worked on `run` by itself said last, for its person's terminal.
+pub async fn last_words(run: &AgentRun) -> laravel::Result<Option<String>> {
+    let session = latest(run.team_run_id.unwrap_or(run.id)).await?;
+    Ok(session.and_then(|session| session.said))
 }
 
 /// How it stands with the Claude Code of `user` in `run`, for the helper that explains the run to

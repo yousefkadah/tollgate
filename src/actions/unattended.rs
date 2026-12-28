@@ -8,7 +8,6 @@
 //! for anything else. What it made is read from its files, and the rules hold for that.
 
 use std::collections::BTreeSet;
-use std::process::Child;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -22,7 +21,7 @@ use tollgate_core::sandbox::Exit;
 use crate::actions::own_computer::{self, Made, Running, Session};
 use crate::actions::runs;
 use crate::models::AgentRun;
-use crate::support::programs::{GRACE, ask_to_end};
+use crate::support::programs::{GRACE, ask_to_end, end_now, is_at_work};
 use crate::support::stream::{Heard, Listener, Step, Trouble};
 
 /// How often it looks whether one of them ended, and how often at everything else.
@@ -242,7 +241,7 @@ impl Agents {
                 }
                 if !agent.too_long && agent.began.elapsed() > agent.session.patience() {
                     agent.too_long = true;
-                    agent.claude.0.kill()?;
+                    end_now(&mut agent.claude.0);
                 }
             }
             if self.at_work.is_empty() {
@@ -306,7 +305,7 @@ impl Agents {
             for agent in &mut self.at_work {
                 match since.elapsed() < GRACE {
                     true => ask_to_end(&agent.claude.0),
-                    false => agent.claude.0.kill()?,
+                    false => end_now(&mut agent.claude.0),
                 }
             }
         }
@@ -383,10 +382,6 @@ impl Agent {
             says: heard.says,
         }
     }
-}
-
-fn is_at_work(claude: &mut Child) -> bool {
-    matches!(claude.try_wait(), Ok(None))
 }
 
 /// No answer is longer than one that Tollgate keeps.

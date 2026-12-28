@@ -1,6 +1,9 @@
 //! Programs that Tollgate starts and waits for. They end with it. Only if Tollgate itself is
 //! killed can't it see to that, and then they work on with nobody to wait for them. So it writes
 //! down which one it started, for whoever needs its place next.
+//!
+//! What Tollgate starts may be a script around the real program: some version managers put one in
+//! place of `claude`. One with a group of its own is ended with whatever it started.
 
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -29,15 +32,22 @@ pub async fn end(place: &Path) -> laravel::Result<()> {
     let Some((id, began)) = written.split_once(' ') else {
         return Ok(());
     };
-    let Ok(id) = id.parse() else { return Ok(()) };
+    // The system's own first program is none of ours, and a signal to its group goes to everyone.
+    let Some(id) = id.parse().ok().filter(|id| *id > 1) else {
+        return Ok(());
+    };
     let is_at_work = || look(id).is_some_and(|seen| !seen.ended && seen.began == began);
+    if !is_at_work() {
+        return Ok(());
+    }
     for signal in ["TERM", "KILL"] {
-        if is_at_work() {
-            tracing::warn!(program = id, signal, "ending a program that nobody waits for any more");
-            send(signal, id);
-        }
+        tracing::warn!(program = id, signal, "ending a program that nobody waits for any more");
+        send(signal, id);
         let asked = Instant::now();
-        while is_at_work() && asked.elapsed() < GRACE {
+        while asked.elapsed() < GRACE {
+            if !is_at_work() && !has_group(id) {
+                return Ok(());
+            }
             task::sleep(Duration::from_millis(50)).await;
         }
     }
@@ -55,14 +65,43 @@ pub fn ask_to_end(program: &Child) {
     send("TERM", program.id());
 }
 
-/// Rust has no way of its own to send another signal than the one that kills.
+/// Whether `program` is still at work, or anyone in the group it has of its own.
+pub fn is_at_work(program: &mut Child) -> bool {
+    matches!(program.try_wait(), Ok(None)) || has_group(program.id())
+}
+
+/// Ends `program` at once.
+pub fn end_now(program: &mut Child) {
+    if is_at_work(program) {
+        send("KILL", program.id());
+    }
+    let _ = program.kill();
+    let _ = program.wait();
+}
+
+/// Sends `signal` to everyone in the group of the program with the number `id`, or to it alone if
+/// it has none of its own.
 fn send(signal: &str, id: u32) {
-    let _ = Command::new("kill")
-        .args(["-s", signal, &id.to_string()])
+    if !tell(signal, &format!("-{id}")) {
+        tell(signal, &id.to_string());
+    }
+}
+
+/// Whether anyone is left in the group of the program with the number `id`, if it has one.
+fn has_group(id: u32) -> bool {
+    tell("0", &format!("-{id}"))
+}
+
+/// Rust has no way of its own to send another signal than the one that kills. The shell's is the
+/// same everywhere: the program `kill` takes the number of a group in another way on every system.
+fn tell(signal: &str, whom: &str) -> bool {
+    Command::new("sh")
+        .args(["-c", "kill -s \"$0\" -- \"$1\"", signal, whom])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status();
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 /// What the system says of a program.

@@ -98,7 +98,7 @@ impl Terminal {
     /// Sends `signal` as the terminal does: `HUP` when it is closed, `INT` for Ctrl+C.
     pub fn send(&self, signal: &str) {
         let group = format!("-{}", self.program.id());
-        did(Command::new("kill").args(["-s", signal, "--", &group]));
+        did(Command::new("sh").args(["-c", "kill -s \"$0\" -- \"$1\"", signal, &group]));
     }
 
     /// Ends the program alone, without a word to it or to whatever it started.

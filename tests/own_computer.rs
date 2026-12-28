@@ -1406,6 +1406,7 @@ async fn a_marked_ticket_waits_for_the_claude_code_of_whoever_switched_it_on(app
         let notice = sent.notification();
         notice.event == NotificationEvent::RunWaitingForPerson
             && notice.heading(true).ends_with("waits for you")
+            && notice.needed.ends_with("start Claude Code from the run's page.")
             && notice.url == runs::run_url(run.id)
     });
     notifications.assert_not_sent_to::<Notice>(&Person::of(&colleague).await?);

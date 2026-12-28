@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 use laravel::console::{Choice, Console, command};
 use laravel::task;
 use tollgate_core::sandbox::Exit;
+use tollgate_core::ticket;
 use tollgate_core::tree::ChangeKind;
 
 use super::proof::Proving;
@@ -140,6 +141,15 @@ pub(super) async fn open(console: &mut Console, id: u64, version: &str) -> larav
             "The change's pull request was answered, so Tollgate prepared this attempt by itself. Claude Code is told which checks failed and what your team wrote. Once you approve it, it goes to the same pull request.",
         );
     }
+    let mut half_done = session.worked_alone();
+    if half_done {
+        let words = claude_sessions::last_words(&session.run).await?;
+        console.info(match &words {
+            Some(_) => "Claude Code worked on this by itself before and didn't get it done. It said last:",
+            None => "Claude Code worked on this by itself before and didn't get it done.",
+        });
+        quote(console, words.as_deref());
+    }
     let mut worked = Duration::ZERO;
     let mut left = session.left().await?;
     loop {
@@ -150,10 +160,11 @@ pub(super) async fn open(console: &mut Console, id: u64, version: &str) -> larav
             let started = Instant::now();
             let exit = work(&session).await?;
             worked += started.elapsed();
+            half_done = false;
             (exit, session.made().await?)
         };
         show(console, &made);
-        match next(console, &made).await? {
+        match next(console, &made, half_done).await? {
             Next::GoOn => continue,
             Next::Later => {
                 console.info(format!(
@@ -277,6 +288,15 @@ async fn work(session: &Session) -> laravel::Result<Exit> {
     Ok(ended(status))
 }
 
+/// What Claude Code said last. Nothing in it is hidden or tells the terminal what to do.
+pub(super) fn quote(console: &mut Console, words: Option<&str>) {
+    let words = ticket::inspect(words.unwrap_or_default()).visible;
+    for line in words.lines().take(10) {
+        let line: String = line.chars().filter(|c| !c.is_control() || *c == '\t').collect();
+        console.line(format!("  {line}"));
+    }
+}
+
 pub(super) fn show(console: &mut Console, made: &Made) {
     let changes = &made.inspection.changes;
     if changes.is_empty() {
@@ -303,7 +323,8 @@ pub(super) fn show(console: &mut Console, made: &Made) {
     }
 }
 
-async fn next(console: &mut Console, made: &Made) -> laravel::Result<Next> {
+/// Asks what to do with what is `made`, which isn't all there is to do if it is `half_done`.
+async fn next(console: &mut Console, made: &Made, half_done: bool) -> laravel::Result<Next> {
     let unchanged = made.inspection.changes.is_empty();
     let refused = !made.inspection.report.passed();
     let mut choices = Vec::new();
@@ -315,7 +336,9 @@ async fn next(console: &mut Console, made: &Made) -> laravel::Result<Next> {
         Choice::new(Next::Later, "Leave it for later").hint("Your work is kept"),
         Choice::new(Next::GiveUp, "Give the run up").hint("Your work is deleted"),
     ]);
-    let usual = if unchanged || refused {
+    let usual = if half_done {
+        Next::GoOn
+    } else if unchanged || refused {
         Next::Later
     } else {
         Next::HandOver

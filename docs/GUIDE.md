@@ -84,7 +84,7 @@ Nobody sits beside it to allow anything, so it can read and edit files in its co
 Good to know:
 
 - **You can begin in the terminal.** If no run waits for you, the command asks which project and what to do. Type the task and press Enter, or paste one of many lines. Where several people have an account, add `--as` and your email address.
-- **You can change your mind** (*next release*). Open a run in a terminal that worked by itself so far, or press **Go on** on the page of one you had open in a terminal. It finds what was done before, and what you added to the task on the page.
+- **You can change your mind** (*next release*). Open a run in a terminal that worked by itself so far, or press **Go on** on the page of one you had open in a terminal. It finds what was done before, and what you added to the task on the page. The terminal also shows what Claude Code said last.
 - **You can close the terminal.** Before the hand-over your work is kept, and the same command offers to go on with it. After the hand-over the checks go on by themselves. The run's page says which one runs and about how long is left.
 - **Your Mac stays awake** while an agent or checks are at work, as long as its lid is open. `TOLLGATE_STAY_AWAKE=false` turns this off. On battery you are told to plug it in (*next release*).
 - **You set the limit.** On **Your accounts**, say how much of your plan it may reach in each 5 hours and in each week, such as 80%. Claude Code reports both as it works, and stops there. You alone are told when a limit is reached and when it has reset.
