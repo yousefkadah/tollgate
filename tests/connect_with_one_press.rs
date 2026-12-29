@@ -1,5 +1,5 @@
-//! Acceptance: Jira and Datadog take an app in by itself, and Sentry knows Tollgate, so
-//! connecting them is one press: the person allows Tollgate there and comes back, with
+//! Acceptance: Jira and Datadog take an app in by itself, and Sentry and Linear know Tollgate,
+//! so connecting them is one press: the person allows Tollgate there and comes back, with
 //! nothing to register, copy or paste. PagerDuty does the same once it knows Tollgate, and
 //! says itself which region an account is in.
 //!
@@ -1149,6 +1149,69 @@ async fn who_may_no_longer_connect_services_answers_nothing(app: Application) ->
     Ok(())
 }
 
+/// The app that Tollgate's owner made at Linear. Its ID is public.
+const TOLLGATE_AT_LINEAR: &str = "15eb8ac844b7f76e89229bc3a1ca169b";
+
+/// It sends people back to the two usual addresses of their own computer, and to no other port.
+#[laravel::test(app = common::app)]
+async fn linear_is_connected_with_one_press(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    for host in ["localhost:8000", "127.0.0.1:8000"] {
+        let http = client::fake()
+            .with(
+                "api.linear.app/oauth/token",
+                tokens("linear", &["client_id=15eb8ac844b7f76e89229bc3a1ca169b"]),
+            )
+            .with("api.linear.app/graphql", |request: &Request| {
+                if !bearer(request, "linear") {
+                    return refuse(401);
+                }
+                ok(json!({ "data": {
+                    "viewer": { "name": "Ada" },
+                    "organization": { "name": "Acme" },
+                    "teams": { "nodes": [{ "key": "ENG" }], "pageInfo": { "hasNextPage": false } },
+                } }))
+            })
+            .prevent_stray_requests();
+        let started = press_at(host, &app, &organization, &person, json!({ "provider": "linear" })).await;
+        let url = there(&started);
+        assert!(url.starts_with("https://linear.app/oauth/authorize?"), "{url}");
+        assert_eq!(query(&url, "client_id"), TOLLGATE_AT_LINEAR);
+        assert_eq!(query(&url, "scope"), "read%2Cwrite");
+        assert_eq!(
+            query(&url, "redirect_uri"),
+            encoded(&format!("http://{host}/integrations/callback/linear.app"))
+        );
+        let state = query(&url, "state");
+        app.get(format!("/integrations/callback/linear.app?code=the-code&state={state}"))
+            .header("host", host)
+            .with_cookies_from(&started)
+            .acting_as(&person)
+            .await
+            .assert_redirect_to(page_of(&organization))
+            .assert_session_has("status", "Linear is connected.");
+        let kept = stored(&organization, Provider::Linear).await?.unwrap();
+        assert_eq!(kept.settings["who"], json!("Ada · Acme"));
+        // It is renewed with the same app.
+        app.travel(2.hours());
+        connections::check(kept).await?.unwrap();
+        http.assert_sent(|request| request.has_header("authorization", "Bearer linear-2"));
+        app.travel_back();
+    }
+
+    // Elsewhere the page asks for an app of one's own, instead of sending people to an error.
+    press_at(
+        "localhost:3000",
+        &app,
+        &organization,
+        &person,
+        json!({ "provider": "linear" }),
+    )
+    .await
+    .assert_unprocessable();
+    Ok(())
+}
+
 /// Datadog's site in the EU, which takes an app in as its own command line has it done.
 fn datadog() -> HttpFake {
     client::fake()
@@ -1387,7 +1450,7 @@ async fn the_page_knows_what_one_press_connects(app: Application) -> laravel::Re
         // The service sends them back, or they allow a code there.
         .equals(
             "one_press",
-            json!({ "jira": "back", "sentry": "back", "datadog": "back" }),
+            json!({ "jira": "back", "linear": "back", "sentry": "back", "datadog": "back" }),
         )
         // What to give a service that has to be told about Tollgate once.
         .equals("comes_back_to.gitlab", "http://localhost:8000/integrations/callback")
