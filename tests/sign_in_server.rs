@@ -29,8 +29,8 @@ use tollgate_core::connect::Mismatch;
 
 use common::IMAGE;
 use common::sign_in::{
-    HOST, SECRET, allow, alone, bearer, choose, come_back, encoded, form_of, ok, press, press_at, query, question,
-    refuse, stored, there, tokens,
+    HOST, SECRET, allow, alone, bearer, choose, come_back, encoded, form_of, ok, page_of, press, press_at, query,
+    question, refuse, stored, there, tokens,
 };
 
 const SERVER: &str = "https://sign-in.tollgate.test";
@@ -177,7 +177,7 @@ async fn bitbucket_is_connected_with_one_press(app: Application) -> laravel::Res
     let answer = format!("code=the-code&state={}", query(&url, "state"));
     come_back(&app, &started, &person, &answer)
         .await
-        .assert_redirect_to("/integrations")
+        .assert_redirect_to(page_of(&organization))
         .assert_session_has("status", "Bitbucket is connected.");
     let kept = stored(&organization, Provider::Bitbucket).await?.unwrap();
     assert_eq!(kept.account(), Some("acme"));

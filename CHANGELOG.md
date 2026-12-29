@@ -82,6 +82,7 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 - **Connecting GitHub or another service no longer gets lost on the way.** Now and then you came back from there and were told to start again, because a page that asked for news at the same moment had wiped out what you had started.
 - **A connection you make again stays as you made it,** also if Tollgate was just renewing the old one.
+- **After you connected a service, you come back to the organization it is for.** If you manage several, you came back to the first one, where nothing seemed to be connected.
 - **The Notifications page saves what you choose.** It refused more than five of the eight kinds of events for email, Slack or Teams, and didn't say so. All eight are on for email at first, so nobody could change anything there before switching three off. Shared channels had the same limit.
 - **"Let a test writer in" opens only tests.** If your rules protected a whole app with its tests, the change it filled in would have opened all of it to the test writer. Now it names that path, and you decide what in there stays protected.
 - **Two weeks after a merge, Tollgate asks the PagerDuty service or Datadog tag the proposal came from.** If the project had another one by then, it asked that one.

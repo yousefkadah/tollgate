@@ -1,7 +1,6 @@
 use laravel::prelude::*;
 
 use crate::actions::connections::Question;
-use crate::http::handlers::integrations;
 use crate::models::{IntegrationPolicy, User};
 
 #[laravel::input]
@@ -14,7 +13,7 @@ pub struct Chosen {
 
 /// Connects the one of several places the person chose.
 pub async fn store(Authenticated(user): Authenticated<User>, Valid(form): Valid<Chosen>) -> laravel::Result<Redirect> {
-    let back = Redirect::route(integrations::index, ());
+    let back = Redirect::back();
     let Some((question, organization)) = Question::open(&user).await? else {
         return Ok(back.with("problem", "That question isn't open any more. Connect it again."));
     };
@@ -29,5 +28,5 @@ pub async fn store(Authenticated(user): Authenticated<User>, Valid(form): Valid<
 /// Chooses none. What is connected stays as it is.
 pub async fn destroy(Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
     Question::forget(&user).await?;
-    Ok(Redirect::route(integrations::index, ()))
+    Ok(Redirect::back())
 }

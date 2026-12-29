@@ -64,6 +64,11 @@ pub fn is_bitbucket_cloud(url: &str) -> bool {
     url.trim().trim_end_matches('/') == "https://bitbucket.org"
 }
 
+/// This page, at the organization something was just connected for.
+pub fn back_to(organization: &Organization) -> Redirect {
+    Redirect::to(format!("/integrations?organization={}", organization.id))
+}
+
 pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
     let origin = request.origin();
     let mut managed = Vec::new();

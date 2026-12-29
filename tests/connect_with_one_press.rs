@@ -32,8 +32,8 @@ use tollgate_core::automatic::Author;
 
 use common::member;
 use common::sign_in::{
-    Before, HOST, SECRET, allow, alone, bearer, choose, come_back, encoded, form_of, ok, press, press_at, query,
-    question, refuse, stored, there, tokens,
+    Before, HOST, SECRET, allow, alone, bearer, choose, come_back, encoded, form_of, ok, page_of, press, press_at,
+    query, question, refuse, stored, there, tokens,
 };
 
 const SITE: &str = "https://acme.atlassian.net";
@@ -239,7 +239,7 @@ async fn with_jira(app: &Application, organization: &Organization, person: &User
     let state = query(&there(&started), "state");
     come_back(app, &started, person, &format!("code=the-code&state={state}"))
         .await
-        .assert_redirect_to("/integrations")
+        .assert_redirect_to(page_of(organization))
         .assert_session_has("status", "Jira is connected.");
     Ok(())
 }
@@ -269,7 +269,7 @@ async fn jira_is_connected_with_one_press(app: Application) -> laravel::Result<(
     let state = query(&url, "state");
     come_back(&app, &started, &person, &format!("code=the-code&state={state}"))
         .await
-        .assert_redirect_to("/integrations")
+        .assert_redirect_to(page_of(&organization))
         .assert_session_has("status", "Jira is connected.");
     let kept = stored(&organization, Provider::Jira).await?.unwrap();
     assert_eq!(kept.settings["url"], json!(SITE), "its own site, which nobody typed");
@@ -559,7 +559,7 @@ async fn a_company_that_switched_the_server_off_is_told_about_the_token(app: App
         *atlassian.mistakes.lock().unwrap() = vec![refuses_with; 8];
         come_back(&app, &started, &person, &format!("code=the-code&state={state}"))
             .await
-            .assert_redirect_to("/integrations")
+            .assert_redirect_to(page_of(&organization))
             .assert_session_has("problem", says);
         assert!(stored(&organization, Provider::Jira).await?.is_none());
     }
@@ -642,7 +642,7 @@ async fn sentry_is_connected_with_one_press(app: Application) -> laravel::Result
     let state = query(&url, "state");
     come_back(&app, &started, &person, &format!("code=the-code&state={state}"))
         .await
-        .assert_redirect_to("/integrations")
+        .assert_redirect_to(page_of(&organization))
         .assert_session_has("status", "Sentry is connected.");
     let kept = stored(&organization, Provider::Sentry).await?.unwrap();
     assert_eq!(
@@ -901,8 +901,9 @@ async fn only_who_was_asked_answers_and_only_with_what_was_listed(app: Applicati
     app.delete("/integrations/sign-in/choice")
         .with_cookies_from(&started)
         .acting_as(&person)
+        .from(&page_of(&organization))
         .await
-        .assert_redirect_to("/integrations");
+        .assert_redirect_to(page_of(&organization));
     assert_eq!(question(&app, &started, &person).await, Value::Null);
     choose(&app, &started, &person, "acme")
         .await
@@ -1203,7 +1204,7 @@ async fn datadog_needs_only_the_site(app: Application) -> laravel::Result<()> {
     passed.assert_redirect_to(format!("http://{HOST}/integrations/callback/app.datadoghq.eu?{answer}"));
     come_back(&app, &started, &person, &answer)
         .await
-        .assert_redirect_to("/integrations")
+        .assert_redirect_to(page_of(&organization))
         .assert_session_has("status", "Datadog is connected.");
     let kept = stored(&organization, Provider::Datadog).await?.unwrap();
     assert_eq!(kept.settings["url"], json!("https://app.datadoghq.eu"));

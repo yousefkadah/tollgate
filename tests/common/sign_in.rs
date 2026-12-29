@@ -128,6 +128,11 @@ pub async fn press_at(
         .await
 }
 
+/// The page of connected services, at the organization something was connected for.
+pub fn page_of(organization: &Organization) -> String {
+    format!("/integrations?organization={}", organization.id)
+}
+
 /// Presses Connect, allows it there and comes back. Returns what holds the person's session,
 /// and what they came back to.
 pub async fn allow(
@@ -139,7 +144,7 @@ pub async fn allow(
     let started = press(app, organization, user, given).await;
     let state = query(&there(&started), "state");
     let back = come_back(app, &started, user, &format!("code=the-code&state={state}")).await;
-    back.assert_redirect_to("/integrations");
+    back.assert_redirect_to(page_of(organization));
     (started, back)
 }
 

@@ -1,5 +1,5 @@
 import { usePage } from '@inertiajs/react';
-import { Fragment, type ReactNode, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useState } from 'react';
 
 import Layout from '../../components/Layout';
 import DraftNote from '../../components/helper/DraftNote';
@@ -32,21 +32,22 @@ function Tile({
     provider,
     organization,
     onePress,
+    wanted,
     open,
 }: {
     provider: string;
     organization: number;
     onePress: OnePress | undefined;
+    /** Whether someone came for this one. */
+    wanted: boolean;
     open: (provider: string) => void;
 }) {
     const service = services[provider];
     const { connect, straight, busy, error } = useConnect({ provider, organization, onePress, open });
-    // Where another page sent someone for this one. A visit without a page load has no `:target`.
-    const wanted = usePage().url.split('#')[1] === provider;
     return (
         <li
             id={provider}
-            className={`group flex scroll-mt-20 flex-col rounded-2xl border p-4 lg:scroll-mt-6 ${
+            className={`group flex flex-col rounded-2xl border p-4 ${
                 wanted
                     ? 'border-sign bg-white shadow-sm'
                     : 'border-dashed border-muted/50 hover:border-solid hover:border-sign hover:bg-white'
@@ -150,9 +151,10 @@ export default function Index({
     comes_back_to: Record<string, string>;
 }) {
     const draft = useDraft('integration');
-    // Another page may send someone here for one of them.
-    const wanted = Number(new URLSearchParams(usePage().url.split(/[?#]/)[1]).get('organization'));
-    const named = organizations.find(({ id }) => id === wanted) ?? organizations[0];
+    // Another page, or a link, may send someone here for one organization and one service.
+    const query = new URLSearchParams(usePage().url.split(/[?#]/)[1]);
+    const named = organizations.find(({ id }) => id === Number(query.get('organization'))) ?? organizations[0];
+    const wanted = query.get('connect');
     const [chosen, setChosen] = useState(draft?.organization_id ?? question?.organization_id ?? named?.id);
     // GitHub needs no form filled in.
     const oneClick = draft?.fields.provider === 'github';
@@ -175,6 +177,12 @@ export default function Index({
     const missing = families
         .map((family) => ({ ...family, services: family.services.filter((provider) => absent.includes(provider)) }))
         .filter((family) => family.services.length > 0);
+    useEffect(() => {
+        if (!wanted || !all.includes(wanted)) return;
+        // Once the page has gone to its top, as it does after each visit.
+        const timer = setTimeout(() => document.getElementById(wanted)?.scrollIntoView({ block: 'center' }));
+        return () => clearTimeout(timer);
+    }, [wanted]);
     return (
         <Layout title="Integrations">
             <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
@@ -301,6 +309,7 @@ export default function Index({
                                                         provider={provider}
                                                         organization={chosen}
                                                         onePress={one_press[provider]}
+                                                        wanted={provider === wanted}
                                                         open={show}
                                                     />
                                                 ))}

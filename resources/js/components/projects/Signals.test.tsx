@@ -73,7 +73,7 @@ describe('what a project hears from', () => {
             ['datadog', 'Datadog'],
         ]) {
             // For the organization this project is in, which may not be the first one there.
-            expect(html).toContain(`href="/integrations?organization=3#${source}"`);
+            expect(html).toContain(`href="/integrations?organization=3&amp;connect=${source}"`);
             expect(html).toContain(`Connect ${name}`);
         }
         expect(html).not.toContain('<li');
@@ -85,7 +85,7 @@ describe('what a project hears from', () => {
         expect(next(page(connected))).toEqual(['Choose the Sentry project']);
         const gone = page({ ...chosen, problem: 'Sentry is gone.' });
         expect(next(gone)).toEqual(['Connect it again']);
-        expect(gone).toContain('href="/integrations?organization=3#sentry"');
+        expect(gone).toContain('href="/integrations?organization=3&amp;connect=sentry"');
         expect(next(page({ place: 'shop' }))).toEqual(['Connect Sentry']);
         expect(next(page(chosen))).toEqual(['Ask for it in the rules']);
         expect(page(chosen)).toContain('href="/rule-sets/9/versions/create?turn_on=sentry"');
