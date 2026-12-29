@@ -8,6 +8,7 @@ import { together } from './accounts';
 import { Connect, Profile } from './GitHubCard';
 import { type IntegrationRow, type OnePress, services } from './services';
 import { useConnect } from './useConnect';
+import { canSignIn } from './ways';
 
 const SHOWN = 3;
 
@@ -128,7 +129,7 @@ export default function AnotherAccount({
                     The projects you add from it
                 </Lane>
             </ul>
-            {!github && services[provider].signIn && (
+            {!github && canSignIn(provider, onePress) && (
                 <p className="mt-4 text-sm text-muted">
                     {name} connects the account this browser is logged in with there. For another login, switch to it
                     first.

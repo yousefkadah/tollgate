@@ -78,6 +78,7 @@ pub mod session_codes;
 pub mod sessions;
 pub mod setups;
 pub mod single_sign_on;
+pub mod slack_sign_ins;
 pub mod studies;
 pub mod suggested_projects;
 pub mod suggestion_dismissals;

@@ -13,14 +13,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use laravel::model::{create, update};
 use laravel::time::{Timestamp, ToSpan};
-use laravel::{cache, crypt, db, str};
+use laravel::{cache, db, str};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tollgate_core::connect::{self, Meant};
 use tollgate_core::ticket;
 
-use crate::actions::{github_connection, journal, people, policy_repository, projects};
+use crate::actions::{github_connection, journal, people, policy_repository, projects, unfinished};
 use crate::integrations::accounts::{self, account_in, listed, together};
+use crate::integrations::code_host::browse;
 use crate::integrations::mcp::Refusal;
 use crate::integrations::reach::{self, About, Problem, Reach};
 use crate::integrations::sign_in::{self, Service, Tokens, Way};
@@ -552,8 +553,14 @@ pub async fn check_due() -> laravel::Result<Checked> {
     Ok(checked)
 }
 
-/// A sign-in under way, kept in the person's session. What proves it is Tollgate that
-/// asked never leaves the server, so an answer is worthless without this session.
+/// What a sign-in under way is kept as.
+const SIGN_IN: &str = "sign-in";
+
+/// What a [`Question`] is kept as.
+const QUESTION: &str = "question";
+
+/// A sign-in under way. What proves it is Tollgate that asked never leaves the server, so an
+/// answer is worthless to anyone else.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Attempt {
     asked: github_connection::Attempt,
@@ -566,7 +573,8 @@ pub struct Attempt {
     device_code: Option<String>,
     /// The connection it renews, if it isn't for a new one.
     integration_id: Option<u64>,
-    /// The Jira site or the organization at Sentry they want, if they named one.
+    /// The Jira site, the organization at Sentry or the workspace at Bitbucket they want, if
+    /// they named one.
     named: Option<String>,
 }
 
@@ -583,21 +591,29 @@ pub struct App {
 #[derive(Serialize, Deserialize)]
 pub struct Question {
     attempt: Attempt,
-    /// Encrypted, because it is stored as it is.
-    tokens: String,
+    tokens: Tokens,
     choices: Vec<Choice>,
     /// The place they named or had so far, if the sign-in doesn't reach it.
     missing: Option<String>,
-    /// The one that is connected and works, if the sign-in reaches it.
-    in_use: Option<String>,
+    /// Those that are connected and work, of the ones the sign-in reaches.
+    in_use: Vec<String>,
 }
 
-/// One of the places a sign-in reaches: a Jira site, or an organization at Sentry.
+/// One of the places a sign-in reaches: a Jira site, an organization at Sentry, or a
+/// workspace at Bitbucket.
 #[derive(Clone, Serialize, Deserialize)]
 struct Choice {
-    /// The site's address, or the organization's slug.
+    /// The site's address, or the slug of the others.
     id: String,
     name: String,
+}
+
+/// A place that is connected now.
+struct There {
+    connection: u64,
+    /// As a [`Choice`] is called.
+    place: String,
+    works: bool,
 }
 
 /// What a sign-in came to.
@@ -623,7 +639,7 @@ pub struct Next {
 
 impl Attempt {
     /// Starts a sign-in to `service` for the place that was `named`, if one was. It renews the
-    /// connection `integration_id`, if that is given.
+    /// connection `integration_id`, if that is given. `Err` says why it can't be done just now.
     pub async fn begin(
         user: &User,
         organization: &Organization,
@@ -631,9 +647,10 @@ impl Attempt {
         app: App,
         named: Option<String>,
         integration_id: Option<u64>,
-    ) -> Result<(Attempt, Next), String> {
+    ) -> laravel::Result<Result<Next, String>> {
+        let page = sign_in::page_behind(&app.redirect_uri);
         let mut attempt = Attempt {
-            asked: github_connection::Attempt::begin(user, organization),
+            asked: github_connection::Attempt::begin(user, organization.id, page),
             service,
             client_id: app.client_id,
             verifier: str::random(64),
@@ -645,7 +662,10 @@ impl Attempt {
         let service = &attempt.service;
         let next = match app.way {
             Way::Code => {
-                let given = service.code(&attempt.client_id).await?;
+                let given = match service.code(&attempt.client_id).await {
+                    Ok(given) => given,
+                    Err(problem) => return Ok(Err(problem)),
+                };
                 attempt.device_code = Some(given.device_code);
                 Next {
                     url: given.url,
@@ -653,7 +673,7 @@ impl Attempt {
                     every: Some(given.every),
                 }
             }
-            Way::Back => Next {
+            Way::Back | Way::Relayed => Next {
                 url: service.authorize_url(
                     &attempt.client_id,
                     &attempt.redirect_uri,
@@ -664,7 +684,24 @@ impl Attempt {
                 every: None,
             },
         };
-        Ok((attempt, next))
+        unfinished::keep(SIGN_IN, user, &attempt).await?;
+        Ok(Ok(next))
+    }
+
+    /// The one `user` has under way, and the organization it is for.
+    pub async fn open(user: &User) -> laravel::Result<Option<(Attempt, Organization)>> {
+        let Some(attempt) = unfinished::find::<Attempt>(SIGN_IN, user).await? else {
+            return Ok(None);
+        };
+        let organization = Organization::find(attempt.organization_id()).await?;
+        Ok(organization
+            .filter(|organization| attempt.is_from(user, organization))
+            .map(|organization| (attempt, organization)))
+    }
+
+    /// Forgets the one `user` has under way.
+    pub async fn forget(user: &User) -> laravel::Result<()> {
+        unfinished::forget(SIGN_IN, user).await
     }
 
     pub fn provider(&self) -> Provider {
@@ -675,14 +712,13 @@ impl Attempt {
         self.asked.organization_id
     }
 
-    /// Whether the `state` the service sent `user` back with answers this.
-    pub fn answered_by(&self, state: Option<&str>, user: &User, organization: &Organization) -> bool {
-        self.asked.answered_by(state, user, organization)
+    /// Whether the `state` that `user` came back to `page` with answers this.
+    pub fn answered_by(&self, state: Option<&str>, page: &str, user: &User, organization: &Organization) -> bool {
+        self.asked.answered_by(state, page, user, organization.id)
     }
 
-    /// Whether `user` started this for `organization`, and not too long ago.
-    pub fn is_from(&self, user: &User, organization: &Organization) -> bool {
-        self.asked.answered_by(Some(&self.asked.state), user, organization)
+    fn is_from(&self, user: &User, organization: &Organization) -> bool {
+        self.asked.is_from(user, organization.id)
     }
 
     /// Finishes with the `code` the service sent `user` back with. `Err` says why nothing was
@@ -735,11 +771,16 @@ impl Attempt {
             return Ok(connected.map(Finished::Connected));
         }
         let now = self.connected_to(organization).await?;
-        let meant = match (&self.named, &now) {
-            (Some(named), _) => Meant::This(named),
-            (None, Some((place, true))) => Meant::InUse(place),
-            (None, Some((place, false))) => Meant::This(place),
-            (None, None) => Meant::Unsaid,
+        let renewed = now.iter().find(|there| Some(there.connection) == self.integration_id);
+        let meant = match (&self.named, renewed, now.first()) {
+            (Some(named), ..) => Meant::This(named),
+            // Another account of a code host joins those that are connected, and moves none.
+            (None, renewed, _) if self.provider().is_code_host() => {
+                renewed.map_or(Meant::Unsaid, |there| Meant::This(&there.place))
+            }
+            (None, _, Some(there)) if there.works => Meant::InUse(&there.place),
+            (None, _, Some(there)) => Meant::This(&there.place),
+            (None, _, None) => Meant::Unsaid,
         };
         if let Some(place) = meant_among(&choices, meant) {
             let connected = self.connect(user, organization, &tokens, Some(place)).await?;
@@ -750,17 +791,27 @@ impl Attempt {
             Meant::This(place) | Meant::InUse(place) if !reaches(place) => Some(host(place).to_string()),
             _ => None,
         };
+        // To choose another one would be no renewal.
+        if let (Some(missing), true, Some(_)) = (&missing, self.provider().is_code_host(), renewed) {
+            let service = self.provider().label();
+            return Ok(Err(format!(
+                "Nothing changed. This account isn't in {missing}. Log in to {service} with the one that is, then \
+                 connect it again."
+            )));
+        }
         let in_use = now
-            .filter(|(place, works)| *works && reaches(place))
-            .map(|(place, _)| place);
+            .into_iter()
+            .filter(|there| there.works && reaches(&there.place))
+            .map(|there| there.place)
+            .collect();
         let question = Question {
             attempt: self.clone(),
-            tokens: crypt::encrypt(&tokens)?,
+            tokens,
             choices,
             missing,
             in_use,
         };
-        question.ask(user).await?;
+        unfinished::keep(QUESTION, user, &question).await?;
         Ok(Ok(Finished::Asks))
     }
 
@@ -801,6 +852,21 @@ impl Attempt {
                     "Sentry didn't say which organizations you are in. Connect it again in a moment.",
                 )
             }
+            Provider::Bitbucket => {
+                let connection = Connection::allowed(provider, &Value::Null, access.to_string());
+                let choice = |slug: String| Choice {
+                    name: slug.clone(),
+                    id: slug,
+                };
+                (
+                    browse::workspaces(&connection)
+                        .await
+                        .map(|workspaces| workspaces.into_iter().map(choice).collect()),
+                    "Bitbucket shows Tollgate no workspace for this account. Sign in there with the one that is in \
+                     yours.",
+                    "Bitbucket didn't say which workspaces you are in. Connect it again in a moment.",
+                )
+            }
             _ => return Ok(Vec::new()),
         };
         match listed {
@@ -811,27 +877,36 @@ impl Attempt {
         }
     }
 
-    /// The place the service is connected to now, and whether that works. None for one that
-    /// stopped on another server, which says nothing about this one.
-    async fn connected_to(&self, organization: &Organization) -> laravel::Result<Option<(String, bool)>> {
+    /// The places the service is connected to now: at most one, but at a code host. One that
+    /// stopped on another server says nothing about this one, and is left out.
+    async fn connected_to(&self, organization: &Organization) -> laravel::Result<Vec<There>> {
         let provider = self.provider();
-        let there = Integration::organization_id.eq(organization.id) & Integration::provider.eq(provider);
-        let Some(there) = Integration::first_where(there).await? else {
-            return Ok(None);
+        let connected = accounts::of_organization(organization.id).await?;
+        let place_of = |there: &Integration, works: bool| {
+            let server = there.server();
+            if provider == Provider::Jira {
+                return Some(jira::site_of(&server).unwrap_or(server));
+            }
+            let here = server == accounts::server_in(provider, &json!({ "url": self.service.url }));
+            match there.settings["organization"].as_str() {
+                Some(slug) if here => Some(slug.to_string()),
+                // No place this sign-in reaches is that one.
+                Some(slug) if works => Some(format!("{slug} on {}", host(&server))),
+                _ => None,
+            }
         };
-        let works = there.settings["problem"].is_null();
-        let server = there.server();
-        if provider == Provider::Jira {
-            return Ok(Some((jira::site_of(&server).unwrap_or(server), works)));
-        }
-        let here = server == accounts::server_in(provider, &json!({ "url": self.service.url }));
-        let place = match there.settings["organization"].as_str() {
-            Some(slug) if here => Some(slug.to_string()),
-            // No place this sign-in reaches is that one.
-            Some(slug) if works => Some(format!("{slug} on {}", host(&server))),
-            _ => None,
-        };
-        Ok(place.map(|place| (place, works)))
+        Ok(connected
+            .iter()
+            .filter(|there| there.provider == provider)
+            .filter_map(|there| {
+                let works = there.settings["problem"].is_null();
+                Some(There {
+                    connection: there.id,
+                    place: place_of(there, works)?,
+                    works,
+                })
+            })
+            .collect())
     }
 
     /// Stores the sign-in for `place`, once the service itself says what it reaches there.
@@ -848,14 +923,14 @@ impl Attempt {
             "url": self.service.url,
             "client_id": self.client_id,
             "redirect_uri": self.redirect_uri,
+            "token_url": self.service.renewed_at(&self.client_id),
             "signed_in": true,
         });
         match provider {
             Provider::Jira => {
                 settings["url"] = json!(place);
-                settings["token_url"] = json!(self.service.renewed_at());
             }
-            Provider::Sentry => settings["organization"] = json!(place),
+            Provider::Sentry | Provider::Bitbucket => settings["organization"] = json!(place),
             Provider::Pagerduty => settings["url"] = json!(pagerduty::region(&tokens.meant_for)),
             _ => {}
         }
@@ -882,21 +957,9 @@ impl Attempt {
 }
 
 impl Question {
-    /// Where it waits. That isn't the person's session: a request of another page that ends a
-    /// moment later writes the whole session back as it was when it began.
-    fn key(user: &User) -> String {
-        format!("integrations:question:{}", user.id)
-    }
-
-    async fn ask(&self, user: &User) -> laravel::Result<()> {
-        cache::put(&Question::key(user), self, 1.hour()).await
-    }
-
     /// The one `user` hasn't answered yet, and the organization it is about.
     pub async fn open(user: &User) -> laravel::Result<Option<(Question, Organization)>> {
-        let kept: Option<Value> = cache::get(&Question::key(user)).await?;
-        // After an update, one that was asked before it may not be readable.
-        let Some(question) = kept.and_then(|kept| serde_json::from_value::<Question>(kept).ok()) else {
+        let Some(question) = unfinished::find::<Question>(QUESTION, user).await? else {
             return Ok(None);
         };
         let organization = Organization::find(question.attempt.organization_id()).await?;
@@ -907,8 +970,7 @@ impl Question {
 
     /// Closes the one `user` was asked last.
     pub async fn forget(user: &User) -> laravel::Result<()> {
-        cache::forget(&Question::key(user)).await?;
-        Ok(())
+        unfinished::forget(QUESTION, user).await
     }
 
     /// What the page shows of it.
@@ -932,8 +994,9 @@ impl Question {
         let Some(place) = meant_among(&self.choices, Meant::This(choice)) else {
             return Ok(Err("Choose one of those you see here.".to_string()));
         };
-        let tokens: Tokens = crypt::decrypt(&self.tokens)?;
-        self.attempt.connect(user, organization, &tokens, Some(place)).await
+        self.attempt
+            .connect(user, organization, &self.tokens, Some(place))
+            .await
     }
 }
 

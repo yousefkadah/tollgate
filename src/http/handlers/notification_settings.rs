@@ -9,13 +9,13 @@ use crate::notifications;
 #[validate(authenticated)]
 pub struct SaveNotificationSettings {
     #[serde(default)]
-    #[validate(max_items(5))]
+    #[validate(max_items(20))]
     email: Vec<NotificationEvent>,
     #[serde(default)]
-    #[validate(max_items(5))]
+    #[validate(max_items(20))]
     slack: Vec<NotificationEvent>,
     #[serde(default)]
-    #[validate(max_items(5))]
+    #[validate(max_items(20))]
     teams: Vec<NotificationEvent>,
     /// Left empty to keep the saved address.
     #[validate(max_length(2048))]
@@ -40,7 +40,7 @@ pub async fn update(
         invalid!(slack_webhook => "Paste a Slack incoming webhook: it starts with https://hooks.slack.com/.");
     }
     if teams.is_some_and(|url| !notifications::teams_address(url)) {
-        invalid!(teams_webhook => "Paste a Teams incoming webhook or workflow address, on webhook.office.com, logic.azure.com or api.powerplatform.com.");
+        invalid!(teams_webhook => "Paste the address a Teams workflow gave you: it is on api.powerplatform.com or logic.azure.com.");
     }
 
     let existing = NotificationSetting::first_where(NotificationSetting::user_id.eq(user.id)).await?;
@@ -59,11 +59,16 @@ pub async fn update(
             update!(setting { choices }).await?;
             if form.forget_slack {
                 update!(setting {
-                    slack_webhook: None::<String>
+                    slack_webhook: None::<String>,
+                    slack_channel: None::<String>
                 })
                 .await?;
             } else if let Some(url) = slack {
-                update!(setting { slack_webhook: url }).await?;
+                update!(setting {
+                    slack_webhook: url,
+                    slack_channel: None::<String>
+                })
+                .await?;
             }
             if form.forget_teams {
                 update!(setting {

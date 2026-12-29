@@ -56,12 +56,15 @@ export interface Question {
     choices: { id: string; name: string }[];
     /** The place they named or had so far, if this sign-in doesn't reach it. */
     missing: string | null;
-    /** The choice that is connected and works. */
-    in_use: string | null;
+    /** The choices that are connected and work. */
+    in_use: string[];
 }
 
-/** How someone allows Tollgate where it is known: the service sends them back, or they allow a code there. */
-export type OnePress = 'back' | 'code';
+/**
+ * How someone allows Tollgate where it is known: the service sends them back, it does that by way of Tollgate's
+ * sign-in server, or they allow a code there.
+ */
+export type OnePress = 'back' | 'relayed' | 'code';
 
 /** A GitHub App that was made, but is on no repository yet. */
 export interface GithubSetup {
@@ -98,11 +101,13 @@ export interface Service {
         on?: string;
         /** Whether an app someone made there themselves is allowed with a code, instead of sending them back. */
         code?: boolean;
+        /** Whether an app needs a secret there. So a sign-in is offered only where Tollgate has an app. */
+        secret?: boolean;
         /** What one sign-in can reach several of, and how to reach another one there. Tollgate asks which it may use. */
         several?: { one: string; another: string };
         /** Its sites, each a world of its own. A person picks the one they use. */
         sites?: { name: string; url: string }[];
-        /** How to make Tollgate's app there, where Tollgate has none. A service without this takes it in by itself. */
+        /** How to make Tollgate's app there, where Tollgate has none and the service doesn't take it in by itself. */
         app?: {
             label: string;
             at: (address: string) => string;
@@ -204,6 +209,11 @@ export const services: Record<string, Service> = {
         ],
         how: 'Press Create API token with scopes, choose Bitbucket, and allow reading and writing repositories and pull requests.',
         token: 'API token or access token',
+        signIn: {
+            on: 'Bitbucket',
+            secret: true,
+            several: { one: 'workspace', another: 'log in to Bitbucket with the account that is in it' },
+        },
     },
     jira: {
         name: 'Jira',

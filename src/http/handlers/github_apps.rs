@@ -5,13 +5,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::actions::github_connection::{self, Attempt};
+use crate::actions::unfinished;
 use crate::http::handlers::integrations;
 use crate::integrations::github_app::{self, GITHUB};
 use crate::integrations::server_address;
 use crate::models::{IntegrationPolicy, Organization, User};
 
-/// Where a person's session keeps the connection under way.
-const SESSION_KEY: &str = "github_app";
+/// What a connection under way is kept as.
+const KIND: &str = "github-app";
 
 /// The connection under way, and the GitHub that was asked to make the app.
 #[derive(Serialize, Deserialize)]
@@ -43,7 +44,6 @@ pub struct Made {
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     organization: Organization,
-    session: Session,
     form: ValidRequest<MakeApp>,
 ) -> laravel::Result<Json<Value>> {
     user.authorize(IntegrationPolicy::manage, &organization).await?;
@@ -64,9 +64,10 @@ pub async fn store(
         invalid!(server => github_app::out_of_reach(&server));
     }
     let here = format!("{}/organizations/{}", form.request().origin(), organization.id);
-    let attempt = Attempt::begin(&user, &organization);
+    // The page has the same address as this one.
+    let attempt = Attempt::begin(&user, organization.id, form.request().path().to_string());
     let url = github_app::new_app_url(&server, owner, &attempt.state);
-    session.put(SESSION_KEY, &Asked { attempt, server });
+    unfinished::keep(KIND, &user, &Asked { attempt, server }).await?;
     Ok(Json(json!({
         "url": url,
         "manifest": github_app::manifest(&here).to_string(),
@@ -77,21 +78,23 @@ pub async fn store(
 pub async fn show(
     Authenticated(user): Authenticated<User>,
     organization: Organization,
-    session: Session,
     Query(answer): Query<Made>,
+    request: Request,
 ) -> laravel::Result<Redirect> {
     user.authorize(IntegrationPolicy::manage, &organization).await?;
     let back = Redirect::route(integrations::index, ());
-    let asked = session
-        .get::<Asked>(SESSION_KEY)
-        .filter(|asked| asked.attempt.answered_by(answer.state.as_deref(), &user, &organization));
+    let asked = unfinished::find::<Asked>(KIND, &user).await?.filter(|asked| {
+        asked
+            .attempt
+            .answered_by(answer.state.as_deref(), request.path(), &user, organization.id)
+    });
     let Some((asked, code)) = asked.zip(answer.code.filter(|code| !code.is_empty())) else {
         return Ok(back.with(
             "problem",
             "That answer from GitHub is not from a connection you started. Start again.",
         ));
     };
-    session.forget(SESSION_KEY);
+    unfinished::forget(KIND, &user).await?;
     let app = match github_app::collect(&asked.server, &code).await {
         Ok(app) => app,
         Err(problem) => return Ok(back.with("problem", problem)),

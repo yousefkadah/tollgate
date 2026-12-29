@@ -1420,17 +1420,28 @@ struct Browser {
 
 impl Browser {
     fn curl(&self, arguments: &[&str]) -> String {
-        let said = Command::new("curl")
-            .args(["--silent", "--show-error", "--max-time", "60"])
+        let answer = self.jar.with_extension("answer");
+        let mut asks = Command::new("curl")
+            .arg("--silent")
             .arg("--cookie-jar")
             .arg(&self.jar)
             .arg("--cookie")
             .arg(&self.jar)
             .args(["--write-out", "\n%{http_code} %{redirect_url}"])
             .args(arguments)
-            .output()
+            .stdout(fs::File::create(&answer).unwrap())
+            .spawn()
             .unwrap();
-        String::from_utf8_lossy(&said.stdout).into_owned()
+        // Not curl's own limit: on a Mac that runs on while the computer sleeps, and the
+        // server doesn't.
+        let began = Instant::now();
+        while asks.try_wait().unwrap().is_none() {
+            if began.elapsed() > Duration::from_secs(60) {
+                asks.kill().unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        String::from_utf8_lossy(&fs::read(&answer).unwrap()).into_owned()
     }
 
     fn get(&self, path: &str) -> String {

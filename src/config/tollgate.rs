@@ -118,6 +118,23 @@ pub struct Tollgate {
     #[env("TOLLGATE_PAGERDUTY_APP_ID")]
     pub pagerduty_app_id: Option<String>,
 
+    /// The app of whoever runs this server at a service that lets only apps with a secret
+    /// sign people in. On their own computer people need none: Tollgate's sign-in server has
+    /// one for them.
+    #[env("TOLLGATE_BITBUCKET_APP_ID")]
+    pub bitbucket_app_id: Option<String>,
+    #[env("TOLLGATE_BITBUCKET_APP_SECRET")]
+    pub bitbucket_app_secret: Option<Hidden>,
+    #[env("TOLLGATE_SLACK_APP_ID")]
+    pub slack_app_id: Option<String>,
+    #[env("TOLLGATE_SLACK_APP_SECRET")]
+    pub slack_app_secret: Option<Hidden>,
+
+    /// A sign-in server in place of the one Tollgate comes with, as an `https://` address,
+    /// or `off` for none at all.
+    #[env("TOLLGATE_SIGN_IN_SERVER")]
+    pub sign_in_server: Option<String>,
+
     /// The proxies in front of Tollgate, as IP addresses or networks separated by commas, or
     /// `*` for whichever calls it. Only they are believed about who is asking and whether
     /// it came over HTTPS. Empty where nothing stands in front.

@@ -79,14 +79,7 @@ pub async fn resolved_errors(connection: &Connection, project: &str) -> laravel:
 /// The slug and the name of each organization the person who signed in is in. Sentry's page
 /// doesn't ask them for which one it is, and lists those in all of its regions here.
 pub async fn organizations(connection: &Connection) -> Result<Vec<(String, String)>, Refusal> {
-    let response = connection.api().get("/organizations/").await;
-    let response = response.map_err(|_| Refusal::Unanswered)?;
-    match response.status().as_u16() {
-        200 => {}
-        401 | 403 => return Err(Refusal::NotAllowed),
-        _ => return Err(Refusal::Unanswered),
-    }
-    let listed: Value = response.json().map_err(|_| Refusal::Unanswered)?;
+    let listed = connection.listed("/organizations/").await?;
     let organizations = listed.as_array().ok_or(Refusal::Unanswered)?.iter();
     Ok(organizations
         .map(|organization| (text(&organization["slug"]), text(&organization["name"])))

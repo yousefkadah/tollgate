@@ -9,9 +9,6 @@ use crate::integrations::sign_in::{self, Service};
 use crate::integrations::{datadog, jira, sentry};
 use crate::models::{IntegrationPolicy, Organization, Provider, User};
 
-/// Where a person's session keeps the sign-in under way.
-const SESSION_KEY: &str = "integration_sign_in";
-
 #[laravel::input]
 #[validate(authenticated)]
 pub struct StartSignIn {
@@ -23,7 +20,7 @@ pub struct StartSignIn {
     /// of their own.
     #[validate(max_length(2048))]
     url: Option<String>,
-    /// The organization at Sentry they want, if they know it.
+    /// The organization at Sentry or the workspace at Bitbucket they want, if they know it.
     #[validate(max_length(100))]
     organization: Option<String>,
     /// The ID of the app they made for Tollgate, where Tollgate has none.
@@ -44,7 +41,6 @@ pub struct Answered {
 /// Starts connecting a service: the page there where the person allows Tollgate.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
-    session: Session,
     form: ValidRequest<StartSignIn>,
 ) -> laravel::Result<Json<Next>> {
     let organization = Organization::find_or_fail(form.organization_id).await?;
@@ -55,6 +51,9 @@ pub async fn store(
     }
     if form.provider == Provider::AzureDevops && !url.is_some_and(integrations::names_an_organization) {
         invalid!(url => integrations::AZURE_DEVOPS_ADDRESS);
+    }
+    if form.provider == Provider::Bitbucket && !url.is_none_or(integrations::is_bitbucket_cloud) {
+        invalid!(url => integrations::BITBUCKET_CLOUD);
     }
     if form.provider == Provider::Datadog && !url.is_none_or(datadog::signs_in_at) {
         invalid!(url => "Choose one of Datadog's sites. For any other address, use keys instead.");
@@ -67,20 +66,22 @@ pub async fn store(
         .organization
         .as_deref()
         .map(str::trim)
-        .filter(|slug| form.provider == Provider::Sentry && !slug.is_empty());
+        .filter(|slug| matches!(form.provider, Provider::Sentry | Provider::Bitbucket) && !slug.is_empty());
     if organization_there.is_some_and(|slug| !sentry::is_slug(slug)) {
-        invalid!(organization => integrations::SENTRY_ORGANIZATION);
+        invalid!(organization => match form.provider {
+            Provider::Bitbucket => integrations::BITBUCKET_WORKSPACE,
+            _ => integrations::SENTRY_ORGANIZATION,
+        });
     }
     let named = site.flatten().or(organization_there.map(String::from));
-    let service = match Service::find(form.provider, url).await {
+    let origin = form.request().origin();
+    let service = match Service::find(form.provider, url, &origin).await {
         Ok(Some(service)) => service,
         Ok(None) => invalid!(provider => format!("{} takes only a token.", form.provider.label())),
         Err(problem) => invalid!(provider => problem),
     };
-    let origin = form.request().origin();
-    let redirect_uri = sign_in::comes_back_to(form.provider, &origin);
     let client_id = if service.takes_apps_in() {
-        match service.introduce(&redirect_uri).await {
+        match service.introduce(&origin).await {
             Ok(client_id) => client_id,
             Err(problem) => invalid!(provider => problem),
         }
@@ -95,21 +96,18 @@ pub async fn store(
     }
     let app = App {
         way: service.way(&client_id, &origin),
+        redirect_uri: service.comes_back_to(&client_id, &origin),
         client_id,
-        redirect_uri,
     };
-    let started = Attempt::begin(&user, &organization, service, app, named, form.integration_id);
-    let (attempt, next) = match started.await {
-        Ok(started) => started,
+    match Attempt::begin(&user, &organization, service, app, named, form.integration_id).await? {
+        Ok(next) => Ok(Json(next)),
         Err(problem) => invalid!(provider => problem),
-    };
-    session.put(SESSION_KEY, &attempt);
-    Ok(Json(next))
+    }
 }
 
 /// Asks whether the person allowed the code they were shown.
-pub async fn update(Authenticated(user): Authenticated<User>, session: Session) -> laravel::Result<Json<Value>> {
-    let Some((attempt, organization)) = under_way(&session).await? else {
+pub async fn update(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Value>> {
+    let Some((attempt, organization)) = Attempt::open(&user).await? else {
         // Their code worked, and they missed that the page asks them something else now.
         if Question::open(&user).await?.is_some() {
             return Ok(Json(json!({ "allowed": true })));
@@ -117,15 +115,12 @@ pub async fn update(Authenticated(user): Authenticated<User>, session: Session) 
         invalid!(provider => "No sign-in is under way. Connect it again.");
     };
     user.authorize(IntegrationPolicy::manage, &organization).await?;
-    if !attempt.is_from(&user, &organization) {
-        invalid!(provider => "That took too long. Connect it again.");
-    }
     let finished = attempt.ask(&user, &organization).await?;
     if let Ok(None) = finished {
         return Ok(Json(json!({ "allowed": false })));
     }
     // A code works once, whatever comes of it.
-    session.forget(SESSION_KEY);
+    Attempt::forget(&user).await?;
     if let Err(problem) = finished {
         invalid!(provider => problem);
     }
@@ -135,13 +130,13 @@ pub async fn update(Authenticated(user): Authenticated<User>, session: Session) 
 /// Where the service sends the person once they allowed it, or didn't.
 pub async fn show(
     Authenticated(user): Authenticated<User>,
-    session: Session,
     Query(answer): Query<Answered>,
+    request: Request,
 ) -> laravel::Result<Redirect> {
     let back = Redirect::route(integrations::index, ());
-    let asked = under_way(&session)
-        .await?
-        .filter(|(attempt, organization)| attempt.answered_by(answer.state.as_deref(), &user, organization));
+    let asked = Attempt::open(&user).await?.filter(|(attempt, organization)| {
+        attempt.answered_by(answer.state.as_deref(), request.path(), &user, organization)
+    });
     let Some((attempt, organization)) = asked else {
         return Ok(back.with(
             "problem",
@@ -150,7 +145,7 @@ pub async fn show(
     };
     user.authorize(IntegrationPolicy::manage, &organization).await?;
     // It works once, whatever comes of it.
-    session.forget(SESSION_KEY);
+    Attempt::forget(&user).await?;
     let name = attempt.provider().label();
     let finished = match answer.code.filter(|code| !code.is_empty()) {
         Some(code) => attempt.exchange(&user, &organization, &code).await?,
@@ -164,12 +159,4 @@ pub async fn show(
         Ok(Finished::Asks) => back,
         Err(problem) => back.with("problem", problem),
     })
-}
-
-async fn under_way(session: &Session) -> laravel::Result<Option<(Attempt, Organization)>> {
-    let Some(attempt) = session.get::<Attempt>(SESSION_KEY) else {
-        return Ok(None);
-    };
-    let organization = Organization::find(attempt.organization_id()).await?;
-    Ok(organization.map(|organization| (attempt, organization)))
 }

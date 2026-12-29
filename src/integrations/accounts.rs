@@ -9,7 +9,7 @@
 use serde_json::Value;
 use tollgate_core::connect::{self, Account, Mismatch, Repository};
 
-use super::{Connection, place_of};
+use super::{Connection, place_of, sign_in};
 use crate::models::{CodeHost, Integration, PolicyRepository, Project, Provider};
 
 /// Whose account a connection's `settings` are for, once its service said so.
@@ -69,9 +69,9 @@ impl Integration {
             &Account {
                 organization: self.organization_id,
                 host: service(Some(self.provider)),
-                // An app is on one account, and carries nothing until that has a name. What
-                // a token reaches, its host decides.
-                only: self.is_app().then(|| self.account().unwrap_or_default()),
+                // Such a one carries nothing until its account has a name. What a token
+                // reaches, its host decides.
+                only: self.is_for_one_account().then(|| self.account().unwrap_or_default()),
             },
             &Repository {
                 organization: organization_id,
@@ -81,8 +81,11 @@ impl Integration {
         )
     }
 
-    fn is_app(&self) -> bool {
-        self.settings["app_id"].is_string()
+    /// Whether it is for its own account's repositories only: an app is on one account, and who
+    /// signed in to Bitbucket chose one of the workspaces they are in.
+    fn is_for_one_account(&self) -> bool {
+        let chose = self.provider == Provider::Bitbucket && sign_in::is_one(&self.settings);
+        chose || self.settings["app_id"].is_string()
     }
 
     /// Whether `repo` belongs to an account of its name. On another server that is somebody

@@ -25,6 +25,7 @@ Especially welcome:
 - Ways to deliver a change that differs from the one approved
 - Ways for an API token or agent to approve, change rules or read secrets
 - Journal or evidence tampering that verification does not detect
+- Ways to get somebody's access, or a secret, out of [Tollgate's sign-in server](https://github.com/yousefkadah/tollgate/tree/main/sign-in-server)
 
 See [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) for the threats Tollgate is designed against.
 

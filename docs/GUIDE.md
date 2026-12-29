@@ -174,7 +174,7 @@ Pick it when you start a run, or name it with `--agent`:
 | `acp` | An Agent Client Protocol agent | The project's command that starts it |
 | `command` | Any command, with the ticket in `TOLLGATE_TICKET` | The project's command |
 
-[`images/`](../images/README.md) has a pinned image for each CLI, tested with the real one. Each provider's key goes only to its own servers. To use another key, a proxy or your own models, name the key and its server in `TOLLGATE_MODEL_KEY_HOSTS`. The gateway refuses tools that run at the provider, such as web search, because they would reach past the sandbox.
+[`images/`](https://github.com/yousefkadah/tollgate/tree/main/images) has a pinned image for each CLI, tested with the real one. Each provider's key goes only to its own servers. To use another key, a proxy or your own models, name the key and its server in `TOLLGATE_MODEL_KEY_HOSTS`. The gateway refuses tools that run at the provider, such as web search, because they would reach past the sandbox.
 
 ### Give a big task to a team
 
@@ -340,12 +340,16 @@ Approving stays yours. Shipping a change with nobody approving it is not part of
 On the **Integrations** page, press **Connect GitHub**. GitHub makes a private app for you with only the permissions Tollgate uses, you choose the repositories, and GitHub sends you back. There is no token to copy, and you can take it back on GitHub at any time.
 
 - **Your company's own GitHub** works the same way (*next release*): press **We have our own GitHub server** and give its address, also one that ends in `ghe.com`.
-- **Jira, Sentry and Datadog** need one press (*next release*): allow Tollgate there, and you come back connected. For Datadog you first press the address you use. If you have several Jira sites, or are in several Sentry organizations, Tollgate then asks which one it may use. What is connected stays where it is until you press another one.
+- **Jira, Sentry, Datadog and Bitbucket** need one press (*next release*): allow Tollgate there, and you come back connected. For Datadog you first press the address you use. If you have several Jira sites, or are in several Sentry organizations or Bitbucket workspaces, Tollgate then asks which one it may use. What is connected stays where it is until you press another one.
 - **GitLab, Linear, Azure DevOps** and (*next release*) **PagerDuty** connect the same way, and so does a Sentry server of your own. The first time, the page walks you through telling the service about your Tollgate.
-- **Bitbucket** takes a token, and so do a Jira server of your own and Datadog's sites for governments. The page opens the right form there. A token works for the others too.
+- **A Jira server of your own** and Datadog's sites for governments take a token. The page opens the right form there. A token works for the others too.
 - **Several accounts of one code host** can be connected side by side, such as your own GitHub and your company's. Each project uses its own.
 
-Jira is connected through Atlassian's server for AI tools, which your company's Atlassian administrator can switch off. Then press **Another way** and use a token. If your Tollgate runs on a server, [its guide](SERVER.md#connecting-your-services) says what they have to allow.
+Jira is connected through Atlassian's server for AI tools, which your company's Atlassian administrator can switch off. Then press **Another way** and use a token.
+
+Bitbucket lets only an app with a secret sign people in, and Tollgate has none, because everyone can read its code. So on your own computer that sign-in goes through [Tollgate's sign-in server](https://github.com/yousefkadah/tollgate/tree/main/sign-in-server). It adds the secret, keeps nothing and never sees your code. Allow Tollgate at Bitbucket only when you have just pressed **Connect** here. If you would rather do without that server, use a token.
+
+If your Tollgate runs on a server, [its guide](SERVER.md#connecting-your-services) says what Jira, Bitbucket and Slack need there once.
 
 Each connection shows its account or its address, what it reaches and which projects use it, and Tollgate checks it daily. If one stops working, its card says why and connects it again, the same way or another. **Disconnect** first names what stops, and in which projects.
 
@@ -382,7 +386,7 @@ Two weeks after the change merges, Tollgate asks the source once whether the err
 
 Tollgate tells people when they're needed, and only those who can act: when a change waits for someone who can approve it, when a rule version waits for a second admin, when a proposal waits to be started, when a run waits for them to read its plan or to start their own Claude Code, when that stopped and needs them (*next release*), and when a run they started fails or is stopped.
 
-On the **Notifications** page, each person picks what reaches them by email, and in Slack or Teams through an incoming webhook of their own. A chief engineer can share channels with the whole organization or one team. A message carries the title, the project, the risk score, what is still needed and a link. It never carries the change, the task or hidden text, and nothing can be approved from it.
+On the **Notifications** page, each person picks what reaches them by email, in Slack and in Teams. For Slack, press **Connect** and choose the channel there, or only yourself (*next release*). On your own computer that goes through [Tollgate's sign-in server](https://github.com/yousefkadah/tollgate/tree/main/sign-in-server) as well, and the messages go straight to Slack. Teams takes an address: open the menu of a channel there, then **Workflows**, and take **Send webhook alerts to a channel**. Slack can take one too. A chief engineer can share channels with the whole organization or one team, in the same way. A message carries the title, the project, the risk score, what is still needed and a link. It never carries the change, the task or hidden text, and nothing can be approved from it.
 
 Email goes to the log until you choose a provider: set `MAIL_MAILER=resend` and `RESEND_API_KEY`.
 

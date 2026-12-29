@@ -12,41 +12,54 @@ use crate::actions::connections::{self, Answered, Kept, Place};
 use crate::integrations::github_app::{self, GITHUB, MadeApp};
 use crate::models::{GithubAppSetup, Integration, Organization, Provider, User};
 
-/// A connection under way, kept in the person's session.
+/// What a person started at a service, to compare the answer with that they come back with.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Attempt {
     user_id: u64,
     pub organization_id: u64,
     pub state: String,
+    /// The page of Tollgate that the service was told to send them back to.
+    page: String,
     started_at: i64,
 }
 
 impl Attempt {
-    pub fn begin(user: &User, organization: &Organization) -> Attempt {
+    /// Starts one that `user` comes back to `page` from. `organization_id` is 0 for something
+    /// of their own.
+    pub fn begin(user: &User, organization_id: u64, page: String) -> Attempt {
         Attempt {
             user_id: user.id,
-            organization_id: organization.id,
+            organization_id,
             state: str::random(43),
+            page,
             started_at: now(),
         }
     }
 
-    /// Whether the `state` GitHub sent `user` back with, for `organization`, answers this.
-    pub fn answered_by(&self, state: Option<&str>, user: &User, organization: &Organization) -> bool {
+    /// Whether the `state` that `user` came back to `page` with, for that organization, answers
+    /// this.
+    pub fn answered_by(&self, state: Option<&str>, page: &str, user: &User, organization_id: u64) -> bool {
         connect::accept(
             &connect::Attempt {
                 state: &self.state,
                 person: self.user_id,
                 organization: self.organization_id,
+                page: &self.page,
                 started_at: self.started_at,
             },
             &Answer {
                 state,
                 person: user.id,
-                organization: organization.id,
+                organization: organization_id,
+                page,
                 at: now(),
             },
         )
+    }
+
+    /// Whether `user` started this for that organization, and not too long ago.
+    pub fn is_from(&self, user: &User, organization_id: u64) -> bool {
+        self.answered_by(Some(&self.state), &self.page, user, organization_id)
     }
 }
 

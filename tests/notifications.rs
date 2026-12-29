@@ -610,6 +610,62 @@ async fn a_proposal_waiting_to_be_started_tells_the_people_who_start_runs(_app: 
     Ok(())
 }
 
+/// What the page switches on for someone who never chose, and for a new channel.
+#[laravel::test(app = common::app)]
+async fn everything_there_is_to_hear_about_can_be_chosen_at_once(app: Application) -> laravel::Result<()> {
+    let organization = Organization::factory().create().await?;
+    let chief = member(&organization, Role::ChiefEngineer).await?;
+    let mut everything = Vec::new();
+    let page = app.get("/notifications").acting_as(&chief).await;
+    page.assert_ok()
+        .assert_inertia()
+        .satisfies("events", |events: Vec<serde_json::Value>| {
+            everything = events.iter().map(|event| event["key"].clone()).collect();
+            events.len() == NotificationEvent::ALL.len()
+        });
+
+    app.put("/notification-settings")
+        .acting_as(&chief)
+        .from("/notifications")
+        .json(json!({
+            "email": everything,
+            "slack": everything,
+            "teams": everything,
+            "slack_webhook": SLACK,
+            "teams_webhook": TEAMS,
+        }))
+        .await
+        .assert_redirect_back_without_errors();
+    let saved = NotificationSetting::first_where(NotificationSetting::user_id.eq(chief.id))
+        .await?
+        .unwrap();
+    for chosen in [&saved.choices.email, &saved.choices.slack, &saved.choices.teams] {
+        assert_eq!(chosen, &NotificationEvent::ALL.to_vec());
+    }
+
+    app.post("/notification-channels")
+        .acting_as(&chief)
+        .from("/notifications")
+        .json(json!({
+            "organization_id": organization.id,
+            "kind": "slack",
+            "name": "Reviews",
+            "url": SHARED_SLACK,
+            "events": everything,
+        }))
+        .await
+        .assert_redirect_back_without_errors();
+    let channel = NotificationChannel::first_where(NotificationChannel::organization_id.eq(organization.id))
+        .await?
+        .unwrap();
+    assert_eq!(
+        channel.events.0,
+        every_event(),
+        "nobody else hears about a person's own plan"
+    );
+    Ok(())
+}
+
 #[laravel::test(app = common::app)]
 async fn people_choose_their_own_events_and_only_chief_engineers_manage_shared_channels(
     app: Application,

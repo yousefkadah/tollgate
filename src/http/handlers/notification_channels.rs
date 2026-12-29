@@ -24,7 +24,7 @@ pub struct NewNotificationChannel {
     /// An outbound webhook's signing secret, which the browser makes for you to copy.
     #[validate(max_length(255))]
     secret: Option<String>,
-    #[validate(required, max_items(5))]
+    #[validate(required, max_items(20))]
     events: Vec<NotificationEvent>,
 }
 
@@ -48,7 +48,7 @@ pub async fn store(
                 invalid!(url => "Paste a Slack incoming webhook: it starts with https://hooks.slack.com/.")
             }
             ChannelKind::Teams => {
-                invalid!(url => "Paste a Teams incoming webhook or workflow address, on webhook.office.com, logic.azure.com or api.powerplatform.com.")
+                invalid!(url => "Paste the address a Teams workflow gave you: it is on api.powerplatform.com or logic.azure.com.")
             }
             ChannelKind::Webhook => invalid!(url => "Use an https:// address."),
         }
@@ -71,10 +71,7 @@ pub async fn store(
         .map(str::trim)
         .filter(|team| !team.is_empty())
         .map(str::to_string);
-    let events: Vec<NotificationEvent> = NotificationEvent::ALL
-        .into_iter()
-        .filter(|event| !event.is_private() && form.events.contains(event))
-        .collect();
+    let events = NotificationEvent::shared(&form.events);
 
     create!(NotificationChannel {
         organization_id: organization.id,

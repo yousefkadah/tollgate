@@ -8,7 +8,7 @@ import { draftSent } from '../helper/store';
 import { Icon } from '../icons';
 import { Field, Step } from './fields';
 import { type IntegrationRow, type OnePress, services } from './services';
-import { isOwnServer, placeOf } from './ways';
+import { isOwnServer, pageOf, placeOf } from './ways';
 
 interface Next {
     url: string;
@@ -23,7 +23,7 @@ export async function signIn(
     provider: string,
     given: {
         url?: string;
-        /** The organization at Sentry. */
+        /** The organization at Sentry, or the workspace at Bitbucket. */
         organization?: string;
         client_id?: string;
         /** The connection it renews, where it isn't a new one. */
@@ -135,7 +135,7 @@ interface Asking {
     /** The connection it renews. */
     renews: number | undefined;
     settings: Partial<IntegrationRow['settings']>;
-    /** Set where the service's own cloud knows Tollgate, or takes it in by itself. */
+    /** Set where Tollgate is known at the service's own cloud, or is taken in by itself. */
     onePress: OnePress | undefined;
     /** Where the service sends the person back to. */
     comesBackTo: string;
@@ -211,6 +211,16 @@ function Sites({ provider, organization, renews, settings, drafted, byToken }: A
     );
 }
 
+/** What a person should know before a sign-in goes through a server that isn't theirs. */
+function Relayed({ service }: { service: string }) {
+    return (
+        <p className="text-sm text-muted">
+            {service} answers only apps that have a secret. Tollgate’s sign-in server keeps it, and passes your sign-in
+            on without storing it. Your code never goes there.
+        </p>
+    );
+}
+
 /** What has to be said or set up first, if anything, and the button that goes there. */
 function Steps({ provider, organization, renews, settings, onePress, comesBackTo, drafted, byToken }: Asking) {
     const { signIn: how, address: asks, name } = services[provider];
@@ -227,8 +237,13 @@ function Steps({ provider, organization, renews, settings, onePress, comesBackTo
     // that works may want another.
     const goesOn = Boolean(settings.problem) && address === (settings.url ?? '');
     const meant = drafted || goesOn ? placeOf(provider, settings) : undefined;
-    // Tollgate's app at a service's cloud is unknown to a server of someone's own.
-    const app = !onePress || isOwnServer(provider, address) ? how.app : undefined;
+    // Tollgate's app at a service's cloud is unknown to a server of someone's own, which sends people back to a
+    // page of its own.
+    const own = isOwnServer(provider, address);
+    const app = !onePress || own ? how.app : undefined;
+    const backTo = own ? pageOf(address) && `${comesBackTo}/${pageOf(address)}` : comesBackTo;
+    // An app they made there earlier may not know that page yet.
+    const madeOne = own && !how.code && Boolean(settings.client_id);
     const byCode = app ? how.code : onePress === 'code';
     const go = async (event: FormEvent) => {
         event.preventDefault();
@@ -282,7 +297,11 @@ function Steps({ provider, organization, renews, settings, onePress, comesBackTo
                     {app && (
                         <>
                             <Step number={first} title={`Tell ${name} about your Tollgate, once`}>
-                                <p className="text-sm text-muted">{app.how}</p>
+                                <p className="text-sm text-muted">
+                                    {madeOne
+                                        ? 'Open the app you made there, and add this address to come back to if it isn’t in it yet.'
+                                        : app.how}
+                                </p>
                                 <a
                                     href={app.at(address)}
                                     target="_blank"
@@ -294,7 +313,13 @@ function Steps({ provider, organization, renews, settings, onePress, comesBackTo
                                 </a>
                                 <ul className="divide-y divide-rule rounded-xl border border-rule bg-white">
                                     <Copied label="Name" value="Tollgate" />
-                                    {!how.code && <Copied label="Address to come back to" value={comesBackTo} />}
+                                    {backTo && !how.code && <Copied label="Address to come back to" value={backTo} />}
+                                    {!backTo && !how.code && (
+                                        <li className="px-3 py-2 text-sm text-muted">
+                                            Type your server’s address below, and the address to come back to stands
+                                            here.
+                                        </li>
+                                    )}
                                     <Copied label="Permissions" value={app.permissions} />
                                 </ul>
                             </Step>
@@ -328,6 +353,7 @@ function Steps({ provider, organization, renews, settings, onePress, comesBackTo
                             {there} asks you to log in and say yes. There is no token to copy, and you can take it back
                             there at any time.
                         </p>
+                        {onePress === 'relayed' && <Relayed service={there} />}
                         {error && (
                             <p role="alert" className="text-sm text-stop">
                                 {error}

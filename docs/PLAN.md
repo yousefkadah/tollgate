@@ -975,7 +975,7 @@ Acceptance tests:
 
 ### V44 Connect with one press
 
-The owner asked that nobody has to log in somewhere, make a token and copy it. A press opens the service, the person allows Tollgate there, and comes back connected (0116, 0117).
+The owner asked that nobody has to log in somewhere, make a token and copy it. A press opens the service, the person allows Tollgate there, and comes back connected (0116 to 0119).
 
 - [x] Jira and Datadog connect with one press and nothing to set up first
 - [x] A GitHub Enterprise server, and a company's address at ghe.com, make a private app like github.com does
@@ -983,8 +983,15 @@ The owner asked that nobody has to log in somewhere, make a token and copy it. A
 - [x] The Integrations page says before a press whether it goes straight there, needs something set up once, or takes a token. The token stays, one press further away
 - [x] Sentry connects with one press for everyone, since its owner registered Tollgate there (2026-12-28). On a computer of one's own it sends people back, and elsewhere they allow a code
 - [x] Someone in several Sentry organizations, or with several Jira sites, is asked which one Tollgate may use
-- [ ] Tollgate registered once by its owner at GitLab, Linear and PagerDuty, so that one press is enough there for everyone
-- [ ] Bitbucket, Slack and Figma, which insist on a secret: whether Tollgate gets a small server for them
+- [x] Bitbucket and Slack connect with one press on a computer of one's own, by way of a small server that keeps the secrets they insist on (0118). On a server they do with apps of its own
+- [x] Everything there is to hear about can be switched on at once. The Notifications page refused more than five of the eight
+- [x] Each server sends people back to a page of its own, so none is handed another's answer (0119)
+- [ ] The small server online, with Tollgate registered at Bitbucket and Slack and its address in `secret_app::SERVER`. Until then both take a token or an address, and no release may say otherwise
+- [ ] Whether Bitbucket asks again who allowed Tollgate before. If it doesn't, the small server asks, before it goes online
+- [ ] Tollgate registered once by its owner at GitLab, Linear and PagerDuty, each with its own page (0119), so that one press is enough there for everyone
+- [ ] Tollgate's app at Sentry told its own page, before the next release
+- [ ] Azure DevOps and Teams without anything to set up or paste
+- [ ] Figma, if Tollgate should read sketches there: it insists on a secret too, so it would need the small server
 - [ ] Which Sentry project, PagerDuty service or Datadog tag belongs to a project is chosen on a page. So far that takes `tollgate:signals` in a terminal
 - [ ] Each of them tried with a real account
 - [ ] A release with V44
@@ -1003,13 +1010,23 @@ Acceptance tests:
 - [x] A company that switched the server off is told about the token, and the card of a connection that stopped leads to it (`tests/connect_with_one_press.rs`, `resources/js/components/integrations/Connected.test.tsx`)
 - [x] Datadog needs only the site, and keys never go to an address that isn't Datadog's (`tests/connect_with_one_press.rs`)
 - [x] PagerDuty says itself which region an account is in (`tests/connect_with_one_press.rs`)
-- [x] Only `127.0.0.1` passes an answer on, only to `localhost`, and only the session that asked can use it (`tests/connect_with_one_press.rs`, `tests/server.rs`)
+- [x] Only `127.0.0.1` passes an answer on, only to `localhost`, and only the person who asked can use it (`tests/connect_with_one_press.rs`, `tests/server.rs`)
+- [x] An answer on any page but that of the server that was asked connects nothing and is sent nowhere, also with the right value. No two servers share a page, and the panel shows the one an app of one's own has to be told (`tests/connect_services.rs`, `crates/tollgate-core/tests/connect.rs`, `resources/js/components/integrations/ways.test.ts`)
+- [x] A page that asks for news meanwhile takes away no sign-in, no question and no channel (`tests/connect_with_one_press.rs`, `tests/connect_github.rs`, `tests/connect_slack.rs`)
 - [x] An app is made at a company's own GitHub, installed there, and signs in there (`tests/connect_github.rs`)
 - [x] No app is made at a GitHub that Tollgate can't reach, and one whose server falls silent afterwards waits, instead of ending on an error page (`tests/connect_github.rs`)
 - [x] The same name on two GitHubs is two accounts (`tests/connect_github.rs`)
 - [x] An ID that Tollgate comes with is used only where people come back from (`src/integrations/sign_in.rs`)
 - [x] Connections by token work as before (`tests/connect_services.rs`, `tests/tickets.rs`, `tests/marked_tickets.rs`)
 - [x] A press goes straight there only where nothing has to be chosen or set up (`resources/js/components/integrations/ways.test.ts`)
+- [x] One press on Bitbucket ends connected on a computer of one's own, and is renewed the same way. Someone in several workspaces says which, and connects another one beside it (`tests/sign_in_server.rs`)
+- [x] A sign-in at Bitbucket carries only the repositories of its workspace, and takes nothing from what a token carried (`tests/sign_in_server.rs`)
+- [x] A channel is chosen at Slack, for oneself or to share it, and only who manages channels shares one (`tests/connect_slack.rs`, `resources/js/components/notifications/notifications.test.tsx`)
+- [x] Opened anywhere else, both take a token or an address, unless whoever runs the server registered apps of their own (`tests/sign_in_server.rs`, `tests/connect_slack.rs`)
+- [x] The small server sends people back only to their own computer, gives an answer only to whoever can prove they asked for it, and stores and logs nothing (`sign-in-server/worker.test.js`)
+- [x] A sign-in is renewed only by the app and at the server it was made with. A wrong secret ends none, and a renewal writes nothing over a connection made meanwhile (`tests/sign_in_server.rs`)
+- [x] Going to Slack loses nothing that was changed on the page, and removes nothing before Save. A channel hears nothing of a person's own plan unless they switch it on (`tests/connect_slack.rs`, `resources/js/components/notifications/notifications.test.tsx`)
+- [x] Every event there is can be chosen for every channel (`tests/notifications.rs`)
 
 ## Open questions
 

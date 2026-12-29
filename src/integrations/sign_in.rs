@@ -4,11 +4,14 @@
 //! Tollgate is open source, so its apps have no secret. A sign-in is bound to a value
 //! that never leaves the server instead (PKCE), or to a code the service hands out (the
 //! device flow, for Sentry where it can't send people back). Bitbucket insists on a secret,
-//! and still takes a token.
+//! which another server adds ([`super::secret_app`]).
 //!
 //! A service has to know an app before anyone can allow it. Jira and Datadog take Tollgate
 //! in by themselves, anew each time someone connects them. At the others a person told them
 //! about Tollgate once: whoever makes it, whoever runs this server, or whoever connects.
+//!
+//! Each server sends people back to a page of its own ([`Service::comes_back_to`]), and an
+//! answer on any other page counts for nothing.
 //!
 //! Nothing here implements `Debug` over a token, and no error quotes a response body.
 
@@ -22,8 +25,10 @@ use laravel::model::update;
 use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tollgate_core::connect;
 use tollgate_core::hash::sha256;
 
+use super::secret_app::{self, App};
 use super::{datadog, jira, no_redirects};
 use crate::actions::restorations;
 use crate::config::tollgate::Tollgate;
@@ -44,9 +49,10 @@ const BUILT_IN: [(Provider, Option<&str>); 5] = [
 ];
 
 /// The services a person can sign in to, in the order the page shows them.
-const SIGNS_IN: [Provider; 7] = [
+const SIGNS_IN: [Provider; 8] = [
     Provider::Gitlab,
     Provider::AzureDevops,
+    Provider::Bitbucket,
     Provider::Jira,
     Provider::Linear,
     Provider::Sentry,
@@ -135,12 +141,16 @@ fn audience(id_token: &str) -> Vec<String> {
 }
 
 impl Service {
-    /// How to sign in to `provider` at `url`, or at its own cloud. `None` for a service
-    /// that takes only a token. `Err` says why it can't be done just now.
-    pub async fn find(provider: Provider, url: Option<&str>) -> Result<Option<Service>, String> {
+    /// How to sign in to `provider` at `url`, or at its own cloud, from the page at `origin`.
+    /// `None` for a service that takes only a token there. `Err` says why it can't be done just
+    /// now.
+    pub async fn find(provider: Provider, url: Option<&str>, origin: &str) -> Result<Option<Service>, String> {
         let Some(service) = Service::of(provider, url) else {
             return Ok(None);
         };
+        if provider == Provider::Bitbucket && App::at(secret_app::Service::Bitbucket, origin).is_none() {
+            return Ok(None);
+        }
         // Atlassian says itself where its sign-in is, and may move it.
         if provider == Provider::Jira {
             let there = jira::sign_in().await?;
@@ -224,7 +234,9 @@ impl Service {
                 resource: Some(jira::SERVER.to_string()),
                 ..service("", "", jira::SCOPES)
             },
-            Provider::Github | Provider::Bitbucket => return None,
+            // Its app says how to get there, and Bitbucket keeps with that what it may do.
+            Provider::Bitbucket => service("https://bitbucket.org", "", ""),
+            Provider::Github => return None,
         })
     }
 
@@ -238,12 +250,28 @@ impl Service {
                 ..service
             });
         }
+        if provider == Provider::Bitbucket {
+            // What one server gave out is no other's business.
+            let app = service.secret_app(settings["client_id"].as_str()?)?;
+            settings["token_url"].as_str().filter(|url| *url == app.renews_at())?;
+        }
         Some(service)
     }
 
-    /// Where its sign-in is renewed, for a service that says so itself.
-    pub fn renewed_at(&self) -> Option<&str> {
-        (self.provider == Provider::Jira).then_some(self.token.as_str())
+    /// The app `client_id`, at a service that insists on a secret.
+    fn secret_app(&self, client_id: &str) -> Option<App> {
+        match self.provider {
+            Provider::Bitbucket => App::named(secret_app::Service::Bitbucket, client_id),
+            _ => None,
+        }
+    }
+
+    /// Where a sign-in of the app `client_id` is renewed, where that isn't always the same.
+    pub fn renewed_at(&self, client_id: &str) -> Option<String> {
+        match self.provider {
+            Provider::Jira => Some(self.token.clone()),
+            _ => Some(self.secret_app(client_id)?.renews_at().to_string()),
+        }
     }
 
     /// Whether it takes Tollgate in by itself, so nobody needs an app's ID.
@@ -251,12 +279,12 @@ impl Service {
         self.register.is_some()
     }
 
-    /// Tells the service about this Tollgate, and returns the ID it gets for sign-ins that
-    /// come back to `redirect_uri`.
-    pub async fn introduce(&self, redirect_uri: &str) -> Result<String, String> {
+    /// Tells the service about this Tollgate, and returns the ID it gets for sign-ins from the
+    /// page at `origin`.
+    pub async fn introduce(&self, origin: &str) -> Result<String, String> {
         let mut about = json!({
             "client_name": "Tollgate",
-            "redirect_uris": [redirect_uri],
+            "redirect_uris": [self.own_page(origin)],
             "grant_types": ["authorization_code", "refresh_token"],
         });
         // Datadog takes every such app as one without a secret, and documents no more fields.
@@ -285,7 +313,8 @@ impl Service {
     pub fn client_id(&self, given: Option<&str>, origin: &str) -> Option<String> {
         given
             .map(str::trim)
-            .filter(|given| !given.is_empty())
+            // Without its secret an app is no use at Bitbucket.
+            .filter(|given| !given.is_empty() && self.provider != Provider::Bitbucket)
             .map(String::from)
             .or_else(|| registered_as(self.provider, origin).filter(|_| self.is_the_cloud()))
     }
@@ -300,6 +329,35 @@ impl Service {
         self.url.as_deref().is_none_or(|url| url == cloud)
     }
 
+    /// Where it sends someone back to who uses Tollgate at `origin`, and allowed the app
+    /// `client_id`.
+    pub fn comes_back_to(&self, client_id: &str, origin: &str) -> String {
+        match self.was_told_the_shared_page(client_id) {
+            true => comes_back_to(self.provider, origin),
+            false => self.own_page(origin),
+        }
+    }
+
+    /// The address that only this server sends people back to. One that somebody else runs sees
+    /// what they were sent there with, and could send them on to another service with it: that
+    /// one's answer comes back elsewhere, and so isn't handed to it ([`connect::accept`]).
+    fn own_page(&self, origin: &str) -> String {
+        let shared = comes_back_to(self.provider, origin);
+        format!("{shared}/{}", connect::page_of(&self.authorize))
+    }
+
+    /// Whether the app `client_id` knows only the page that all services had in common: whoever
+    /// registered it at a service's cloud told it that one. Nobody but such a cloud is asked
+    /// with it.
+    fn was_told_the_shared_page(&self, client_id: &str) -> bool {
+        match self.provider {
+            Provider::Jira | Provider::Datadog | Provider::Bitbucket => false,
+            // So was Tollgate's own there.
+            Provider::Sentry => self.is_the_cloud(),
+            _ => self.is_the_cloud() && built_in(self.provider) != Some(client_id),
+        }
+    }
+
     /// How the person allows the app `client_id` there from the page at `origin`. Sentry
     /// sends people back only to the addresses an app was told: Tollgate's own knows those on
     /// this computer, and apps that others made for it were never told one.
@@ -307,14 +365,17 @@ impl Service {
         let ours = self.is_the_cloud() && built_in(self.provider) == Some(client_id);
         match self.device {
             Some(_) if !ours || loopback(origin).is_none() => Way::Code,
-            _ => Way::Back,
+            _ => self.secret_app(client_id).map_or(Way::Back, |app| app.way()),
         }
     }
 
     /// The page where the person allows Tollgate.
     pub fn authorize_url(&self, client_id: &str, redirect_uri: &str, state: &str, verifier: &str) -> String {
-        let challenge = URL_SAFE_NO_PAD.encode(sha256(verifier.as_bytes()).0);
-        let query: Vec<String> = [
+        if let Some(app) = self.secret_app(client_id) {
+            return app.authorize_url(redirect_uri, state, verifier);
+        }
+        let challenge = challenge(verifier);
+        let query = [
             ("client_id", client_id),
             ("redirect_uri", redirect_uri),
             ("response_type", "code"),
@@ -326,10 +387,8 @@ impl Service {
         .into_iter()
         .chain(self.resource())
         // Who allowed Tollgate before is sent straight back, and could never switch to another account.
-        .chain((self.provider == Provider::Sentry).then_some(("prompt", "consent")))
-        .map(|(name, value)| format!("{name}={}", encode(value)))
-        .collect();
-        format!("{}?{}", self.authorize, query.join("&"))
+        .chain((self.provider == Provider::Sentry).then_some(("prompt", "consent")));
+        address(&self.authorize, query)
     }
 
     fn resource(&self) -> Option<(&'static str, &str)> {
@@ -351,7 +410,10 @@ impl Service {
             ("code_verifier", verifier),
             ("redirect_uri", redirect_uri),
         ];
-        let sent = post(&self.token, form.into_iter().chain(self.resource())).await;
+        let sent = match self.secret_app(client_id) {
+            Some(app) => app.exchange(code, verifier, redirect_uri).await,
+            None => post(&self.token, form.into_iter().chain(self.resource())).await,
+        };
         let response = sent.map_err(|_| self.unanswered())?;
         let body: Value = response.json().unwrap_or_default();
         Tokens::read(&body)
@@ -410,6 +472,9 @@ impl Service {
 
     /// Why the service said no, from its error code: its own text is never shown.
     pub fn refused(&self, body: &Value) -> String {
+        if self.provider == Provider::Bitbucket {
+            return secret_app::Service::Bitbucket.refused(body);
+        }
         let name = self.provider.label();
         match body["error"].as_str() {
             Some("access_denied") => format!("Nothing was connected, because it wasn't allowed at {name}."),
@@ -428,6 +493,8 @@ impl Service {
 pub enum Way {
     /// The service sends them back.
     Back,
+    /// It does, by way of Tollgate's sign-in server.
+    Relayed,
     /// They allow a code there, and Tollgate notices.
     Code,
 }
@@ -460,6 +527,7 @@ fn registered_as(provider: Provider, origin: &str) -> Option<String> {
         Provider::Sentry => &config.sentry_app_id,
         Provider::AzureDevops => &config.azure_devops_app_id,
         Provider::Pagerduty => &config.pagerduty_app_id,
+        Provider::Bitbucket => return App::at(secret_app::Service::Bitbucket, origin).map(|app| app.client_id),
         _ => return None,
     };
     set.clone()
@@ -490,7 +558,14 @@ fn fits(provider: Provider, origin: &str) -> bool {
 pub const PASSED_ON: &str = "/integrations/back";
 pub const CALLBACK: &str = "/integrations/callback";
 
-/// Where `provider` sends someone back to who uses Tollgate at `origin`.
+/// The page of Tollgate that whoever is sent to `address` ends up on.
+pub fn page_behind(address: &str) -> String {
+    let page = address.splitn(4, '/').nth(3).unwrap_or_default();
+    format!("/{page}").replacen(PASSED_ON, CALLBACK, 1)
+}
+
+/// Where `provider` sends someone back to who uses Tollgate at `origin`, unless the server has
+/// a page of its own ([`Service::comes_back_to`]).
 ///
 /// PagerDuty and Datadog accept `127.0.0.1` and refuse `localhost`, where a browser keeps a
 /// session of its own. So who uses Tollgate there comes back by way of [`PASSED_ON`].
@@ -548,11 +623,23 @@ pub async fn access(integration: &Integration) -> laravel::Result<String> {
         return Ok(tokens.access);
     }
     let provider = integration.provider;
+    // Someone may connect it anew meanwhile, perhaps to another server. That one's token isn't
+    // for where `integration` leads, and nothing here is written over it.
+    let current = async || -> laravel::Result<Option<Integration>> {
+        let now = Integration::find(integration.id).await?;
+        Ok(now.filter(|now| now.settings["connected_at"] == integration.settings["connected_at"]))
+    };
     cache::lock(&format!("integration-sign-in:{}", integration.id), 90.seconds())?
         .block(60.seconds())
         .get(async || {
-            let mut integration = Integration::find_or_fail(integration.id).await?;
-            let Some(tokens) = stored(&integration) else {
+            let Some(kept) = current().await? else {
+                let name = provider.label();
+                return Err(laravel::abort_with(
+                    409,
+                    format!("{name} was connected anew or disconnected just now. Try again."),
+                ));
+            };
+            let Some(tokens) = stored(&kept) else {
                 return Err(laravel::abort_with(422, ended(provider)));
             };
             if is_fresh(&tokens) {
@@ -561,23 +648,33 @@ pub async fn access(integration: &Integration) -> laravel::Result<String> {
             if !restorations::acts().await? {
                 return Err(laravel::abort_with(409, restorations::WAITS));
             }
-            match renew(&integration, &tokens).await {
+            match renew(&kept, &tokens).await {
                 Renewal::Renewed(renewed) => {
                     // A service that keeps the refresh token doesn't send it again.
                     let renewed = Tokens {
                         refresh: renewed.refresh.or(tokens.refresh),
                         ..renewed
                     };
-                    update!(integration {
-                        token: renewed.to_secret()?
-                    })
-                    .await?;
+                    if let Some(mut kept) = current().await? {
+                        let mut settings = kept.settings.clone();
+                        // It was refused once, and goes on after all.
+                        if settings["problem"] == json!(ended(provider)) {
+                            settings["problem"] = Value::Null;
+                        }
+                        update!(kept {
+                            token: renewed.to_secret()?,
+                            settings
+                        })
+                        .await?;
+                    }
                     Ok(renewed.access)
                 }
                 Renewal::Ended => {
-                    let mut settings = integration.settings.clone();
-                    settings["problem"] = json!(ended(provider));
-                    update!(integration { settings }).await?;
+                    if let Some(mut kept) = current().await? {
+                        let mut settings = kept.settings.clone();
+                        settings["problem"] = json!(ended(provider));
+                        update!(kept { settings }).await?;
+                    }
                     Err(laravel::abort_with(422, ended(provider)))
                 }
                 // It still works for a few minutes more, perhaps.
@@ -617,12 +714,23 @@ async fn renew(integration: &Integration, tokens: &Tokens) -> Renewal {
         form.push(("redirect_uri", redirect_uri));
     }
     form.extend(service.resource());
-    let Ok(response) = post(&service.token, form).await else {
+    let secret_app = service.secret_app(client_id);
+    let sent = match &secret_app {
+        Some(app) => app.renew(refresh).await,
+        None => post(&service.token, form).await,
+    };
+    let Ok(response) = sent else {
         return Renewal::Unanswered;
     };
     let body: Value = response.json().unwrap_or_default();
     match (response.status().as_u16(), body["error"].as_str()) {
         (200..=299, _) => Tokens::read(&body).map_or(Renewal::Unanswered, Renewal::Renewed),
+        // Its secret can be put right, and then the sign-in goes on.
+        (400 | 401, Some(error)) if secret_app.is_some() && error.contains("client") => {
+            let name = integration.provider.label();
+            tracing::warn!("{name} doesn't accept the ID or the secret of this server's app, so no sign-in is renewed");
+            Renewal::Unanswered
+        }
         (400 | 401, Some(_)) => Renewal::Ended,
         _ => Renewal::Unanswered,
     }
@@ -643,15 +751,31 @@ async fn post<'a>(address: &str, form: impl IntoIterator<Item = (&'a str, &'a st
 }
 
 /// A request that posts to `address`, and to nowhere it might point on to.
-fn request(address: &str) -> PendingRequest {
+pub(super) fn request(address: &str) -> PendingRequest {
     client::post(address)
         .configure_transport(no_redirects)
+        // Cloudflare, where the sign-in server runs, turns away programs it doesn't know.
+        .user_agent("Tollgate")
         .accept_json()
         .timeout(30.seconds())
 }
 
 fn now() -> i64 {
     laravel::now().timestamp().as_second()
+}
+
+/// What a person is sent there with, so that only who has the `verifier` can use the answer.
+pub(super) fn challenge(verifier: &str) -> String {
+    URL_SAFE_NO_PAD.encode(sha256(verifier.as_bytes()).0)
+}
+
+/// The address of `page` with that `query`.
+pub(super) fn address<'a>(page: &str, query: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
+    let query: Vec<String> = query
+        .into_iter()
+        .map(|(name, value)| format!("{name}={}", encode(value)))
+        .collect();
+    format!("{page}?{}", query.join("&"))
 }
 
 /// Percent-encodes everything but unreserved characters.
@@ -715,6 +839,59 @@ mod tests {
             ] {
                 assert_eq!(back(provider, origin), there);
             }
+        }
+    }
+
+    #[test]
+    fn each_server_sends_people_back_to_a_page_of_its_own() {
+        let back = |provider, url: Option<&str>, origin: &str| {
+            let service = Service::of(provider, url).unwrap();
+            service.comes_back_to("an-app-they-registered", origin)
+        };
+        let here = "http://localhost:8000";
+        for (provider, url, there) in [
+            (
+                Provider::Gitlab,
+                Some("https://GitLab.example.com:8443/"),
+                "gitlab.example.com_3a8443",
+            ),
+            (Provider::Bitbucket, None, "bitbucket.org"),
+            (
+                Provider::Sentry,
+                Some("https://sentry.example.com"),
+                "sentry.example.com",
+            ),
+        ] {
+            assert_eq!(back(provider, url, here), format!("{here}{CALLBACK}/{there}"));
+        }
+        let datadog = back(Provider::Datadog, Some("https://app.datadoghq.eu"), here);
+        assert_eq!(datadog, "http://127.0.0.1:8000/integrations/back/app.datadoghq.eu");
+        // Nobody can tell an app what it isn't told: these were registered for one page.
+        for (provider, url) in [
+            (Provider::Gitlab, None),
+            (Provider::Gitlab, Some("https://gitlab.com")),
+            (Provider::Linear, None),
+            (Provider::AzureDevops, Some("https://dev.azure.com/contoso")),
+            (Provider::Sentry, None),
+        ] {
+            assert_eq!(back(provider, url, here), format!("{here}{CALLBACK}"), "{url:?}");
+        }
+    }
+
+    #[test]
+    fn an_answer_is_expected_on_the_page_people_end_up_on() {
+        for (address, page) in [
+            ("http://localhost:8000/integrations/callback", "/integrations/callback"),
+            (
+                "http://127.0.0.1:8000/integrations/back/app.datadoghq.eu",
+                "/integrations/callback/app.datadoghq.eu",
+            ),
+            (
+                "https://tollgate.example.com/integrations/callback/bitbucket.org",
+                "/integrations/callback/bitbucket.org",
+            ),
+        ] {
+            assert_eq!(page_behind(address), page);
         }
     }
 

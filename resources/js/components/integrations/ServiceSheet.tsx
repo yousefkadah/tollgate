@@ -33,7 +33,7 @@ export default function ServiceSheet({
     const dialog = useRef<HTMLDialogElement>(null);
     const whose = row?.account && beside ? ` as ${row.account}` : '';
     const settings = { ...row?.settings, ...drafted };
-    const signsIn = canSignIn(provider, settings);
+    const signsIn = canSignIn(provider, onePress, settings);
     const [pasting, setPasting] = useState(
         !signsIn || Boolean(row?.has_token && !row.settings.signed_in && !row.settings.problem),
     );

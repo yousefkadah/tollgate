@@ -19,176 +19,24 @@ use std::sync::{Arc, Mutex};
 
 use app::actions::connections;
 use app::integrations::{Connection, marked, tickets};
-use app::models::{Integration, Membership, Organization, Provider, Role, User};
+use app::models::{Membership, Organization, Provider, Role, User};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use laravel::db::{self, col, values};
+use laravel::db::{self, col};
 use laravel::http::client::{self, FakeResponse, HttpFake, Request};
 use laravel::model::update;
-use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 use serde_json::Value;
 use tollgate_core::automatic::Author;
 
 use common::member;
+use common::sign_in::{
+    Before, HOST, SECRET, allow, alone, bearer, choose, come_back, encoded, form_of, ok, press, press_at, query,
+    question, refuse, stored, there, tokens,
+};
 
-const HOST: &str = "localhost:8000";
 const SITE: &str = "https://acme.atlassian.net";
-/// Never shown or logged: a service's answer can echo what it was sent.
-const SECRET: &str = "secret-in-a-body";
-
-fn ok(body: Value) -> FakeResponse {
-    client::response().status(200).json(body)
-}
-
-fn refuse(status: u16) -> FakeResponse {
-    client::response().status(status).json(json!({ "error": SECRET }))
-}
-
-fn form_of(request: &Request) -> String {
-    String::from_utf8_lossy(request.body()).into_owned()
-}
-
-fn encoded(address: &str) -> String {
-    address.replace(':', "%3A").replace('/', "%2F")
-}
-
-/// Takes the code once and each refresh token once, as these services do. `beside` is what
-/// every form must carry.
-fn tokens(prefix: &'static str, beside: &'static [&'static str]) -> impl Fn(&Request) -> FakeResponse + Send + Sync {
-    let used = Mutex::new(0);
-    move |request: &Request| {
-        let form = form_of(request);
-        assert!(!form.contains("client_secret"), "Tollgate has none");
-        for field in beside {
-            assert!(form.contains(field), "{field} in {form}");
-        }
-        let mut used = used.lock().unwrap();
-        let first = form.contains("grant_type=authorization_code")
-            && form.contains("code=the-code")
-            && form.contains("code_verifier=")
-            && *used == 0;
-        let again =
-            form.contains("grant_type=refresh_token") && form.contains(&format!("refresh_token=refresh-{used}"));
-        if !first && !again {
-            return client::response()
-                .status(400)
-                .json(json!({ "error": "invalid_grant", "error_description": SECRET }));
-        }
-        *used += 1;
-        ok(json!({
-            "access_token": format!("{prefix}-{used}"),
-            "refresh_token": format!("refresh-{used}"),
-            "expires_in": 3600,
-        }))
-    }
-}
-
-fn bearer(request: &Request, prefix: &str) -> bool {
-    request
-        .header("authorization")
-        .is_some_and(|value| value.starts_with(&format!("Bearer {prefix}-")))
-}
-
-async fn alone() -> laravel::Result<(Organization, User)> {
-    let organization = Organization::factory().create().await?;
-    let person = member(&organization, Role::ChiefEngineer).await?;
-    Ok((organization, person))
-}
-
-async fn stored(organization: &Organization, provider: Provider) -> laravel::Result<Option<Integration>> {
-    Integration::first_where(Integration::organization_id.eq(organization.id) & Integration::provider.eq(provider))
-        .await
-}
-
-/// Presses Connect with what was asked for, if anything was.
-async fn press(app: &Application, organization: &Organization, user: &User, given: Value) -> TestResponse {
-    press_at(HOST, app, organization, user, given).await
-}
-
-async fn press_at(
-    host: &str,
-    app: &Application,
-    organization: &Organization,
-    user: &User,
-    given: Value,
-) -> TestResponse {
-    let mut form = json!({ "organization_id": organization.id });
-    form.as_object_mut().unwrap().extend(given.as_object().unwrap().clone());
-    app.post("/integrations/sign-in")
-        .header("host", host)
-        .acting_as(user)
-        .json(form)
-        .await
-}
-
-/// Presses Connect, allows it there and comes back. Returns what holds the person's session,
-/// and what they came back to.
-async fn allow(
-    app: &Application,
-    organization: &Organization,
-    user: &User,
-    given: Value,
-) -> (TestResponse, TestResponse) {
-    let started = press(app, organization, user, given).await;
-    let state = query(&there(&started), "state");
-    let back = come_back(app, &started, user, &format!("code=the-code&state={state}")).await;
-    back.assert_redirect_to("/integrations");
-    (started, back)
-}
-
-/// What the page asks a person who allowed several places, or nothing.
-async fn question(app: &Application, started: &TestResponse, user: &User) -> Value {
-    let page = app
-        .get("/integrations")
-        .header("host", HOST)
-        .with_cookies_from(started)
-        .acting_as(user)
-        .await;
-    page.assert_ok()
-        .assert_dont_see("sentry-1")
-        .assert_dont_see("jira-1")
-        .assert_dont_see("refresh-1");
-    let mut asked = Value::Null;
-    page.assert_inertia().satisfies("question", |question: Value| {
-        asked = question;
-        true
-    });
-    asked
-}
-
-async fn choose(app: &Application, started: &TestResponse, user: &User, choice: &str) -> TestResponse {
-    app.post("/integrations/sign-in/choice")
-        .header("host", HOST)
-        .with_cookies_from(started)
-        .acting_as(user)
-        .from("/integrations")
-        .json(json!({ "choice": choice }))
-        .await
-}
-
-fn there(started: &TestResponse) -> String {
-    started.assert_ok();
-    started.json()["url"].as_str().unwrap().to_string()
-}
-
-fn query(url: &str, name: &str) -> String {
-    let query = url.split_once('?').unwrap().1;
-    query
-        .split('&')
-        .find_map(|pair| pair.strip_prefix(&format!("{name}=")))
-        .unwrap_or_default()
-        .to_string()
-}
-
-async fn come_back(app: &Application, started: &TestResponse, user: &User, answer: &str) -> TestResponse {
-    app.get(format!("/integrations/callback?{answer}"))
-        .header("host", HOST)
-        .with_cookies_from(started)
-        .acting_as(user)
-        .await
-}
 
 /// Atlassian's sign-in, and its server for AI tools in front of a Jira.
 struct Atlassian {
@@ -278,7 +126,7 @@ impl Atlassian {
                 );
                 assert_eq!(
                     asked["redirect_uris"],
-                    json!(["http://localhost:8000/integrations/callback"])
+                    json!(["http://localhost:8000/integrations/callback/auth.atlassian.com"])
                 );
                 client::response()
                     .status(201)
@@ -409,7 +257,7 @@ async fn jira_is_connected_with_one_press(app: Application) -> laravel::Result<(
     assert_eq!(query(&url, "resource"), encoded("https://mcp.atlassian.com/v2/mcp"));
     assert_eq!(
         query(&url, "redirect_uri"),
-        encoded("http://localhost:8000/integrations/callback")
+        encoded("http://localhost:8000/integrations/callback/auth.atlassian.com")
     );
     let scope = query(&url, "scope").replace("%3A", ":").replace("%20", " ");
     assert_eq!(
@@ -465,7 +313,7 @@ async fn a_person_with_several_jira_sites_says_which(app: Application) -> larave
             "organization_id": organization.id,
             "provider": "jira",
             "missing": null,
-            "in_use": null,
+            "in_use": [],
             "choices": [
                 { "id": SITE, "name": "acme.atlassian.net" },
                 { "id": sandbox, "name": "acme-sandbox.atlassian.net" },
@@ -881,7 +729,7 @@ async fn a_person_in_several_sentry_organizations_says_which(app: Application) -
             "organization_id": organization.id,
             "provider": "sentry",
             "missing": null,
-            "in_use": null,
+            "in_use": [],
             "choices": [{ "id": "acme", "name": "Acme" }, { "id": "globex", "name": "globex" }],
         })
     );
@@ -918,44 +766,68 @@ async fn what_waits_for_an_answer_is_stored_encrypted(app: Application) -> larav
         rows.extend(db::table("cache").pluck::<String>("value").await?);
         Ok(rows.join(" "))
     };
+    let waits = async || -> laravel::Result<usize> {
+        let keys: Vec<String> = db::table("cache").pluck("key").await?;
+        Ok(keys.iter().filter(|key| key.contains("unfinished:")).count())
+    };
+    assert_eq!(waits().await?, 1);
     let waiting = kept().await?;
-    assert!(waiting.contains("globex"), "{waiting}");
-    assert!(
-        !waiting.contains("sentry-1") && !waiting.contains("refresh-1"),
-        "{waiting}"
-    );
+    for told in ["globex", "sentry-1", "refresh-1"] {
+        assert!(!waiting.contains(told), "{told} in {waiting}");
+    }
     choose(&app, &started, &person, "globex")
         .await
         .assert_session_has("status", "Sentry is connected.");
-    assert!(!kept().await?.contains("globex"), "nothing of it is kept");
+    assert_eq!(waits().await?, 0, "nothing of it is kept");
     Ok(())
 }
 
-/// Pages ask for what is new every few seconds, and each such request writes the session back as
-/// it was when it began.
 #[laravel::test(app = with_everything_in_the_database)]
-async fn a_page_that_asks_meanwhile_loses_no_question(app: Application) -> laravel::Result<()> {
+async fn a_page_that_asks_meanwhile_loses_nothing_under_way(app: Application) -> laravel::Result<()> {
     let (organization, person) = alone().await?;
     let _http = sentry(acme_and_globex());
-    let started = press(&app, &organization, &person, json!({ "provider": "sentry" })).await;
-    let sessions = || db::table("sessions");
-    let before: Vec<(String, String)> = sessions().select(["id", "payload"]).get().await?;
-    assert_eq!(before.len(), 1);
-    let writes_back = async || -> laravel::Result<()> {
-        let (id, payload) = &before[0];
-        let row = sessions().filter(col("id").eq(id));
-        assert_eq!(row.update(values! { payload: payload }).await?, 1);
-        Ok(())
-    };
+    let page = app.get("/integrations").header("host", HOST).acting_as(&person).await;
+    let before = Before::now().await?;
+    let started = app
+        .post("/integrations/sign-in")
+        .header("host", HOST)
+        .with_cookies_from(&page)
+        .acting_as(&person)
+        .json(json!({ "organization_id": organization.id, "provider": "sentry" }))
+        .await;
+    before.is_written_back().await?;
     let state = query(&there(&started), "state");
-    come_back(&app, &started, &person, &format!("code=the-code&state={state}")).await;
-    writes_back().await?;
+    come_back(&app, &started, &person, &format!("code=the-code&state={state}"))
+        .await
+        .assert_session_missing("problem");
+    before.is_written_back().await?;
     assert_ne!(question(&app, &started, &person).await, Value::Null);
     choose(&app, &started, &person, "globex")
         .await
         .assert_session_has("status", "Sentry is connected.");
-    writes_back().await?;
+    before.is_written_back().await?;
     assert_eq!(question(&app, &started, &person).await, Value::Null, "it was answered");
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn people_who_connect_at_the_same_time_each_come_back_to_their_own(app: Application) -> laravel::Result<()> {
+    let at_sentry = || sentry(json!([{ "slug": "acme", "name": "Acme" }]));
+    let _http = at_sentry();
+    let people = [alone().await?, alone().await?];
+    let mut under_way = Vec::new();
+    for (organization, person) in &people {
+        under_way.push(press(&app, organization, person, json!({ "provider": "sentry" })).await);
+    }
+    for ((organization, person), started) in people.iter().zip(&under_way) {
+        // The one before used up a code.
+        let _http = at_sentry();
+        let state = query(&there(started), "state");
+        come_back(&app, started, person, &format!("code=the-code&state={state}"))
+            .await
+            .assert_session_has("status", "Sentry is connected.");
+        assert!(stored(organization, Provider::Sentry).await?.is_some());
+    }
     Ok(())
 }
 
@@ -1169,7 +1041,7 @@ async fn a_connection_that_works_is_never_moved_by_a_sign_in_alone(app: Applicat
     let (started, back) = allow(&app, &organization, &person, given.clone()).await;
     back.assert_session_missing("status");
     let asked = question(&app, &started, &person).await;
-    assert_eq!((&asked["missing"], &asked["in_use"]), (&json!("acme"), &Value::Null));
+    assert_eq!((&asked["missing"], &asked["in_use"]), (&json!("acme"), &json!([])));
     assert_eq!(asked["choices"], json!([{ "id": "globex", "name": "globex" }]));
     assert_eq!(is_in().await?, json!("acme"));
     choose(&app, &started, &person, "globex").await;
@@ -1179,7 +1051,10 @@ async fn a_connection_that_works_is_never_moved_by_a_sign_in_alone(app: Applicat
     let _http = sentry(acme_and_globex());
     let (started, _) = allow(&app, &organization, &person, given.clone()).await;
     let asked = question(&app, &started, &person).await;
-    assert_eq!((&asked["missing"], &asked["in_use"]), (&Value::Null, &json!("globex")));
+    assert_eq!(
+        (&asked["missing"], &asked["in_use"]),
+        (&Value::Null, &json!(["globex"]))
+    );
     assert_eq!(is_in().await?, json!("globex"));
 
     // An organization of the same name on another server is another one.
@@ -1281,7 +1156,7 @@ fn datadog() -> HttpFake {
             assert_eq!(asked["client_name"], "Tollgate");
             assert_eq!(
                 asked["redirect_uris"],
-                json!(["http://127.0.0.1:8000/integrations/back"])
+                json!(["http://127.0.0.1:8000/integrations/back/app.datadoghq.eu"])
             );
             assert_eq!(asked["grant_types"], json!(["authorization_code", "refresh_token"]));
             client::response()
@@ -1316,16 +1191,16 @@ async fn datadog_needs_only_the_site(app: Application) -> laravel::Result<()> {
     assert_eq!(query(&url, "scope"), "monitors_read", "it only ever reads monitors");
     assert_eq!(
         query(&url, "redirect_uri"),
-        encoded("http://127.0.0.1:8000/integrations/back")
+        encoded("http://127.0.0.1:8000/integrations/back/app.datadoghq.eu")
     );
 
     // The browser has no session at that address, and is passed on to where it has one.
     let answer = format!("code=the-code&state={}", query(&url, "state"));
     let passed = app
-        .get(format!("/integrations/back?{answer}"))
+        .get(format!("/integrations/back/app.datadoghq.eu?{answer}"))
         .header("host", "127.0.0.1:8000")
         .await;
-    passed.assert_redirect_to(format!("http://{HOST}/integrations/callback?{answer}"));
+    passed.assert_redirect_to(format!("http://{HOST}/integrations/callback/app.datadoghq.eu?{answer}"));
     come_back(&app, &started, &person, &answer)
         .await
         .assert_redirect_to("/integrations")

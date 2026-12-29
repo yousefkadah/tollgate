@@ -870,7 +870,17 @@ fn query(url: &str, name: &str) -> String {
 }
 
 async fn come_back(app: &Application, started: &TestResponse, user: &User, answer: &str) -> TestResponse {
-    app.get(format!("/integrations/callback?{answer}"))
+    come_back_to("/integrations/callback", app, started, user, answer).await
+}
+
+async fn come_back_to(
+    page: &str,
+    app: &Application,
+    started: &TestResponse,
+    user: &User,
+    answer: &str,
+) -> TestResponse {
+    app.get(format!("{page}?{answer}"))
         .header("host", HOST)
         .with_cookies_from(started)
         .acting_as(user)
@@ -1042,6 +1052,80 @@ async fn only_the_answer_to_ones_own_sign_in_counts(app: Application) -> laravel
     Ok(())
 }
 
+/// A company's own GitLab.
+fn own_gitlab() -> HttpFake {
+    client::fake()
+        .with("gitlab.example.com/oauth/token", |request: &Request| {
+            assert!(form_of(request).contains("code=the-code"));
+            ok(json!({ "access_token": GOOD, "refresh_token": "refresh-0", "expires_in": 7200 }))
+        })
+        .with("gitlab.example.com/api/v4/*", gitlab)
+        .prevent_stray_requests()
+}
+
+/// Whoever runs the server that is asked sees what Tollgate sends a person there with. They
+/// could send them on to another service with that, for Tollgate to hand them its answer.
+#[laravel::test(app = common::app)]
+async fn no_server_is_handed_what_another_one_answered(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let http = own_gitlab();
+    let server = Some("https://gitlab.example.com");
+    let (started, answer) = start(&app, &organization, &person, "gitlab", server).await;
+    let url = answer["url"].as_str().unwrap();
+    assert!(url.starts_with("https://gitlab.example.com/oauth/authorize?"), "{url}");
+    let own = "/integrations/callback/gitlab.example.com";
+    assert_eq!(
+        query(url, "redirect_uri"),
+        format!("http://{HOST}{own}").replace(':', "%3A").replace('/', "%2F")
+    );
+    let answer = format!("code=the-code&state={}", query(url, "state"));
+    for another in [
+        "/integrations/callback",
+        "/integrations/callback/bitbucket.org",
+        "/integrations/callback/gitlab.com",
+        "/integrations/callback/gitlab.example.com_3a8443",
+    ] {
+        come_back_to(another, &app, &started, &person, &answer)
+            .await
+            .assert_redirect_to("/integrations")
+            .assert_session_has(
+                "problem",
+                "That answer is not from a connection you started. Start again.",
+            );
+    }
+    http.assert_nothing_sent();
+    assert!(stored(&organization, Provider::Gitlab).await?.is_none());
+
+    come_back_to(own, &app, &started, &person, &answer)
+        .await
+        .assert_session_has("status", "GitLab is connected.");
+    // GitLab asks for the address again when a sign-in is renewed.
+    let kept = stored(&organization, Provider::Gitlab).await?.unwrap();
+    assert_eq!(kept.settings["redirect_uri"], json!(format!("http://{HOST}{own}")));
+    Ok(())
+}
+
+/// Nor is what a service's own cloud answers taken for another server's.
+#[laravel::test(app = common::app)]
+async fn a_clouds_answer_counts_only_where_it_was_asked_from(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let services = SignIns::new();
+    let (started, answer) = start(&app, &organization, &person, "gitlab", None).await;
+    let answer = format!(
+        "code=the-code&state={}",
+        query(answer["url"].as_str().unwrap(), "state")
+    );
+    let another = "/integrations/callback/gitlab.example.com";
+    come_back_to(another, &app, &started, &person, &answer)
+        .await
+        .assert_session_missing("status");
+    services.http.assert_nothing_sent();
+    come_back(&app, &started, &person, &answer)
+        .await
+        .assert_session_has("status", "GitLab is connected.");
+    Ok(())
+}
+
 #[laravel::test(app = common::app)]
 async fn a_sign_in_is_renewed_before_it_ends(app: Application) -> laravel::Result<()> {
     let (organization, person) = alone().await?;
@@ -1105,6 +1189,38 @@ async fn a_sign_in_is_renewed_before_it_ends(app: Application) -> laravel::Resul
         stored(&organization, Provider::Gitlab).await?.unwrap().settings["signed_in"],
         Value::Null
     );
+    Ok(())
+}
+
+/// Nobody can put that right, unlike the secret of a server's own app.
+#[laravel::test(app = common::app)]
+async fn a_sign_in_ends_with_the_app_it_was_made_with(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let services = SignIns::new();
+    let (started, answer) = start(&app, &organization, &person, "gitlab", None).await;
+    let state = query(answer["url"].as_str().unwrap(), "state");
+    come_back(&app, &started, &person, &format!("code=the-code&state={state}")).await;
+    drop(services);
+
+    // Someone deleted the app they had made for Tollgate.
+    let _http = client::fake()
+        .with("gitlab.com/oauth/token", |_: &Request| {
+            let said = json!({ "error": "invalid_client", "error_description": "secret-in-a-body" });
+            client::response().status(401).json(said)
+        })
+        .prevent_stray_requests();
+    app.travel(3.hours());
+    let ended = Connection::for_organization(organization.id, Provider::Gitlab)
+        .await
+        .err()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        ended,
+        "GitLab ended Tollgate's sign-in. Connect it again on the Integrations page."
+    );
+    let kept = stored(&organization, Provider::Gitlab).await?.unwrap();
+    assert_eq!(kept.settings["problem"], json!(ended));
     Ok(())
 }
 

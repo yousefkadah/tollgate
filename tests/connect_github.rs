@@ -23,6 +23,7 @@ use laravel::time::ToSpan;
 use serde_json::Value;
 
 use common::member;
+use common::sign_in::Before;
 use common::spans::Spans;
 
 const HOST: &str = "localhost:8000";
@@ -382,6 +383,41 @@ async fn an_answer_from_github_counts_once_and_only_for_who_asked(app: Applicati
     come_back(&app, &made, &organization, &person, &answer)
         .await
         .assert_session_has("problem", refused);
+    assert_eq!(setups().await?, 1);
+    Ok(())
+}
+
+fn with_sessions_in_the_database() -> Application {
+    app::testing::configure()
+        .with_env("SESSION_DRIVER", "database")
+        .create()
+}
+
+#[laravel::test(app = with_sessions_in_the_database)]
+async fn a_page_that_asks_meanwhile_loses_no_connection(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let _github = Github::new();
+    let page = app.get("/integrations").header("host", HOST).acting_as(&person).await;
+    let before = Before::now().await?;
+    let started = app
+        .post(app_path(&organization))
+        .header("host", HOST)
+        .with_cookies_from(&page)
+        .acting_as(&person)
+        .json(json!({}))
+        .await;
+    before.is_written_back().await?;
+    let url = started.json()["url"].as_str().unwrap().to_string();
+    let state = url.split_once("?state=").unwrap().1;
+    come_back(
+        &app,
+        &started,
+        &organization,
+        &person,
+        &format!("code=the-code&state={state}"),
+    )
+    .await
+    .assert_session_missing("problem");
     assert_eq!(setups().await?, 1);
     Ok(())
 }

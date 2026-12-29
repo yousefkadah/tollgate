@@ -17,6 +17,7 @@ pub mod pagerduty;
 pub mod provider;
 pub mod reach;
 pub mod repository;
+pub mod secret_app;
 pub mod sentry;
 pub mod sign_in;
 pub mod tickets;
@@ -29,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::models::{CodeHost, Integration, Provider};
+use mcp::Refusal;
 
 /// Takes a redirect as the answer, for calls that carry a secret or the record: following
 /// one would let whoever answers send them on to an address nobody here named.
@@ -184,6 +186,16 @@ impl Connection {
             Provider::Linear => request.header("authorization", token.as_str()),
             // A personal access token, as Basic credentials with an empty user name.
             Provider::AzureDevops => request.basic_auth("", token),
+        }
+    }
+
+    /// What the service lists at `path` for the person who just signed in.
+    async fn listed(&self, path: &str) -> Result<Value, Refusal> {
+        let response = self.api().get(path).await.map_err(|_| Refusal::Unanswered)?;
+        match response.status().as_u16() {
+            200 => response.json().map_err(|_| Refusal::Unanswered),
+            401 | 403 => Err(Refusal::NotAllowed),
+            _ => Err(Refusal::Unanswered),
         }
     }
 
