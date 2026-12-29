@@ -3,7 +3,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 use tollgate_core::solo::Source;
 
-use crate::actions::connections::{self, Answered, NotKept, Place};
+use crate::actions::connections::{self, Answered, NotKept, Place, Question};
 use crate::actions::github_connection;
 use crate::integrations::reach::{self, About};
 use crate::integrations::{accounts, datadog, sentry, sign_in};
@@ -47,6 +47,7 @@ pub struct SaveIntegration {
 }
 
 pub const AZURE_DEVOPS_ADDRESS: &str = "Give your organization's address, such as https://dev.azure.com/contoso.";
+pub const SENTRY_ORGANIZATION: &str = "Give your Sentry organization's slug, such as acme.";
 
 /// Whether an Azure DevOps address says whose it is.
 pub fn names_an_organization(url: &str) -> bool {
@@ -117,15 +118,23 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
         }));
     }
 
+    // Which of the places a sign-in reaches is meant, while they haven't said yet.
+    let question = Question::open(&user)
+        .await?
+        .filter(|(_, organization)| managed.iter().any(|one| one.id == organization.id))
+        .map(|(question, _)| question.shown());
+
     Ok(inertia::render(
         "Integrations/Index",
         props! {
             organizations => managed,
             integrations,
             github_setups,
+            question,
             adds_projects,
             without_account,
-            // The services Tollgate needs no app's ID for, so connecting them is one press.
+            // The services Tollgate needs no app's ID for, so connecting them is one press,
+            // and whether they send the person back or show a code.
             one_press => sign_in::one_press(&origin),
             // What to tell the others, where they ask for it.
             comes_back_to => sign_in::all_come_back_to(&origin),
@@ -163,7 +172,7 @@ pub async fn store(
         .map(str::trim)
         .filter(|slug| !slug.is_empty());
     if form.provider == Provider::Sentry && !named.is_some_and(sentry::is_slug) {
-        laravel::validation::invalid!(organization => "Give your Sentry organization's slug, such as acme.");
+        laravel::validation::invalid!(organization => SENTRY_ORGANIZATION);
     }
     // Bitbucket lists repositories a workspace at a time.
     if form.provider == Provider::Bitbucket && !named.is_some_and(sentry::is_slug) {

@@ -7,7 +7,7 @@ import { Icon } from '../icons';
 import { Logo } from '../logos';
 import { Field, Step } from './fields';
 import SignIn from './SignIn';
-import { type IntegrationRow, services } from './services';
+import { type IntegrationRow, type OnePress, services } from './services';
 import { canSignIn } from './ways';
 
 interface Connecting {
@@ -27,7 +27,7 @@ export default function ServiceSheet({
     onePress,
     comesBackTo,
     ...connecting
-}: Connecting & { onePress: boolean; comesBackTo: string }) {
+}: Connecting & { onePress: OnePress | undefined; comesBackTo: string }) {
     const { provider, organization, row, beside, drafted, close } = connecting;
     const service = services[provider];
     const dialog = useRef<HTMLDialogElement>(null);

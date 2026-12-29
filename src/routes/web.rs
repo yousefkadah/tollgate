@@ -5,17 +5,17 @@ use laravel::prelude::*;
 use crate::http::handlers::{
     accounts, activity, api_tokens, autopilot, chatgpt_accounts, chatgpt_sign_ins, claude_accounts, claude_skills,
     dashboard, export_attempts, exports, github_apps, github_installations, helper_messages, improvement_dismissals,
-    improvement_runs, improvements, integration_checks, integration_returns, integration_sign_ins, integrations,
-    invitation_acceptances, invitation_approvals, invitation_codes, invitation_links, invitations, joins, lesson_keeps,
-    lessons, memberships, metrics, model_route_approvals, model_routes, notification_channels, notification_settings,
-    notifications, organization_budgets, organization_exports, organization_policy_repositories,
-    organization_retention, organization_rule_packs, password_resets, passwords, people, policy_repository_checks,
-    project_accounts, project_people, project_restorations, project_suggestions, project_uses, projects, restorations,
-    rule_draft_proposals, rule_drafts, rule_sets, rule_version_approvals, rule_version_files, rule_version_replays,
-    rule_versions, run_approvals, run_claude_sessions, run_declines, run_evidence, run_follows, run_send_backs,
-    run_stops, run_teams, runs, second_steps, security, security_checkups, security_topics, session_codes, sessions,
-    setups, single_sign_on, studies, suggested_projects, suggestion_dismissals, ticket_watch_checks, ticket_watches,
-    you,
+    improvement_runs, improvements, integration_checks, integration_returns, integration_sign_in_choices,
+    integration_sign_ins, integrations, invitation_acceptances, invitation_approvals, invitation_codes,
+    invitation_links, invitations, joins, lesson_keeps, lessons, memberships, metrics, model_route_approvals,
+    model_routes, notification_channels, notification_settings, notifications, organization_budgets,
+    organization_exports, organization_policy_repositories, organization_retention, organization_rule_packs,
+    password_resets, passwords, people, policy_repository_checks, project_accounts, project_people,
+    project_restorations, project_suggestions, project_uses, projects, restorations, rule_draft_proposals, rule_drafts,
+    rule_sets, rule_version_approvals, rule_version_files, rule_version_replays, rule_versions, run_approvals,
+    run_claude_sessions, run_declines, run_evidence, run_follows, run_send_backs, run_stops, run_teams, runs,
+    second_steps, security, security_checkups, security_topics, session_codes, sessions, setups, single_sign_on,
+    studies, suggested_projects, suggestion_dismissals, ticket_watch_checks, ticket_watches, you,
 };
 use crate::http::middleware::{require_browser_session, still_vouched_for};
 
@@ -163,6 +163,8 @@ pub fn routes(route: &mut Router) {
             route.delete("/integrations/{integration}", integrations::destroy);
             route.post("/integrations/sign-in", integration_sign_ins::store);
             route.put("/integrations/sign-in", integration_sign_ins::update);
+            route.post("/integrations/sign-in/choice", integration_sign_in_choices::store);
+            route.delete("/integrations/sign-in/choice", integration_sign_in_choices::destroy);
             route.get("/integrations/callback", integration_sign_ins::show);
             route.post("/integrations/{integration}/check", integration_checks::store);
             route.post("/organizations/{organization}/github-app", github_apps::store);

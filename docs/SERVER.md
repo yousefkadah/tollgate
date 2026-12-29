@@ -175,10 +175,10 @@ Both bring the database up to date before Tollgate starts. Update the workers to
 
 A chief engineer connects services on the Integrations page, as on a computer of their own. A service sends people back to the address they opened Tollgate at, and only to addresses it knows. Two things make that one press for everyone on the server:
 
-- **GitLab, Linear, Azure DevOps, Sentry and PagerDuty** have to be told about your Tollgate once. Press **Connect** there, and the page says where to do that and what to enter. Put the public ID you get into `.env` as `TOLLGATE_GITLAB_APP_ID`, `TOLLGATE_LINEAR_APP_ID`, `TOLLGATE_AZURE_DEVOPS_APP_ID`, `TOLLGATE_SENTRY_APP_ID` or `TOLLGATE_PAGERDUTY_APP_ID` (*next release*), and start Tollgate again. No secret goes with it.
+- **GitLab, Linear, Azure DevOps and PagerDuty** have to be told about your Tollgate once. Press **Connect** there, and the page says where to do that and what to enter. Put the public ID you get into `.env` as `TOLLGATE_GITLAB_APP_ID`, `TOLLGATE_LINEAR_APP_ID`, `TOLLGATE_AZURE_DEVOPS_APP_ID` or `TOLLGATE_PAGERDUTY_APP_ID` (*next release*), and start Tollgate again. No secret goes with it.
 - **Jira** (*next release*) is connected through Atlassian's server for AI tools, which knows only computers of one's own by itself. An Atlassian administrator allows your server once: in Atlassian Administration, choose your organization, **Connectors**, **Atlassian MCP server**, then **Add domain**, and enter its address, such as `https://tollgate.example.com`. A token works without that.
 
-GitHub and Datadog need neither.
+GitHub, Datadog and Sentry need neither. Sentry (*next release*) can't send people back to your server, so there they allow a short code that is already filled in, and the page goes on by itself. Tell them to allow only a code that your Tollgate shows, never one that somebody sent them. If you set `TOLLGATE_SENTRY_APP_ID`, your own app is used as before.
 
 ## What is open, and to whom
 

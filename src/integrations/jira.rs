@@ -84,9 +84,11 @@ async fn read(address: &str) -> Option<Value> {
     response.json().ok().filter(|_| response.successful())
 }
 
-/// The site that `address` is on, which may be any page of it that someone copied.
+/// The site that `address` is on, which may be any page of it that someone copied, or only
+/// its name.
 pub fn site_of(address: &str) -> Option<String> {
-    let rest = address.trim().strip_prefix("https://")?;
+    let address = address.trim();
+    let rest = address.strip_prefix("https://").unwrap_or(address);
     server_address(&format!("https://{}", rest.split(['/', '?', '#']).next()?))
 }
 

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 
 import { words } from '../api';
-import type { IntegrationRow } from './services';
+import type { IntegrationRow, OnePress } from './services';
 import { signIn } from './SignIn';
 import { goesStraight } from './ways';
 
@@ -16,8 +16,8 @@ export function useConnect({
     provider: string;
     organization: number;
     row?: IntegrationRow;
-    /** Whether the service knows Tollgate, or takes it in by itself. */
-    onePress: boolean;
+    /** Set where the service knows Tollgate, or takes it in by itself. */
+    onePress: OnePress | undefined;
     open: (provider: string, row?: IntegrationRow) => void;
 }) {
     const [busy, setBusy] = useState(false);

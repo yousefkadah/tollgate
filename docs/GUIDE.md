@@ -340,8 +340,8 @@ Approving stays yours. Shipping a change with nobody approving it is not part of
 On the **Integrations** page, press **Connect GitHub**. GitHub makes a private app for you with only the permissions Tollgate uses, you choose the repositories, and GitHub sends you back. There is no token to copy, and you can take it back on GitHub at any time.
 
 - **Your company's own GitHub** works the same way (*next release*): press **We have our own GitHub server** and give its address, also one that ends in `ghe.com`.
-- **Jira and Datadog** need one press (*next release*): allow Tollgate there, and you come back connected. For Datadog you first press the address you use. If you have several Jira sites, press **Another way** and say which one.
-- **GitLab, Linear, Azure DevOps, Sentry** and (*next release*) **PagerDuty** connect the same way. The first time, the page walks you through telling the service about your Tollgate.
+- **Jira, Sentry and Datadog** need one press (*next release*): allow Tollgate there, and you come back connected. For Datadog you first press the address you use. If you have several Jira sites, or are in several Sentry organizations, Tollgate then asks which one it may use. What is connected stays where it is until you press another one.
+- **GitLab, Linear, Azure DevOps** and (*next release*) **PagerDuty** connect the same way, and so does a Sentry server of your own. The first time, the page walks you through telling the service about your Tollgate.
 - **Bitbucket** takes a token, and so do a Jira server of your own and Datadog's sites for governments. The page opens the right form there. A token works for the others too.
 - **Several accounts of one code host** can be connected side by side, such as your own GitHub and your company's. Each project uses its own.
 

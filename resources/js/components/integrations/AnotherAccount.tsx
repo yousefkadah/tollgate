@@ -6,7 +6,7 @@ import { Logo } from '../logos';
 import { ProjectName } from '../projects/Mark';
 import { together } from './accounts';
 import { Connect, Profile } from './GitHubCard';
-import { type IntegrationRow, services } from './services';
+import { type IntegrationRow, type OnePress, services } from './services';
 import { useConnect } from './useConnect';
 
 const SHOWN = 3;
@@ -59,7 +59,7 @@ export default function AnotherAccount({
     /** The accounts connected there. */
     rows: IntegrationRow[];
     organization: number;
-    onePress: boolean;
+    onePress: OnePress | undefined;
     /** Whether the setup helper led here. */
     asked: boolean;
     /** The GitHub server it filled in. */

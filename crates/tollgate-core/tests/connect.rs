@@ -1,9 +1,10 @@
 //! Acceptance: an answer from a code host connects it only for whoever started that
 //! connection, an app counts only on the account it was made on, an account carries only
-//! the repositories it may, and a service names only its own pages for signing in.
+//! the repositories it may, and a service names only its own pages for signing in. A sign-in
+//! that reaches several places is used for none that its person didn't mean.
 
 use tollgate_core::connect::{
-    ANSWER_SECONDS, Account, Answer, Attempt, Mismatch, Repository, accept, carries, counts, is_at,
+    ANSWER_SECONDS, Account, Answer, Attempt, Meant, Mismatch, Repository, accept, carries, counts, is_at, place,
 };
 
 const ATTEMPT: Attempt<'static> = Attempt {
@@ -158,4 +159,30 @@ fn a_service_names_only_pages_of_its_own() {
         assert!(!own(address), "{address:?}");
     }
     assert!(!is_at("https://example.org/", ""));
+}
+
+#[test]
+fn a_sign_in_is_used_for_the_place_that_is_meant() {
+    let both = ["acme", "globex"];
+    assert_eq!(place(&both, Meant::This("globex")), Some("globex"));
+    assert_eq!(place(&["acme"], Meant::Unsaid), Some("acme"));
+    // Several, and nobody said which.
+    assert_eq!(place(&both, Meant::Unsaid), None);
+    // Another one than was meant, although it is the only one.
+    assert_eq!(place(&["acme"], Meant::This("globex")), None);
+    for unlike in ["Acme", "acme ", "acme/", ""] {
+        assert_eq!(place(&["acme"], Meant::This(unlike)), None, "{unlike:?}");
+    }
+    for meant in [Meant::Unsaid, Meant::InUse("acme"), Meant::This("acme")] {
+        assert_eq!(place(&[], meant), None, "{meant:?}");
+    }
+}
+
+/// A connection that works is used by projects. Signing in once more doesn't move it.
+#[test]
+fn a_place_in_use_is_kept_unless_someone_says_otherwise() {
+    assert_eq!(place(&["acme"], Meant::InUse("acme")), Some("acme"));
+    assert_eq!(place(&["globex"], Meant::InUse("acme")), None);
+    // Who signs in again may want another one of several.
+    assert_eq!(place(&["acme", "globex"], Meant::InUse("acme")), None);
 }

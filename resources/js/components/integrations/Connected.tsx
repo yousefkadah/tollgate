@@ -6,7 +6,7 @@ import { ProjectLink } from '../projects/Mark';
 import { ago } from '../progress';
 import Disconnect from './Disconnect';
 import { Connect } from './GitHubCard';
-import { type IntegrationRow, families, services } from './services';
+import { type IntegrationRow, type OnePress, families, services } from './services';
 import { problemOf, reached, isTracker } from './state';
 import { useConnect } from './useConnect';
 
@@ -26,7 +26,7 @@ export default function Connected({
     open,
 }: {
     row: IntegrationRow;
-    onePress: boolean;
+    onePress: OnePress | undefined;
     addsProjects: boolean;
     /** Whether other accounts of the same service are connected. */
     beside: boolean;

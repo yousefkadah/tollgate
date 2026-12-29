@@ -14,6 +14,9 @@
 //!
 //! Some services say themselves where their sign-in is. They are believed only about their
 //! own servers ([`is_at`]).
+//!
+//! A sign-in can reach several places at once, such as a person's own organization and their
+//! company's. It is used for the one that is meant, and never for a guess ([`place`]).
 
 /// How long the host's code works, and so how long an answer is waited for.
 pub const ANSWER_SECONDS: i64 = 3600;
@@ -74,6 +77,28 @@ pub fn is_at(address: &str, domain: &str) -> bool {
         && (host == domain || below)
         && host.split('.').all(|part| !part.is_empty() && part.bytes().all(plain))
         && rest.bytes().all(|b| b.is_ascii_graphic() && b != b'\\')
+}
+
+/// What is known of the place that a sign-in is meant for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Meant<'a> {
+    /// Nothing: no place is connected, and nobody named one.
+    Unsaid,
+    /// This one is connected and works. Who signs in again may want to stay there, or to move.
+    InUse(&'a str),
+    /// This one: somebody named it, or it was connected and stopped working.
+    This(&'a str),
+}
+
+/// Which of the places that a sign-in `reached` it is used for. Where there is none, its person
+/// has to say which: of several it is never a guess, and a connection doesn't move by itself.
+pub fn place<'a>(reached: &[&'a str], meant: Meant) -> Option<&'a str> {
+    match (meant, reached) {
+        (Meant::This(place), _) => reached.iter().copied().find(|one| *one == place),
+        (Meant::InUse(place), [only]) => (*only == place).then_some(*only),
+        (Meant::Unsaid, [only]) => Some(only),
+        _ => None,
+    }
 }
 
 /// An account an organization connected at a host.
