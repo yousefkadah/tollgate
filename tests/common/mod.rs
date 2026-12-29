@@ -9,6 +9,7 @@ pub mod gitlab;
 pub mod pagerduty;
 pub mod place;
 pub mod sentry;
+pub mod sign_in;
 pub mod signals;
 pub mod spans;
 pub mod terminal;

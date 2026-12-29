@@ -155,7 +155,7 @@ The Compose file is in every release, as `deploy/compose.yaml`. It brings Postgr
 ## Good to know
 
 - **It is stable.** What you build on Tollgate, such as its API, the evidence and your rules, works the same in every 1.x. [docs/STABLE.md](docs/STABLE.md) says what exactly.
-- **It is yours.** It runs on your computer or your server, and nothing is sent to us. Your code goes to the model your rules allow, to your code host, and to E2B if you choose it.
+- **It is yours.** It runs on your computer or your server, and your code goes to the model your rules allow, to your code host, and to E2B if you choose it. Nothing is sent to us, with one exception from the next release on: if you connect Bitbucket or Slack with one press, that sign-in goes through [a small server of ours](https://github.com/yousefkadah/tollgate/tree/main/sign-in-server). It keeps nothing and never sees your code, and you can do without it.
 - **What has met the real world.** Changes have gone from a task to the merge on GitHub, with Claude Code on a Claude plan. The other code hosts, trackers and model providers, and E2B, are tested against stand-ins, and nobody has tried Kata Containers yet. If you try one, [tell us how it went](https://github.com/yousefkadah/tollgate/issues).
 - **What is still to come.** Nobody outside the project has reviewed the [threat model](docs/THREAT-MODEL.md) yet. It lists what Tollgate protects against, and what it doesn't.
 

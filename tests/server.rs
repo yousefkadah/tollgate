@@ -73,10 +73,14 @@ async fn an_agent_reaches_the_gateway_by_the_name_it_knows(app: Application) -> 
 // OpenAI, Datadog and PagerDuty send people back to 127.0.0.1, whatever name they use.
 #[laravel::test(app = on_ones_own_computer)]
 async fn ones_own_computer_answers_by_its_number_too(app: Application) -> laravel::Result<()> {
-    app.get("/integrations/back?code=a&state=b")
-        .header("Host", "127.0.0.1:8000")
-        .await
-        .assert_redirect_to("http://localhost:8000/integrations/callback?code=a&state=b");
+    for of in ["", "/app.datadoghq.eu"] {
+        app.get(format!("/integrations/back{of}?code=a&state=b"))
+            .header("Host", "127.0.0.1:8000")
+            .await
+            .assert_redirect_to(format!(
+                "http://localhost:8000/integrations/callback{of}?code=a&state=b"
+            ));
+    }
     for (host, status) in [("localhost:8000", 404), ("elsewhere.example.org", 400)] {
         app.get("/integrations/back")
             .header("Host", host)

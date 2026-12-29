@@ -51,6 +51,15 @@ impl NotificationEvent {
         NotificationEvent::PlanLimitReset,
     ];
 
+    /// Those of `chosen` that a shared channel may hear about, once each and in their usual
+    /// order.
+    pub fn shared(chosen: &[NotificationEvent]) -> Vec<NotificationEvent> {
+        NotificationEvent::ALL
+            .into_iter()
+            .filter(|event| !event.is_private() && chosen.contains(event))
+            .collect()
+    }
+
     /// Whether it is about a person's own plan, which nobody else hears about.
     pub fn is_private(self) -> bool {
         matches!(
@@ -104,6 +113,8 @@ pub struct NotificationSetting {
     pub choices: Json<Choices>,
     #[serde(skip)]
     pub slack_webhook: Option<Encrypted<String>>,
+    /// What that channel is called, where they chose it at Slack.
+    pub slack_channel: Option<String>,
     #[serde(skip)]
     pub teams_webhook: Option<Encrypted<String>>,
     pub created_at: Timestamp,

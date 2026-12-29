@@ -173,12 +173,17 @@ Both bring the database up to date before Tollgate starts. Update the workers to
 
 ## Connecting your services
 
-A chief engineer connects services on the Integrations page, as on a computer of their own. A service sends people back to the address they opened Tollgate at, and only to addresses it knows. Two things make that one press for everyone on the server:
+A chief engineer connects services on the Integrations page, as on a computer of their own. A service sends people back to the address they opened Tollgate at, and only to addresses it knows. Three things make that one press for everyone on the server:
 
 - **GitLab, Linear, Azure DevOps and PagerDuty** have to be told about your Tollgate once. Press **Connect** there, and the page says where to do that and what to enter. Put the public ID you get into `.env` as `TOLLGATE_GITLAB_APP_ID`, `TOLLGATE_LINEAR_APP_ID`, `TOLLGATE_AZURE_DEVOPS_APP_ID` or `TOLLGATE_PAGERDUTY_APP_ID` (*next release*), and start Tollgate again. No secret goes with it.
 - **Jira** (*next release*) is connected through Atlassian's server for AI tools, which knows only computers of one's own by itself. An Atlassian administrator allows your server once: in Atlassian Administration, choose your organization, **Connectors**, **Atlassian MCP server**, then **Add domain**, and enter its address, such as `https://tollgate.example.com`. A token works without that.
+- **Bitbucket and Slack** (*next release*) let only an app with a secret sign people in. Register one of your own at each, put its ID and its secret into `.env`, and start Tollgate again. Without them Bitbucket takes a token there, and Slack the address of a channel.
+  - **Bitbucket:** open your workspace's settings, then **OAuth consumers** and **Add consumer**. The callback URL is `https://tollgate.example.com/integrations/callback/bitbucket.org`. Tick **Account: Read**, **Repositories: Write** and **Pull requests: Write**. Its key is `TOLLGATE_BITBUCKET_APP_ID`, and its secret `TOLLGATE_BITBUCKET_APP_SECRET`.
+  - **Slack:** [create an app](https://api.slack.com/apps?new_app=1). Under **OAuth & Permissions**, add the redirect URL `https://tollgate.example.com/notifications/slack` and the bot scope `incoming-webhook`. Its client ID is `TOLLGATE_SLACK_APP_ID`, and its client secret `TOLLGATE_SLACK_APP_SECRET`. Slack sends people back only over `https`.
 
 GitHub, Datadog and Sentry need neither. Sentry (*next release*) can't send people back to your server, so there they allow a short code that is already filled in, and the page goes on by itself. Tell them to allow only a code that your Tollgate shows, never one that somebody sent them. If you set `TOLLGATE_SENTRY_APP_ID`, your own app is used as before.
+
+On a computer of one's own, Bitbucket and Slack are connected through [Tollgate's sign-in server](https://github.com/yousefkadah/tollgate/tree/main/sign-in-server). It sends nobody back to a server like yours. If you move a Tollgate from a computer to your server with a backup, a Bitbucket that was connected there goes on being renewed through it, until you connect it again. With `TOLLGATE_SIGN_IN_SERVER=off`, Tollgate uses it nowhere.
 
 ## What is open, and to whom
 

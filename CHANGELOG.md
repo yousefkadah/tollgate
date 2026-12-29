@@ -4,15 +4,18 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 ## Not released yet
 
+**If you made an app for Tollgate on a GitLab server of your own,** add one address to it before you connect that server again. The page shows it. Each server now sends you back to a page of its own, so an answer can never be taken for another server's. What is connected goes on as it is.
+
 **Connect more services with one press**
 
 - **Jira, Sentry and Datadog connect with one press.** Tollgate opens them, you allow it there, and you come back connected. There is no token to make or copy, and nothing to set up first. For Datadog you press the address you use. On a server, Sentry shows a short code to allow instead of sending you back.
-- **If you have several Jira sites, or are in several Sentry organizations, Tollgate asks which one it may use,** and connects nothing before you say so. A service that is connected never moves to another one by itself, also not when you sign in with the wrong account. Until now, someone in several Sentry organizations couldn't connect it without a token.
+- **Bitbucket and Slack do too, on your own computer.** At Slack you choose the channel, for yourself or for your team, instead of pasting its address. Both let only an app with a secret sign people in, so this goes through [a small server of ours](https://github.com/yousefkadah/tollgate/tree/main/sign-in-server) that keeps the secret. It stores nothing, and your code and your messages never pass through it. Whoever runs Tollgate as a server registers apps of their own once.
+- **If you have several Jira sites, or are in several Sentry organizations or Bitbucket workspaces, Tollgate asks which one it may use,** and connects nothing before you say so. A service that is connected never moves to another one by itself, also not when you sign in with the wrong account. Until now, someone in several Sentry organizations couldn't connect it without a token.
 - **Your company's own GitHub connects like github.com does:** a GitHub Enterprise server, or an address that ends in `ghe.com`. It used to take a token.
 - **PagerDuty connects by allowing it there** too, once somebody has told it about your Tollgate. The page says how. Whether your account is in the EU, it finds out by itself.
 - **The Integrations page says what a press does.** An arrow means that it takes you straight to the service. "Set up once" means that the service has to know your Tollgate first.
 - **A connection that stopped working offers both ways on its card:** connect it again, or use a token. And if Tollgate can't reach your company's GitHub, it says so before you make an app there.
-- **Tokens still work.** What you connected with one stays as it is. Bitbucket, a Jira server of your own and Datadog's sites for governments take nothing else.
+- **Tokens still work,** and so do the addresses of Slack channels. What you connected with one stays as it is, and you can go on without our small server. A Jira server of your own and Datadog's sites for governments take nothing else.
 - Jira goes through Atlassian's server for AI tools, because Atlassian lets apps without a secret in only there. A company's administrator can switch that off. Tollgate searches, reads and comments on issues there, and nothing more.
 - So far these were tried only with stand-ins that answer as each service does, not with real accounts.
 
@@ -71,6 +74,13 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - The list of runs counts a run that waits for you to start your Claude Code under "Waiting for a person". It used to say "In progress".
 - For development without a sandbox: a check that takes too long now ends with everything it started, on Ubuntu 24.04 too.
 - The database gets new tables, so run `./tollgate migrate` when you upgrade.
+
+**Fixed**
+
+- **Connecting GitHub or another service no longer gets lost on the way.** Now and then you came back from there and were told to start again, because a page that asked for news at the same moment had wiped out what you had started.
+- **A connection you make again stays as you made it,** also if Tollgate was just renewing the old one.
+- **The Notifications page saves what you choose.** It refused more than five of the eight kinds of events for email, Slack or Teams, and didn't say so. All eight are on for email at first, so nobody could change anything there before switching three off. Shared channels had the same limit.
+- **The hint for Microsoft Teams names the way that works.** Microsoft switched off the old incoming webhooks in May 2026. The addresses Teams' own Workflows give out work, as before.
 
 ## 1.3.0 (December 2026)
 

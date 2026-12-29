@@ -21,6 +21,7 @@ import {
 } from '../../components/integrations/services';
 import { inOrder, stateOf } from '../../components/integrations/state';
 import { useConnect } from '../../components/integrations/useConnect';
+import { canSignIn } from '../../components/integrations/ways';
 import Which from '../../components/integrations/Which';
 import WithoutAccount from '../../components/integrations/WithoutAccount';
 import { Logo } from '../../components/logos';
@@ -48,6 +49,11 @@ function Tile({
                 <div className="min-w-0 flex-1">
                     <h4 className="font-semibold">{service.name}</h4>
                     <p className="mt-0.5 text-xs text-muted">{service.purpose}</p>
+                    {onePress === 'relayed' && (
+                        <p className="mt-1.5 text-xs text-muted">
+                            Your sign-in goes through Tollgate’s sign-in server. Your code never does.
+                        </p>
+                    )}
                 </div>
             </div>
             {error && (
@@ -67,7 +73,7 @@ function Tile({
                     </button>
                 ) : (
                     <span className="text-xs text-muted">
-                        {!service.signIn ? 'Needs a token' : !onePress && 'Set up once'}
+                        {canSignIn(provider, onePress) ? !onePress && 'Set up once' : 'Needs a token'}
                     </span>
                 )}
                 <button

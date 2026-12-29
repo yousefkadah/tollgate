@@ -48,6 +48,8 @@ pub struct SaveIntegration {
 
 pub const AZURE_DEVOPS_ADDRESS: &str = "Give your organization's address, such as https://dev.azure.com/contoso.";
 pub const SENTRY_ORGANIZATION: &str = "Give your Sentry organization's slug, such as acme.";
+pub const BITBUCKET_CLOUD: &str = "Tollgate supports Bitbucket Cloud only: leave the address empty.";
+pub const BITBUCKET_WORKSPACE: &str = "Give your workspace's short name, such as acme.";
 
 /// Whether an Azure DevOps address says whose it is.
 pub fn names_an_organization(url: &str) -> bool {
@@ -56,6 +58,10 @@ pub fn names_an_organization(url: &str) -> bool {
         .split_once('/')
         .is_some_and(|(host, organization)| !host.is_empty() && !organization.is_empty())
         || url.ends_with(".visualstudio.com")
+}
+
+pub fn is_bitbucket_cloud(url: &str) -> bool {
+    url.trim().trim_end_matches('/') == "https://bitbucket.org"
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
@@ -158,13 +164,9 @@ pub async fn store(
     if form.provider == Provider::AzureDevops && !form.url.as_deref().is_some_and(names_an_organization) {
         laravel::validation::invalid!(url => AZURE_DEVOPS_ADDRESS);
     }
-    let cloud = |url: &Option<String>| {
-        url.as_deref()
-            .map(|url| url.trim().trim_end_matches('/'))
-            .is_none_or(|url| url.is_empty() || url == "https://bitbucket.org")
-    };
-    if form.provider == Provider::Bitbucket && !cloud(&form.url) {
-        laravel::validation::invalid!(url => "Tollgate supports Bitbucket Cloud only: leave the address empty.");
+    let url = form.url.as_deref().filter(|url| !url.trim().is_empty());
+    if form.provider == Provider::Bitbucket && !url.is_none_or(is_bitbucket_cloud) {
+        laravel::validation::invalid!(url => BITBUCKET_CLOUD);
     }
     let named = form
         .organization
@@ -176,7 +178,7 @@ pub async fn store(
     }
     // Bitbucket lists repositories a workspace at a time.
     if form.provider == Provider::Bitbucket && !named.is_some_and(sentry::is_slug) {
-        laravel::validation::invalid!(organization => "Give your workspace's short name, such as acme.");
+        laravel::validation::invalid!(organization => BITBUCKET_WORKSPACE);
     }
     let token = if form.provider == Provider::Datadog {
         let given = |value: &Option<String>| {

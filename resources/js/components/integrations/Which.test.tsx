@@ -11,7 +11,7 @@ const asks = (question: Partial<Question>) =>
                 organization_id: 1,
                 provider: 'sentry',
                 missing: null,
-                in_use: null,
+                in_use: [],
                 choices: [
                     { id: 'acme', name: 'Acme' },
                     { id: 'acme-labs', name: 'Acme' },
@@ -69,8 +69,19 @@ test('the one that was meant is named when it is missing, with the way to it', (
 });
 
 test('the one that is connected says so', () => {
-    const page = asks({ in_use: 'acme-labs' });
+    const page = asks({ in_use: ['acme-labs'] });
     expect(page.match(/In use now/g)).toHaveLength(1);
     expect(sends(page, 'Keep')).toEqual(['acme-labs']);
     expect(sends(page, '>Connect<')).toEqual(['acme']);
+    expect(page).toContain('Tollgate uses only the one you press.');
+});
+
+test('a code host can have several connected, and one more takes nothing from them', () => {
+    const choices = ['acme', 'globex', 'initech'].map((name) => ({ id: name, name }));
+    const page = asks({ provider: 'bitbucket', choices, in_use: ['acme', 'globex'] });
+    expect(page).toContain('Which Bitbucket Cloud workspace?');
+    expect(page).toContain('What is connected already stays connected.');
+    expect(sends(page, 'Keep')).toEqual(['acme', 'globex']);
+    expect(sends(page, '>Connect<')).toEqual(['initech']);
+    expect(asks({ provider: 'bitbucket', choices })).toContain('Tollgate uses only the one you press.');
 });

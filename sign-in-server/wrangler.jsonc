@@ -1,0 +1,11 @@
+// What Cloudflare's own tool, `npx wrangler deploy`, puts online. README.md says how.
+{
+    "name": "tollgate-connect",
+    "main": "worker.js",
+    "compatibility_date": "2026-12-01",
+    "workers_dev": true,
+    // One address is enough to look after.
+    "preview_urls": false,
+    // These logs would hold every address that was asked for, with the codes people come back with.
+    "observability": { "enabled": false },
+}

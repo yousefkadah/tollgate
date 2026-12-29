@@ -7,7 +7,8 @@ use laravel::http::client::Response;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::integrations::{Connection, expect_success};
+use crate::integrations::mcp::Refusal;
+use crate::integrations::{Connection, expect_success, sentry};
 use crate::models::Provider;
 
 /// The most a page of any of them lists.
@@ -34,6 +35,18 @@ pub struct Contents {
     pub files: Vec<String>,
     /// Whether that is all of them. What is at the top is always there.
     pub complete: bool,
+}
+
+/// The short name of each workspace at Bitbucket that the person who signed in is in: up to a
+/// hundred. Its page doesn't ask them for which one it is.
+pub async fn workspaces(connection: &Connection) -> Result<Vec<String>, Refusal> {
+    let listed = connection.listed("/user/workspaces?pagelen=100").await?;
+    let workspaces = listed["values"].as_array().ok_or(Refusal::Unanswered)?.iter();
+    Ok(workspaces
+        .filter_map(|one| one["workspace"]["slug"].as_str())
+        .filter(|slug| sentry::is_slug(slug))
+        .map(String::from)
+        .collect())
 }
 
 /// The repositories the connection reaches that have commits, by name: up to a hundred,

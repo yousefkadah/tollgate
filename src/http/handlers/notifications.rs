@@ -4,6 +4,7 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
+use crate::integrations::secret_app::{App, Service};
 use crate::models::{
     Choices, Membership, NotificationChannel, NotificationChannelPolicy, NotificationEvent, NotificationSetting,
     Organization, Project, RuleSet, User,
@@ -11,12 +12,14 @@ use crate::models::{
 use crate::notifications;
 
 /// What reaches you, and the channels your organizations share.
-pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
     let setting = NotificationSetting::first_where(NotificationSetting::user_id.eq(user.id)).await?;
     let settings = match &setting {
         Some(setting) => json!({
             "choices": setting.choices.0,
-            "slack": setting.slack_webhook.as_deref().map(|url| notifications::hint(url)),
+            "slack": setting.slack_webhook.as_deref().map(|url| {
+                setting.slack_channel.clone().unwrap_or_else(|| notifications::hint(url))
+            }),
             "teams": setting.teams_webhook.as_deref().map(|url| notifications::hint(url)),
         }),
         None => json!({ "choices": Choices::standard(), "slack": null, "teams": null }),
@@ -64,6 +67,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             organizations,
             channels,
             canManage => can_manage_any,
+            one_press => json!({ "slack": App::at(Service::Slack, &request.origin()).map(|app| app.way()) }),
         },
     ))
 }

@@ -15,7 +15,7 @@ use crate::http::handlers::{
     rule_sets, rule_version_approvals, rule_version_files, rule_version_replays, rule_versions, run_approvals,
     run_claude_sessions, run_declines, run_evidence, run_follows, run_send_backs, run_stops, run_teams, runs,
     second_steps, security, security_checkups, security_topics, session_codes, sessions, setups, single_sign_on,
-    studies, suggested_projects, suggestion_dismissals, ticket_watch_checks, ticket_watches, you,
+    slack_sign_ins, studies, suggested_projects, suggestion_dismissals, ticket_watch_checks, ticket_watches, you,
 };
 use crate::http::middleware::{require_browser_session, still_vouched_for};
 
@@ -65,7 +65,7 @@ pub fn routes(route: &mut Router) {
         .middleware(require_browser_session);
     // Neither is this, for services that do the same.
     route
-        .get("/integrations/back", integration_returns::show)
+        .get("/integrations/back/{server?}", integration_returns::show)
         .middleware(require_browser_session);
 
     route
@@ -165,7 +165,7 @@ pub fn routes(route: &mut Router) {
             route.put("/integrations/sign-in", integration_sign_ins::update);
             route.post("/integrations/sign-in/choice", integration_sign_in_choices::store);
             route.delete("/integrations/sign-in/choice", integration_sign_in_choices::destroy);
-            route.get("/integrations/callback", integration_sign_ins::show);
+            route.get("/integrations/callback/{server?}", integration_sign_ins::show);
             route.post("/integrations/{integration}/check", integration_checks::store);
             route.post("/organizations/{organization}/github-app", github_apps::store);
             route.get("/organizations/{organization}/github-app", github_apps::show);
@@ -174,6 +174,8 @@ pub fn routes(route: &mut Router) {
                 github_installations::show,
             );
             route.get("/notifications", notifications::index);
+            route.post("/notifications/slack", slack_sign_ins::store);
+            route.get("/notifications/slack", slack_sign_ins::show);
             route.put("/notification-settings", notification_settings::update);
             route.post("/notification-channels", notification_channels::store);
             route.delete(

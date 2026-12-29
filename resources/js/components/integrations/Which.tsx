@@ -1,6 +1,7 @@
 import { Form } from '@inertiajs/react';
 
 import { Logo } from '../logos';
+import { isCodeHost } from './accounts';
 import { type Question, services } from './services';
 
 const CHOICE = '/integrations/sign-in/choice';
@@ -9,6 +10,7 @@ const CHOICE = '/integrations/sign-in/choice';
 export default function Which({ question }: { question: Question }) {
     const { provider, choices, missing, in_use } = question;
     const { name: service, signIn } = services[provider];
+    const beside = isCodeHost(provider) && in_use.length > 0;
     return (
         <section aria-labelledby="which" className="rounded-2xl border border-rule bg-white p-5 shadow-sm sm:p-6">
             <div className="flex flex-wrap items-center gap-4">
@@ -24,6 +26,8 @@ export default function Which({ question }: { question: Question }) {
                                 <span className="font-medium break-all text-ink">{missing}</span>. For that one, cancel,
                                 connect again and {signIn?.several?.another}. Nothing changes until you press one here.
                             </>
+                        ) : beside ? (
+                            `You have ${choices.length}. Press the one to add. What is connected already stays connected.`
                         ) : (
                             `You have ${choices.length}. Tollgate uses only the one you press.`
                         )}
@@ -35,6 +39,7 @@ export default function Which({ question }: { question: Question }) {
                     <ul className="mt-5 grid gap-2.5 sm:grid-cols-2">
                         {choices.map(({ id, name }) => {
                             const address = id.replace('https://', '');
+                            const used = in_use.includes(id);
                             return (
                                 <li key={id}>
                                     <button
@@ -49,12 +54,12 @@ export default function Which({ question }: { question: Question }) {
                                             {address !== name && (
                                                 <span className="block text-xs break-all text-muted">{address}</span>
                                             )}
-                                            {id === in_use && (
+                                            {used && (
                                                 <span className="block text-xs font-medium text-sign">In use now</span>
                                             )}
                                         </span>
                                         <span className="text-sm font-medium text-sign">
-                                            {id === in_use ? 'Keep' : 'Connect'}
+                                            {used ? 'Keep' : 'Connect'}
                                         </span>
                                     </button>
                                 </li>

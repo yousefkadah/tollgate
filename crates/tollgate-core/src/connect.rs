@@ -1,12 +1,15 @@
 //! Connecting a code host by allowing Tollgate there.
 //!
 //! The host makes an app for the organization and sends the person back with a code that
-//! buys the app's key. Approved code is later delivered with that key, so three things
+//! buys the app's key. Approved code is later delivered with that key, so four things
 //! must hold:
 //!
 //! - The answer is to a connection this person started, for this organization
 //!   ([`accept`]). Otherwise a link could slip someone else's app into their browser, and
 //!   their code would be delivered to whoever owns it.
+//! - It is from the server that was asked. That one sees the attempt, so it could send the
+//!   person on to another service with it, and would be handed the other's answer. Each server
+//!   has a page of its own to send people back to ([`page_of`]), and [`accept`] compares it.
 //! - The app is used only on the account it was made on ([`counts`]). Its owner could let
 //!   others install it too, and theirs aren't this organization's repositories.
 //! - An organization can connect several accounts, and each project's code goes through its
@@ -30,6 +33,8 @@ pub struct Attempt<'a> {
     pub person: u64,
     /// The organization it is for.
     pub organization: u64,
+    /// The page the server was told to send them back to.
+    pub page: &'a str,
     /// When, in seconds since the epoch.
     pub started_at: i64,
 }
@@ -43,6 +48,8 @@ pub struct Answer<'a> {
     pub person: u64,
     /// The organization the address names.
     pub organization: u64,
+    /// The page they came back to.
+    pub page: &'a str,
     /// Now, in seconds since the epoch.
     pub at: i64,
 }
@@ -53,7 +60,23 @@ pub fn accept(attempt: &Attempt<'_>, answer: &Answer<'_>) -> bool {
         && answer.state == Some(attempt.state)
         && answer.person == attempt.person
         && answer.organization == attempt.organization
+        && answer.page == attempt.page
         && (0..=ANSWER_SECONDS).contains(&answer.at.saturating_sub(attempt.started_at))
+}
+
+/// What the page is called that people come back to from the server at `address`, such as
+/// `gitlab.example.com`. No other server's is called the same. Empty for an address without
+/// HTTPS, where nobody signs in.
+pub fn page_of(address: &str) -> String {
+    let rest = address.strip_prefix("https://").unwrap_or_default();
+    let server = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    server
+        .bytes()
+        .map(|byte| match byte.to_ascii_lowercase() {
+            b @ (b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-') => char::from(b).to_string(),
+            b => format!("_{b:02x}"),
+        })
+        .collect()
 }
 
 /// Whether an app made on `owner` may be used where it is installed on `account`.

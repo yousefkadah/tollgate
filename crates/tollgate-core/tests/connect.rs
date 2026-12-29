@@ -1,16 +1,19 @@
 //! Acceptance: an answer from a code host connects it only for whoever started that
-//! connection, an app counts only on the account it was made on, an account carries only
-//! the repositories it may, and a service names only its own pages for signing in. A sign-in
-//! that reaches several places is used for none that its person didn't mean.
+//! connection, and only from the server that was asked. An app counts only on the account it
+//! was made on, an account carries only the repositories it may, and a service names only its
+//! own pages for signing in. A sign-in that reaches several places is used for none that its
+//! person didn't mean.
 
 use tollgate_core::connect::{
-    ANSWER_SECONDS, Account, Answer, Attempt, Meant, Mismatch, Repository, accept, carries, counts, is_at, place,
+    ANSWER_SECONDS, Account, Answer, Attempt, Meant, Mismatch, Repository, accept, carries, counts, is_at, page_of,
+    place,
 };
 
 const ATTEMPT: Attempt<'static> = Attempt {
     state: "a-long-random-value",
     person: 7,
     organization: 3,
+    page: "/integrations/callback/gitlab.example.com",
     started_at: 1_000,
 };
 
@@ -18,6 +21,7 @@ const ANSWER: Answer<'static> = Answer {
     state: Some("a-long-random-value"),
     person: 7,
     organization: 3,
+    page: "/integrations/callback/gitlab.example.com",
     at: 1_060,
 };
 
@@ -35,6 +39,66 @@ fn an_answer_counts_for_the_attempt_it_belongs_to() {
             ..ANSWER
         }
     ));
+}
+
+/// The server that is asked sees the attempt's state. It could send the person on to another
+/// service with that, and would be handed the other one's answer.
+#[test]
+fn an_answer_counts_only_on_the_page_of_the_server_that_was_asked() {
+    for page in [
+        "/integrations/callback",
+        "/integrations/callback/bitbucket.org",
+        "/integrations/callback/gitlab.example.com/",
+        "",
+    ] {
+        assert!(!accept(&ATTEMPT, &Answer { page, ..ANSWER }), "{page:?}");
+    }
+}
+
+#[test]
+fn each_server_has_a_page_of_its_own() {
+    for (address, page) in [
+        ("https://gitlab.example.com", "gitlab.example.com"),
+        ("https://gitlab.example.com/", "gitlab.example.com"),
+        ("https://gitlab.example.com/oauth/authorize?a=b", "gitlab.example.com"),
+        ("https://GitLab.Example.com/code", "gitlab.example.com"),
+        ("https://gitlab.example.com:8443", "gitlab.example.com_3a8443"),
+        ("https://gitlab.example.com?a=b", "gitlab.example.com"),
+        ("https://gitlab.example.com#a", "gitlab.example.com"),
+    ] {
+        assert_eq!(page_of(address), page, "{address}");
+    }
+    // What only looks like Bitbucket's, or is read as another's by some program, isn't its page.
+    for address in [
+        "https://bitbucket.org.example.com",
+        "https://bitbucket.org@example.com",
+        "https://bitbucket.org:443@example.com",
+        "https://bitbucket.org%2F@example.com",
+        "https://bitbucket.org\\@example.com",
+        "https://bitbucket.org.",
+        "https:///bitbucket.org",
+        "https://example.com/bitbucket.org",
+        "http://bitbucket.org",
+        "bitbucket.org",
+        "",
+    ] {
+        assert_ne!(page_of(address), "bitbucket.org", "{address}");
+    }
+    assert_eq!(page_of("https://bitbucket.org/site/oauth2/authorize"), "bitbucket.org");
+    // Nor do two others share one.
+    assert_ne!(
+        page_of("https://gitlab.example.com:8443"),
+        page_of("https://gitlab.example.com_8443")
+    );
+    assert_ne!(page_of("https://a:1"), page_of("https://a_3a1"));
+    // It is a part of an address, whatever somebody typed.
+    for address in ["https://a b/é?", "https://../x", "https://a/../b", "https://%2e%2e"] {
+        let page = page_of(address);
+        assert!(
+            page.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)),
+            "{page}"
+        );
+    }
 }
 
 #[test]

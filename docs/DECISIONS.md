@@ -589,7 +589,7 @@ Until now someone only learned that a change was waiting for them by opening the
 
 - **Five events.** A change waits for approval (`run.awaiting_approval`), a rule version waits for a second admin (`rule_version.awaiting_approval`), a proposal waits to be started (`proposal.waiting`), a run failed (`run.failed`) and a run was blocked, by a scope rule or because delivery found the stored change no longer matched its approval (`run.blocked`).
 - **Only the people who can act.** A waiting change goes to the members who may approve it now: their role approves changes, their approval would count toward something still needed, the rules let them approve it (so the requester only where `requester_may_approve` allows) and they haven't approved it already. A rule version goes to the members who approve rules, except the one who proposed it. A proposal goes to the members who start runs. A failed or blocked run goes to the person who started it, and a blocked delivery also to the chief engineers, because it means someone changed stored artifacts.
-- **Each person chooses.** For each event, each person picks email, Slack and Teams, on the Notifications page. Email goes to their account's address and is on for every event until they turn it off. Slack and Teams go to an incoming webhook of their own, which they paste once.
+- **Each person chooses.** For each event, each person picks email, Slack and Teams, on the Notifications page. Email goes to their account's address and is on for every event until they turn it off. Slack and Teams go to an incoming webhook of their own, which they paste once. (At Slack they can choose the channel there instead: see 0118.)
 - **Shared channels.** A chief engineer can add Slack and Teams incoming webhooks for the whole organization or for one team (the team a project or rule set names), and outbound webhooks for other systems, each with the events it receives. Every member sees where messages go, never the addresses.
 - **What a message says.** The title (the tracker ticket's title, or "Run #12"), the project, the risk score, what is still needed and a link to the console. Never the patch, the task, the notes, a failure's text or hidden text: titles go through the trust core's ticket inspection and keep only their first visible line. Nothing can be approved from a message: it carries a link, not a button that acts, and approving still needs the code on the run's page.
 - **Addresses are secrets.** Webhook addresses and signing secrets are stored as `Encrypted<String>`, never sent to a browser or an API client after they are saved, and never logged: requests redact their URL, and the page shows only the host and the address's last four characters. Slack addresses must be `https://hooks.slack.com/…` and Teams addresses an incoming webhook or workflow at `*.webhook.office.com`, `*.logic.azure.com` or `*.api.powerplatform.com`, so a member can't point Tollgate at an internal service. Outbound webhooks must use HTTPS. Managing shared channels needs a browser session and the chief engineer role, as integrations do.
@@ -922,7 +922,7 @@ Autopilot refused the one agent a developer with a Claude plan and no API key ca
 
 ## 0069 Connect every service by going there, where it allows that
 
-**Decided:** December 2026. Changes 0062. Jira, PagerDuty and Datadog have changed since: see 0116. Sentry has too: see 0117.
+**Decided:** December 2026. Changes 0062. Jira, PagerDuty and Datadog have changed since: see 0116. Sentry has too: see 0117. So has Bitbucket: see 0118. Where people come back to, and where a sign-in waits for them: see 0119.
 
 Only GitHub connected without a token. The owner asked that a person go to the service, allow Tollgate there and come back, with no token or key to copy. No other service makes an app on the spot, as GitHub does from a manifest. They have OAuth, where the vendor registers an app once and usually keeps a secret. Tollgate is open source and runs on people's own machines, so a secret in it would be no secret.
 
@@ -1816,7 +1816,7 @@ See THREAT-MODEL.md, T64.
 
 ## 0116 One press connects Jira, Datadog and a GitHub of one's own
 
-**Decided:** December 2026. Changes 0062 and 0069. Sentry, and what happens with several Jira sites, have changed since: see 0117.
+**Decided:** December 2026. Changes 0062 and 0069. Sentry, and what happens with several Jira sites, have changed since: see 0117. Bitbucket and Slack now connect this way too: see 0118. Each server has a page of its own to come back to: see 0119.
 
 The owner asked that no integration needs a token copied by hand: Tollgate opens the service, the person allows it there and comes back. 0069 had built that way and stopped a step short of it. A service has to know an app before anyone can allow it, and nobody had told any of them about Tollgate, so each person had to do that first. Jira, Datadog, PagerDuty and a GitHub of one's own took only a token.
 
@@ -1855,7 +1855,7 @@ See THREAT-MODEL.md, T38 and T65.
 
 ## 0117 Sentry sends people back, and Tollgate asks which of several places it may use
 
-**Decided:** December 2026. Changes 0069 and 0116.
+**Decided:** December 2026. Changes 0069 and 0116. A sign-in now waits where the question does: see 0119.
 
 The owner registered Tollgate with Sentry, so its public ID ships in `sign_in::BUILT_IN`. Connecting Sentry is one press now, with nothing to set up first.
 
@@ -1892,3 +1892,67 @@ No dependency was added, and the database is unchanged.
 **Trade-offs:** a public ID is there for everyone to use. Somebody can start a code at Sentry in Tollgate's name and send another person the link, and whoever allows it lets them read that person's organizations. That is so for every program that signs in with a code. The page and the guide say to allow only a code that one's own Tollgate shows. The app also belongs to the owner's account at Sentry. If it is deleted there, the connections made with it stop, and nobody can make a new one until Tollgate ships another. An operator's own ID doesn't depend on that, nor does a token.
 
 See THREAT-MODEL.md, T38 and T65.
+
+## 0118 A small server keeps the secrets that Bitbucket and Slack insist on
+
+**Decided:** December 2026. Changes 0052, 0069 and 0116.
+
+The owner asked for one press at every service. Bitbucket and Slack let only an app with a secret sign people in, and Tollgate ships none, because everyone could read it (0062). 0116 left open whether a server of Tollgate's own should keep such secrets. The owner said yes on 29 December 2026. It is one JavaScript file without packages, in `sign-in-server/`, and runs on Cloudflare Workers.
+
+**It adds the secret and does nothing else.** To a Tollgate it looks like a service that needs none. The person goes there, is sent on to Bitbucket or Slack, allows Tollgate and comes back the same way. Tollgate then proves with a value that never left the computer that the answer is for it (PKCE), and gets the access. A sign-in at Bitbucket is renewed that way too. Code, pull requests and messages go straight from Tollgate to the service, and no other service uses this server.
+
+**It sends people back only to their own computer:** to `http://localhost` or `http://127.0.0.1`, and there only to Bitbucket's page and to Slack's (0119). Anyone can make up a link to it. If it led anywhere else, whoever made the link would get the access of whoever pressed it.
+
+**What it can't tell is a Tollgate from something else on that computer.** Another program there, or a page that one shows, such as an app somebody is building, can start a sign-in of its own through it. It gets the access if the person allows it at the service, where it is called Tollgate. That is so for every program that signs in without a secret. The guide says to allow Tollgate only right after pressing Connect. We don't know yet whether Bitbucket asks a person again who allowed Tollgate before. If it doesn't, the small server has to ask, before it goes online.
+
+**So whoever runs Tollgate as a server registers apps of their own,** and gives their IDs and secrets in the settings (`TOLLGATE_BITBUCKET_APP_ID`, `TOLLGATE_BITBUCKET_APP_SECRET`, and the same two for Slack). On a server a secret is safe, and the sign-ins pass through nobody else's hands.
+
+**It stores nothing.** What it has to know again when a person comes back travels with them, sealed with a key made from that app's secret. There is no database to guard and nothing to delete. It logs nothing, and Cloudflare's own logs, which are on for a new server and would keep the codes people come back with, are switched off in its settings.
+
+**Its checks are in JavaScript,** though a trust decision belongs in the trust core. They protect its own secrets and links, before a Tollgate hears of any of it. The core could be built for it, with tools and packages of its own. We preferred one file that anyone can read in a few minutes, and a test for each check. What a Tollgate accepts is still decided by the core's `connect::accept`.
+
+**Slack gives one channel, and no account.** Tollgate asks for an incoming webhook and nothing else. Slack has the person choose the channel, and what comes back is its address: the same that people have pasted until now, so messages are sent as before. The token that Slack gives the app beside it isn't passed on to a Tollgate. Tollgate keeps the channel's name, to show where it writes. Whoever had no channel there yet hears about everything but their own Claude plan, because others may read that channel too (0083).
+
+**A sign-in at Bitbucket reaches every workspace its person is in.** As with Sentry's organizations, Tollgate asks which one it may use (0117), and `connect::carries` lets it be used for that one's repositories only, like an app at GitHub (0093). Another workspace is connected beside it and moves nothing. When a connection is renewed with an account that isn't in its workspace, Tollgate says so instead of asking for another one. A token somebody pasted works as before.
+
+**A sign-in stays with the app and the server it was made with.** One that came through the small server is renewed there, and one made with an operator's app only with that app. If the app is gone from the settings, or they name another server, people connect again, and what renews a sign-in goes nowhere else. If an app's secret is wrong, the sign-ins made with it wait until it is put right. A renewal that takes a while writes nothing over a connection somebody made anew meanwhile.
+
+We decided against:
+
+- **A secret inside Tollgate.** Some programs do that. Anyone could take it and pretend to be Tollgate, and Atlassian's terms forbid it in open source.
+- **Letting the server send people anywhere, after they confirm the address.** People press yes without reading an address.
+- **Signing in at the other services through it.** They need no secret, and each more would make the server worth more to a thief.
+- **An app at Slack that can write to every channel.** It would save choosing one, and be able to do far more than Tollgate needs.
+
+**Tried only with stand-ins,** which answer as Bitbucket and Slack document, and once as a whole: Tollgate, the small server and two made-up services on one computer. Nobody has connected a real account this way yet.
+
+No dependency was added. The database gets one column, for the name of a channel at Slack.
+
+**Trade-offs:** whoever runs the server, or breaks into its account, could read what passes through it from then on. At Bitbucket that is access to the code of the workspaces a person is in. Nobody has to accept that: a token and a channel's address work as before, and `TOLLGATE_SIGN_IN_SERVER=off` takes the server out of a Tollgate. It has to stay online for as long as people use a release that names it. If it is gone, nobody can connect Bitbucket or Slack this way, and a sign-in at Bitbucket ends within hours. A channel at Slack goes on, because its address needs no renewal. The free plan answers 100,000 requests a day, so somebody who wants to can use them up, and until midnight nobody signs in.
+
+See THREAT-MODEL.md, T38 and T66.
+
+## 0119 Each server sends people back to a page of its own
+
+**Decided:** December 2026. Changes 0069, 0116, 0117 and 0118.
+
+All services sent people back to one page, and Tollgate knew an answer by the random value it had sent along. The server that is asked sees that value too. One that somebody else runs, such as a GitLab server a person connects by its address, could pass them on to another service with it. That one's answer would come back with the right value, and Tollgate would hand it to the server it had asked. For that, the server has to name an app the other service knows. So far only whoever made such an app knew its name. Tollgate's own apps and its small server (0117, 0118) are the same for everyone, so anybody can name them.
+
+**So each server has a page that is called like it,** such as `/integrations/callback/bitbucket.org`, and an answer counts only on the page of the server that was asked. The trust core names the page (`connect::page_of`) and compares it (`connect::accept`). No two servers' pages are called the same, whatever their addresses look like. The rules for this kind of sign-in recommend it (RFC 9700, section 4.4). The small server sends people back to Bitbucket's page and to Slack's, and to no other.
+
+**The page they had in common stays for the apps that were registered with it:** those that somebody made at GitLab's, Linear's, Microsoft's or PagerDuty's own cloud, and Tollgate's at Sentry. Only these clouds are asked with it, so nobody else waits for an answer there. Tollgate's next apps are registered with pages of their own, and the one at Sentry moves to its own before the next release.
+
+**Who made an app on a GitLab server of their own has one thing to do.** When they connect it again, they add the new address to that app, and the page shows it. What is connected goes on as before. docs/STABLE.md allows such a change only for security, and has the changelog say it on top.
+
+**What waits for an answer isn't kept in the session any more.** Tollgate's pages ask for news every few seconds, and each such request writes the whole session back as it was when it began. 0117 kept the question which place is meant away from that, and left the sign-in before it where it was. So now and then somebody came back and Tollgate knew nothing of it, also from GitHub. Everything of this kind now waits in the cache, encrypted, one of a kind for each person and for an hour (`src/actions/unfinished.rs`). An answer counts for the person who started it, in whichever browser they are signed in.
+
+We decided against:
+
+- **Reading from the answer which server it is from** (RFC 9207). It would need no pages, but as far as we can see none of these services says so in its answer.
+- **A new page for every sign-in.** The services compare the whole address with those they were told.
+
+No dependency was added, and the database is unchanged.
+
+**Trade-off:** one more address has to be right when somebody registers an app. The page shows it to copy. An operator's app at Bitbucket is told `/integrations/callback/bitbucket.org` on their server.
+
+See THREAT-MODEL.md, T67.
