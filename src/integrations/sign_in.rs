@@ -38,7 +38,7 @@ use crate::models::{Integration, Provider};
 /// Tollgate signs in with where it [`fits`]. The IDs are public.
 const BUILT_IN: [(Provider, Option<&str>); 5] = [
     (Provider::Gitlab, None),
-    (Provider::Linear, None),
+    (Provider::Linear, Some("15eb8ac844b7f76e89229bc3a1ca169b")),
     // Sends people back to `localhost` and `127.0.0.1` only, on any port.
     (
         Provider::Sentry,
@@ -60,9 +60,9 @@ const SIGNS_IN: [Provider; 8] = [
     Provider::Datadog,
 ];
 
-/// Where Tollgate runs for someone who uses it on their own computer, and the one address
-/// its apps at services that compare the port are registered with.
-const USUAL: &str = "http://localhost:8000";
+/// Where Tollgate runs for someone who uses it on their own computer. Its apps at services
+/// that compare the port are registered with these alone.
+const USUAL: [&str; 2] = ["http://localhost:8000", "http://127.0.0.1:8000"];
 
 /// How long before it ends a sign-in is renewed.
 const RENEW_BEFORE_SECONDS: i64 = 5 * 60;
@@ -549,7 +549,7 @@ fn fits(provider: Provider, origin: &str) -> bool {
         // These two ignore the port.
         Provider::AzureDevops => origin.starts_with("http://localhost") && loopback(origin).is_some(),
         Provider::Pagerduty => loopback(origin).is_some(),
-        _ => origin == USUAL,
+        _ => USUAL.contains(&origin),
     }
 }
 
@@ -912,7 +912,7 @@ mod tests {
             [Gitlab, Linear, Sentry, AzureDevops, Pagerduty]
         );
         assert_eq!(fits_at("http://localhost:3000"), [Sentry, AzureDevops, Pagerduty]);
-        assert_eq!(fits_at("http://127.0.0.1:8000"), [Sentry, Pagerduty]);
+        assert_eq!(fits_at("http://127.0.0.1:8000"), [Gitlab, Linear, Sentry, Pagerduty]);
         assert_eq!(fits_at("https://tollgate.example.com"), [Sentry]);
         assert_eq!(fits_at("http://localhost.evil.test"), [Sentry]);
     }

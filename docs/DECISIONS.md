@@ -1816,7 +1816,7 @@ See THREAT-MODEL.md, T64.
 
 ## 0116 One press connects Jira, Datadog and a GitHub of one's own
 
-**Decided:** December 2026. Changes 0062 and 0069. Sentry, and what happens with several Jira sites, have changed since: see 0117. Bitbucket and Slack now connect this way too: see 0118. Each server has a page of its own to come back to: see 0119.
+**Decided:** December 2026. Changes 0062 and 0069. Sentry, and what happens with several Jira sites, have changed since: see 0117. Bitbucket and Slack now connect this way too: see 0118. Each server has a page of its own to come back to: see 0119. Linear knows Tollgate now: see 0121.
 
 The owner asked that no integration needs a token copied by hand: Tollgate opens the service, the person allows it there and comes back. 0069 had built that way and stopped a step short of it. A service has to know an app before anyone can allow it, and nobody had told any of them about Tollgate, so each person had to do that first. Jira, Datadog, PagerDuty and a GitHub of one's own took only a token.
 
@@ -1991,3 +1991,21 @@ We decided against:
 No dependency was added. The database gets two columns: what PagerDuty calls a service, because its ID says nothing to anybody, and where a proposal came from. For the proposals there are, that is what their project hears from when the database is upgraded.
 
 **Trade-offs:** at most a thousand of Sentry's projects or PagerDuty's services are listed, and a thousand of Datadog's monitors with one tag are read. Sentry gives the address of the next part of its list beside each part. Tollgate takes only the place in the list from it and asks the server that was connected. With pasted Datadog keys it follows no redirect. What the patterns alone don't show is left to the gate, as before, so a run can still start and have its change refused. Datadog lists the tags of the monitors that are there now, so a tag has to be on a monitor before it can be chosen. Tried only with stand-ins that answer as each service documents.
+
+## 0121 Linear knows Tollgate
+
+**Decided:** December 2026. Changes 0116.
+
+The owner registered Tollgate with Linear on 29 December 2026, so its public ID ships in `sign_in::BUILT_IN`, as Sentry's does (0117). Connecting Linear is one press now. The app has no part in anybody's workspace: it is a name that Linear shows when a person is asked to allow Tollgate, and the two addresses it sends them back to. Linear made a secret for it as well. Tollgate doesn't need one (PKCE), and nobody read or kept it.
+
+**It works at `localhost:8000` and at `127.0.0.1:8000`, and at no other address.** Linear compares the whole address, and its page refuses any other port, also on one's own computer. 0116 had only the first of the two. Anywhere else the Integrations page asks for an app of one's own, as before, instead of sending the person to an error page.
+
+**It comes back to a page of its own** (0119), so none of the apps that Tollgate comes with is registered for the page they had in common, except the one at Sentry.
+
+We decided against registering more ports. Any program can listen on one of them, and every port more is one where the answer to a sign-in could be waited for. Without the value that never left Tollgate it is worth nothing (PKCE), but a person would have allowed something they didn't ask for.
+
+**Seen at the real Linear:** its page names Tollgate and the workspace, and asks for reading and writing. It takes both addresses and refuses others. The rest was tried with a stand-in, after Linear's documentation: access ends after a day and is renewed without a secret.
+
+No dependency was added, and the database is unchanged.
+
+**Trade-off:** the app belongs to the owner's workspace at Linear. If it is deleted there, the connections made with it stop, and nobody can make a new one until Tollgate ships another. An operator's own `TOLLGATE_LINEAR_APP_ID` doesn't depend on that, nor does an API key.
