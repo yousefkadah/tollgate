@@ -322,7 +322,11 @@ async fn the_helper_remembers_the_conversation_until_it_is_started_over(app: App
 async fn the_helper_knows_which_project_the_page_is_narrowed_to(app: Application) -> laravel::Result<()> {
     let mut scratch = Scratch::new();
     let (organization, person) = ready().await?;
-    let mine = project(&organization, &common::demo_repo(&mut scratch), &["true"]).await?;
+    let mut mine = project(&organization, &common::demo_repo(&mut scratch), &["true"]).await?;
+    update!(mine {
+        sentry_project: Some("demo-api".to_string())
+    })
+    .await?;
     let elsewhere = Organization::factory().create().await?;
     let theirs = project(&elsewhere, &common::demo_repo(&mut scratch), &["true"]).await?;
     let http = openai(&["One.", "Two.", "Three."]);
@@ -342,6 +346,7 @@ async fn the_helper_knows_which_project_the_page_is_narrowed_to(app: Application
             .assert_ok();
         let told = http.sent()[nth].data().to_string().replace('\\', "");
         assert!(told.contains(&format!("\"project_they_chose\":{chosen}")), "{told}");
+        assert!(told.contains("\"hears_from\":[\"sentry\"]"), "{told}");
     }
     Ok(())
 }

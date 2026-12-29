@@ -1956,3 +1956,38 @@ No dependency was added, and the database is unchanged.
 **Trade-off:** one more address has to be right when somebody registers an app. The page shows it to copy. An operator's app at Bitbucket is told `/integrations/callback/bitbucket.org` on their server.
 
 See THREAT-MODEL.md, T67.
+
+## 0120 A person presses which production a project hears from
+
+**Decided:** December 2026. Changes 0041, 0043, 0044 and 0089.
+
+Since 0117 one press connects Sentry, but then nothing came of it. Which Sentry project, PagerDuty service or Datadog tag belongs to a project could be said only in a terminal, with an ID nobody knows by heart, and nothing checked it. Whoever forgot that the rules have to ask for proposals as well was told nowhere.
+
+**The project's page lists what the service has, and a person presses one.** Tollgate reads the list with the connection that is there, once somebody wants to choose. The one that is called like the project or its repository stands first and is marked, and it is still a person who presses it. What went wrong in somebody else's project would otherwise reach an agent as a task of this one.
+
+**Only what Tollgate can read there is taken.** The press reads what the hourly look would, and says how much there was in the last two weeks. A service often lists more than it lets the account behind the connection read. What it doesn't list is refused, so nobody can name something that isn't theirs to see. A name that hides characters could be read as another one's, so its ID is shown instead.
+
+**The page shows three stops and one next step:** the service is connected, the project's own place there is chosen, and the rules ask for what it leads to. The rules keep their say (0041): before they ask, nothing is proposed, and the page says so. Its button opens them with that kind of proposal turned on, and they apply once somebody approved them. For Sentry it also gives protected tests to whoever writes only tests (0089), because a test can't be proposed where nobody may write one. If the rules list what agents may change, the paths are added there as well, for every agent. The form says each of these before anyone proposes them.
+
+**A version that waits is never passed over.** While one that asks for it waits for approval, the button opens that one, so nobody proposes the same twice. If one waits that changes something else, the form goes on from there: a version that starts from the one in force would take back what the other one changed, once both are approved. Once a version is in force, its page leads back to the projects that hear from there.
+
+**It says when nobody could write what the rules ask for.** The paths that rules give a kind of proposal narrow a run and open nothing (0041). So rules can ask for a regression test and protect every test, and then an agent worked for nothing: the gate refused its change. Now the trust core says beforehand whether such a run would have anywhere to write, and if not, why (`EffectiveScope::closed_to`). The project's page and the proposal name the rules that are in the way and lead to them, and the run is refused before it starts. The core says so only if the patterns leave no doubt, so nothing that could have been written is refused. Tollgate goes on reading and proposing meanwhile, because the rules can change before somebody starts one.
+
+**One press opens nothing but tests.** "Let a test writer in" (0089) made a place for tests of each protected path that kept the tests shut. One that holds more, such as a whole app, would have been opened with all that is in it. Now only paths that hold nothing but tests are moved. Otherwise the page names the path, and a chief engineer decides what in there stays protected.
+
+**"Look now" reads at once** what would be read within the hour. Only one look at a project runs at a time, so nothing is proposed twice, and it reads what the project hears from when it begins. An error Sentry can't show doesn't keep the next one from being read.
+
+**The page says when Tollgate last looked, and what it couldn't read then.** The hourly look failed for nobody to see, and a week without proposals looked like a week without errors. How the last look went is kept in the cache and not in the journal: it decides nothing. It is shown only as long as the project hears from the same places.
+
+**A follow-up asks where the signal came from.** Two weeks after a merge, Tollgate asked the PagerDuty service or Datadog tag the project had by then (0044). Now that another one is a press away, each proposal keeps its own.
+
+**Whoever may connect services may say this,** in the browser and never with an API token. Each change is in the organization's journal, with who made it. That is new for the command as well.
+
+We decided against:
+
+- **Taking the one with the same name by itself.** Two projects can be called the same, and nobody would have said that this one may be read.
+- **A field for the ID on the page.** What a service doesn't list, `tollgate:signals` still takes.
+
+No dependency was added. The database gets two columns: what PagerDuty calls a service, because its ID says nothing to anybody, and where a proposal came from. For the proposals there are, that is what their project hears from when the database is upgraded.
+
+**Trade-offs:** at most a thousand of Sentry's projects or PagerDuty's services are listed, and a thousand of Datadog's monitors with one tag are read. Sentry gives the address of the next part of its list beside each part. Tollgate takes only the place in the list from it and asks the server that was connected. With pasted Datadog keys it follows no redirect. What the patterns alone don't show is left to the gate, as before, so a run can still start and have its change refused. Datadog lists the tags of the monitors that are there now, so a tag has to be on a monitor before it can be chosen. Tried only with stand-ins that answer as each service documents.

@@ -331,10 +331,14 @@ fn monitor_task(monitor: &Monitor, hidden: &mut Vec<Hidden>) -> String {
     text
 }
 
-/// One writable level for each level of the rules that gives `kind` paths, labelled
-/// `<level> for <kind> proposals`. Added to the rules' own levels, a run may change only
-/// paths every one of them allows. Fails if no level names any path, if a level names
-/// none, or if a pattern is invalid.
+/// What a refusal calls the paths that `level` gives proposals of `kind`.
+pub fn label(level: &str, kind: Kind) -> String {
+    format!("{level} for {} proposals", kind.as_str())
+}
+
+/// One writable level for each level of the rules that gives `kind` paths, by its [`label`].
+/// Added to the rules' own levels, a run may change only paths every one of them allows.
+/// Fails if no level names any path, if a level names none, or if a pattern is invalid.
 pub fn scope_levels(kind: Kind, levels: &[(&str, Vec<&str>)]) -> Result<Vec<ScopeRules>> {
     if levels.is_empty() {
         return Err(no_paths());
@@ -345,8 +349,7 @@ pub fn scope_levels(kind: Kind, levels: &[(&str, Vec<&str>)]) -> Result<Vec<Scop
             if level.trim().is_empty() || paths.is_empty() {
                 return Err(no_paths());
             }
-            let label = format!("{level} for {} proposals", kind.as_str());
-            ScopeRules::new(&label, Some(paths), &[], None)
+            ScopeRules::new(&label(level, kind), Some(paths), &[], None)
         })
         .collect()
 }

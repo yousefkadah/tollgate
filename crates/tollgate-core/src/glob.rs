@@ -201,6 +201,93 @@ impl Pattern {
         let parts: Vec<&str> = folded.split('/').collect();
         (1..=parts.len()).any(|len| match_segments(&self.folded, &parts[..len]))
     }
+
+    /// Whether some path matches this pattern and `other`, both as written.
+    pub fn meets(&self, other: &Pattern) -> bool {
+        meet(&self.segments, &other.segments, true, any_depth, |one, other| {
+            let (one, other) = (one.name(), other.name());
+            meet(&one, &other, false, any_run, |a, b| a == b || *a == '?' || *b == '?')
+        })
+    }
+
+    /// Whether this pattern matches everything that `other` matches, the way protected paths
+    /// do ([`Pattern::matches_any_case`]). It says no where it isn't sure.
+    pub fn covers(&self, other: &Pattern) -> bool {
+        let covers = |wide: &[Segment], narrow: &[Segment]| {
+            cover(wide, narrow, true, any_depth, |wide, narrow| {
+                cover(&wide.name(), &narrow.name(), false, any_run, |a, b| a == b || *a == '?')
+            })
+        };
+        let loose: Vec<Segment> = other.folded.iter().map(Segment::loosened).collect();
+        covers(&self.segments, &other.segments) || covers(&self.folded, &loose)
+    }
+}
+
+impl Segment {
+    /// A folded segment that also matches whatever [`fold_path`] makes of the names this one
+    /// matched before. Where a wildcard stands, that can cut a name off or make two letters of
+    /// one, so anything may follow there.
+    fn loosened(&self) -> Segment {
+        match self {
+            Segment::AnyDepth => Segment::AnyDepth,
+            Segment::Glob(glob) => Segment::Glob(match glob.find(['*', '?']) {
+                Some(at) => format!("{}*", glob[..at].trim_end_matches(['.', ' '])),
+                None => glob.clone(),
+            }),
+        }
+    }
+
+    fn name(&self) -> Vec<char> {
+        match self {
+            Segment::AnyDepth => Vec::new(),
+            Segment::Glob(glob) => glob.chars().collect(),
+        }
+    }
+}
+
+fn any_depth(segment: &Segment) -> bool {
+    *segment == Segment::AnyDepth
+}
+
+fn any_run(character: &char) -> bool {
+    *character == '*'
+}
+
+/// Whether one text can be read along both patterns, given as their steps: segments of a path,
+/// or characters of a segment. `any` is a step that stands for any number of others, and `same`
+/// says whether two steps go together. A path goes on `beneath` where a pattern ends.
+fn meet<T>(one: &[T], other: &[T], beneath: bool, any: fn(&T) -> bool, same: impl Fn(&T, &T) -> bool) -> bool {
+    let ends = |rest: &[T]| beneath || rest.iter().all(any);
+    // For each step of `other`, whether what follows from there goes with the rest of `one`.
+    let mut after: Vec<bool> = (0..=other.len()).map(|at| ends(&other[at..])).collect();
+    for (at, step) in one.iter().enumerate().rev() {
+        let mut here = vec![ends(&one[at..]); other.len() + 1];
+        for (with, beside) in other.iter().enumerate().rev() {
+            here[with] = match any(step) || any(beside) {
+                true => after[with] || here[with + 1],
+                false => same(step, beside) && after[with + 1],
+            };
+        }
+        after = here;
+    }
+    after[0]
+}
+
+/// Whether whatever can be read along `narrow` can be along `wide`, both given as in [`meet`].
+/// `holds` says whether a step of `wide` stands for all that one of `narrow` does.
+fn cover<T>(wide: &[T], narrow: &[T], beneath: bool, any: fn(&T) -> bool, holds: impl Fn(&T, &T) -> bool) -> bool {
+    let mut after: Vec<bool> = (0..=narrow.len()).map(|at| beneath || at == narrow.len()).collect();
+    for (at, step) in wide.iter().enumerate().rev() {
+        let mut here = vec![wide[at..].iter().all(any); narrow.len() + 1];
+        for (with, within) in narrow.iter().enumerate().rev() {
+            here[with] = match any(step) {
+                true => after[with] || here[with + 1],
+                false => !any(within) && holds(step, within) && after[with + 1],
+            };
+        }
+        after = here;
+    }
+    after[0]
 }
 
 impl fmt::Debug for Pattern {
@@ -341,6 +428,126 @@ mod tests {
         assert!(m("src/**/mod.rs", "src/http/handlers/mod.rs"));
         assert!(m("**", "anything/at/all.txt"));
         assert!(m(".github/**", ".github/workflows/ci.yml"));
+    }
+
+    #[test]
+    fn two_patterns_meet_where_one_path_matches_both() {
+        let meet = |one: &str, other: &str| {
+            let (one, other) = (Pattern::new(one).unwrap(), Pattern::new(other).unwrap());
+            assert_eq!(one.meets(&other), other.meets(&one), "{one} and {other}");
+            one.meets(&other)
+        };
+        for (one, other) in [
+            ("**", "docs/**"),
+            ("tests/**", "tests"),
+            ("tests", "tests/unit/add.rs"),
+            // Neither is inside the other, and `apps/web/tests/a.ts` is in both.
+            ("apps/**", "**/tests/**"),
+            ("apps/*/src/**", "**/src/db/**"),
+            ("**/*.php", "tests/**"),
+            ("**/test_*", "**/*.py"),
+            ("a*c", "*bc"),
+            ("src/?.rs", "src/*.rs"),
+        ] {
+            assert!(meet(one, other), "{one} and {other}");
+        }
+        for (one, other) in [
+            ("src/**", "tests/**"),
+            ("src/*.rs", "src/*.ts"),
+            ("tests/unit/**", "tests/api/**"),
+            ("packages/*/src/**", "packages/api/docs/**"),
+            ("src/??.rs", "src/a.rs"),
+            // Files are named exactly, as Git names them.
+            ("Tests/**", "tests/**"),
+        ] {
+            assert!(!meet(one, other), "{one} and {other}");
+        }
+    }
+
+    #[test]
+    fn a_pattern_covers_another_that_matches_nothing_else() {
+        let covers = |wide: &str, narrow: &str| Pattern::new(wide).unwrap().covers(&Pattern::new(narrow).unwrap());
+        for (wide, narrow) in [
+            ("**", "docs/**"),
+            ("**", "**"),
+            ("tests", "tests/**"),
+            ("tests/**", "tests"),
+            ("tests/**", "tests/unit/*.rs"),
+            ("**/tests/**", "tests/**"),
+            ("**/tests/**", "packages/api/tests/unit/**"),
+            ("**/*.test.*", "web/**/*.test.ts"),
+            ("*", "tests/**"),
+            ("t*", "tests/**"),
+            ("src/?.rs", "src/a.rs"),
+            // A protected path is protected in any case.
+            ("Tests/**", "tests/**"),
+        ] {
+            assert!(covers(wide, narrow), "{wide} and {narrow}");
+        }
+        for (wide, narrow) in [
+            ("docs/**", "**"),
+            ("tests/unit/**", "tests/**"),
+            ("tests/**", "**/tests/**"),
+            ("tests/**", "testing/**"),
+            ("src/*.rs", "src/**"),
+            ("src/?.rs", "src/*.rs"),
+            ("**/*.test.ts", "**/*.test.*"),
+        ] {
+            assert!(!covers(wide, narrow), "{wide} and {narrow}");
+        }
+    }
+
+    /// Every text of up to `most` of the `steps`, joined by `between`.
+    fn texts(steps: &[&str], most: usize, between: &str) -> Vec<String> {
+        let mut all: Vec<String> = steps.iter().map(|step| step.to_string()).collect();
+        let mut longest = all.clone();
+        for _ in 1..most {
+            longest = longest
+                .iter()
+                .flat_map(|text| steps.iter().map(move |step| format!("{text}{between}{step}")))
+                .collect();
+            all.extend(longest.iter().cloned());
+        }
+        all
+    }
+
+    /// Compares each pair of patterns with what they say about each path.
+    #[test]
+    fn two_patterns_say_of_each_other_what_their_paths_say() {
+        let folders = (
+            texts(&["a", "b", "*", "**", "a*"], 3, "/"),
+            texts(&["a", "b", "ab"], 5, "/"),
+        );
+        let names = (texts(&["a", "b", "*", "?"], 3, ""), texts(&["a", "b"], 6, ""));
+        // What macOS and Windows compare in a way of their own.
+        let odd = (
+            texts(&["a", "A", "ß", "*", "?", ".", ":"], 3, ""),
+            texts(&["a", "A", "ß", ".", ":", " "], 4, ""),
+        );
+        for (patterns, paths) in [folders, names, odd] {
+            let patterns: Vec<Pattern> = patterns.iter().filter_map(|text| Pattern::new(text).ok()).collect();
+            let said = |says: fn(&Pattern, &str) -> bool| -> Vec<Vec<bool>> {
+                let of = |pattern: &Pattern| paths.iter().map(|path| says(pattern, path)).collect();
+                patterns.iter().map(of).collect()
+            };
+            let (written, any_case) = (said(Pattern::matches), said(Pattern::matches_any_case));
+            for (one, at) in patterns.iter().zip(0..) {
+                for (other, with) in patterns.iter().zip(0..) {
+                    let both = written[at]
+                        .iter()
+                        .zip(&written[with])
+                        .any(|(one, other)| *one && *other);
+                    assert_eq!(one.meets(other), both, "{one} and {other}");
+                    if one.covers(other) {
+                        let missed = any_case[at]
+                            .iter()
+                            .zip(&written[with])
+                            .position(|(one, other)| *other && !*one);
+                        assert_eq!(missed.map(|path| &paths[path]), None, "{one} and {other}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

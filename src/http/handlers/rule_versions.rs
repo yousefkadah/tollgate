@@ -6,11 +6,12 @@ use tollgate_core::review::Severity;
 use tollgate_core::rules::DataClass;
 
 use crate::actions::agents::Agent;
-use crate::actions::{metrics, model_routes, outside_checks, rules};
+use crate::actions::{improvements, metrics, model_routes, outside_checks, rules};
 use crate::http::handlers::rule_versions;
+use crate::integrations::signals::SOURCES;
 use crate::models::{
-    ModelRoute, Organization, Project, Role, RuleDocument, RuleSet, RuleSetPolicy, RuleStatus, RuleVersion,
-    RuleVersionPolicy, User,
+    IntegrationPolicy, ModelRoute, Organization, Project, Role, RuleDocument, RuleSet, RuleSetPolicy, RuleStatus,
+    RuleVersion, RuleVersionPolicy, User,
 };
 use crate::support::diff;
 
@@ -26,14 +27,41 @@ pub struct ProposeRules {
     shadow: bool,
 }
 
-pub async fn create(user: Authenticated<User>, rule_set: RuleSet) -> laravel::Result<Page> {
+/// What a button on another page wants from the form.
+#[laravel::query]
+pub struct Wanted {
+    /// What the form turns on.
+    #[validate(max_length(64))]
+    turn_on: Option<String>,
+    /// `waiting` starts from a version that waits for approval, `in_force` from the one in
+    /// force.
+    #[validate(max_length(64))]
+    from: Option<String>,
+}
+
+pub async fn create(
+    user: Authenticated<User>,
+    rule_set: RuleSet,
+    Query(wanted): Query<Wanted>,
+) -> laravel::Result<Page> {
     user.authorize(RuleSetPolicy::propose, &rule_set).await?;
 
     let current = rules::active(&rule_set).await?;
+    // What another button asked for may still wait for approval. Whoever turns on one thing
+    // more goes on from there: approving a version of its own would take the other one back.
+    let goes_on = match wanted.from.as_deref() {
+        Some("in_force") => false,
+        Some("waiting") => true,
+        _ => wanted.turn_on.is_some(),
+    };
+    let waiting = match goes_on {
+        true => rules::waiting(&rule_set, current.as_ref()).await?.into_iter().next(),
+        false => None,
+    };
     let based_on = current.as_ref().map(|version| version.number);
     let document = current.map(|version| version.document).unwrap_or_default();
     let options = options(&rule_set).await?;
-    let closed_tests = rules::closes_tests(&document);
+    let closed_tests = rules::closes_tests(waiting.as_ref().map_or(&document, |version| &version.document));
 
     Ok(inertia::render(
         "RuleVersions/Create",
@@ -41,6 +69,11 @@ pub async fn create(user: Authenticated<User>, rule_set: RuleSet) -> laravel::Re
             ruleSet => &rule_set,
             document,
             basedOn => based_on,
+            waiting => waiting.map(|version| json!({
+                "id": version.id,
+                "number": version.number,
+                "document": version.document,
+            })),
             options,
             alone => alone(&rule_set).await?,
             closedTests => closed_tests,
@@ -153,8 +186,38 @@ pub async fn show(user: Authenticated<User>, rule_version: RuleVersion) -> larav
             approval,
             reach,
             shadow,
+            listening => listening(&user, &rule_set, &rule_version).await?,
         },
     ))
+}
+
+/// The projects that hear from a service `version` asks for proposals from, once it is in
+/// force. Only for whoever can have Tollgate look there now.
+async fn listening(user: &User, set: &RuleSet, version: &RuleVersion) -> laravel::Result<Vec<Value>> {
+    let Some(asked) = version
+        .document
+        .improvements
+        .as_ref()
+        .filter(|_| version.status == RuleStatus::Active)
+    else {
+        return Ok(Vec::new());
+    };
+    let organization = Organization::find_or_fail(set.organization_id).await?;
+    if !user.can(IntegrationPolicy::manage, &organization).await? {
+        return Ok(Vec::new());
+    }
+    let mut projects = Project::kept_in(organization.id, user).await?;
+    projects.retain(|project| {
+        rules::applies_to(set, project)
+            && SOURCES.into_iter().any(|source| {
+                let mut kinds = improvements::leads_to(source).iter();
+                project.hears_from(source).is_some() && kinds.any(|kind| !asked.paths(*kind).is_empty())
+            })
+    });
+    Ok(projects
+        .iter()
+        .map(|project| json!({ "id": project.id, "name": project.name }))
+        .collect())
 }
 
 /// Whether one person is the whole organization, and so approves their own rules.

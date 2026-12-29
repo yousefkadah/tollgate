@@ -6,12 +6,15 @@ use serde_json::{Value, json};
 use tollgate_core::solo::Source;
 
 use crate::actions::projects::{self, Found, NewProject, Refused, Settings};
-use crate::actions::{claude_code, project_suggestions};
+use crate::actions::proposal_rules::Outlook;
+use crate::actions::{claude_code, improvements, project_suggestions};
 use crate::integrations::code_host::browse::{self, Repository};
+use crate::integrations::signals::{self, Place, SOURCES};
 use crate::integrations::{Connection, accounts};
 use crate::models::{
-    CodeHost, Integration, IntegrationPolicy, Membership, Organization, OrganizationPolicy, Project, ProjectPerson,
-    ProjectPolicy, ProjectUse, User,
+    CodeHost, Improvement, ImprovementState, Integration, IntegrationPolicy, Membership, Organization,
+    OrganizationPolicy, Project, ProjectPerson, ProjectPolicy, ProjectUse, Provider, RuleLevel, RuleSet, RuleSetPolicy,
+    User,
 };
 
 /// What to read on the page that adds a project.
@@ -25,6 +28,13 @@ pub struct Look {
     integration_id: Option<u64>,
     #[validate(max_length(255))]
     repository: Option<String>,
+}
+
+/// What someone is about to choose on a project's page.
+#[laravel::query]
+pub struct Choosing {
+    /// The service whose places are listed.
+    signals: Option<Provider>,
 }
 
 #[laravel::input]
@@ -357,7 +367,11 @@ async fn offered(host: CodeHost, account: Option<Integration>) -> laravel::Resul
 }
 
 /// The project's settings, for someone who may change them, and how to remove it.
-pub async fn edit(user: Authenticated<User>, project: Project) -> laravel::Result<Page> {
+pub async fn edit(
+    user: Authenticated<User>,
+    project: Project,
+    Query(choosing): Query<Choosing>,
+) -> laravel::Result<Page> {
     user.authorize(ProjectPolicy::remove, &project).await?;
     let organization = project.load_organization().await?;
     let refusal = organization.may_add_project(project.source()).await?.err();
@@ -368,8 +382,10 @@ pub async fn edit(user: Authenticated<User>, project: Project) -> laravel::Resul
         None
     };
     let mut there = accounts::of_organization(organization.id).await?;
+    let hears = hears(&user, &project, &there).await?;
     there.retain(|one| Some(one.provider) == project.code_host.provider());
     let may_choose = user.can(IntegrationPolicy::manage, &organization).await?;
+    let source = choosing.signals.filter(|source| may_choose && SOURCES.contains(source));
     Ok(inertia::render(
         "Projects/Edit",
         props! {
@@ -381,8 +397,72 @@ pub async fn edit(user: Authenticated<User>, project: Project) -> laravel::Resul
             refusal => refusal.map(|refusal| refusal.to_string()),
             build,
             sees => who_sees(&user, &project).await?,
+            signals => hears,
+            offered => inertia::optional(async move || listed(organization.id, source).await),
         },
     ))
+}
+
+/// What the project hears from about what goes wrong in production, what is still missing
+/// before anything is proposed from there, and the rules where `user` can ask for it.
+async fn hears(user: &User, project: &Project, connected: &[Integration]) -> laravel::Result<Value> {
+    let outlook = Outlook::of(project).await?;
+    let waiting: Vec<Provider> = Improvement::query()
+        .filter(Improvement::project_id.eq(project.id) & Improvement::state.eq(ImprovementState::Proposed))
+        .pluck(Improvement::provider)
+        .await?;
+    let sources = SOURCES.map(|source| {
+        let there = connected.iter().find(|one| one.provider == source);
+        json!({
+            "source": source,
+            "connected": there.is_some(),
+            "problem": there.map(|one| &one.settings["problem"]),
+            "place": project.hears_from(source),
+            "called": project.pagerduty_service_name.as_ref().filter(|_| source == Provider::Pagerduty),
+            "rules": outlook.about(source),
+            "waiting": waiting.iter().filter(|from| **from == source).count(),
+        })
+    });
+    // Its own rules change nothing for any other project.
+    let sets = RuleSet::query()
+        .filter(
+            RuleSet::organization_id.eq(project.organization_id)
+                & (RuleSet::project_id.eq(project.id) | RuleSet::level.eq(RuleLevel::Org)),
+        )
+        .order_by(RuleSet::id.asc())
+        .get()
+        .await?;
+    let mut rule_set = None;
+    if let Some(set) = sets.iter().find(|set| set.project_id.is_some()).or(sets.first())
+        && user.can(RuleSetPolicy::propose, set).await?
+    {
+        rule_set = Some(set.id);
+    }
+    let looked = improvements::looked(project).await;
+    Ok(json!({ "sources": sources, "rule_set": rule_set, "looked": looked }))
+}
+
+/// What a service lists for the project to hear from, for a person to pick one.
+#[derive(Serialize)]
+struct Listed {
+    source: Option<Provider>,
+    places: Vec<Place>,
+    problem: Option<String>,
+}
+
+async fn listed(organization_id: u64, source: Option<Provider>) -> laravel::Result<Listed> {
+    let (places, problem) = match source {
+        Some(source) => match signals::offered(organization_id, source).await {
+            Ok((_, places)) => (places, None),
+            Err(problem) => (Vec::new(), Some(problem)),
+        },
+        None => (Vec::new(), None),
+    };
+    Ok(Listed {
+        source,
+        places,
+        problem,
+    })
 }
 
 /// Everyone in its organization, and whether each sees the project.

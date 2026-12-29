@@ -2,7 +2,7 @@ import { Link } from '@inertiajs/react';
 import { useState } from 'react';
 
 import Layout from '../../components/Layout';
-import type { IconName } from '../../components/icons';
+import { Icon, type IconName } from '../../components/icons';
 import { Logo } from '../../components/logos';
 import { Dot, FilterTabs, StatTile } from '../../components/overview';
 import { StepStrip, ago } from '../../components/progress';
@@ -106,7 +106,14 @@ const kindStyles: Record<ImprovementKind, string> = {
     doc: 'bg-paper text-ink border border-rule',
 };
 
-export default function Index({ improvements }: { improvements: Listed[] }) {
+export default function Index({
+    improvements,
+    mayChoose,
+}: {
+    improvements: Listed[];
+    /** Whether this person may say what these projects hear from. */
+    mayChoose: boolean;
+}) {
     const { project: narrowed } = useChoice();
     const [filter, setFilter] = useState<Group | 'all'>('all');
     const [kind, setKind] = useState<ImprovementKind | 'all'>('all');
@@ -134,9 +141,17 @@ export default function Index({ improvements }: { improvements: Listed[] }) {
             </p>
             {improvements.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-rule bg-white p-10 text-center text-muted">
-                    No proposals {narrowed && `for ${narrowed.name} `}yet. A project needs a source, set with{' '}
-                    <code className="font-mono">tollgate:signals</code>, and rules that turn that kind of proposal on
-                    under &ldquo;Proposals from production&rdquo;.
+                    No proposals {narrowed && `for ${narrowed.name} `}yet. {narrowed ? 'Its' : 'A project’s'} page says
+                    what it hears from in production, and what is still missing.
+                    {mayChoose && (
+                        <Link
+                            href={narrowed ? `/projects/${narrowed.id}/edit#signals` : '/projects'}
+                            className="mx-auto mt-4 flex w-fit items-center gap-2 rounded-lg bg-sign px-4 py-2 text-sm font-medium text-white hover:bg-sign-deep"
+                        >
+                            <Icon name="folder" />
+                            {narrowed ? `Open ${narrowed.name}` : 'Choose a project'}
+                        </Link>
+                    )}
                 </p>
             ) : (
                 <>

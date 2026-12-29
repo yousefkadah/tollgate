@@ -22,6 +22,8 @@ pub struct Improvement {
     pub provider: Provider,
     /// The signal's ID there, which is proposed once per project.
     pub external_id: String,
+    /// What the project heard from there, such as a PagerDuty service. A follow-up asks there.
+    pub place: Option<String>,
     /// Its reference there, such as `API-3F`.
     pub reference: String,
     pub url: String,

@@ -5,10 +5,10 @@ use laravel::validation::invalid;
 use crate::actions::projects as actions;
 use crate::http::handlers::projects::{self, look_on};
 use crate::integrations::accounts;
-use crate::models::{IntegrationPolicy, Project, User, project::REMOVED};
+use crate::models::{Project, ProjectPolicy, User, project::REMOVED};
 
 #[laravel::input]
-#[validate(authenticated)]
+#[validate(authorize(ProjectPolicy::connect, route))]
 pub struct ChooseAccount {
     #[validate(required)]
     integration_id: u64,
@@ -21,12 +21,10 @@ pub async fn update(
     mut project: Project,
     Valid(form): Valid<ChooseAccount>,
 ) -> laravel::Result<Redirect> {
-    let organization = project.load_organization().await?;
-    user.authorize(IntegrationPolicy::manage, &organization).await?;
     if project.removed_at.is_some() {
         return Err(laravel::abort_with(409, REMOVED));
     }
-    let connected = accounts::of_organization(organization.id).await?;
+    let connected = accounts::of_organization(project.organization_id).await?;
     let account = accounts::for_repository(&connected, project.code_host, &project.repo, Some(form.integration_id));
     let account = match account {
         Ok(account) => account,

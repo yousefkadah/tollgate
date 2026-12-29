@@ -11,11 +11,12 @@ use crate::http::handlers::{
     model_routes, notification_channels, notification_settings, notifications, organization_budgets,
     organization_exports, organization_policy_repositories, organization_retention, organization_rule_packs,
     password_resets, passwords, people, policy_repository_checks, project_accounts, project_people,
-    project_restorations, project_suggestions, project_uses, projects, restorations, rule_draft_proposals, rule_drafts,
-    rule_sets, rule_version_approvals, rule_version_files, rule_version_replays, rule_versions, run_approvals,
-    run_claude_sessions, run_declines, run_evidence, run_follows, run_send_backs, run_stops, run_teams, runs,
-    second_steps, security, security_checkups, security_topics, session_codes, sessions, setups, single_sign_on,
-    slack_sign_ins, studies, suggested_projects, suggestion_dismissals, ticket_watch_checks, ticket_watches, you,
+    project_restorations, project_signal_checks, project_signals, project_suggestions, project_uses, projects,
+    restorations, rule_draft_proposals, rule_drafts, rule_sets, rule_version_approvals, rule_version_files,
+    rule_version_replays, rule_versions, run_approvals, run_claude_sessions, run_declines, run_evidence, run_follows,
+    run_send_backs, run_stops, run_teams, runs, second_steps, security, security_checkups, security_topics,
+    session_codes, sessions, setups, single_sign_on, slack_sign_ins, studies, suggested_projects,
+    suggestion_dismissals, ticket_watch_checks, ticket_watches, you,
 };
 use crate::http::middleware::{require_browser_session, still_vouched_for};
 
@@ -196,6 +197,9 @@ pub fn routes(route: &mut Router) {
             route.put("/projects/{project}/account", project_accounts::update);
             route.put("/projects/{project}/people", project_people::update);
             route.post("/projects/{project}/restoration", project_restorations::store);
+            route.put("/projects/{project}/signals/{source}", project_signals::update);
+            route.delete("/projects/{project}/signals/{source}", project_signals::destroy);
+            route.post("/projects/{project}/signals/checks", project_signal_checks::store);
             route.delete(
                 "/project-suggestions/{project_suggestion}",
                 project_suggestions::destroy,

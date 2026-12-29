@@ -12,7 +12,9 @@ use laravel::time::Timestamp;
 use serde_json::Value;
 use tollgate_core::improvement::Monitor;
 
-use super::{Connection, expect_success};
+use super::mcp::Refusal;
+use super::signals::Place;
+use super::{Connection, allowed, expect_success};
 use crate::models::Provider;
 
 /// How many days back a monitor's last firing counts.
@@ -30,24 +32,69 @@ pub struct RecoveredMonitor {
     triggered: Timestamp,
 }
 
-/// The monitors tagged `tag` that fired in the last [`DAYS`] and are OK again, the most
-/// recent first.
-pub async fn recovered_monitors(connection: &Connection, tag: &str) -> laravel::Result<Vec<RecoveredMonitor>> {
+/// The tags on the monitors, those that name a service first.
+pub async fn tags(connection: &Connection) -> Result<Vec<Place>, Refusal> {
+    let asked = connection
+        .api()
+        .get("/api/v1/monitor/search")
+        .query([("per_page", "1")]);
+    let found: Value = allowed(asked.await)?.json().map_err(|_| Refusal::Unanswered)?;
+    let counted = found["counts"]["tag"].as_array().ok_or(Refusal::Unanswered)?.iter();
+    let mut tags: Vec<Place> = counted
+        .map(|tag| text(&tag["name"]))
+        .filter(|tag| is_tag(tag))
+        .map(|tag| Place::called(tag, ""))
+        .collect();
+    tags.sort_by_key(|tag| (!tag.id.starts_with("service:"), tag.id.clone()));
+    Ok(tags)
+}
+
+/// Pages of monitors that are read at most.
+const PAGES: u64 = 10;
+
+/// Every monitor tagged `tag` as Datadog shows it, and whether there are more than are read.
+async fn tagged(connection: &Connection, tag: &str) -> laravel::Result<(Vec<Value>, bool)> {
     if !is_tag(tag) {
         return Err(laravel::Error::msg(format!("{tag:?} is not a Datadog tag")));
     }
     let query = format!("tag:\"{tag}\"");
-    let response = connection
-        .api()
-        .get("/api/v1/monitor/search")
-        .query([("query", query.as_str()), ("page", "0"), ("per_page", PAGE)])
-        .await?;
-    let found: Value = expect_success(response, Provider::Datadog, "search the monitors")?.json()?;
-    let monitors = found["monitors"]
-        .as_array()
-        .ok_or_else(|| laravel::Error::msg("Datadog answered the monitor search with something else"))?;
+    let mut monitors = Vec::new();
+    for page in 0..PAGES {
+        let number = page.to_string();
+        let response = connection
+            .api()
+            .get("/api/v1/monitor/search")
+            .query([("query", query.as_str()), ("page", number.as_str()), ("per_page", PAGE)])
+            .await?;
+        let mut found: Value = expect_success(response, Provider::Datadog, "search the monitors")?.json()?;
+        let Value::Array(listed) = found["monitors"].take() else {
+            return Err(laravel::Error::msg(
+                "Datadog answered the monitor search with something else",
+            ));
+        };
+        let pages = found["metadata"]["page_count"].as_u64().unwrap_or(1);
+        let last = listed.is_empty() || page + 1 >= pages;
+        monitors.extend(listed);
+        if last {
+            return Ok((monitors, false));
+        }
+    }
+    Ok((monitors, true))
+}
+
+/// The monitors that fired and are OK again.
+pub struct Recovered {
+    /// The most recent first.
+    pub found: Vec<RecoveredMonitor>,
+    /// Whether there are monitors nobody read.
+    pub more: bool,
+}
+
+/// The monitors tagged `tag` that fired in the last [`DAYS`] and are OK again.
+pub async fn recovered_monitors(connection: &Connection, tag: &str) -> laravel::Result<Recovered> {
+    let (monitors, more) = tagged(connection, tag).await?;
     let since = laravel::now().timestamp().as_second() - DAYS * 86_400;
-    let mut recovered: Vec<RecoveredMonitor> = monitors
+    let mut found: Vec<RecoveredMonitor> = monitors
         .iter()
         .filter_map(|monitor| {
             let id = monitor["id"].as_u64()?.to_string();
@@ -71,42 +118,17 @@ pub async fn recovered_monitors(connection: &Connection, tag: &str) -> laravel::
             })
         })
         .collect();
-    recovered.sort_by_key(|monitor| Reverse(monitor.triggered));
-    Ok(recovered)
+    found.sort_by_key(|monitor| Reverse(monitor.triggered));
+    Ok(Recovered { found, more })
 }
-
-/// Pages of monitors one follow-up reads at most.
-const PAGES: u64 = 10;
 
 /// When the monitor `id` tagged `tag` last fired, if it ever has.
 pub async fn last_triggered(connection: &Connection, tag: &str, id: &str) -> laravel::Result<Option<Timestamp>> {
-    if !is_tag(tag) {
-        return Err(laravel::Error::msg(format!("{tag:?} is not a Datadog tag")));
-    }
-    let query = format!("tag:\"{tag}\"");
-    for page in 0..PAGES {
-        let number = page.to_string();
-        let response = connection
-            .api()
-            .get("/api/v1/monitor/search")
-            .query([("query", query.as_str()), ("page", number.as_str()), ("per_page", PAGE)])
-            .await?;
-        let found: Value = expect_success(response, Provider::Datadog, "search the monitors")?.json()?;
-        let monitors = found["monitors"]
-            .as_array()
-            .ok_or_else(|| laravel::Error::msg("Datadog answered the monitor search with something else"))?;
-        if let Some(monitor) = monitors
-            .iter()
-            .find(|monitor| monitor["id"].as_u64().is_some_and(|found| found.to_string() == id))
-        {
-            return Ok(triggered_at(&monitor["last_triggered_ts"]));
-        }
-        let pages = found["metadata"]["page_count"].as_u64().unwrap_or(1);
-        if monitors.is_empty() || page + 1 >= pages {
-            break;
-        }
-    }
-    Err(laravel::Error::msg(format!("Datadog has no monitor {id} tagged {tag}")))
+    let (monitors, _) = tagged(connection, tag).await?;
+    let is_it = |monitor: &&Value| monitor["id"].as_u64().is_some_and(|found| found.to_string() == id);
+    let gone = || laravel::Error::msg(format!("Datadog has no monitor {id} tagged {tag}"));
+    let monitor = monitors.iter().find(is_it).ok_or_else(gone)?;
+    Ok(triggered_at(&monitor["last_triggered_ts"]))
 }
 
 /// The site most people are on.

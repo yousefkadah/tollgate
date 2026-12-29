@@ -5,19 +5,32 @@ import Layout from '../../components/Layout';
 import DraftNote from '../../components/helper/DraftNote';
 import { useDraft } from '../../components/helper/store';
 import { Icon } from '../../components/icons';
-import RulesEditor, { editorSections, openTests, problems, readDocument } from '../../components/rules/Editor';
+import { services } from '../../components/integrations/services';
+import { isSource } from '../../components/projects/hears';
+import RulesEditor, {
+    PathNames,
+    askFor,
+    editorSections,
+    openTests,
+    problems,
+    protectedFrom,
+    readDocument,
+} from '../../components/rules/Editor';
 import { Segmented, Switch } from '../../components/rules/fields';
 import { ChangeList, changes } from '../../components/rules/summary';
 import type { RuleDocument, RuleOptions, RuleSet } from '../../types';
 
 interface Props {
     ruleSet: RuleSet;
+    /** The rules in force. */
     document: RuleDocument;
     basedOn: number | null;
+    /** The version that waits for approval, where the form goes on from that one. */
+    waiting: { id: number; number: number; document: RuleDocument } | null;
     options: RuleOptions;
     /** Whether one person is the whole organization, and so approves their own rules. */
     alone: boolean;
-    /** The paths these rules protect that keep a test writer from the tests. */
+    /** The paths that keep a test writer from the tests in the rules the form starts from. */
     closedTests: string[];
 }
 
@@ -28,11 +41,14 @@ const levelNotes: Record<RuleSet['level'], string> = {
 };
 
 const pretty = (document: RuleDocument) => JSON.stringify(document, null, 2);
+const same = (one: RuleDocument, other: RuleDocument) => JSON.stringify(one) === JSON.stringify(other);
+
+type Wish = keyof typeof switchedOn;
 
 /** What the page that sent the person here asked to turn on, if one did. */
-const turnOn = (url: string): keyof typeof switchedOn | null => {
-    const asked = new URLSearchParams(url.split('?')[1] ?? '').get('turn_on');
-    return asked !== null && Object.hasOwn(switchedOn, asked) ? (asked as keyof typeof switchedOn) : null;
+const turnOn = (url: string): Wish | null => {
+    const asked = new URLSearchParams(url.split(/[?#]/)[1] ?? '').get('turn_on');
+    return asked !== null && Object.hasOwn(switchedOn, asked) ? (asked as Wish) : null;
 };
 
 const switchedOn = {
@@ -40,33 +56,108 @@ const switchedOn = {
     start_marked: 'Start marked tickets',
     follow_requests: 'Follow up on pull requests',
     test_writer: 'Let a test writer in',
+    sentry: 'Proposals from Sentry',
+    pagerduty: 'Proposals from PagerDuty',
+    datadog: 'Proposals from Datadog',
 };
 
 /** The rules with what was asked for switched on. */
-const switchOn = (document: RuleDocument, asked: keyof typeof switchedOn, closedTests: string[]): RuleDocument =>
-    asked === 'test_writer'
-        ? openTests(document, closedTests)
-        : { ...document, automatic: { ...document.automatic, [asked]: true } };
+const switchOn = (document: RuleDocument, asked: Wish, closedTests: string[]): RuleDocument => {
+    if (asked === 'test_writer') return openTests(document, closedTests);
+    if (isSource(asked)) return askFor(document, asked, closedTests);
+    return { ...document, automatic: { ...document.automatic, [asked]: true } };
+};
 
-export default function Create({ ruleSet, document: original, basedOn, options, alone, closedTests }: Props) {
+/** What was switched on in the form for the person who came here for it, and what to look at. */
+function SwitchedOn({
+    asked,
+    start,
+    document,
+    closedTests,
+}: {
+    asked: Wish;
+    /** The rules before anything was switched on, and as they are in the form now. */
+    start: RuleDocument;
+    document: RuleDocument;
+    closedTests: string[];
+}) {
+    if (asked === 'test_writer') {
+        return (
+            <p>
+                Your tests moved from the protected files to the places for tests, in the Tests section below. An agent
+                that writes only tests may change them now, and whoever writes the code still can’t. Propose the change,
+                and it applies once it is approved.
+            </p>
+        );
+    }
+    if (!isSource(asked)) {
+        return (
+            <p>
+                “{switchedOn[asked]}” is switched on in the By itself section below. Look it over, then propose the
+                change. It applies once it is approved.
+            </p>
+        );
+    }
+    const moved = asked === 'sentry' ? closedTests : [];
+    const before = [...(start.tests?.paths ?? []), ...moved];
+    const places = (document.tests?.paths ?? []).filter((path) => !before.includes(path));
+    const opened = (document.writable ?? []).filter((path) => !start.writable?.includes(path));
+    const held = protectedFrom(document, asked);
+    return (
+        <>
+            <p>
+                This turns on proposals from {services[asked].name}. Look at the paths in the{' '}
+                <a href="#proposals" className="text-sign hover:underline">
+                    Proposals from production
+                </a>{' '}
+                section below, then propose the change. It applies once it is approved.
+                {moved.length > 0 &&
+                    ' Your tests move from the protected files to the places for tests. Then an agent that writes only tests may change them, and one that writes the code still can’t.'}
+            </p>
+            {start.writable && places.length > 0 && (
+                <p className="mt-2">
+                    Your rules name where agents may work. <PathNames paths={places} />{' '}
+                    {places.length === 1 ? 'is a place' : 'are places'} for tests now. Only an agent that writes nothing
+                    else may work there.
+                </p>
+            )}
+            {start.writable && opened.length > 0 && (
+                <p className="mt-2">
+                    Your rules name where agents may work. <PathNames paths={opened} />{' '}
+                    {opened.length === 1 ? 'is' : 'are'} there now too, for every agent.
+                </p>
+            )}
+            {held.length > 0 && (
+                <p className="mt-2 font-medium">
+                    These rules protect <PathNames paths={held} />, so nobody could write there yet. Decide whether that
+                    stays protected, or give the proposals other paths.
+                </p>
+            )}
+        </>
+    );
+}
+
+export default function Create({ ruleSet, document: original, basedOn, waiting, options, alone, closedTests }: Props) {
+    const wish = turnOn(usePage().url);
     const opened = useDraft('rules');
-    const draft = opened?.fields.rule_set === ruleSet.id ? opened.fields : null;
+    // What someone just pressed comes before what the helper wrote earlier.
+    const draft = wish === null && opened?.fields.rule_set === ruleSet.id ? opened.fields : null;
     // A draft adds to the rules it was made from, so it isn't laid over newer ones.
     const outdated = draft !== null && (draft.based_on ?? null) !== basedOn;
-    const wanted = draft ? null : turnOn(usePage().url);
-    const asked = wanted === 'test_writer' && closedTests.length === 0 ? null : wanted;
-    const [document, setDocument] = useState<RuleDocument>(() => {
-        if (draft && !outdated) return draft.document;
-        if (asked) return switchOn(original, asked, closedTests);
-        return original;
-    });
+    const start = waiting?.document ?? original;
+    const [wished] = useState(() => (wish ? switchOn(start, wish, closedTests) : start));
+    const [document, setDocument] = useState<RuleDocument>(() => (draft && !outdated ? draft.document : wished));
+    const asked = wish !== null && !same(wished, start) ? wish : null;
     const [view, setView] = useState<'form' | 'json'>('form');
     const [json, setJson] = useState(() => pretty(document));
     const [jsonError, setJsonError] = useState<string | null>(null);
     const [shadow, setShadow] = useState(false);
 
+    // Whoever approves a version replaces the one in force, so all that differs from that one is
+    // shown, also what a version that waits brings.
     const changed = useMemo(() => changes(original, document), [original, document]);
-    const edited = JSON.stringify(original) !== JSON.stringify(document);
+    const edited = !same(original, document);
+    const repeats = waiting !== null && same(waiting.document, document);
     const found = problems(document);
 
     const showJson = () => {
@@ -106,7 +197,22 @@ export default function Create({ ruleSet, document: original, basedOn, options, 
                 <div>
                     <h1 className="text-2xl font-semibold">Propose a new version</h1>
                     <p className="mt-1 max-w-2xl text-sm text-muted">
-                        {basedOn ? `Starts from v${basedOn}, the version in force. ` : ''}
+                        {waiting
+                            ? `Starts from v${waiting.number}, which still waits for approval. `
+                            : basedOn
+                              ? `Starts from v${basedOn}, the version in force. `
+                              : ''}
+                        {waiting && basedOn !== null && (
+                            <>
+                                <Link
+                                    href={`/rule-sets/${ruleSet.id}/versions/create?${wish ? `turn_on=${wish}&` : ''}from=in_force`}
+                                    className="text-sign hover:underline"
+                                >
+                                    Start from v{basedOn} instead
+                                </Link>
+                                .{' '}
+                            </>
+                        )}
                         {levelNotes[ruleSet.level]} Lower levels can only add restrictions. Nothing changes until{' '}
                         {alone ? 'you approve it on the next page' : 'a second admin approves it'}.
                     </p>
@@ -142,26 +248,40 @@ export default function Create({ ruleSet, document: original, basedOn, options, 
                                     The JSON had a mistake, so the form shows the last version of it that could be read.
                                 </p>
                             )}
-                            {asked && (
-                                <p className="mb-4 flex items-start gap-2 rounded-xl border border-sign/40 bg-sign/5 p-4 text-sm">
+                            {wish && (
+                                <div className="mb-4 flex items-start gap-2 rounded-xl border border-sign/40 bg-sign/5 p-4 text-sm">
                                     <Icon
-                                        name={asked === 'test_writer' ? 'lock' : 'autopilot'}
+                                        name={
+                                            wish === 'test_writer' ? 'lock' : isSource(wish) ? 'proposals' : 'autopilot'
+                                        }
                                         className="mt-0.5 size-4 shrink-0 text-sign"
                                     />
-                                    {asked === 'test_writer' ? (
-                                        <span>
-                                            Your tests moved from the protected files to the places for tests, in the
-                                            Tests section below. An agent that writes only tests may change them now,
-                                            and whoever writes the code still can’t. Propose the change, and it applies
-                                            once it is approved.
-                                        </span>
-                                    ) : (
-                                        <span>
-                                            “{switchedOn[asked]}” is switched on in the By itself section below. Look it
-                                            over, then propose the change. It applies once it is approved.
-                                        </span>
-                                    )}
-                                </p>
+                                    <div className="min-w-0">
+                                        {asked ? (
+                                            <SwitchedOn
+                                                asked={asked}
+                                                start={start}
+                                                document={document}
+                                                closedTests={closedTests}
+                                            />
+                                        ) : waiting ? (
+                                            <p>
+                                                v{waiting.number}, which still waits for approval, does this already.{' '}
+                                                <Link
+                                                    href={`/rule-versions/${waiting.id}`}
+                                                    className="text-sign hover:underline"
+                                                >
+                                                    Read v{waiting.number}
+                                                </Link>
+                                            </p>
+                                        ) : (
+                                            <p>
+                                                {basedOn ? `v${basedOn}, the version in force, does` : 'These rules do'}{' '}
+                                                this already.
+                                            </p>
+                                        )}
+                                    </div>
+                                </div>
                             )}
                             <RulesEditor
                                 document={document}
@@ -261,6 +381,7 @@ export default function Create({ ruleSet, document: original, basedOn, options, 
                                     disabled={
                                         processing ||
                                         (!edited && basedOn !== null) ||
+                                        repeats ||
                                         found.length > 0 ||
                                         jsonError !== null
                                     }
@@ -272,11 +393,13 @@ export default function Create({ ruleSet, document: original, basedOn, options, 
                                     </span>
                                 </button>
                                 <p className="mt-2 text-center text-xs text-muted">
-                                    {edited || basedOn === null
-                                        ? alone
-                                            ? 'You approve it on the next page before it takes effect.'
-                                            : 'A second admin approves it before it takes effect.'
-                                        : 'Change something to propose a new version.'}
+                                    {repeats
+                                        ? `v${waiting.number} says all of this and waits for approval.`
+                                        : edited || basedOn === null
+                                          ? alone
+                                              ? 'You approve it on the next page before it takes effect.'
+                                              : 'A second admin approves it before it takes effect.'
+                                          : 'Change something to propose a new version.'}
                                 </p>
                             </>
                         )}

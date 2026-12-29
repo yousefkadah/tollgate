@@ -975,7 +975,7 @@ Acceptance tests:
 
 ### V44 Connect with one press
 
-The owner asked that nobody has to log in somewhere, make a token and copy it. A press opens the service, the person allows Tollgate there, and comes back connected (0116 to 0119).
+The owner asked that nobody has to log in somewhere, make a token and copy it. A press opens the service, the person allows Tollgate there, and comes back connected (0116 to 0120).
 
 - [x] Jira and Datadog connect with one press and nothing to set up first
 - [x] A GitHub Enterprise server, and a company's address at ghe.com, make a private app like github.com does
@@ -992,7 +992,7 @@ The owner asked that nobody has to log in somewhere, make a token and copy it. A
 - [ ] Tollgate's app at Sentry told its own page, before the next release
 - [ ] Azure DevOps and Teams without anything to set up or paste
 - [ ] Figma, if Tollgate should read sketches there: it insists on a secret too, so it would need the small server
-- [ ] Which Sentry project, PagerDuty service or Datadog tag belongs to a project is chosen on a page. So far that takes `tollgate:signals` in a terminal
+- [x] Which Sentry project, PagerDuty service or Datadog tag belongs to a project is pressed on the project's page, which says what is still missing before anything is proposed (0120)
 - [ ] Each of them tried with a real account
 - [ ] A release with V44
 
@@ -1027,6 +1027,12 @@ Acceptance tests:
 - [x] A sign-in is renewed only by the app and at the server it was made with. A wrong secret ends none, and a renewal writes nothing over a connection made meanwhile (`tests/sign_in_server.rs`)
 - [x] Going to Slack loses nothing that was changed on the page, and removes nothing before Save. A channel hears nothing of a person's own plan unless they switch it on (`tests/connect_slack.rs`, `resources/js/components/notifications/notifications.test.tsx`)
 - [x] Every event there is can be chosen for every channel (`tests/notifications.rs`)
+- [x] A project hears from the place a person presses in the service's own list, and from nothing it can't read there. Whoever doesn't manage the services can't say it, and each change is recorded (`tests/production_signals.rs`)
+- [x] Where the rules ask for something nobody could write, the project's page and the proposal name what is in the way, and no run starts for it. Nothing that could be written is refused (`tests/production_signals.rs`, `tests/improvements.rs`, `crates/tollgate-core/tests/random_inputs.rs`)
+- [x] A button that turns something on in the rules goes on from a version that still waits, and opens nothing but tests to a test writer (`tests/production_signals.rs`, `crates/tollgate-core/tests/test_writer.rs`, `resources/js/components/rules/Create.test.tsx`)
+- [x] A follow-up asks where the signal came from, also when the project hears from another place by then (`tests/proposal_outcomes.rs`)
+- [x] The page shows one next step at a time until proposals come: connect, choose, ask for it in the rules, approve that version. It says when Tollgate last looked and what it couldn't read. The button turns that kind on in the rules, at the usual places or where the rules say tests are (`tests/production_signals.rs`, `resources/js/components/projects/Signals.test.tsx`, `resources/js/components/rules/proposals.test.ts`)
+- [x] A service that was just connected asks which project it is for (`resources/js/components/integrations/HeardBy.test.tsx`)
 
 ## Open questions
 

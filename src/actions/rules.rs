@@ -1,3 +1,5 @@
+use std::cmp::Reverse;
+
 use laravel::model::{create, update};
 use laravel::time::ToSpan;
 use serde::Serialize;
@@ -187,7 +189,16 @@ pub fn combine(levels: &[(RuleSet, RuleVersion)]) -> laravel::Result<Rules> {
 /// [`combine`] for a run proposed as `improvement`, if it was: its writable paths are
 /// narrowed to the ones every level gives that kind. Fails as well if no level does.
 pub fn combine_for(levels: &[(RuleSet, RuleVersion)], improvement: Option<ImprovementKind>) -> laravel::Result<Rules> {
-    combine_documents(&documents_of(levels)?, improvement)
+    combine_documents(&documents_of(levels, RuleSet::label)?, improvement)
+}
+
+/// [`combine_for`] with each level called by its set's ID, for telling which set refuses
+/// something: an organization can have several, and all of them are `org` otherwise.
+pub fn combine_by_set(
+    levels: &[(RuleSet, RuleVersion)],
+    improvement: Option<ImprovementKind>,
+) -> laravel::Result<Rules> {
+    combine_documents(&documents_of(levels, |set| set.id.to_string())?, improvement)
 }
 
 /// The patterns `document` protects that keep a test writer from the usual tests, going by
@@ -201,12 +212,15 @@ pub fn closes_tests(document: &RuleDocument) -> Vec<String> {
 /// What a project of the organization would be held to if `document` were its own rules.
 pub async fn with(organization_id: u64, name: &str, document: &RuleDocument) -> laravel::Result<Rules> {
     let levels = organization_levels(organization_id).await?;
-    let mut documents = documents_of(&levels)?;
+    let mut documents = documents_of(&levels, RuleSet::label)?;
     documents.push((format!("repo:{name}"), document));
     combine_documents(&documents, None)
 }
 
-fn documents_of(levels: &[(RuleSet, RuleVersion)]) -> laravel::Result<Vec<(String, &RuleDocument)>> {
+fn documents_of(
+    levels: &[(RuleSet, RuleVersion)],
+    called: fn(&RuleSet) -> String,
+) -> laravel::Result<Vec<(String, &RuleDocument)>> {
     let mut documents = Vec::new();
     for (set, version) in levels {
         if !version.is_intact() {
@@ -215,7 +229,7 @@ fn documents_of(levels: &[(RuleSet, RuleVersion)]) -> laravel::Result<Vec<(Strin
                 format!("Rule version {} was changed after it was proposed.", version.id),
             ));
         }
-        documents.push((set.label(), &version.document));
+        documents.push((called(set), &version.document));
     }
     Ok(documents)
 }
@@ -480,6 +494,45 @@ pub async fn compared_with(set: &RuleSet, version: &RuleVersion) -> laravel::Res
         .order_by(RuleVersion::number.desc())
         .first()
         .await
+}
+
+/// The versions of `set` that wait to take the place of the one `in_force`, newest first. One
+/// that came before it would take back what it changed, and one that would only be tried
+/// changes nothing, so neither is here.
+pub async fn waiting(set: &RuleSet, in_force: Option<&RuleVersion>) -> laravel::Result<Vec<RuleVersion>> {
+    let mut waiting = RuleVersion::query()
+        .filter(RuleVersion::rule_set_id.eq(set.id))
+        .filter(RuleVersion::status.eq(RuleStatus::Pending) & RuleVersion::shadow.eq(false))
+        .filter(RuleVersion::number.gt(in_force.map_or(0, |version| version.number)))
+        .order_by(RuleVersion::number.desc())
+        .get()
+        .await?;
+    waiting.retain(RuleVersion::is_intact);
+    Ok(waiting)
+}
+
+/// The versions that wait for approval, newest first, each with what the levels of `project`,
+/// now `levels`, would be with it in force.
+pub async fn proposed(
+    project: &Project,
+    levels: &[(RuleSet, RuleVersion)],
+) -> laravel::Result<Vec<(RuleVersion, Vec<(RuleSet, RuleVersion)>)>> {
+    let sets = RuleSet::query()
+        .filter(RuleSet::organization_id.eq(project.organization_id))
+        .get()
+        .await?;
+    let mut proposed = Vec::new();
+    for set in sets.into_iter().filter(|set| applies_to(set, project)) {
+        let in_force = levels.iter().find(|(other, _)| other.id == set.id);
+        for version in waiting(&set, in_force.map(|(_, version)| version)).await? {
+            let mut with: Vec<_> = levels.iter().filter(|(other, _)| other.id != set.id).cloned().collect();
+            with.push((set.clone(), version.clone()));
+            with.sort_by_key(|(set, version)| (set.level, version.id));
+            proposed.push((version, with));
+        }
+    }
+    proposed.sort_by_key(|(version, _)| Reverse(version.id));
+    Ok(proposed)
 }
 
 /// Versions running in shadow mode for a project.

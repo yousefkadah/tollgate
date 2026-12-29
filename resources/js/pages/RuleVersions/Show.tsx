@@ -2,6 +2,7 @@ import { Form, Link } from '@inertiajs/react';
 
 import Layout, { Hash, Section } from '../../components/Layout';
 import { Icon, type IconName } from '../../components/icons';
+import Listening from '../../components/rules/Listening';
 import { WouldStop } from '../../components/rules/WouldStop';
 import { type Reach, counted } from '../../components/rules/reach';
 import { ChangeList, RulesSummary, changes as settingChanges } from '../../components/rules/summary';
@@ -29,6 +30,8 @@ interface Props {
     /** The projects it is for, if its limit on the code's sensitivity would stop the runs of any. */
     reach: Reach | null;
     shadow: ShadowReport | null;
+    /** The projects Tollgate proposes work for from production, now that this version is in force. */
+    listening: { id: number; name: string }[];
 }
 
 interface ShadowReport {
@@ -50,6 +53,7 @@ export default function Show({
     approval,
     reach,
     shadow,
+    listening,
 }: Props) {
     const changed = settingChanges(before, after);
     const look = looks[version.status];
@@ -116,6 +120,8 @@ export default function Show({
                     </span>
                 </p>
             )}
+
+            <Listening projects={listening} />
 
             {shadow && (
                 <Section title="In shadow mode">

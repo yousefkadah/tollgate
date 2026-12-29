@@ -7,14 +7,19 @@
 //! exactly what the agent will read. The run then goes through the same gate as any other,
 //! on a scope narrowed to the kind's paths.
 
+use laravel::cache;
+use laravel::http::client;
 use laravel::model::{create, update};
 use laravel::time::{Timestamp, ToSpan};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tollgate_core::improvement::{self, Signal};
 
+use crate::actions::projects::Signals;
 use crate::actions::rules::{self, Rules};
 use crate::actions::runs::{self as stages, NewRun};
 use crate::actions::{journal, notifications};
+use crate::integrations::signals::SOURCES;
 use crate::integrations::{Connection, OutcomeState, TicketSource, datadog, pagerduty, sentry};
 use crate::models::{
     AgentRun, Improvement, ImprovementKind, ImprovementOutcome, ImprovementState, Project, Provider, RunMode, User,
@@ -28,8 +33,8 @@ pub const PER_CHECK: usize = 10;
 #[derive(Debug, Default)]
 pub struct Collected {
     pub proposed: usize,
-    /// One line per project and source that couldn't be read, naming both. Read again
-    /// next time.
+    /// One line per project and source where something couldn't be read, naming both. Read
+    /// again next time.
     pub failed: Vec<String>,
 }
 
@@ -48,49 +53,148 @@ pub async fn collect() -> laravel::Result<Collected> {
         .await?;
     let mut collected = Collected::default();
     for project in projects {
-        let rules = match rules::in_force(&project)
-            .await
-            .and_then(|levels| rules::combine(&levels))
-        {
-            Ok(rules) => rules,
-            Err(error) => {
-                collected.failed.push(format!("{}: {error}", project.name));
-                continue;
+        let mut failed = |error: laravel::Error| collected.failed.push(format!("{}: {error}", project.name));
+        match look(&project).await {
+            Ok(reads) => {
+                for read in reads.unwrap_or_default() {
+                    collected.proposed += read.proposed;
+                    read.problem.map(&mut failed);
+                }
             }
-        };
-        let read = [
-            from_sentry(&project, &rules).await,
-            from_pagerduty(&project, &rules).await,
-            from_datadog(&project, &rules).await,
-        ];
-        for result in read {
-            match result {
-                Ok(proposed) => collected.proposed += proposed,
-                Err(error) => collected.failed.push(format!("{}: {error}", project.name)),
-            }
+            Err(error) => failed(error),
         }
     }
     Ok(collected)
 }
 
-/// A regression test for each error the project's Sentry project resolved.
-async fn from_sentry(project: &Project, rules: &Rules) -> laravel::Result<usize> {
-    let Some(slug) = project.sentry_project.as_deref() else {
-        return Ok(0);
+/// What one look at one source came to.
+#[derive(Debug)]
+pub struct Read {
+    pub source: Provider,
+    pub proposed: usize,
+    /// Why something there couldn't be read, if something couldn't.
+    pub problem: Option<laravel::Error>,
+}
+
+/// Reads each source `project` hears from whose signals the rules ask for, and proposes an
+/// improvement for each one not proposed before. `None` when somebody else is looking there:
+/// two at once would propose the same.
+pub async fn look(project: &Project) -> laravel::Result<Option<Vec<Read>>> {
+    cache::lock(&format!("signals:{}", project.id), 5.minutes())?
+        .get(async || {
+            // Somebody may have changed what it hears from, or removed it, since it was asked for.
+            let project = Project::find_or_fail(project.id).await?;
+            let hears = |source: &Provider| project.hears_from(*source).is_some();
+            if project.removed_at.is_some() || !SOURCES.iter().any(hears) {
+                return Ok(Vec::new());
+            }
+            let rules = rules::combine(&rules::in_force(&project).await?)?;
+            let mut reads = Vec::new();
+            for source in SOURCES.into_iter().filter(|source| asked(&rules, *source)) {
+                if let Some(place) = project.hears_from(source) {
+                    reads.push(read(&project, source, place, &rules).await);
+                }
+            }
+            remember(&project, &reads).await;
+            Ok(reads)
+        })
+        .await
+}
+
+async fn read(project: &Project, source: Provider, place: &str, rules: &Rules) -> Read {
+    let mut read = Read {
+        source,
+        proposed: 0,
+        problem: None,
     };
-    if rules.improvement_paths(ImprovementKind::Test).is_empty() {
-        return Ok(0);
+    let looked = match source {
+        Provider::Sentry => from_sentry(project, place, &mut read).await,
+        Provider::Pagerduty => from_pagerduty(project, place, rules, &mut read).await,
+        _ => from_datadog(project, place, &mut read).await,
+    };
+    if let Err(error) = looked {
+        read.problem.get_or_insert(error);
     }
+    read
+}
+
+/// When what a project hears from was last read, and where that went well. Most looks happen
+/// with nobody there, so a failed one would otherwise look like a quiet week.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Looked {
+    pub at: Timestamp,
+    pub read: Vec<Provider>,
+    /// The sources where something couldn't be read.
+    pub unread: Vec<Provider>,
+}
+
+/// Keeps how a look went, beside what `project` heard from then.
+async fn remember(project: &Project, reads: &[Read]) {
+    if reads.is_empty() {
+        return;
+    }
+    let (unread, read): (Vec<&Read>, Vec<&Read>) = reads.iter().partition(|read| read.problem.is_some());
+    let sources = |reads: Vec<&Read>| reads.into_iter().map(|read| read.source).collect();
+    let looked = Looked {
+        at: laravel::now().timestamp(),
+        read: sources(read),
+        unread: sources(unread),
+    };
+    // Whoever opens the page sees less without it. What was proposed stands.
+    if let Err(error) = cache::put(&looked_key(project), &(Signals::of(project), looked), 30.days()).await {
+        tracing::warn!(%error, project = project.id, "could not tell how the look went");
+    }
+}
+
+/// How the last look went at what `project` hears from now, if there was one.
+pub async fn looked(project: &Project) -> Option<Looked> {
+    let kept: laravel::Result<Option<(Signals, Looked)>> = cache::get(&looked_key(project)).await;
+    let (heard, looked) = kept
+        .inspect_err(|error| tracing::warn!(%error, project = project.id, "could not say how the last look went"))
+        .ok()??;
+    (heard == Signals::of(project)).then_some(looked)
+}
+
+fn looked_key(project: &Project) -> String {
+    format!("signals:{}:looked", project.id)
+}
+
+/// What the signals of `source` lead to.
+pub fn leads_to(source: Provider) -> &'static [ImprovementKind] {
+    match source {
+        Provider::Sentry => &[ImprovementKind::Test],
+        Provider::Pagerduty => &[ImprovementKind::Alert, ImprovementKind::Doc],
+        Provider::Datadog => &[ImprovementKind::Doc],
+        _ => &[],
+    }
+}
+
+/// Whether `rules` ask for anything that `source`'s signals lead to.
+pub fn asked(rules: &Rules, source: Provider) -> bool {
+    leads_to(source)
+        .iter()
+        .any(|kind| !rules.improvement_paths(*kind).is_empty())
+}
+
+/// A regression test for each error the Sentry project `slug` resolved.
+async fn from_sentry(project: &Project, slug: &str, read: &mut Read) -> laravel::Result<()> {
     let connection = Connection::for_organization(project.organization_id, Provider::Sentry).await?;
-    let mut proposed = 0;
     for error in sentry::resolved_errors(&connection, slug).await? {
-        if proposed == PER_CHECK {
+        if read.proposed == PER_CHECK {
             break;
         }
         if known(project, Provider::Sentry, &error.id).await? {
             continue;
         }
-        let signal = Signal::Error(sentry::signal(&connection, &error).await?);
+        let signal = match sentry::signal(&connection, &error).await {
+            Ok(signal) => Signal::Error(signal),
+            // Whoever doesn't answer now won't for the next one either.
+            Err(problem) if problem.is::<client::Error>() => return Err(problem),
+            Err(problem) => {
+                read.problem.get_or_insert(problem);
+                continue;
+            }
+        };
         let found = Found {
             provider: Provider::Sentry,
             id: &error.id,
@@ -98,25 +202,18 @@ async fn from_sentry(project: &Project, rules: &Rules) -> laravel::Result<usize>
             title: &error.title,
         };
         propose(project, found, &signal).await?;
-        proposed += 1;
+        read.proposed += 1;
     }
-    Ok(proposed)
+    Ok(())
 }
 
-/// An alert for each incident a person opened on the project's PagerDuty service, and a
-/// runbook for each one an integration opened, where the rules give that kind paths.
-async fn from_pagerduty(project: &Project, rules: &Rules) -> laravel::Result<usize> {
-    let Some(service) = project.pagerduty_service.as_deref() else {
-        return Ok(0);
-    };
+/// An alert for each incident a person opened on the PagerDuty service, and a runbook for
+/// each one an integration opened, where the rules give that kind paths.
+async fn from_pagerduty(project: &Project, service: &str, rules: &Rules, read: &mut Read) -> laravel::Result<()> {
     let wanted = |kind| !rules.improvement_paths(kind).is_empty();
-    if !wanted(ImprovementKind::Alert) && !wanted(ImprovementKind::Doc) {
-        return Ok(0);
-    }
     let connection = Connection::for_organization(project.organization_id, Provider::Pagerduty).await?;
-    let mut proposed = 0;
     for incident in pagerduty::resolved_incidents(&connection, service).await? {
-        if proposed == PER_CHECK {
+        if read.proposed == PER_CHECK {
             break;
         }
         let signal = Signal::Incident(incident.incident);
@@ -132,23 +229,16 @@ async fn from_pagerduty(project: &Project, rules: &Rules) -> laravel::Result<usi
             title: &incident.title,
         };
         propose(project, found, &signal).await?;
-        proposed += 1;
+        read.proposed += 1;
     }
-    Ok(proposed)
+    Ok(())
 }
 
-/// A runbook for each of the project's Datadog monitors that fired and recovered.
-async fn from_datadog(project: &Project, rules: &Rules) -> laravel::Result<usize> {
-    let Some(tag) = project.datadog_monitor_tag.as_deref() else {
-        return Ok(0);
-    };
-    if rules.improvement_paths(ImprovementKind::Doc).is_empty() {
-        return Ok(0);
-    }
+/// A runbook for each Datadog monitor with `tag` that fired and recovered.
+async fn from_datadog(project: &Project, tag: &str, read: &mut Read) -> laravel::Result<()> {
     let connection = Connection::for_organization(project.organization_id, Provider::Datadog).await?;
-    let mut proposed = 0;
-    for monitor in datadog::recovered_monitors(&connection, tag).await? {
-        if proposed == PER_CHECK {
+    for monitor in datadog::recovered_monitors(&connection, tag).await?.found {
+        if read.proposed == PER_CHECK {
             break;
         }
         if known(project, Provider::Datadog, &monitor.id).await? {
@@ -161,9 +251,9 @@ async fn from_datadog(project: &Project, rules: &Rules) -> laravel::Result<usize
             title: &monitor.name,
         };
         propose(project, found, &Signal::Monitor(monitor.monitor.clone())).await?;
-        proposed += 1;
+        read.proposed += 1;
     }
-    Ok(proposed)
+    Ok(())
 }
 
 /// Where a signal was found, as the proposal list shows it.
@@ -197,6 +287,7 @@ async fn propose(project: &Project, found: Found<'_>, signal: &Signal) -> larave
         kind: ImprovementKind::from_core(draft.kind),
         provider: found.provider,
         external_id: cut(found.id, 64),
+        place: project.hears_from(found.provider),
         reference: cut(reference, 64),
         url: if found.url.starts_with("https://") {
             cut(found.url, 2048)
@@ -384,9 +475,13 @@ pub async fn follow_up() -> laravel::Result<FollowedUp> {
 
 /// Whether `improvement`'s signal came back after `merged`, by its kind: the error seen
 /// again, another incident a person reported on the service, or the same incident or
-/// monitor firing again.
+/// monitor firing again. The project may hear from somewhere else by now.
 async fn since_merge(project: &Project, improvement: &Improvement, merged: Timestamp) -> laravel::Result<Since> {
     let connection = Connection::for_organization(project.organization_id, improvement.provider).await?;
+    let place = |what: &str| {
+        let unknown = || laravel::Error::msg(format!("nobody wrote down {what} it came from"));
+        improvement.place.as_deref().ok_or_else(unknown)
+    };
     let came_back_at = |at: Option<Timestamp>| Since {
         came_back_at: at.filter(|at| *at > merged),
         ..Since::default()
@@ -397,11 +492,7 @@ async fn since_merge(project: &Project, improvement: &Improvement, merged: Times
             Ok(came_back_at(Some(seen)))
         }
         Provider::Pagerduty => {
-            let service = project
-                .pagerduty_service
-                .as_deref()
-                .ok_or_else(|| laravel::Error::msg("the project no longer reads a PagerDuty service"))?;
-            let later = pagerduty::opened_since(&connection, service, merged).await?;
+            let later = pagerduty::opened_since(&connection, place("which PagerDuty service")?, merged).await?;
             if improvement.kind == ImprovementKind::Alert {
                 let reported = later.iter().find(|incident| incident.by_person);
                 return Ok(came_back_at(reported.map(|incident| incident.opened)));
@@ -415,10 +506,7 @@ async fn since_merge(project: &Project, improvement: &Improvement, merged: Times
             })
         }
         Provider::Datadog => {
-            let tag = project
-                .datadog_monitor_tag
-                .as_deref()
-                .ok_or_else(|| laravel::Error::msg("the project no longer reads Datadog monitors"))?;
+            let tag = place("which Datadog tag")?;
             Ok(came_back_at(
                 datadog::last_triggered(&connection, tag, &improvement.external_id).await?,
             ))

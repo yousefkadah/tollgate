@@ -28,6 +28,10 @@ pub async fn store(
     if !improvement.hidden.is_empty() && !form.acknowledge_hidden {
         invalid!(acknowledge_hidden => "Confirm you have read the hidden text this proposal's signal contains.");
     }
-    let run = improvements::start(&improvement, &user, form.agent).await?;
+    let run = match improvements::start(&improvement, &user, form.agent).await {
+        // Said beside the button, not on a page of its own.
+        Err(error) if error.status().as_u16() == 422 => invalid!(agent => error.to_string()),
+        started => started?,
+    };
     Ok(redirect!(runs::show, &run).with("status", "Run started from the proposal."))
 }

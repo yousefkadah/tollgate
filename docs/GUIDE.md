@@ -370,15 +370,21 @@ Tollgate can propose improvements from what went wrong in production. It reads t
 - **PagerDuty:** an alert for each resolved incident a person opened, since no alert caught it, and a runbook for each one an integration opened.
 - **Datadog:** a runbook for each monitor that fired in the last 14 days and is OK again.
 
-Point a project at its sources, giving only the ones it uses:
+Say what belongs to a project on its page (*next release*). On the **Projects** page, press **Change** beside it and look for **What it hears from production**. Press **Choose**, and then its Sentry project, PagerDuty service or Datadog tag in the list. Tollgate takes only one that it can read, and says what was there in the last two weeks.
+
+The page also shows what is still missing. The service has to be connected, the project's own place there chosen, and your rules have to ask for what it leads to. **Ask for it in the rules** opens them with that turned on. They apply once they are approved, and until then Tollgate proposes nothing. If a service couldn't be read at the last look, the page says that too.
+
+Rules can ask for something and protect every place it could go to, such as all tests. Then the page names the rules that are in the way and leads you to them. A proposal like that can't be started before they change.
+
+In a terminal, give only the sources the project uses. One you leave out isn't read any more:
 
 ```sh
 ./tollgate tollgate:signals <organization> <project> --sentry <slug> --pagerduty <service ID> --datadog <tag>
 ```
 
-Then turn each kind on in the rules, under **Proposals from production**, and say where it may write. In JSON: `{"improvements": {"tests": ["tests/**"], "alerts": ["monitoring/**"], "docs": ["docs/runbooks/**"]}}`.
+Rules turn each kind on under **Proposals from production**, and say where it may write. That opens nothing else: what your rules protect stays protected. In JSON: `{"improvements": {"tests": ["tests/**"], "alerts": ["monitoring/**"], "docs": ["docs/runbooks/**"]}}`.
 
-Every hour the proposals are listed on the **Proposals** page. Someone who may start runs reads one and starts it, and the run goes through the same gate as any other, able to change only that kind's paths. The agent's task holds only a few fields, such as an error's message and where it happened. It never holds variables, request data, incident descriptions or monitor messages.
+Every hour the proposals are listed on the **Proposals** page. **Look now** on the project's page doesn't wait for that (*next release*). Someone who may start runs reads one and starts it, and the run goes through the same gate as any other, able to change only that kind's paths. The agent's task holds only a few fields, such as an error's message and where it happened. It never holds variables, request data, incident descriptions or monitor messages.
 
 Two weeks after the change merges, Tollgate asks the source once whether the error, the incident or the monitor came back, and the page says so. Not seen again isn't proof of a fix. `./tollgate tollgate:follow-up-proposals` does it by hand.
 

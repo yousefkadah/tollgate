@@ -7,6 +7,8 @@ import { Logo } from '../../components/logos';
 import { hostNames } from '../../components/map/LoopScene';
 import BringBack from '../../components/projects/BringBack';
 import { type Build, Field, ImageField, input } from '../../components/projects/fields';
+import type { Hears, Listed } from '../../components/projects/hears';
+import Signals from '../../components/projects/Signals';
 import ThroughAccount from '../../components/projects/ThroughAccount';
 import WhoSees, { type Sees } from '../../components/projects/WhoSees';
 import type { Project } from '../../types';
@@ -20,9 +22,12 @@ interface Props {
     refusal: string | null;
     build: Build | null;
     sees: Sees;
+    signals: Hears;
+    /** What a service lists for the project to hear from, read once someone wants to choose. */
+    offered?: Listed;
 }
 
-export default function Edit({ project, accounts, mayChooseAccount, refusal, build, sees }: Props) {
+export default function Edit({ project, accounts, mayChooseAccount, refusal, build, sees, signals, offered }: Props) {
     const removed = project.removed_at !== null;
     return (
         <Layout title={project.name}>
@@ -72,6 +77,8 @@ export default function Edit({ project, accounts, mayChooseAccount, refusal, bui
                             )}
                         </section>
                         <ThroughAccount project={project} accounts={accounts} mayChoose={mayChooseAccount} />
+                        {/* Whoever may choose an account there may choose what is heard from it. */}
+                        {mayChooseAccount && <Signals project={project} hears={signals} listed={offered} />}
                         {/* With one person there is nobody to keep it from. */}
                         {(sees.people.length > 1 || sees.limited) && (
                             <WhoSees key={JSON.stringify(sees)} project={project} sees={sees} />

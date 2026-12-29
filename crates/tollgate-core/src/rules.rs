@@ -231,6 +231,56 @@ impl EffectiveScope {
             .map(|(level, _)| Denial::NotWritable { level: level.clone() })
     }
 
+    /// Why nothing that `wanted` matches may be changed, one reason for each of its patterns.
+    /// Empty unless that is certain, so what is refused for it had nowhere to write.
+    pub fn closed_to<'a>(&self, wanted: impl IntoIterator<Item = &'a Pattern>) -> Vec<Denial> {
+        let reasons = self.closed_to_each(wanted);
+        if !reasons.is_empty() {
+            return reasons;
+        }
+        // Where one level leaves nothing, nothing is left at all.
+        self.writable_layers
+            .iter()
+            .map(|(_, patterns)| self.closed_to_each(patterns))
+            .find(|reasons| !reasons.is_empty())
+            .unwrap_or_default()
+    }
+
+    fn closed_to_each<'a>(&self, wanted: impl IntoIterator<Item = &'a Pattern>) -> Vec<Denial> {
+        let mut reasons = Vec::new();
+        for pattern in wanted {
+            match self.shuts(pattern) {
+                None => return Vec::new(),
+                Some(reason) if reasons.contains(&reason) => {}
+                Some(reason) => reasons.push(reason),
+            }
+        }
+        reasons
+    }
+
+    /// Why no path that `wanted` matches may be changed, if the patterns show it.
+    fn shuts(&self, wanted: &Pattern) -> Option<Denial> {
+        let protecting = |pattern: &Pattern| {
+            let (level, kept) = self.protected.iter().find(|(_, kept)| kept.covers(pattern))?;
+            Some(Denial::Protected {
+                level: level.clone(),
+                pattern: kept.as_str().to_string(),
+            })
+        };
+        if let Some(reason) = protecting(wanted) {
+            return Some(reason);
+        }
+        if self.writable_layers.is_empty() {
+            return Some(Denial::NothingWritable);
+        }
+        self.writable_layers.iter().find_map(|(level, patterns)| {
+            let near = patterns.iter().filter(|pattern| pattern.meets(wanted));
+            let shut: Option<Vec<Denial>> = near.map(protecting).collect();
+            let left_out = || Denial::NotWritable { level: level.clone() };
+            Some(shut?.into_iter().next().unwrap_or_else(left_out))
+        })
+    }
+
     /// Whether `path` is protected at any level, whatever its letter case.
     pub fn is_protected(&self, path: &str) -> bool {
         self.protected.iter().any(|(_, p)| p.matches_any_case(path))
@@ -371,6 +421,47 @@ mod tests {
         let only_protected = ScopeRules::new("org", None, &["secrets/**"], None).unwrap();
         let scope = EffectiveScope::resolve(&[only_protected]).unwrap();
         assert_eq!(scope.denial("src/lib.rs"), Some(Denial::NothingWritable));
+    }
+
+    /// What keeps every path of `wanted` shut under an organization's and a project's rules.
+    fn shut(org: ScopeRules, repo: ScopeRules, wanted: &[&str]) -> Vec<Denial> {
+        let scope = EffectiveScope::resolve(&[org, repo]).unwrap();
+        scope.closed_to(&glob::patterns(wanted).unwrap())
+    }
+
+    #[test]
+    fn says_what_keeps_every_wanted_path_shut() {
+        let protected = |level: &str, pattern: &str| Denial::Protected {
+            level: level.into(),
+            pattern: pattern.into(),
+        };
+        let left_out = |level: &str| Denial::NotWritable { level: level.into() };
+
+        assert_eq!(shut(org(), repo(), &["tests/**"]), [protected("repo:api", "tests/**")]);
+        assert_eq!(shut(org(), repo(), &["monitoring/**"]), [left_out("repo:api")]);
+        assert_eq!(
+            shut(org(), repo(), &["monitoring/**", "Tests/unit/**", "ops/**"]),
+            [left_out("repo:api"), protected("repo:api", "tests/**")]
+        );
+        // One that may be open is enough.
+        assert_eq!(shut(org(), repo(), &["monitoring/**", "docs/runbooks/**"]), []);
+        // So is one that only some of the rules' patterns reach.
+        assert_eq!(shut(org(), repo(), &["**/runbooks/**"]), []);
+        assert_eq!(shut(org(), repo(), &["**"]), []);
+
+        // All that a level lets anyone write near it is protected by another.
+        let api = ScopeRules::new("repo:api", Some(&["db/migrations/**"]), &[], None).unwrap();
+        assert_eq!(shut(org(), api, &["db/**"]), [protected("org", "**/migrations/**")]);
+        let silent = |level| ScopeRules::new(level, None, &[], None).unwrap();
+        assert_eq!(
+            shut(silent("org"), silent("repo:api"), &["src/**"]),
+            [Denial::NothingWritable]
+        );
+
+        // A path has to match one of every level's, and these two have none in common.
+        let docs = ScopeRules::new("org", Some(&["docs/**"]), &[], None).unwrap();
+        let src = ScopeRules::new("repo:api", Some(&["src/**"]), &[], None).unwrap();
+        assert_eq!(shut(docs, src, &["**/runbooks/**"]), [left_out("repo:api")]);
     }
 
     #[test]
