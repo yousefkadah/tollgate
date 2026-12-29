@@ -123,7 +123,8 @@ export default function Signals({
 }
 
 /** Where someone connects `source` for the organization the project is in. */
-const connecting = (organization: number, source: Source) => `/integrations?organization=${organization}#${source}`;
+const connecting = (organization: number, source: Source) =>
+    `/integrations?organization=${organization}&connect=${source}`;
 
 /** The services nobody connected yet. */
 function Absent({ organization, sources, alone }: { organization: number; sources: Source[]; alone: boolean }) {

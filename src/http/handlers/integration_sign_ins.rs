@@ -133,12 +133,11 @@ pub async fn show(
     Query(answer): Query<Answered>,
     request: Request,
 ) -> laravel::Result<Redirect> {
-    let back = Redirect::route(integrations::index, ());
     let asked = Attempt::open(&user).await?.filter(|(attempt, organization)| {
         attempt.answered_by(answer.state.as_deref(), request.path(), &user, organization)
     });
     let Some((attempt, organization)) = asked else {
-        return Ok(back.with(
+        return Ok(Redirect::route(integrations::index, ()).with(
             "problem",
             "That answer is not from a connection you started. Start again.",
         ));
@@ -146,6 +145,7 @@ pub async fn show(
     user.authorize(IntegrationPolicy::manage, &organization).await?;
     // It works once, whatever comes of it.
     Attempt::forget(&user).await?;
+    let back = integrations::back_to(&organization);
     let name = attempt.provider().label();
     let finished = match answer.code.filter(|code| !code.is_empty()) {
         Some(code) => attempt.exchange(&user, &organization, &code).await?,

@@ -23,7 +23,7 @@ use laravel::time::ToSpan;
 use serde_json::Value;
 
 use common::member;
-use common::sign_in::Before;
+use common::sign_in::{Before, page_of};
 use common::spans::Spans;
 
 const HOST: &str = "localhost:8000";
@@ -294,7 +294,7 @@ async fn allowing_tollgate_on_github_connects_it_without_a_token(app: Applicatio
         ))
         .acting_as(&person)
         .await;
-    done.assert_redirect_to("/integrations")
+    done.assert_redirect_to(page_of(&organization))
         .assert_session_has("status", "GitHub is connected.");
     let connected = integration(&organization).await?.expect("GitHub is connected");
     assert_eq!(connected.settings["app_id"], json!("12345"));
@@ -324,7 +324,7 @@ async fn allowing_tollgate_on_github_connects_it_without_a_token(app: Applicatio
     app.get(format!("{}?setup_action=update", installation_path(&organization)))
         .acting_as(&person)
         .await
-        .assert_redirect_to("/integrations")
+        .assert_redirect_to(page_of(&organization))
         .assert_session_has("status", "GitHub is connected.");
     Ok(())
 }
@@ -353,7 +353,7 @@ async fn an_answer_from_github_counts_once_and_only_for_who_asked(app: Applicati
     ] {
         come_back(&app, &started, &organization, &person, query)
             .await
-            .assert_redirect_to("/integrations")
+            .assert_redirect_to(page_of(&organization))
             .assert_session_has("problem", refused);
     }
     // For another organization, or answered by another person.
@@ -447,7 +447,7 @@ async fn what_worked_before_keeps_working_until_the_new_connection_does(app: App
         &format!("code=stale&state={state}"),
     )
     .await;
-    lost.assert_redirect_to("/integrations")
+    lost.assert_redirect_to(page_of(&organization))
         .assert_session_has("problem", "GitHub did not hand over the app. Start again.");
     assert_eq!((token().await?, setups().await?), ("the-old-token".to_string(), 0));
 
@@ -464,7 +464,7 @@ async fn what_worked_before_keeps_working_until_the_new_connection_does(app: App
     app.get(installation_path(&organization))
         .acting_as(&person)
         .await
-        .assert_redirect_to("/integrations")
+        .assert_redirect_to(page_of(&organization))
         .assert_session_has(
             "status",
             "Almost there: choose on GitHub which repositories Tollgate may use.",
@@ -534,7 +534,7 @@ async fn an_app_takes_no_tokens_place_that_carries_more(app: Application) -> lar
     app.get(installation_path(&organization))
         .acting_as(&person)
         .await
-        .assert_redirect_to("/integrations")
+        .assert_redirect_to(page_of(&organization))
         .assert_session_has(
             "problem",
             "Nothing changed. The new connection reaches only dev's own repositories, so shop would stop. Connect the \
@@ -712,7 +712,7 @@ async fn a_company_with_its_own_github_connects_it_the_same_way(app: Application
         app.get(installation_path(&organization))
             .acting_as(&person)
             .await
-            .assert_redirect_to("/integrations")
+            .assert_redirect_to(page_of(&organization))
             .assert_session_has("status", "GitHub is connected.");
         let kept = integration(&organization).await?.expect("their GitHub is connected");
         assert_eq!(kept.settings["url"], json!(server));
@@ -807,7 +807,7 @@ async fn a_github_that_falls_silent_meanwhile_leads_to_no_error_page(app: Applic
         let started = start_at(&app, &organization, &person, "https://github.example.com").await;
         come_back(&app, &started, &organization, &person, &code_for(&started))
             .await
-            .assert_redirect_to("/integrations")
+            .assert_redirect_to(page_of(&organization))
             .assert_session_has("problem", says);
         assert_eq!(setups().await?, 0);
     }
@@ -835,7 +835,7 @@ async fn an_app_waits_while_its_github_doesnt_answer(app: Application) -> larave
         app.get(installation_path(&organization))
             .acting_as(&person)
             .await
-            .assert_redirect_to("/integrations")
+            .assert_redirect_to(page_of(&organization))
             .assert_session_has(
                 "problem",
                 "github.example.com didn't say where the app is installed. Press \"I already chose them\" in a moment.",

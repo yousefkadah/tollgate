@@ -25,6 +25,7 @@ use laravel::time::ToSpan;
 use serde_json::Value;
 
 use common::member;
+use common::sign_in::page_of;
 
 const GOOD: &str = "a-good-token";
 const KEY: &str = "0123456789abcdef0123456789abcdef";
@@ -930,7 +931,7 @@ async fn a_service_is_connected_by_allowing_it_there(app: Application) -> larave
 
         come_back(&app, &started, &person, &format!("code=the-code&state={state}"))
             .await
-            .assert_redirect_to("/integrations")
+            .assert_redirect_to(page_of(&organization))
             .assert_session_has("status", format!("{} is connected.", provider.label()));
         let kept = stored(&organization, provider).await?.unwrap();
         assert_eq!(kept.settings["who"], json!(who));
@@ -1032,7 +1033,7 @@ async fn only_the_answer_to_ones_own_sign_in_counts(app: Application) -> laravel
         let state = query(answer["url"].as_str().unwrap(), "state");
         come_back(&app, &started, &person, &format!("{given}&state={state}"))
             .await
-            .assert_redirect_to("/integrations")
+            .assert_redirect_to(page_of(&organization))
             .assert_dont_see("secret-in-a-body");
     }
     // And one that took more than an hour.

@@ -51,7 +51,7 @@ export default function Connected({
         <li
             // Where a project's page leads to. A code host can be connected several times.
             id={isSource(provider) ? provider : undefined}
-            className={`scroll-mt-20 rounded-2xl border border-l-8 bg-white p-5 shadow-sm lg:scroll-mt-6 ${problem ? 'border-stop' : 'border-sign'}`}
+            className={`rounded-2xl border border-l-8 bg-white p-5 shadow-sm ${problem ? 'border-stop' : 'border-sign'}`}
         >
             <div className="flex flex-wrap items-start gap-4">
                 <span className="relative">

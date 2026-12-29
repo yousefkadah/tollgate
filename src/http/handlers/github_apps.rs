@@ -82,7 +82,7 @@ pub async fn show(
     request: Request,
 ) -> laravel::Result<Redirect> {
     user.authorize(IntegrationPolicy::manage, &organization).await?;
-    let back = Redirect::route(integrations::index, ());
+    let back = integrations::back_to(&organization);
     let asked = unfinished::find::<Asked>(KIND, &user).await?.filter(|asked| {
         asked
             .attempt
