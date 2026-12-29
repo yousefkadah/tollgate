@@ -349,7 +349,7 @@ Pasting tokens is the slowest and riskiest part of the setup. V10 connects a ser
 - [x] A project on GitHub is picked from the repositories the connection reaches, with its branch filled in (0062)
 - [x] Tollgate looks inside a repository on GitHub before adding it, as in a folder, so the check and the protected paths fit what is there. The live run showed why: the form suggested `tests/**` for a repository whose tests are in `test/` (0062)
 - [x] The one click tried with the real GitHub, from a Tollgate on `localhost`: it made the app, handed over the key and came back connected (2026-12-21)
-- [ ] One click for GitLab and Azure DevOps, with no setup first, as Sentry and Linear have it (V44). Connecting by going there is built (V14); the owner has to register Tollgate once with each, and add the public IDs to `BUILT_IN`
+- [ ] One click for Azure DevOps, with no setup first, as Sentry, GitLab and Linear have it (V44). Connecting by going there is built (V14); the owner has to register Tollgate once at Microsoft, and add the public ID to `BUILT_IN`
 
 Acceptance tests:
 
@@ -982,14 +982,15 @@ The owner asked that nobody has to log in somewhere, make a token and copy it. A
 - [x] PagerDuty connects by allowing it there, once Tollgate is registered there
 - [x] The Integrations page says before a press whether it goes straight there, needs something set up once, or takes a token. The token stays, one press further away
 - [x] Sentry connects with one press for everyone, since its owner registered Tollgate there (2026-12-28). On a computer of one's own it sends people back, and elsewhere they allow a code
-- [x] Linear connects with one press at Tollgate's usual address, since its owner registered Tollgate there (2026-12-29, 0121)
+- [x] Linear connects with one press at Tollgate's usual address, and GitLab on any port of one's own computer, since its owner registered Tollgate there (2026-12-29 and 30, 0121)
 - [x] Someone in several Sentry organizations, or with several Jira sites, is asked which one Tollgate may use
 - [x] Bitbucket and Slack connect with one press on a computer of one's own, by way of a small server that keeps the secrets they insist on (0118). On a server they do with apps of its own
 - [x] Everything there is to hear about can be switched on at once. The Notifications page refused more than five of the eight
 - [x] Each server sends people back to a page of its own, so none is handed another's answer (0119)
 - [x] The small server online, with Tollgate registered at Bitbucket and Slack and its address in `secret_app::SERVER` (2026-12-30, 0122)
 - [x] Bitbucket asks again who allowed Tollgate before, and the small server has it do so every time
-- [ ] Tollgate registered once by its owner at GitLab and PagerDuty, each with its own page (0119), so that one press is enough there for everyone
+- [ ] Tollgate registered once by its owner at PagerDuty, with a page of its own (0119), so that one press is enough there for everyone
+- [ ] GitLab asked for no more than Tollgate uses, once it lets apps have fine-grained permissions (0121)
 - [ ] Tollgate's app at Sentry told its own page, before the next release
 - [ ] Azure DevOps and Teams without anything to set up or paste
 - [ ] Figma, if Tollgate should read sketches there: it insists on a secret too, so it would need the small server

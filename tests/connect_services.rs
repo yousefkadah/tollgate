@@ -1230,8 +1230,8 @@ async fn a_service_without_tollgates_app_says_so(app: Application) -> laravel::R
     let (organization, person) = alone().await?;
     let services = SignIns::new();
     for (provider, url, client_id, field) in [
-        ("gitlab", None, None, "client_id"),
-        ("gitlab", None, Some("not an id"), "client_id"),
+        ("linear", None, None, "client_id"),
+        ("linear", None, Some("not an id"), "client_id"),
         ("gitlab", Some("http://gitlab.example.com"), Some("app-id"), "url"),
         ("azure_devops", None, Some("app-id"), "url"),
         ("pagerduty", None, None, "client_id"),

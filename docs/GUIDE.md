@@ -340,14 +340,16 @@ Approving stays yours. Shipping a change with nobody approving it is not part of
 On the **Integrations** page, press **Connect GitHub**. GitHub makes a private app for you with only the permissions Tollgate uses, you choose the repositories, and GitHub sends you back. There is no token to copy, and you can take it back on GitHub at any time.
 
 - **Your company's own GitHub** works the same way (*next release*): press **We have our own GitHub server** and give its address, also one that ends in `ghe.com`.
-- **Jira, Linear, Sentry, Datadog and Bitbucket** need one press (*next release*): allow Tollgate there, and you come back connected. For Datadog you first press the address you use. If you have several Jira sites, or are in several Sentry organizations or Bitbucket workspaces, Tollgate then asks which one it may use. What is connected stays where it is until you press another one.
-- **GitLab, Azure DevOps** and (*next release*) **PagerDuty** connect the same way, and so does a Sentry server of your own. The first time, the page walks you through telling the service about your Tollgate. Linear needs that too if your Tollgate isn't on port 8000 of your own computer.
+- **Jira, GitLab, Linear, Sentry, Datadog and Bitbucket** need one press (*next release*): allow Tollgate there, and you come back connected. For Datadog you first press the address you use. If you have several Jira sites, or are in several Sentry organizations or Bitbucket workspaces, Tollgate then asks which one it may use. What is connected stays where it is until you press another one.
+- **Azure DevOps** and (*next release*) **PagerDuty** connect the same way, and so does a GitLab or Sentry server of your own. The first time, the page walks you through telling the service about your Tollgate. Linear needs that too if your Tollgate isn't on port 8000 of your own computer, and GitLab if it runs on a server.
 - **A Jira server of your own** and Datadog's sites for governments take a token. The page opens the right form there. A token works for the others too.
 - **Several accounts of one code host** can be connected side by side, such as your own GitHub and your company's. Each project uses its own.
 
 Jira is connected through Atlassian's server for AI tools, which your company's Atlassian administrator can switch off. Then press **Another way** and use a token.
 
-Bitbucket lets only an app with a secret sign people in, and Tollgate has none, because everyone can read its code. So on your own computer that sign-in goes through [Tollgate's sign-in server](https://github.com/yousefkadah/tollgate/tree/main/sign-in-server). It adds the secret, keeps nothing and never sees your code. Allow Tollgate at Bitbucket only when you have just pressed **Connect** here. If you would rather do without that server, use a token.
+Bitbucket lets only an app with a secret sign people in, and Tollgate has none, because everyone can read its code. So on your own computer that sign-in goes through [Tollgate's sign-in server](https://github.com/yousefkadah/tollgate/tree/main/sign-in-server). It adds the secret, keeps nothing and never sees your code. If you would rather do without that server, use a token.
+
+Allow Tollgate at a service only when you have just pressed **Connect** here. Its name there is for every Tollgate, so a link or a code that somebody sends you could let theirs in.
 
 If your Tollgate runs on a server, [its guide](SERVER.md#connecting-your-services) says what Jira, Bitbucket and Slack need there once.
 
