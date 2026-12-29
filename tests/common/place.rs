@@ -11,11 +11,30 @@ use super::unique_dir;
 
 pub const KEY: &str = "base64:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
 
-/// A Tollgate of its own: a database, a work folder and a key. All of it goes with it.
+/// A Tollgate of its own: a database, a work folder and a key. All of it goes with it, also
+/// when its test fails.
 pub struct Place {
     pub app: Application,
     pub url: String,
     pub work: PathBuf,
+    /// Last, so that the app has let go of both by then.
+    _left: Left,
+}
+
+/// What a [`Place`] has outside the test.
+struct Left {
+    url: String,
+    work: PathBuf,
+}
+
+impl Drop for Left {
+    fn drop(&mut self) {
+        if self.url.starts_with("postgres") {
+            let name = self.url.rsplit('/').next().unwrap();
+            program("dropdb", &std::env::var("DATABASE_URL").unwrap(), name);
+        }
+        let _ = fs::remove_dir_all(&self.work);
+    }
 }
 
 impl Place {
@@ -36,10 +55,15 @@ impl Place {
         } else {
             format!("sqlite://{}?mode=rwc", work.join("tollgate.sqlite").display())
         };
+        let left = Left {
+            url: url.clone(),
+            work: work.clone(),
+        };
         Place {
             app: Place::open(&url, &work, key),
             url,
             work,
+            _left: left,
         }
     }
 
@@ -66,14 +90,8 @@ impl Place {
         Place::open(&self.url, &self.work, KEY)
     }
 
-    pub fn gone(self) {
-        drop(self.app);
-        if self.url.starts_with("postgres") {
-            let name = self.url.rsplit('/').next().unwrap().to_string();
-            program("dropdb", &std::env::var("DATABASE_URL").unwrap(), &name);
-        }
-        fs::remove_dir_all(&self.work).unwrap();
-    }
+    /// Takes all of it away before the test goes on.
+    pub fn gone(self) {}
 }
 
 fn program(name: &str, server: &str, database: &str) {
@@ -86,5 +104,8 @@ fn program(name: &str, server: &str, database: &str) {
 
 pub fn did(command: &mut Command) {
     let done = command.output().unwrap();
-    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    // A test that failed already says why.
+    if !std::thread::panicking() {
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    }
 }

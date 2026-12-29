@@ -124,6 +124,19 @@ impl Terminal {
     }
 }
 
+/// A test that fails leaves no server running.
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        if let Ok(None) = self.program.try_wait() {
+            let group = format!("-{}", self.program.id());
+            let _ = Command::new("sh")
+                .args(["-c", "kill -s KILL -- \"$0\"", &group])
+                .status();
+            let _ = self.program.wait();
+        }
+    }
+}
+
 /// Everything the program and a test agree on: one database, and the folders runs use.
 pub fn shared(place: &Place) -> Vec<(&'static str, String)> {
     let folder = |name: &str| place.work.join(name).display().to_string();
