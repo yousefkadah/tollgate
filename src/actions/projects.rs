@@ -14,16 +14,17 @@ use std::process::Command;
 
 use laravel::model::{create, update};
 use laravel::{db, task};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tollgate_core::sandbox::Image;
 
 use crate::actions::own_computer::word;
 use crate::actions::{journal, rules};
 use crate::integrations::Connection;
 use crate::integrations::code_host::browse;
+use crate::integrations::signals::Place;
 use crate::models::{
-    AgentRun, CheckSpec, CodeHost, Integration, Membership, Organization, Project, ProjectPerson, RuleDocument,
-    RuleLevel, RuleSet, RunStatus, User,
+    AgentRun, CheckSpec, CodeHost, Integration, Membership, Organization, Project, ProjectPerson, Provider,
+    RuleDocument, RuleLevel, RuleSet, RunStatus, User,
 };
 use crate::support::{docker, slug_or};
 
@@ -237,6 +238,63 @@ pub async fn go_through(
         "after": { "account": account.map(Integration::named) },
     });
     record(project, "project.changed", Some(by), said).await
+}
+
+/// What a project hears from about what goes wrong in production, at each service.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Signals {
+    /// The project's slug.
+    pub sentry: Option<String>,
+    /// The service's ID.
+    pub pagerduty: Option<String>,
+    /// What people call it.
+    pub pagerduty_name: Option<String>,
+    /// The tag on the monitors.
+    pub datadog: Option<String>,
+}
+
+impl Signals {
+    pub fn of(project: &Project) -> Signals {
+        Signals {
+            sentry: project.sentry_project.clone(),
+            pagerduty: project.pagerduty_service.clone(),
+            pagerduty_name: project.pagerduty_service_name.clone(),
+            datadog: project.datadog_monitor_tag.clone(),
+        }
+    }
+
+    /// The same with `place` at `service`, or with nothing there.
+    pub fn with(mut self, service: Provider, place: Option<Place>) -> Signals {
+        let (id, name) = place.map(|place| (place.id, place.name)).unzip();
+        match service {
+            Provider::Sentry => self.sentry = id,
+            Provider::Pagerduty => (self.pagerduty, self.pagerduty_name) = (id, name),
+            Provider::Datadog => self.datadog = id,
+            _ => {}
+        }
+        self
+    }
+}
+
+/// Has `project` hear from `signals` and nothing else, and records it as `by`'s doing or,
+/// without one, as whoever runs Tollgate did. Callers check what they were given.
+pub async fn hear_from(project: &mut Project, signals: Signals, by: Option<&User>) -> laravel::Result<()> {
+    let before = Signals::of(project);
+    if before == signals {
+        return Ok(());
+    }
+    db::transaction(async |_tx| {
+        update!(project {
+            sentry_project: signals.sentry.clone(),
+            pagerduty_service: signals.pagerduty.clone(),
+            pagerduty_service_name: signals.pagerduty_name.clone(),
+            datadog_monitor_tag: signals.datadog.clone(),
+        })
+        .await?;
+        let said = serde_json::json!({ "before": before, "after": signals });
+        record(project, "project.changed", by, said).await
+    })
+    .await
 }
 
 /// Why a project can't change as asked, for the field it is about.

@@ -6,7 +6,8 @@
 //! two days ago, another one six days ago under the first one's title, one a person
 //! reported four days ago, and the integration's incident again five days ago under a new
 //! title, and another integration's incident yesterday, still open. Incident `Q11RAISED`,
-//! which isn't listed, was that integration's a month ago.
+//! which isn't listed, was that integration's a month ago. It lists its services on two pages,
+//! and the name of one, `PODD`, hides something.
 
 use std::sync::{Arc, Mutex};
 
@@ -49,6 +50,18 @@ pub fn respond(pagerduty: &PagerDuty, request: &Request) -> FakeResponse {
         incidents.extend([incident(9), incident(8), incident(4), incident(7), incident(10)]);
     }
     match path {
+        "/services" if url.contains("offset=100") => client::response().json(json!({
+            "services": [
+                { "id": SERVICE, "name": "Checkout" },
+                { "id": "not an id", "name": "Odd" },
+                { "id": "PODD", "name": "Check\u{202e}out" },
+            ],
+            "more": false,
+        })),
+        "/services" if url.contains("offset=0") => client::response().json(json!({
+            "services": [{ "id": "PSEARCH", "name": "Search" }],
+            "more": true,
+        })),
         "/services" => client::response().json(json!({ "services": [], "more": false })),
         "/incidents" if url.contains(SERVICE) => client::response().json(json!({
             "incidents": incidents,

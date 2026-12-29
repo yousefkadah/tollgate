@@ -12,17 +12,21 @@ import {
     seenIn,
     signalName,
     sourceName,
+    wayOut,
     whatWasRead,
 } from '../../components/proposals';
-import type { Improvement } from '../../types';
+import type { Blocked, Improvement } from '../../types';
 import { AgentPicker, HiddenText } from '../Runs/Create';
 
 interface Props {
     improvement: Improvement;
     project: { id: number; name: string };
     paths: { level: string; paths: string[] }[];
+    /** Why nobody could write it, if so. It names the rules only for whoever may change them. */
+    blocked: Blocked | null;
     agents: string[];
     canStart: boolean;
+    canDismiss: boolean;
     decidedBy: string | null;
     mergedAt: string | null;
     followUpDays: number;
@@ -63,8 +67,10 @@ export default function Show({
     improvement,
     project,
     paths,
+    blocked,
     agents,
     canStart,
+    canDismiss,
     decidedBy,
     mergedAt,
     followUpDays,
@@ -156,11 +162,29 @@ export default function Show({
                                 </li>
                             ))}
                         </ul>
-                        <p className="flex items-start gap-2 border-t border-rule bg-paper/60 px-4 py-3 text-xs text-muted">
-                            <Icon name="guard" className="mt-px size-4 shrink-0" />
-                            Only paths every level allows, within the rules&apos; own writable paths. Protected paths
-                            stay protected.
-                        </p>
+                        {blocked ? (
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-b-xl border-t border-amber/60 bg-amber/10 px-4 py-3">
+                                <p className="flex min-w-0 flex-1 basis-60 items-start gap-2">
+                                    <Icon name="blocked" className="mt-0.5 size-4 shrink-0" />
+                                    <span>This proposal can’t start yet. {blocked.says}</span>
+                                </p>
+                                {blocked.rule_set !== null && (
+                                    <Link
+                                        href={wayOut(blocked).href}
+                                        className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-sign px-4 font-medium text-white hover:bg-sign-deep"
+                                    >
+                                        <Icon name="rules" />
+                                        {wayOut(blocked).text}
+                                    </Link>
+                                )}
+                            </div>
+                        ) : (
+                            <p className="flex items-start gap-2 border-t border-rule bg-paper/60 px-4 py-3 text-xs text-muted">
+                                <Icon name="guard" className="mt-px size-4 shrink-0" />
+                                Only paths every level allows, within the rules&apos; own writable paths. Protected
+                                paths stay protected.
+                            </p>
+                        )}
                     </div>
                 )}
             </Section>
@@ -207,16 +231,14 @@ export default function Show({
                         </>
                     )}
                 </p>
-            ) : !canStart ? (
-                paths.length > 0 && (
-                    <p className="flex items-center gap-2 rounded-xl border border-rule bg-white p-4 text-sm text-muted">
-                        <Icon name="people" className="size-4 shrink-0" />
-                        Only people who start runs can start or dismiss a proposal.
-                    </p>
-                )
+            ) : !canDismiss ? (
+                <p className="flex items-center gap-2 rounded-xl border border-rule bg-white p-4 text-sm text-muted">
+                    <Icon name="people" className="size-4 shrink-0" />
+                    Only people who start runs can start or dismiss a proposal.
+                </p>
             ) : (
-                canStart && (
-                    <div className="flex flex-wrap items-start gap-4">
+                <div className="flex flex-wrap items-start gap-4">
+                    {canStart && (
                         <Form
                             action={`/improvements/${improvement.id}/run`}
                             method="post"
@@ -258,24 +280,24 @@ export default function Show({
                                 </>
                             )}
                         </Form>
-                        <Form
-                            action={`/improvements/${improvement.id}/dismissal`}
-                            method="post"
-                            className="rounded-xl border border-rule bg-white p-5 shadow-sm"
-                        >
-                            {({ processing }) => (
-                                <button
-                                    type="submit"
-                                    disabled={processing}
-                                    className="flex items-center gap-1.5 rounded-lg border border-rule px-4 py-2 hover:bg-paper disabled:opacity-60"
-                                >
-                                    <Icon name="stop" className="size-4" />
-                                    Dismiss
-                                </button>
-                            )}
-                        </Form>
-                    </div>
-                )
+                    )}
+                    <Form
+                        action={`/improvements/${improvement.id}/dismissal`}
+                        method="post"
+                        className="rounded-xl border border-rule bg-white p-5 shadow-sm"
+                    >
+                        {({ processing }) => (
+                            <button
+                                type="submit"
+                                disabled={processing}
+                                className="flex items-center gap-1.5 rounded-lg border border-rule px-4 py-2 hover:bg-paper disabled:opacity-60"
+                            >
+                                <Icon name="stop" className="size-4" />
+                                Dismiss
+                            </button>
+                        )}
+                    </Form>
+                </div>
             )}
         </Layout>
     );

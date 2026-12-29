@@ -97,12 +97,7 @@ pub async fn uses(organization: &Organization, connected: &[Integration]) -> lar
             accounts::for_ticket(connected, watch.provider, project, &watch.place)
                 .is_ok_and(|read_with| read_with.id == account.id)
         });
-        let signals = match account.provider {
-            Provider::Sentry => project.sentry_project.is_some(),
-            Provider::Pagerduty => project.pagerduty_service.is_some(),
-            Provider::Datadog => project.datadog_monitor_tag.is_some(),
-            _ => false,
-        };
+        let signals = project.hears_from(account.provider).is_some();
         [
             (project.integration_id == Some(account.id), Purpose::Code),
             (tickets, Purpose::Tickets),

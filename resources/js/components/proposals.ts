@@ -1,4 +1,4 @@
-import type { Improvement, ImprovementKind, Provider } from '../types';
+import type { Blocked, Improvement, ImprovementKind, Provider } from '../types';
 
 /** What each kind of proposal adds, as a heading. */
 export const kindLabels: Record<ImprovementKind, string> = {
@@ -13,6 +13,15 @@ export const kindPaths: Record<ImprovementKind, string> = {
     alert: 'alerts',
     doc: 'runbooks',
 };
+
+/** Where someone clears the way for a proposal nobody could write, and what they do there. */
+export function wayOut({ rule_set, tests_only }: Blocked): { href: string; text: string } {
+    if (rule_set === null) return { href: '/rule-sets', text: 'Look at the rules' };
+    const form = `/rule-sets/${rule_set}/versions/create`;
+    return tests_only
+        ? { href: `${form}?turn_on=test_writer`, text: 'Let a test writer in' }
+        : { href: `${form}?from=waiting`, text: 'Change the rules' };
+}
 
 const sources: Partial<Record<Provider, { label: string; signal: string; seen: string; read: string }>> = {
     sentry: {

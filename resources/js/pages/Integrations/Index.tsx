@@ -1,3 +1,4 @@
+import { usePage } from '@inertiajs/react';
 import { Fragment, type ReactNode, useState } from 'react';
 
 import Layout from '../../components/Layout';
@@ -40,10 +41,23 @@ function Tile({
 }) {
     const service = services[provider];
     const { connect, straight, busy, error } = useConnect({ provider, organization, onePress, open });
+    // Where another page sent someone for this one. A visit without a page load has no `:target`.
+    const wanted = usePage().url.split('#')[1] === provider;
     return (
-        <li className="group flex flex-col rounded-2xl border border-dashed border-muted/50 p-4 hover:border-solid hover:border-sign hover:bg-white">
+        <li
+            id={provider}
+            className={`group flex scroll-mt-20 flex-col rounded-2xl border p-4 lg:scroll-mt-6 ${
+                wanted
+                    ? 'border-sign bg-white shadow-sm'
+                    : 'border-dashed border-muted/50 hover:border-solid hover:border-sign hover:bg-white'
+            }`}
+        >
             <div className="flex items-start gap-3">
-                <span className="opacity-50 grayscale group-hover:opacity-100 group-hover:grayscale-0">
+                <span
+                    className={
+                        wanted ? undefined : 'opacity-50 grayscale group-hover:opacity-100 group-hover:grayscale-0'
+                    }
+                >
                     <Logo service={provider} name={service.name} size="size-11" />
                 </span>
                 <div className="min-w-0 flex-1">
@@ -80,7 +94,11 @@ function Tile({
                     type="button"
                     onClick={() => void connect()}
                     disabled={busy}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-sign bg-white px-4 py-1.5 text-sm font-medium text-sign hover:bg-sign hover:text-white disabled:opacity-60"
+                    className={`inline-flex items-center gap-1.5 rounded-lg border border-sign px-4 py-1.5 text-sm font-medium disabled:opacity-60 ${
+                        wanted
+                            ? 'bg-sign text-white hover:bg-sign-deep'
+                            : 'bg-white text-sign hover:bg-sign hover:text-white'
+                    }`}
                 >
                     {busy ? 'Opening…' : 'Connect'}
                     <span className="sr-only"> {service.name}</span>
@@ -132,7 +150,10 @@ export default function Index({
     comes_back_to: Record<string, string>;
 }) {
     const draft = useDraft('integration');
-    const [chosen, setChosen] = useState(draft?.organization_id ?? question?.organization_id ?? organizations[0]?.id);
+    // Another page may send someone here for one of them.
+    const wanted = Number(new URLSearchParams(usePage().url.split(/[?#]/)[1]).get('organization'));
+    const named = organizations.find(({ id }) => id === wanted) ?? organizations[0];
+    const [chosen, setChosen] = useState(draft?.organization_id ?? question?.organization_id ?? named?.id);
     // GitHub needs no form filled in.
     const oneClick = draft?.fields.provider === 'github';
     const server = oneClick ? draft?.fields.url : undefined;

@@ -10,6 +10,8 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 - **Jira, Sentry and Datadog connect with one press.** Tollgate opens them, you allow it there, and you come back connected. There is no token to make or copy, and nothing to set up first. For Datadog you press the address you use. On a server, Sentry shows a short code to allow instead of sending you back.
 - **Bitbucket and Slack do too, on your own computer.** At Slack you choose the channel, for yourself or for your team, instead of pasting its address. Both let only an app with a secret sign people in, so this goes through [a small server of ours](https://github.com/yousefkadah/tollgate/tree/main/sign-in-server) that keeps the secret. It stores nothing, and your code and your messages never pass through it. Whoever runs Tollgate as a server registers apps of their own once.
+- **Then press which Sentry project is yours.** The project's page lists what Sentry, PagerDuty or Datadog has, with the one called like your project on top. It used to take a command with the right ID. The page shows what is still missing before Tollgate proposes anything, and one button for the next step. If your rules don't ask for it yet, that button turns it on in them, for you to look at and approve. **Look now** reads at once instead of within the hour, and a look that failed is now said there.
+- **If your rules ask for a proposal that nobody could write, the page says so.** Rules can ask for a regression test and protect every test. An agent then worked for nothing, because its change was refused. Now the project's page and the proposal name the rules that are in the way and lead to them, and such a proposal can't start before they change.
 - **If you have several Jira sites, or are in several Sentry organizations or Bitbucket workspaces, Tollgate asks which one it may use,** and connects nothing before you say so. A service that is connected never moves to another one by itself, also not when you sign in with the wrong account. Until now, someone in several Sentry organizations couldn't connect it without a token.
 - **Your company's own GitHub connects like github.com does:** a GitHub Enterprise server, or an address that ends in `ghe.com`. It used to take a token.
 - **PagerDuty connects by allowing it there** too, once somebody has told it about your Tollgate. The page says how. Whether your account is in the EU, it finds out by itself.
@@ -73,13 +75,17 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - What an AI writes is laid out for reading, with its titles, lists and code. Nothing in it can be clicked, and hidden characters show.
 - The list of runs counts a run that waits for you to start your Claude Code under "Waiting for a person". It used to say "In progress".
 - For development without a sandbox: a check that takes too long now ends with everything it started, on Ubuntu 24.04 too.
-- The database gets new tables, so run `./tollgate migrate` when you upgrade.
+- A button that turns something on in your rules goes on from a version that still waits for approval, so approving one doesn't take back the other. You can start from the version in force instead.
+- The database gets new tables and columns, so run `./tollgate migrate` when you upgrade.
 
 **Fixed**
 
 - **Connecting GitHub or another service no longer gets lost on the way.** Now and then you came back from there and were told to start again, because a page that asked for news at the same moment had wiped out what you had started.
 - **A connection you make again stays as you made it,** also if Tollgate was just renewing the old one.
 - **The Notifications page saves what you choose.** It refused more than five of the eight kinds of events for email, Slack or Teams, and didn't say so. All eight are on for email at first, so nobody could change anything there before switching three off. Shared channels had the same limit.
+- **"Let a test writer in" opens only tests.** If your rules protected a whole app with its tests, the change it filled in would have opened all of it to the test writer. Now it names that path, and you decide what in there stays protected.
+- **Two weeks after a merge, Tollgate asks the PagerDuty service or Datadog tag the proposal came from.** If the project had another one by then, it asked that one.
+- One error that Sentry couldn't show kept the ones after it from being proposed. Of Datadog's monitors with a tag, Tollgate read the first 100, and now reads 1,000. With pasted Datadog keys it follows no redirect.
 - **The hint for Microsoft Teams names the way that works.** Microsoft switched off the old incoming webhooks in May 2026. The addresses Teams' own Workflows give out work, as before.
 
 ## 1.3.0 (December 2026)

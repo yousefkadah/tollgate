@@ -9,7 +9,7 @@ use tollgate_core::rules::DataClass;
 use tollgate_core::solo::Source;
 
 use crate::models::organization::{access, access_in};
-use crate::models::{Membership, Organization, Role, User};
+use crate::models::{Membership, Organization, Provider, Role, User};
 
 /// A repository Tollgate runs agents on.
 #[model]
@@ -40,6 +40,8 @@ pub struct Project {
     /// The ID of the PagerDuty service whose resolved incidents Tollgate reads to propose
     /// alerts and runbooks.
     pub pagerduty_service: Option<String>,
+    /// What that service is called, where a person chose it from PagerDuty's own list.
+    pub pagerduty_service_name: Option<String>,
     /// The tag, such as `service:api`, that marks the project's Datadog monitors, which
     /// Tollgate reads to propose runbooks for those that fired.
     pub datadog_monitor_tag: Option<String>,
@@ -57,6 +59,16 @@ pub struct Project {
 }
 
 impl Project {
+    /// What it hears from at `service` about what goes wrong in production, if anything.
+    pub fn hears_from(&self, service: Provider) -> Option<&str> {
+        match service {
+            Provider::Sentry => self.sentry_project.as_deref(),
+            Provider::Pagerduty => self.pagerduty_service.as_deref(),
+            Provider::Datadog => self.datadog_monitor_tag.as_deref(),
+            _ => None,
+        }
+    }
+
     /// Every project nobody removed.
     pub fn kept() -> Builder<Project> {
         Project::query().filter(Project::removed_at.is_null())
@@ -225,6 +237,12 @@ impl ProjectPolicy {
             Ok(()) => Access::allow(),
             Err(refusal) => Access::deny(refusal.to_string()),
         })
+    }
+
+    /// The account its code goes through and what it hears from in production are for whoever
+    /// connects the organization's services.
+    pub async fn connect(user: &User, project: &Project) -> laravel::Result<Access> {
+        access(user, project.organization_id, Role::manages_integrations).await
     }
 
     /// Removing a project, or bringing it back, changes nothing about how its changes are

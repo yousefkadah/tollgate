@@ -69,6 +69,10 @@ describe('what someone did', () => {
         expect(says(entry('project.changed', { before: from, after: { ...from, name: 'Store' } })).text).toBe(
             'changed its name',
         );
+        const hears = { sentry: null, pagerduty: null, datadog: 'service:shop' };
+        expect(says(entry('project.changed', { before: hears, after: { ...hears, sentry: 'shop' } })).text).toBe(
+            'changed what it hears from Sentry',
+        );
     });
 
     it('says a new kind by its own name', () => {

@@ -109,6 +109,11 @@ async fn started(
         kind,
         provider,
         external_id,
+        place: match provider {
+            Provider::Pagerduty => Some(pagerduty::SERVICE),
+            Provider::Datadog => Some(datadog::TAG),
+            _ => None,
+        },
         reference: external_id,
         url: "",
         title: format!("Signal {external_id}"),
@@ -120,6 +125,39 @@ async fn started(
         decided_by_id: Some(watched.engineer.id),
     })
     .await
+}
+
+/// By the time a change is two weeks old, its project may hear from somewhere else or from
+/// nothing. What is asked about is where the signal came from.
+#[laravel::test(app = common::app)]
+async fn a_follow_up_asks_where_the_signal_came_from(_app: Application) -> laravel::Result<()> {
+    use ImprovementKind::{Alert, Doc};
+
+    let mut scratch = Scratch::new();
+    let (pager, dog) = (PagerDuty::default(), Datadog::default());
+    let _http = signals::fake(Sentry::default(), pager.clone(), dog.clone());
+    let mut watched = watched(&mut scratch).await?;
+    let delivered = RunStatus::Delivered;
+    started(&watched, Alert, Provider::Pagerduty, "Q1PERSON", Some(15), delivered).await?;
+    started(&watched, Doc, Provider::Datadog, "502", Some(15), delivered).await?;
+    // Nobody wrote down where this one came from, which was before Tollgate did.
+    let mut older = started(&watched, Alert, Provider::Pagerduty, "Q2RAISED", Some(15), delivered).await?;
+    update!(older { place: None::<String> }).await?;
+    update!(watched.project {
+        pagerduty_service: None,
+        datadog_monitor_tag: Some("service:elsewhere".to_string()),
+    })
+    .await?;
+
+    let checked = improvements::follow_up().await?;
+    assert_eq!(checked.followed_up, 2, "{:?}", checked.failed);
+    assert_eq!(checked.failed.len(), 1);
+    assert!(checked.failed[0].contains("Q2RAISED"), "{:?}", checked.failed);
+    let asked = |requests: Vec<String>, place: &str| requests.iter().any(|url| url.contains(place));
+    assert!(asked(pager.requested(), pagerduty::SERVICE));
+    assert!(asked(dog.requested(), "checkout"));
+    assert!(!asked(dog.requested(), "elsewhere"));
+    Ok(())
 }
 
 async fn reload(improvement: &Improvement) -> laravel::Result<Improvement> {

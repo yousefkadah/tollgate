@@ -79,6 +79,9 @@ const parts: Record<string, string> = {
     default_branch: 'the branch runs start from',
     image: 'the image it runs in',
     account: 'the account its code goes through',
+    sentry: 'what it hears from Sentry',
+    pagerduty: 'what it hears from PagerDuty',
+    datadog: 'what it hears from Datadog',
 };
 
 const ways: Record<string, string> = {

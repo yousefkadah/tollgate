@@ -138,17 +138,18 @@ impl TestPlaces {
         }
     }
 
-    /// `scope` for an agent that writes code: every place for tests is protected from it.
+    /// `scope` for an agent that writes code: every place for tests is protected from it, by
+    /// the [`label`] of the level that names it.
     pub fn coder(&self, scope: &EffectiveScope) -> EffectiveScope {
         self.levels.iter().fold(scope.clone(), |scope, (level, patterns)| {
-            scope.protecting(&format!("{level} tests"), patterns)
+            scope.protecting(&label(level), patterns)
         })
     }
 
     /// `scope` for a test writer: it may change nothing but tests.
     pub fn writer(&self, scope: &EffectiveScope) -> EffectiveScope {
         self.levels.iter().fold(scope.clone(), |scope, (level, patterns)| {
-            scope.narrowed(&format!("{level} tests"), patterns.clone())
+            scope.narrowed(&label(level), patterns.clone())
         })
     }
 
@@ -177,40 +178,62 @@ impl TestPlaces {
         }
     }
 
-    /// The protected paths of `scope` that keep a test writer from where the tests are. Each
-    /// is a rule a chief engineer could turn into a place for tests.
+    /// The protected paths of `scope` that keep a test writer from where the tests are, if they
+    /// hold nothing else. Each is a rule a chief engineer could turn into a place for tests.
+    /// Where one holds more, that would open all of it, so then there are none.
     pub fn closed<'a>(&self, scope: &'a EffectiveScope) -> Vec<&'a str> {
+        let closing = self.closing(scope);
+        match closing.iter().all(|pattern| self.only_tests(pattern)) {
+            true => closing.into_iter().map(Pattern::as_str).collect(),
+            false => Vec::new(),
+        }
+    }
+
+    /// The protected paths of `scope` that keep a test writer from where the tests are.
+    fn closing<'a>(&self, scope: &'a EffectiveScope) -> Vec<&'a Pattern> {
         let protected = scope
             .protected()
             .map(|(_, pattern)| pattern)
             .filter(|pattern| !ALWAYS_PROTECTED.contains(&pattern.as_str()));
-        let mut closed: Vec<&str> = match self.named {
-            false => protected
-                .filter(|pattern| closes(pattern))
-                .map(Pattern::as_str)
-                .collect(),
+        let mut closing: Vec<&Pattern> = match self.named {
+            false => protected.filter(|pattern| closes(pattern)).collect(),
             true if self.has_room(scope) => Vec::new(),
             true => {
-                let examples: Vec<String> = self.examples(scope).filter(|path| self.opens(path)).collect();
+                let open = self.open();
+                let places: Vec<&Pattern> = self.patterns().filter(|place| open.contains(&place.as_str())).collect();
                 protected
-                    .filter(|pattern| examples.iter().any(|path| pattern.matches_any_case(path)))
-                    .map(Pattern::as_str)
+                    .filter(|pattern| places.iter().any(|place| pattern.covers(place)))
                     .collect()
             }
         };
-        closed.sort_unstable();
-        closed.dedup();
-        closed
+        closing.sort_unstable_by(|one, other| one.as_str().cmp(other.as_str()));
+        closing.dedup();
+        closing
+    }
+
+    /// Whether all that `pattern` matches is a test, by these places or by the usual ones.
+    fn only_tests(&self, pattern: &Pattern) -> bool {
+        let within = |places: &TestPlaces| places.patterns().any(|place| place.covers(pattern));
+        within(self) || TestPlaces::resolve(&[]).is_ok_and(|usual| within(&usual))
     }
 
     /// Why a run under `scope` can't have a test writer, if it can't: the rules leave it
     /// nowhere to write, or the project's own tests are out of its reach.
     pub fn refusal(&self, scope: &EffectiveScope) -> Option<String> {
-        let closed = self.closed(scope);
-        if !closed.is_empty() {
+        let closing = self.closing(scope);
+        let named = |patterns: &[&Pattern]| patterns.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(", ");
+        let (tests, broad): (Vec<&Pattern>, Vec<&Pattern>) =
+            closing.into_iter().partition(|pattern| self.only_tests(pattern));
+        if !broad.is_empty() {
+            return Some(format!(
+                "The rules protect {} from every agent, the test writer too, and that holds more than tests. A chief engineer has to say what in there stays protected.",
+                named(&broad)
+            ));
+        }
+        if !tests.is_empty() {
             return Some(format!(
                 "The rules protect {} from every agent, the test writer too. A chief engineer can make it a place for tests instead, which only a test writer may change.",
-                closed.join(", ")
+                named(&tests)
             ));
         }
         (!self.has_room(scope)).then(|| {
@@ -226,25 +249,13 @@ impl TestPlaces {
     }
 
     fn has_room(&self, scope: &EffectiveScope) -> bool {
-        let writer = self.writer(scope);
-        self.examples(scope).any(|path| writer.denial(&path).is_none())
+        self.writer(scope).closed_to(self.patterns()).is_empty()
     }
+}
 
-    /// A path for each pattern of the places and of what `scope` leaves writable, and for each
-    /// folder of one with the file name of another. One that a test writer may write proves
-    /// that there is room.
-    fn examples(&self, scope: &EffectiveScope) -> impl Iterator<Item = String> + use<> {
-        let writable = scope.writable().flatten().map(Pattern::as_str);
-        let named: Vec<String> = self.all().into_iter().chain(writable).map(example).collect();
-        let split = |path: &String| match path.rsplit_once('/') {
-            Some((folder, name)) => (format!("{folder}/"), name.to_string()),
-            None => (String::new(), path.clone()),
-        };
-        let (folders, names): (Vec<String>, Vec<String>) = named.iter().map(split).unzip();
-        folders
-            .into_iter()
-            .flat_map(move |folder| names.clone().into_iter().map(move |name| format!("{folder}{name}")))
-    }
+/// What a refusal calls the places for tests that `level` names.
+pub fn label(level: &str) -> String {
+    format!("{level} tests")
 }
 
 /// Whether the rules ask for a test writer in every run that makes a change. Any level that

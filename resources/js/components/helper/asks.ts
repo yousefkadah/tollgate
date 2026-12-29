@@ -79,7 +79,13 @@ const pages: Record<string, (props: Record<string, unknown>) => Ask[]> = {
         { says: 'What does each project still need?' },
     ],
     'Projects/Create': () => [{ says: 'What makes a good check?' }, { says: 'What should no agent touch?' }],
-    'Projects/Edit': () => [{ says: 'What happens to runs when I change this?' }],
+    'Projects/Edit': () => [
+        { says: 'What happens to runs when I change this?' },
+        {
+            says: 'What comes of Sentry here?',
+            typed: 'What does Tollgate propose from Sentry, PagerDuty or Datadog, and what does a project need for it?',
+        },
+    ],
     'People/Index': () => [
         { says: 'Which role should someone get?', typed: 'Which role should I give someone who joins?' },
         { says: 'When does it take two people?', typed: 'What takes a second person’s word here, and why?' },

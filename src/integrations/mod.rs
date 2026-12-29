@@ -20,6 +20,7 @@ pub mod repository;
 pub mod secret_app;
 pub mod sentry;
 pub mod sign_in;
+pub mod signals;
 pub mod tickets;
 
 use base64::Engine;
@@ -171,13 +172,17 @@ impl Connection {
                 }
             }
             Provider::Datadog if self.signed_in => request.token(token),
-            // An API key and an application key, stored together as `api:application`.
-            Provider::Datadog => match token.split_once(':') {
-                Some((api_key, application_key)) => request
-                    .header("dd-api-key", api_key)
-                    .header("dd-application-key", application_key),
-                None => request.header("dd-api-key", token.as_str()),
-            },
+            // An API key and an application key, stored together as `api:application`. Unlike
+            // the usual header, theirs would go along to wherever an answer points.
+            Provider::Datadog => {
+                let request = request.configure_transport(no_redirects);
+                match token.split_once(':') {
+                    Some((api_key, application_key)) => request
+                        .header("dd-api-key", api_key)
+                        .header("dd-application-key", application_key),
+                    None => request.header("dd-api-key", token.as_str()),
+                }
+            }
             Provider::Jira => match &self.email {
                 Some(email) => request.basic_auth(email, token),
                 None => request.token(token),
@@ -191,12 +196,8 @@ impl Connection {
 
     /// What the service lists at `path` for the person who just signed in.
     async fn listed(&self, path: &str) -> Result<Value, Refusal> {
-        let response = self.api().get(path).await.map_err(|_| Refusal::Unanswered)?;
-        match response.status().as_u16() {
-            200 => response.json().map_err(|_| Refusal::Unanswered),
-            401 | 403 => Err(Refusal::NotAllowed),
-            _ => Err(Refusal::Unanswered),
-        }
+        let response = allowed(self.api().get(path).await)?;
+        response.json().map_err(|_| Refusal::Unanswered)
     }
 
     /// The `Authorization` header Git sends when fetching, if there is a token.
@@ -271,6 +272,16 @@ impl CodeHost {
             CodeHost::AzureDevops => Some(Provider::AzureDevops),
             CodeHost::Bitbucket => Some(Provider::Bitbucket),
         }
+    }
+}
+
+/// What a service answered to someone who wants to choose from it, if it lets them.
+fn allowed(answered: Result<Response, client::Error>) -> Result<Response, Refusal> {
+    let response = answered.map_err(|_| Refusal::Unanswered)?;
+    match response.status().as_u16() {
+        200 => Ok(response),
+        401 | 403 => Err(Refusal::NotAllowed),
+        _ => Err(Refusal::Unanswered),
     }
 }
 

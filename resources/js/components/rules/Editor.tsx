@@ -29,13 +29,14 @@ import {
     inputClass,
     selectClass,
 } from './fields';
+import type { Source } from '../projects/hears';
 import { Pair } from '../teams/Pair';
 import { OWN_COMPUTER, agentLabels, commandText, dataClassLabels, roleLabels, sandboxLabels } from './summary';
 
-/** Each kind of proposal, as the rules name it and the form offers it. */
 /** The agents Tollgate runs by itself: only these can review a change or be a challenger. */
 const sandboxed = (agents: string[]) => agents.filter((agent) => agent !== OWN_COMPUTER);
 
+/** Each kind of proposal, as the rules name it and the form offers it. */
 const proposalKinds: {
     key: keyof ImprovementsDocument;
     noun: string;
@@ -48,7 +49,7 @@ const proposalKinds: {
         key: 'tests',
         noun: 'test proposals',
         label: 'Propose regression tests for errors Sentry resolved',
-        description: 'Needs a Sentry integration, and each project’s Sentry project set.',
+        description: 'Needs Sentry connected, and each project’s own Sentry project chosen on its page.',
         where: 'Tests may be written to',
         suggestions: ['tests/**', 'spec/**'],
     },
@@ -56,7 +57,8 @@ const proposalKinds: {
         key: 'alerts',
         noun: 'alert proposals',
         label: 'Propose alerts for incidents a person reported in PagerDuty',
-        description: 'When someone opened the incident, no alert caught it. Needs a PagerDuty integration and service.',
+        description:
+            'When someone opened the incident, no alert caught it. Needs PagerDuty connected, and the project’s service chosen on its page.',
         where: 'Alerts may be written to',
         suggestions: ['monitoring/**', 'alerts/**', 'terraform/monitors/**'],
     },
@@ -482,6 +484,49 @@ export function openTests(document: RuleDocument, closed: string[]): RuleDocumen
     };
 }
 
+/** The kinds of proposals that what each service saw leads to. */
+const leadsTo: Record<Source, (keyof ImprovementsDocument)[]> = {
+    sentry: ['tests'],
+    pagerduty: ['alerts', 'docs'],
+    datadog: ['docs'],
+};
+
+/** Whether `wide` plainly holds everything at `path`. The server knows it for every pattern. */
+const holds = (wide: string, path: string) =>
+    wide === '**' || wide === path || (wide.endsWith('/**') && path.startsWith(wide.slice(0, -2)));
+
+/**
+ * The same rules asking for what `source` leads to, at the paths it already has or else the usual ones, and
+ * with room for it there. What they protect stays protected, but for `closedTests`.
+ */
+export function askFor(document: RuleDocument, source: Source, closedTests: string[]): RuleDocument {
+    // A regression test can't be written where nobody may write one.
+    const opened = source === 'sentry' ? openTests(document, closedTests) : document;
+    const tests = opened.tests?.paths ?? [];
+    const improvements = { ...opened.improvements };
+    for (const { key, suggestions } of proposalKinds.filter((kind) => leadsTo[source].includes(kind.key))) {
+        const places = key === 'tests' ? tests : [];
+        if (!improvements[key]?.length) improvements[key] = places.length > 0 ? places : suggestions.slice(0, 1);
+    }
+    const asked = { ...opened, improvements };
+    const { writable } = opened;
+    if (!writable) return asked;
+    // Rules that name where agents may work keep them from everywhere else.
+    const outside = leadsTo[source]
+        .flatMap((key) => improvements[key] ?? [])
+        .filter((path) => ![...writable, ...tests].some((wide) => holds(wide, path)));
+    if (outside.length === 0) return asked;
+    return source === 'sentry'
+        ? { ...asked, tests: { ...opened.tests, paths: [...tests, ...outside] } }
+        : { ...asked, writable: [...writable, ...outside] };
+}
+
+/** The protected paths that leave nobody a place for what `source` leads to. */
+export function protectedFrom(document: RuleDocument, source: Source): string[] {
+    const paths = leadsTo[source].flatMap((key) => document.improvements?.[key] ?? []);
+    return document.protected.filter((wide) => paths.some((path) => holds(wide, path)));
+}
+
 type ChallengerChoice = 'none' | 'named' | 'off';
 
 /** A share of build runs as one bar: the challenger's part, then the usual route's. */
@@ -840,7 +885,7 @@ function AgentThatReads({
 const MOST_AGENTS = 8;
 
 /** A few path patterns in a sentence. */
-function PathNames({ paths }: { paths: string[] }) {
+export function PathNames({ paths }: { paths: string[] }) {
     return paths.map((path, index) => (
         <span key={path}>
             {index > 0 && (index === paths.length - 1 ? ' and ' : ', ')}
@@ -1553,7 +1598,11 @@ export default function RulesEditor({ document, onChange, options, closedTests =
                     <Link href="/integrations" className="text-sign hover:underline">
                         integrations page
                     </Link>
-                    , and say which each project reads with <code className="font-mono">tollgate:signals</code>.
+                    , and choose on each{' '}
+                    <Link href="/projects" className="text-sign hover:underline">
+                        project’s page
+                    </Link>{' '}
+                    what it hears from.
                 </p>
             </EditorSection>
         </div>

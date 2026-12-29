@@ -41,8 +41,8 @@ use crate::actions::agents::{Agent, Gateway};
 use crate::actions::checking::{self, Board};
 use crate::actions::rules::Rules;
 use crate::actions::{
-    budgets, claude_sessions, evidence, journal, lessons, notifications, outside_checks, people, reviewers, rules,
-    security, studies, teams,
+    budgets, claude_sessions, evidence, journal, lessons, notifications, outside_checks, people, proposal_rules,
+    reviewers, rules, security, studies, teams,
 };
 use crate::config::tollgate::Tollgate;
 use crate::integrations::code_host::{self, Earlier, Proposal};
@@ -272,6 +272,12 @@ async fn record(
     }
     let levels = rules::in_force(project).await?;
     let mut rules = rules::combine_for(&levels, new.improvement)?;
+    // The gate would refuse whatever it wrote.
+    if let Some(kind) = new.improvement
+        && let Some(blocked) = proposal_rules::in_the_way(&levels, kind)?
+    {
+        return Err(laravel::abort_with(422, blocked.says));
+    }
     rules::narrow_to(&mut rules, studied).await?;
     if !rules.allows_agent(&new.agent) {
         return Err(laravel::abort_with(

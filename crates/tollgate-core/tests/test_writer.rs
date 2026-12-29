@@ -200,6 +200,32 @@ fn a_protected_path_is_kept_from_the_test_writer_too() {
     assert!(places.refusal(&scope_of(&["src/**"], &[])).is_some());
     let apart = TestPlaces::resolve(&[("org", &["tests/**"]), ("repo:shop", &["e2e/**"])]).unwrap();
     assert!(apart.refusal(&anywhere()).is_some());
+    // Tests of every app, and an agent that may change only the apps: neither list is inside
+    // the other, and there is room in both.
+    let everywhere = named(&["**/tests/**"]);
+    assert_eq!(everywhere.refusal(&scope_of(&["apps/**"], &[])), None);
+}
+
+/// Turned into a place for tests, a pattern is no longer protected from a test writer. One that
+/// holds more than tests would open all of that.
+#[test]
+fn only_a_path_that_holds_nothing_but_tests_is_one_to_open() {
+    for broad in ["**", "*", "**/*", "t*"] {
+        let scope = scope_of(&["**"], &[broad, "tests/**"]);
+        for places in [usual(), named(&["tests/**"])] {
+            assert_eq!(places.closed(&scope), Vec::<&str>::new(), "{broad}");
+            let refused = places.refusal(&scope).unwrap();
+            assert!(
+                refused.contains(&format!("protect {broad} from")) && refused.contains("more than tests"),
+                "{broad}: {refused}"
+            );
+        }
+    }
+    // All of an app is protected, its tests as well.
+    let scope = scope_of(&["**"], &["apps/web/**"]);
+    let places = named(&["apps/web/tests/**"]);
+    assert_eq!(places.closed(&scope), Vec::<&str>::new());
+    assert!(places.refusal(&scope).unwrap().contains("apps/web/**"));
 }
 
 #[test]

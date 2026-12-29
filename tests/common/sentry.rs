@@ -1,6 +1,7 @@
 //! A Sentry stand-in for the organization `acme`, whose project `demo-api` resolved two
 //! errors. The latest events carry what a proposal must never read: local variables,
-//! source lines, request data and the user.
+//! source lines, request data and the user. It lists its projects on two pages, and one of
+//! them, `web`, is closed to whoever connected it.
 
 use std::sync::{Arc, Mutex};
 
@@ -15,6 +16,8 @@ pub const TOKEN: &str = "sntrys_test_token";
 pub struct Sentry {
     /// Answer everything with 503.
     pub down: bool,
+    /// Whether the first error's latest event is gone.
+    pub one_gone: bool,
     pub requests: Arc<Mutex<Vec<String>>>,
 }
 
@@ -43,6 +46,8 @@ pub fn respond(sentry: &Sentry, request: &Request) -> FakeResponse {
     let path = url.split('?').next().unwrap_or_default();
     let ok = |value: Value| client::response().json(value);
     match path {
+        "/api/0/organizations/acme/projects/" => projects(&url),
+        "/api/0/projects/acme/web/" => client::response().status(403),
         "/api/0/projects/acme/demo-api/" => ok(json!({ "id": "42", "slug": "demo-api" })),
         "/api/0/organizations/acme/issues/" if url.contains("project=42") => ok(json!([issue(1), issue(2)])),
         // The first error was seen again three days ago; the second not for 20 days.
@@ -52,10 +57,31 @@ pub fn respond(sentry: &Sentry, request: &Request) -> FakeResponse {
         "/api/0/organizations/acme/issues/1002/" => {
             ok(json!({ "id": "1002", "status": "resolved", "lastSeen": ago(20) }))
         }
-        "/api/0/organizations/acme/issues/1001/events/latest/" => ok(event(1)),
+        "/api/0/organizations/acme/issues/1001/events/latest/" if !sentry.one_gone => ok(event(1)),
         "/api/0/organizations/acme/issues/1002/events/latest/" => ok(event(2)),
         _ => client::response().status(404),
     }
+}
+
+/// Sentry names the next page in a header, with an address nobody should follow.
+fn projects(url: &str) -> FakeResponse {
+    let last = url.contains("cursor=100%3A1%3A0") || url.contains("cursor=100:1:0");
+    let listed = match last {
+        false => json!([
+            { "id": "43", "slug": "web", "name": "Web shop", "platform": "javascript-vue" },
+            { "id": "44", "slug": "../demo-api", "name": "Not a slug" },
+        ]),
+        true => json!([{ "id": "42", "slug": "demo-api", "name": "Demo API", "platform": "node" }]),
+    };
+    let page = |rel: &str, results: bool, cursor: &str| {
+        format!("<https://elsewhere.test/?cursor={cursor}>; rel=\"{rel}\"; results=\"{results}\"; cursor=\"{cursor}\"")
+    };
+    let link = format!(
+        "{}, {}",
+        page("previous", last, "100:0:1"),
+        page("next", !last, "100:1:0")
+    );
+    client::response().json(listed).header("link", &link)
 }
 
 fn ago(days: i64) -> String {

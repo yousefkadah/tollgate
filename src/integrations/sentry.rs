@@ -11,13 +11,14 @@ use serde_json::Value;
 use tollgate_core::improvement::{Frame, ProductionError};
 
 use super::mcp::Refusal;
-use super::{Connection, expect_success};
+use super::signals::Place;
+use super::{Connection, allowed, expect_success};
 use crate::models::Provider;
 
 /// How far back resolved errors are read.
 pub const PERIOD: &str = "14d";
 /// The most issues one request asks for.
-const PAGE: &str = "25";
+pub(super) const PAGE: &str = "25";
 
 /// An issue Sentry marked resolved.
 pub struct ResolvedError {
@@ -85,6 +86,51 @@ pub async fn organizations(connection: &Connection) -> Result<Vec<(String, Strin
         .map(|organization| (text(&organization["slug"]), text(&organization["name"])))
         .filter(|(slug, _)| is_slug(slug))
         .collect())
+}
+
+/// Pages of a hundred projects each that are read at most.
+const PROJECT_PAGES: usize = 10;
+
+/// The organization's projects, by name.
+pub async fn projects(connection: &Connection) -> Result<Vec<Place>, Refusal> {
+    let organization = connection.organization.as_deref().ok_or(Refusal::NotAllowed)?;
+    let mut found = Vec::new();
+    let mut cursor = String::new();
+    for _ in 0..PROJECT_PAGES {
+        let mut query = vec![("per_page", "100"), ("collapse", "latestDeploys")];
+        if !cursor.is_empty() {
+            query.push(("cursor", &cursor));
+        }
+        let asked = connection
+            .api()
+            .get("/organizations/{organization}/projects/")
+            .url_parameters([("organization", organization)])
+            .query(query);
+        let response = allowed(asked.await)?;
+        let next = response.header("link").and_then(next_page);
+        let listed: Value = response.json().map_err(|_| Refusal::Unanswered)?;
+        let projects = listed.as_array().ok_or(Refusal::Unanswered)?.iter();
+        found.extend(projects.filter_map(|project| {
+            let slug = text(&project["slug"]);
+            is_slug(&slug).then(|| Place::called(slug, &text(&project["name"])))
+        }));
+        match next {
+            Some(next) => cursor = next,
+            None => break,
+        }
+    }
+    found.sort_by_key(|place| place.name.to_lowercase());
+    Ok(found)
+}
+
+/// Where the next page starts, if there is one. The address beside it isn't read: only the
+/// service that was connected is asked, with its token.
+fn next_page(link: &str) -> Option<String> {
+    let next = link
+        .split(',')
+        .find(|page| page.contains("rel=\"next\"") && page.contains("results=\"true\""))?;
+    let cursor = next.split("cursor=\"").nth(1)?.split('"').next()?;
+    Some(cursor.to_string()).filter(|cursor| !cursor.is_empty())
 }
 
 /// What a proposal may read of `error`: its issue and its latest event's stack.

@@ -3,10 +3,12 @@ use laravel::prelude::*;
 use serde_json::json;
 
 use crate::actions::project_choice::Choice;
-use crate::actions::{improvements, rules};
+use crate::actions::{improvements, proposal_rules, rules};
 use crate::http::handlers::autopilot::startable_agents;
 use crate::integrations::OutcomeState;
-use crate::models::{AgentRun, Improvement, ImprovementPolicy, ImprovementState, Project, User};
+use crate::models::{
+    AgentRun, Improvement, ImprovementPolicy, ImprovementState, Membership, Project, RuleSetPolicy, User,
+};
 
 pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
     let choice = Choice::of(&request, &user).await?;
@@ -47,22 +49,45 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
             })
         })
         .collect();
-    Ok(inertia::render("Improvements/Index", props! { improvements }))
+    // Whether any of these projects' own pages opens for them, where someone says what it hears
+    // from.
+    let memberships = Membership::of(&user).await?;
+    let may_choose = projects.iter().any(|project| {
+        memberships
+            .iter()
+            .any(|member| member.organization_id == project.organization_id && member.role.proposes_rules())
+    });
+    Ok(inertia::render(
+        "Improvements/Index",
+        props! { improvements, mayChoose => may_choose },
+    ))
 }
 
 pub async fn show(Authenticated(user): Authenticated<User>, improvement: Improvement) -> laravel::Result<Page> {
     user.authorize(ImprovementPolicy::view, &improvement).await?;
     let project = Project::find_or_fail(improvement.project_id).await?;
-    let rules = rules::combine(&rules::in_force(&project).await?)?;
+    let levels = rules::in_force(&project).await?;
+    let rules = rules::combine(&levels)?;
     let paths: Vec<_> = rules
         .improvement_paths(improvement.kind)
         .iter()
         .map(|(level, paths)| json!({ "level": level, "paths": paths }))
         .collect();
     let agents = startable_agents(&project, &rules);
-    let can_start = improvement.state == ImprovementState::Proposed
-        && !paths.is_empty()
-        && user.can(ImprovementPolicy::decide, &improvement).await?;
+    let undecided = improvement.state == ImprovementState::Proposed;
+    let mut blocked = match undecided && !paths.is_empty() {
+        true => proposal_rules::in_the_way(&levels, improvement.kind)?,
+        false => None,
+    };
+    let can_dismiss = undecided && user.can(ImprovementPolicy::decide, &improvement).await?;
+    let can_start = can_dismiss && !paths.is_empty() && blocked.is_none();
+    // Only whoever may change the rules is led to them.
+    if let Some(blocked) = &mut blocked
+        && let Some((set, _)) = levels.iter().find(|(set, _)| Some(set.id) == blocked.rule_set)
+        && !user.can(RuleSetPolicy::propose, set).await?
+    {
+        blocked.rule_set = None;
+    }
     let decided_by = match improvement.decided_by_id {
         Some(id) => User::find(id).await?.map(|user| user.name),
         None => None,
@@ -80,8 +105,10 @@ pub async fn show(Authenticated(user): Authenticated<User>, improvement: Improve
             improvement,
             project => json!({ "id": project.id, "name": project.name }),
             paths,
+            blocked,
             agents,
             canStart => can_start,
+            canDismiss => can_dismiss,
             decidedBy => decided_by,
             mergedAt => merged_at,
             followUpDays => improvements::FOLLOW_UP_DAYS,

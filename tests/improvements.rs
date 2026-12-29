@@ -10,9 +10,10 @@ use std::fs;
 
 use app::actions::{improvements, rules, runs, tokens};
 use app::integrations::Connection;
+use app::integrations::signals::lately;
 use app::models::{
     AgentRun, CheckSpec, Improvement, ImprovementKind, ImprovementState, ImprovementsDocument, Integration,
-    Organization, Project, Provider, Role, RuleDocument, RunMode, RunStatus, Scope, User,
+    Organization, Project, Provider, Role, RuleDocument, RuleSet, RuleVersion, RunMode, RunStatus, Scope, User,
 };
 use app::workflows::RunAgent;
 use laravel::http::client;
@@ -494,6 +495,11 @@ async fn incidents_and_monitors_become_alerts_and_runbooks_once_where_the_rules_
     let references: Vec<&str> = found.iter().map(|found| found.reference.as_str()).collect();
     assert_eq!(references, ["#101", "#102", "501", "505"]);
 
+    // A follow-up asks where it came from, wherever the project hears from by then.
+    let places: Vec<Option<&str>> = found.iter().map(|found| found.place.as_deref()).collect();
+    let (service, tag) = (Some(pagerduty::SERVICE), Some(datadog::TAG));
+    assert_eq!(places, [service, service, tag, tag]);
+
     let alert = &found[0];
     assert_eq!(alert.kind, ImprovementKind::Alert);
     assert_eq!(alert.provider, Provider::Pagerduty);
@@ -684,6 +690,145 @@ async fn alert_and_runbook_proposals_start_through_the_same_gate_on_their_paths(
     Ok(())
 }
 
+/// A run for one would do its work and then be refused for all of it. What is in the way is said
+/// before anybody waits for that.
+#[laravel::test(app = common::app)]
+async fn a_proposal_no_run_could_write_is_not_started(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let _http = sentry::fake(Sentry::default());
+    let rules = RuleDocument {
+        protected: vec!["tests/**".into()],
+        ..rules_with_tests()
+    };
+    let watched = watched(&mut scratch, rules, "demo-api").await?;
+    assert_eq!(improvements::collect().await?.proposed, 2);
+    let first = proposals(&watched.project).await?.remove(0);
+
+    let says = "A regression test would go to tests/**, which “Organization rules” protects.";
+    let set = RuleSet::first_where(RuleSet::organization_id.eq(watched.organization.id))
+        .await?
+        .unwrap();
+    let chief = member(&watched.organization, Role::ChiefEngineer).await?;
+    let viewer = member(&watched.organization, Role::Viewer).await?;
+    // Only whoever may change the rules is led to them.
+    for (person, rule_set, dismisses) in [
+        (&chief, json!(set.id), true),
+        (&watched.engineer, json!(null), true),
+        (&viewer, json!(null), false),
+    ] {
+        app.get(format!("/improvements/{}", first.id))
+            .acting_as(person)
+            .await
+            .assert_inertia()
+            .equals("blocked.says", says)
+            .equals("blocked.tests_only", true)
+            .equals("blocked.rule_set", rule_set)
+            .equals("canStart", false)
+            .equals("canDismiss", dismisses);
+    }
+
+    let _workflows = workflow::fake();
+    start(&app, &watched.engineer, &first, &first.digest, true)
+        .await
+        .assert_invalid_messages(&[("agent", says)]);
+    assert_eq!(AgentRun::query().count().await?, 0);
+    // It waits for whoever changes them, and then it starts.
+    let mut version = RuleVersion::first_where(RuleVersion::rule_set_id.eq(set.id))
+        .await?
+        .unwrap();
+    let opened = rules_with_tests();
+    update!(version {
+        fingerprint: opened.fingerprint(),
+        document: opened,
+    })
+    .await?;
+    app.get(format!("/improvements/{}", first.id))
+        .acting_as(&watched.engineer)
+        .await
+        .assert_inertia()
+        .equals("blocked", json!(null))
+        .equals("canStart", true)
+        .equals("canDismiss", true);
+    start(&app, &watched.engineer, &first, &first.digest, true)
+        .await
+        .assert_redirect();
+    assert_eq!(AgentRun::query().count().await?, 1);
+    Ok(())
+}
+
+/// Whoever may say what a project hears from is led to its page while nothing is proposed.
+/// Somebody can do that in one organization and only look at another.
+#[laravel::test]
+async fn an_empty_list_leads_only_whoever_may_change_that(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let (ours, theirs) = (
+        Organization::factory().create().await?,
+        Organization::factory().create().await?,
+    );
+    let chief = member(&ours, Role::ChiefEngineer).await?;
+    create!(app::models::Membership {
+        organization_id: theirs.id,
+        user_id: chief.id,
+        role: Role::Viewer,
+    })
+    .await?;
+    let repo = demo_repo(&mut scratch);
+    let own = project(&ours, &repo, &["true"]).await?;
+    let other = project(&theirs, &repo, &["true"]).await?;
+    let engineer = member(&ours, Role::Engineer).await?;
+    for (person, address, leads) in [
+        (&chief, format!("/improvements?project={}", own.id), true),
+        (&chief, format!("/improvements?project={}", other.id), false),
+        (&chief, "/improvements?project=all".to_string(), true),
+        (&engineer, "/improvements".to_string(), false),
+    ] {
+        app.get(&address)
+            .acting_as(person)
+            .await
+            .assert_inertia()
+            .has_count("improvements", 0)
+            .equals("mayChoose", leads);
+    }
+    Ok(())
+}
+
+/// A service can have more monitors than Datadog shows at once.
+#[laravel::test(app = common::app)]
+async fn monitors_are_read_page_by_page(_app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let watched = on_call(&mut scratch, rules_for_on_call()).await?;
+    let dog = Datadog {
+        more_pages: 1,
+        ..Datadog::default()
+    };
+    let http = signals::fake(Sentry::default(), PagerDuty::default(), dog.clone());
+    let collected = improvements::collect().await?;
+    assert!(collected.failed.is_empty(), "{:?}", collected.failed);
+    let monitors: Vec<String> = proposals(&watched.project)
+        .await?
+        .into_iter()
+        .filter(|found| found.provider == Provider::Datadog)
+        .map(|found| found.reference)
+        .collect();
+    assert_eq!(monitors, ["501", "505", "506"]);
+    assert_eq!(dog.requested().len(), 2);
+    drop(http);
+
+    // Nobody takes ten pages for all there is.
+    let endless = Datadog {
+        more_pages: 10,
+        ..Datadog::default()
+    };
+    let _http = signals::fake(Sentry::default(), PagerDuty::default(), endless.clone());
+    let connection = Connection::for_organization(watched.organization.id, Provider::Datadog).await?;
+    assert_eq!(
+        lately(&connection, datadog::TAG).await?,
+        "It has at least 11 monitors that fired in the last 14 days and recovered."
+    );
+    assert_eq!(endless.requested().len(), 10);
+    Ok(())
+}
+
 #[laravel::test(app = common::app)]
 async fn a_source_that_cannot_be_read_does_not_stop_the_others(_app: Application) -> laravel::Result<()> {
     let mut scratch = Scratch::new();
@@ -841,7 +986,7 @@ async fn pagerduty_and_datadog_integrations_keep_their_keys_encrypted(app: Appli
 async fn rules_must_give_every_kind_of_proposal_they_name_paths(_app: Application) -> laravel::Result<()> {
     let organization = Organization::factory().create().await?;
     let version = active_rules(&organization, rules_with_tests()).await?;
-    let set = app::models::RuleSet::find_or_fail(version.rule_set_id).await?;
+    let set = RuleSet::find_or_fail(version.rule_set_id).await?;
     let chief = member(&organization, Role::ChiefEngineer).await?;
 
     let outside = || vec!["../elsewhere/**".to_string()];
@@ -920,9 +1065,21 @@ async fn the_signals_command_names_each_source_and_stops_reading_those_left_out(
         .assert_successful()
         .assert_error_output_contains("the incidents PagerDuty service PT4KHLK resolved")
         .assert_error_output_contains("the Datadog monitors tagged service:api");
-    let project = reload().await?;
+    let mut project = reload().await?;
     assert_eq!(project.pagerduty_service.as_deref(), Some("PT4KHLK"));
     assert_eq!(project.datadog_monitor_tag.as_deref(), Some("service:api"));
+
+    // What people call that service is known from the page, and says nothing about another.
+    update!(project {
+        pagerduty_service_name: Some("Checkout".to_string())
+    })
+    .await?;
+    for (service, name) in [("PT4KHLK", Some("Checkout")), ("PELSEWHERE", None)] {
+        app.command(&command(&format!("--pagerduty {service}")))
+            .await
+            .assert_successful();
+        assert_eq!(reload().await?.pagerduty_service_name.as_deref(), name, "{service}");
+    }
 
     app.command(&command("--datadog service:api")).await.assert_successful();
     let project = reload().await?;

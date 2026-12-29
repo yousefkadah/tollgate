@@ -800,6 +800,17 @@ export interface ImprovementsDocument {
     docs?: string[];
 }
 
+/** Why nobody could write a kind of proposal, although the rules ask for it. */
+export interface Blocked {
+    kind: ImprovementKind;
+    /** What is in the way, in a sentence. */
+    says: string;
+    /** The rules someone would change, where this person may. */
+    rule_set: number | null;
+    /** Whether letting a test writer in there is enough. */
+    tests_only: boolean;
+}
+
 export type ImprovementState = 'proposed' | 'started' | 'dismissed';
 
 export interface Improvement {

@@ -341,10 +341,13 @@ const SEGMENTS: &[&str] = &[
     ".tollgate",
     "é",
     "É",
+    "a.",
+    "a:b",
+    "ß",
 ];
 
 const GLOBS: &[&str] = &[
-    "*", "**", "*.rs", "?", "t*", "*.LOCK", "src", "tests", "docs", "a", ".git", "é",
+    "*", "**", "*.rs", "?", "t*", "*.LOCK", "A*", "A?", "src", "tests", "docs", "a", ".git", "é",
 ];
 
 fn random_path(rng: &mut Rng) -> String {
@@ -511,6 +514,52 @@ fn a_further_level_only_tightens() {
             blocked(&before).difference(&blocked(&after)).collect::<Vec<_>>()
         );
     }
+}
+
+// A run is refused before it starts only where nothing it wants could be written.
+#[test]
+fn what_is_shut_for_certain_is_shut() {
+    let (mut rng, seed) = Rng::from_env();
+    let (mut shut, mut open) = (0, 0);
+    for round in 0..iterations() / 2 {
+        let levels: Vec<ScopeRules> = (0..1 + rng.below(3))
+            .map(|i| random_level(&mut rng, format!("level-{i}")))
+            .collect();
+        let scope = EffectiveScope::resolve(&levels).unwrap();
+        let wanted: Vec<Pattern> = random_patterns(&mut rng)
+            .iter()
+            .map(|pattern| Pattern::new(pattern).unwrap())
+            .collect();
+        let reasons = scope.closed_to(&wanted);
+        for _ in 0..20 {
+            let path = random_path(&mut rng);
+            let matching: Vec<&Pattern> = wanted.iter().filter(|pattern| pattern.matches(&path)).collect();
+            for (at, one) in matching.iter().enumerate() {
+                for other in &matching[at..] {
+                    assert!(
+                        one.meets(other),
+                        "seed {seed}, round {round}: {one} and {other}, {path:?}"
+                    );
+                }
+                for wide in wanted.iter().filter(|wide| wide.covers(one)) {
+                    assert!(
+                        wide.matches_any_case(&path),
+                        "seed {seed}, round {round}: {wide} and {one}, {path:?}"
+                    );
+                }
+            }
+            if matching.is_empty() {
+                continue;
+            }
+            if scope.denial(&path).is_none() {
+                assert_eq!(reasons, [], "seed {seed}, round {round}: {path:?} under {levels:?}");
+                open += 1;
+            } else if !reasons.is_empty() {
+                shut += 1;
+            }
+        }
+    }
+    assert!(shut > 100 && open > 100, "seed {seed}: {shut} shut and {open} open");
 }
 
 // THREAT-MODEL.md, T8: a protected path stays protected however its letters are cased.

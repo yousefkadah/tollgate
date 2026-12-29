@@ -3,9 +3,11 @@ import { Link, router } from '@inertiajs/react';
 import { Icon } from '../icons';
 import { Logo } from '../logos';
 import { ProjectLink } from '../projects/Mark';
+import { isSource } from '../projects/hears';
 import { ago } from '../progress';
 import Disconnect from './Disconnect';
 import { Connect } from './GitHubCard';
+import HeardBy from './HeardBy';
 import { type IntegrationRow, type OnePress, families, services } from './services';
 import { problemOf, reached, isTracker } from './state';
 import { useConnect } from './useConnect';
@@ -47,7 +49,9 @@ export default function Connected({
     const byApp = Boolean(settings.account);
     return (
         <li
-            className={`rounded-2xl border border-l-8 bg-white p-5 shadow-sm ${problem ? 'border-stop' : 'border-sign'}`}
+            // Where a project's page leads to. A code host can be connected several times.
+            id={isSource(provider) ? provider : undefined}
+            className={`scroll-mt-20 rounded-2xl border border-l-8 bg-white p-5 shadow-sm lg:scroll-mt-6 ${problem ? 'border-stop' : 'border-sign'}`}
         >
             <div className="flex flex-wrap items-start gap-4">
                 <span className="relative">
@@ -89,7 +93,8 @@ export default function Connected({
                     {wrong}
                 </p>
             )}
-            <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
+            {/* A source of signals that nobody uses asks for a project instead. */}
+            <div className="mt-4 flex flex-wrap items-center gap-2 text-sm empty:hidden">
                 {uses.projects.length > 0 ? (
                     <>
                         <span className="text-muted">Used by</span>
@@ -100,7 +105,7 @@ export default function Connected({
                             <span className="text-muted">and {uses.projects.length - NAMED} more</span>
                         )}
                     </>
-                ) : (
+                ) : isSource(provider) && !problem ? null : (
                     <span className="text-muted">
                         {uses.rules
                             ? `Your rules are read from ${uses.rules}.`
@@ -110,6 +115,9 @@ export default function Connected({
                     </span>
                 )}
             </div>
+            {isSource(provider) && !problem && (
+                <HeardBy source={provider} organization={organization} projects={uses.projects} />
+            )}
             <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-rule pt-4">
                 {problem &&
                     (github ? (

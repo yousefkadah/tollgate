@@ -11,7 +11,9 @@ use laravel::time::{Dates, Timestamp, ToSpan};
 use serde_json::Value;
 use tollgate_core::improvement::{Incident, Opener};
 
-use super::{Connection, expect_success};
+use super::mcp::Refusal;
+use super::signals::Place;
+use super::{Connection, allowed, expect_success};
 use crate::models::Provider;
 
 /// PagerDuty's API for accounts in Europe. Everyone else's is the usual one.
@@ -25,7 +27,7 @@ pub fn region(meant_for: &[String]) -> Option<&'static str> {
 /// How many days back resolved incidents are read.
 pub const DAYS: i64 = 14;
 /// The most incidents one request asks for.
-const PAGE: &str = "25";
+pub(super) const PAGE: &str = "25";
 
 /// An incident PagerDuty marked resolved.
 pub struct ResolvedIncident {
@@ -34,6 +36,32 @@ pub struct ResolvedIncident {
     pub url: String,
     pub title: String,
     pub incident: Incident,
+}
+
+/// Pages of a hundred services each that are read at most.
+const SERVICE_PAGES: usize = 10;
+
+/// The account's services, by name.
+pub async fn services(connection: &Connection) -> Result<Vec<Place>, Refusal> {
+    let mut found = Vec::new();
+    for page in 0..SERVICE_PAGES {
+        let offset = (page * 100).to_string();
+        let asked = connection
+            .api()
+            .get("/services")
+            .query([("limit", "100"), ("offset", offset.as_str())]);
+        let listed: Value = allowed(asked.await)?.json().map_err(|_| Refusal::Unanswered)?;
+        let services = listed["services"].as_array().ok_or(Refusal::Unanswered)?.iter();
+        found.extend(services.filter_map(|service| {
+            let id = text(&service["id"]);
+            is_id(&id).then(|| Place::called(id, &text(&service["name"])))
+        }));
+        if listed["more"] != true {
+            break;
+        }
+    }
+    found.sort_by_key(|place| place.name.to_lowercase());
+    Ok(found)
 }
 
 /// The incidents `service` resolved that were opened in the last [`DAYS`], newest first.

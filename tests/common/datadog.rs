@@ -1,8 +1,9 @@
 //! A Datadog stand-in, at site `datadog.test`, whose monitors tagged `service:checkout`
 //! include two that fired in the last days and are OK again, one that fired a month ago,
 //! one still alerting and one that never fired. It reports one trigger time in seconds and
-//! one in milliseconds. Each monitor carries what a proposal must never read: its message,
-//! with notification handles, its notifications and its creator.
+//! one in milliseconds. Each of its `more_pages` holds another one that recovered.
+//! Each monitor carries what a proposal must never read: its message, with notification
+//! handles, its notifications and its creator.
 
 use std::sync::{Arc, Mutex};
 
@@ -21,6 +22,8 @@ pub const TAG: &str = "service:checkout";
 pub struct Datadog {
     /// Answer everything with 503.
     pub down: bool,
+    /// How many pages the monitors fill beside the first.
+    pub more_pages: u64,
     pub requests: Arc<Mutex<Vec<String>>>,
 }
 
@@ -42,7 +45,13 @@ pub fn respond(datadog: &Datadog, request: &Request) -> FakeResponse {
     }
     let path = url.split('?').next().unwrap_or_default();
     let tagged = url.contains("service%3Acheckout") || url.contains("service:checkout");
+    let pages = 1 + datadog.more_pages;
     match path {
+        "/api/v1/monitor/search" if tagged && pages > 1 && !url.contains("&page=0") => client::response().json(json!({
+            "monitors": [monitor(506, "Checkout cache misses", "metric alert", "OK", Some(seconds_ago(4)))],
+            "metadata": { "page_count": pages, "per_page": 100 },
+            "counts": {},
+        })),
         "/api/v1/monitor/search" if tagged => client::response().json(json!({
             "monitors": [
                 monitor(501, "Checkout p99 latency is high", "query alert", "OK", Some(seconds_ago(3))),
@@ -51,12 +60,23 @@ pub fn respond(datadog: &Datadog, request: &Request) -> FakeResponse {
                 monitor(504, "Checkout disk space", "metric alert", "OK", None),
                 monitor(505, "Checkout error rate", "metric alert", "OK", Some(seconds_ago(2) * 1000)),
             ],
-            "metadata": { "page": 0, "page_count": 1, "per_page": 100, "total_count": 5 },
+            "metadata": {
+                "page": 0,
+                "page_count": pages,
+                "per_page": 100,
+                "total_count": 5,
+            },
             "counts": {},
         })),
         "/api/v1/monitor/search" => client::response().json(json!({
             "monitors": [],
             "metadata": { "total_count": 5 },
+            "counts": { "tag": [
+                { "count": 5, "name": "env:production" },
+                { "count": 5, "name": TAG },
+                { "count": 1, "name": "Not A Tag" },
+                { "count": 2, "name": "service:billing" },
+            ] },
         })),
         _ => client::response().status(404),
     }

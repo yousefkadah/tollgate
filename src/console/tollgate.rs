@@ -1,9 +1,8 @@
 use laravel::console::{Console, command};
-use laravel::model::update;
 use laravel::prelude::*;
 
 use crate::actions::evidence::{self, SigningKey};
-use crate::actions::projects::{self, NewProject, Settings};
+use crate::actions::projects::{self, NewProject, Settings, Signals};
 use crate::actions::runs::{self, NewRun};
 use crate::actions::teams::Wanted;
 use crate::actions::{
@@ -666,12 +665,14 @@ pub async fn signals(
         ));
         return Ok(2);
     }
-    update!(found {
-        sentry_project: sentry.clone(),
-        pagerduty_service: pagerduty.clone(),
-        datadog_monitor_tag: datadog.clone(),
-    })
-    .await?;
+    let before = Signals::of(&found);
+    let signals = Signals {
+        sentry: sentry.clone(),
+        pagerduty_name: before.pagerduty_name.filter(|_| before.pagerduty == pagerduty),
+        pagerduty: pagerduty.clone(),
+        datadog: datadog.clone(),
+    };
+    projects::hear_from(&mut found, signals, None).await?;
     let mut read = Vec::new();
     if let Some(slug) = &sentry {
         read.push(format!("the errors Sentry project {slug} resolved"));
