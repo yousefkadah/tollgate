@@ -994,7 +994,8 @@ The owner asked that nobody has to log in somewhere, make a token and copy it. A
 - [ ] Azure DevOps and Teams without anything to set up or paste
 - [ ] Figma, if Tollgate should read sketches there: it insists on a secret too, so it would need the small server
 - [x] Which Sentry project, PagerDuty service or Datadog tag belongs to a project is pressed on the project's page, which says what is still missing before anything is proposed (0120)
-- [ ] Each of them tried with a real account
+- [x] Linear connected with a real account in one press (2026-12-29)
+- [ ] Linear's access renewed there after its first day, and each of the others tried with a real account
 - [ ] A release with V44
 
 Acceptance tests:

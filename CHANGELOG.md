@@ -19,7 +19,7 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - **A connection that stopped working offers both ways on its card:** connect it again, or use a token. And if Tollgate can't reach your company's GitHub, it says so before you make an app there.
 - **Tokens still work,** and so do the addresses of Slack channels. What you connected with one stays as it is, and you can go on without our small server. A Jira server of your own and Datadog's sites for governments take nothing else.
 - Jira goes through Atlassian's server for AI tools, because Atlassian lets apps without a secret in only there. A company's administrator can switch that off. Tollgate searches, reads and comments on issues there, and nothing more.
-- So far these were tried only with stand-ins that answer as each service does, not with real accounts.
+- Linear was connected with a real account. So far the others were tried only with stand-ins that answer as each service does.
 
 **Start Claude Code from the page**
 

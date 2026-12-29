@@ -2004,7 +2004,7 @@ The owner registered Tollgate with Linear on 29 December 2026, so its public ID 
 
 We decided against registering more ports. Any program can listen on one of them, and every port more is one where the answer to a sign-in could be waited for. Without the value that never left Tollgate it is worth nothing (PKCE), but a person would have allowed something they didn't ask for.
 
-**Seen at the real Linear:** its page names Tollgate and the workspace, and asks for reading and writing. It takes both addresses and refuses others. The rest was tried with a stand-in, after Linear's documentation: access ends after a day and is renewed without a secret.
+**Seen at the real Linear:** its page names Tollgate and the workspace, and asks for reading and writing. It takes both addresses and refuses others. The same day the owner connected their own workspace from `localhost:8000` with one press. That access is renewed without a secret has so far been tried only with a stand-in, after Linear's documentation. It ends after a day.
 
 No dependency was added, and the database is unchanged.
 
