@@ -64,6 +64,9 @@ function Tile({
                 <div className="min-w-0 flex-1">
                     <h4 className="font-semibold">{service.name}</h4>
                     <p className="mt-0.5 text-xs text-muted">{service.purpose}</p>
+                    {straight && service.signIn?.needs && (
+                        <p className="mt-1.5 text-xs text-muted">{service.signIn.needs}</p>
+                    )}
                     {onePress === 'relayed' && (
                         <p className="mt-1.5 text-xs text-muted">
                             Your sign-in goes through Tollgate’s sign-in server. Your code never does.

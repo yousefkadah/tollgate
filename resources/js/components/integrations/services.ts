@@ -103,6 +103,8 @@ export interface Service {
         code?: boolean;
         /** Whether an app needs a secret there. So a sign-in is offered only where Tollgate has an app. */
         secret?: boolean;
+        /** What someone needs there, where that page doesn't say it and leaves them stuck. */
+        needs?: string;
         /** What one sign-in can reach several of, and how to reach another one there. Tollgate asks which it may use. */
         several?: { one: string; another: string };
         /** Its sites, each a world of its own. A person picks the one they use. */
@@ -232,7 +234,11 @@ export const services: Record<string, Service> = {
         ],
         how: 'Press Create API token. On a Jira server of your own, make a personal access token in your profile there instead.',
         token: 'API token',
-        signIn: { on: 'Atlassian', several: { one: 'site', another: 'choose it on Atlassian’s page' } },
+        signIn: {
+            on: 'Atlassian',
+            needs: 'If Atlassian’s page lists no site, your account there has no Jira. Sign in with the one that does.',
+            several: { one: 'site', another: 'choose it on Atlassian’s page' },
+        },
     },
     linear: {
         name: 'Linear',
