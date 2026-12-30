@@ -15,9 +15,11 @@ pub mod spans;
 pub mod terminal;
 
 use std::fs;
+use std::future::poll_fn;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use app::actions::runs::{self, RunDirs};
@@ -499,6 +501,22 @@ pub async fn tamper_with_patch(run: &AgentRun) -> laravel::Result<()> {
 
 pub fn sealed_dir(run: &AgentRun) -> PathBuf {
     RunDirs::of(run.id).sealed
+}
+
+/// Stops waiting for `work` as soon as `reached`, as a browser does whose page is closed.
+pub async fn left_once<T>(reached: impl Fn() -> bool, work: impl IntoFuture<Output = T>) {
+    let reached = poll_fn(|context| {
+        if reached() {
+            return Poll::Ready(());
+        }
+        context.waker().wake_by_ref();
+        Poll::Pending
+    });
+    task::select! {
+        biased;
+        () = reached => {}
+        _ = work.into_future() => panic!("it was to be left before it ended"),
+    }
 }
 
 /// Whether Docker can run the test image. CI sets `TOLLGATE_REQUIRE_DOCKER=1` so a

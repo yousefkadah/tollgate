@@ -2,6 +2,12 @@
 
 What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](docs/DECISIONS.md) says why.
 
+## Not released yet
+
+**Fixed**
+
+- **A connection isn't lost any more when you leave the page at the wrong moment.** Many services give Tollgate a new key every few hours and end the old one. If you closed the page or pressed something else right then, the new key could get lost, and you had to connect the service again. The same went for a ChatGPT sign-in.
+
 ## 1.4.0 (December 2026)
 
 You need the terminal much less now: a button on a run's page starts your own Claude Code, and services connect with one press instead of a copied token. For a bug fix you see the bug on the old code and gone on the new, before you approve. Every run has a road of its own, and a new page shows what each agent is given. A person still approves every change.

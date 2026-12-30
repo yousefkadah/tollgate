@@ -24,8 +24,8 @@ use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 use serde_json::Value;
 
-use common::member;
 use common::sign_in::page_of;
+use common::{left_once, member};
 
 const GOOD: &str = "a-good-token";
 const KEY: &str = "0123456789abcdef0123456789abcdef";
@@ -1124,6 +1124,31 @@ async fn a_clouds_answer_counts_only_where_it_was_asked_from(app: Application) -
     come_back(&app, &started, &person, &answer)
         .await
         .assert_session_has("status", "GitLab is connected.");
+    Ok(())
+}
+
+// The service has ended the refresh token before it by then, so the new one must not get lost.
+#[laravel::test(app = common::app)]
+async fn a_renewal_is_kept_although_its_page_was_closed(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let services = SignIns::new();
+    let (started, answer) = start(&app, &organization, &person, "gitlab", None).await;
+    let state = query(answer["url"].as_str().unwrap(), "state");
+    come_back(&app, &started, &person, &format!("code=the-code&state={state}")).await;
+    let gitlab = stored(&organization, Provider::Gitlab).await?.unwrap();
+    let press = || {
+        app.post(format!("/integrations/{}/check", gitlab.id))
+            .acting_as(&person)
+            .from("/integrations")
+    };
+
+    app.travel(3.hours());
+    left_once(|| *services.renewals.lock().unwrap() == 1, press()).await;
+
+    press()
+        .await
+        .assert_session_has("status", "GitLab works: it answered just now.");
+    assert_eq!(*services.renewals.lock().unwrap(), 1);
     Ok(())
 }
 

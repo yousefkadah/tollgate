@@ -1000,7 +1000,9 @@ The owner asked that nobody has to log in somewhere, make a token and copy it. A
 - [x] Jira connected with a real account in one press (2026-12-30)
 - [x] GitLab connected with a real account in one press (2026-12-30)
 - [ ] A run started from a real Jira issue
-- [ ] The access renewed for real: Linear's after a day, Bitbucket's after two hours
+- [x] The access renewed for real: Linear's after a day, Bitbucket's after two hours (2026-12-30)
+- [x] A renewal keeps the new sign-in although its page was closed meanwhile (`tests/connect_services.rs`)
+- [ ] GitLab's access renewed for real
 - [ ] Each of the others tried with a real account, and a change delivered to a real Bitbucket
 - [x] A release with V44: [v1.4.0](https://github.com/yousefkadah/tollgate/releases/tag/v1.4.0)
 
