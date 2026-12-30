@@ -975,7 +975,7 @@ Acceptance tests:
 
 ### V44 Connect with one press
 
-The owner asked that nobody has to log in somewhere, make a token and copy it. A press opens the service, the person allows Tollgate there, and comes back connected (0116 to 0122).
+The owner asked that nobody has to log in somewhere, make a token and copy it. A press opens the service, the person allows Tollgate there, and comes back connected (0116 to 0122, 0125).
 
 - [x] Jira and Datadog connect with one press and nothing to set up first
 - [x] A GitHub Enterprise server, and a company's address at ghe.com, make a private app like github.com does
@@ -996,6 +996,8 @@ The owner asked that nobody has to log in somewhere, make a token and copy it. A
 - [ ] Figma, if Tollgate should read sketches there: it insists on a secret too, so it would need the small server
 - [x] Which Sentry project, PagerDuty service or Datadog tag belongs to a project is pressed on the project's page, which says what is still missing before anything is proposed (0120)
 - [x] Linear connected with a real account in one press (2026-12-29), and Bitbucket and Slack (2026-12-30)
+- [x] Jira asked as the real Atlassian wants it, after its first try with a real account was refused (2026-12-30, 0125)
+- [ ] Jira connected with a real account
 - [ ] The access renewed for real: Linear's after a day, Bitbucket's after two hours
 - [ ] Each of the others tried with a real account, and a change delivered to a real Bitbucket
 - [ ] A release with V44
@@ -1010,6 +1012,8 @@ Acceptance tests:
 - [x] The panel shows what the setup helper filled in before anyone goes to the service (`resources/js/components/integrations/SignIn.test.tsx`)
 - [x] A sign-in that leads away from Atlassian is refused, whatever its server says (`tests/connect_with_one_press.rs`, `crates/tollgate-core/tests/connect.rs`)
 - [x] Issues are read, found by their label and commented on through Atlassian's server. One that can't be read, or comes without its text, is never taken for an empty one, and one without an author never starts by itself (`tests/connect_with_one_press.rs`, `src/integrations/jira.rs`, `crates/tollgate-core/tests/automatic.rs`)
+- [x] Its answers are read as it packs them now and as it did before, and only sites with a Jira are asked about (`tests/connect_with_one_press.rs`)
+- [x] Who is about to be sent to Atlassian reads what to do if its page lists no site (`resources/js/components/integrations/Index.test.tsx`)
 - [x] A refusal by mistake is asked again for a question, and never for a comment. A server that is down ends no sign-in (`tests/connect_with_one_press.rs`)
 - [x] A company that switched the server off is told about the token, and the card of a connection that stopped leads to it (`tests/connect_with_one_press.rs`, `resources/js/components/integrations/Connected.test.tsx`)
 - [x] Datadog needs only the site, and keys never go to an address that isn't Datadog's (`tests/connect_with_one_press.rs`)

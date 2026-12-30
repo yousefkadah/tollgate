@@ -368,7 +368,7 @@ On the **Integrations** page, press **Connect GitHub**. GitHub makes a private a
 - **A Jira server of your own** and Datadog's sites for governments take a token. The page opens the right form there. A token works for the others too.
 - **Several accounts of one code host** can be connected side by side, such as your own GitHub and your company's. Each project uses its own.
 
-Jira is connected through Atlassian's server for AI tools, which your company's Atlassian administrator can switch off. Then press **Another way** and use a token.
+Jira is connected through Atlassian's server for AI tools, which your company's Atlassian administrator can switch off. Then press **Another way** and use a token. If Atlassian's page lists no site to choose, the account you are signed in with there has no Jira. Sign in with the one that does.
 
 Bitbucket lets only an app with a secret sign people in, and Tollgate has none, because everyone can read its code. So on your own computer that sign-in goes through [Tollgate's sign-in server](https://github.com/yousefkadah/tollgate/tree/main/sign-in-server). It adds the secret, keeps nothing and never sees your code. If you would rather do without that server, use a token.
 

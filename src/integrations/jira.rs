@@ -7,7 +7,8 @@
 //! not get lost.
 //!
 //! Read December 2026: the addresses the server gives, and how it answers in the reports at
-//! <https://github.com/atlassian/atlassian-mcp-server/issues>.
+//! <https://github.com/atlassian/atlassian-mcp-server/issues> and to other apps whose code is
+//! public.
 
 use laravel::http::client;
 use laravel::prelude::*;
@@ -24,12 +25,17 @@ use crate::support::heap;
 pub const SERVER: &str = "https://mcp.atlassian.com/v2/mcp";
 
 /// Reading issues, searching them, and commenting on them: nothing that deletes, and nothing
-/// but Jira.
-pub const SCOPES: &str =
-    "read:jira:agent-interface search:jira:agent-interface write:jira:agent-interface offline_access";
+/// but Jira. Without the first two, the server doesn't say which sites there are, and answers
+/// nothing about any of them.
+pub const SCOPES: &str = "read:me read:account read:jira:agent-interface search:jira:agent-interface \
+                          write:jira:agent-interface offline_access";
 
 /// What Tollgate reads of an issue.
 const FIELDS: [&str; 5] = ["summary", "description", "reporter", "labels", "status"];
+
+/// How much the server shows of an issue. In its usual, shorter view it leaves out who wrote
+/// it, also when asked for that.
+const VIEW: &str = "evidence";
 
 /// The most issues read at once.
 const PAGE: usize = 100;
@@ -96,9 +102,10 @@ pub fn site_of(address: &str) -> Option<String> {
 pub async fn sites(access: &str) -> Result<Vec<String>, Refusal> {
     let said = ask(access, "getAccessibleAtlassianResources", json!({}), TRIES).await?;
     let mut sites = Vec::new();
-    // A site is listed once for each product on it.
+    // A site can be listed once for each product on it.
     for site in listed(&said, &["resources", "sites"]).ok_or(Refusal::Unanswered)? {
-        if let Some(address) = site["url"].as_str().and_then(server_address)
+        if has_jira(site)
+            && let Some(address) = site["url"].as_str().and_then(server_address)
             && !sites.contains(&address)
         {
             sites.push(address);
@@ -107,11 +114,24 @@ pub async fn sites(access: &str) -> Result<Vec<String>, Refusal> {
     Ok(sites)
 }
 
+/// Whether `site` has a Jira, unless the server doesn't say what is on it.
+fn has_jira(site: &Value) -> bool {
+    site["products"].as_array().is_none_or(|products| {
+        let mut names = products.iter().filter_map(|product| product["id"].as_str());
+        names.any(|name| name.starts_with("jira"))
+    })
+}
+
 /// The issue `key`.
 pub async fn issue(connection: &Connection, key: &str) -> laravel::Result<Value> {
     const WHAT: &str = "show the issue";
     if connection.signed_in {
-        let given = json!({ "issueIdOrKey": key, "fields": FIELDS, "responseContentFormat": "markdown" });
+        let given = json!({
+            "issueIdOrKey": key,
+            "fields": FIELDS,
+            "view": VIEW,
+            "responseContentFormat": "markdown",
+        });
         let said = read_only(connection, "getJiraIssue", given, WHAT).await?;
         let among = listed(&said, &["issues"]).unwrap_or_default();
         let issue = [&said, &said["issue"]]
@@ -174,6 +194,7 @@ fn looking_for(jql: &str, most: usize) -> Value {
         "jql": jql,
         "fields": FIELDS,
         "maxResults": most.min(PAGE),
+        "view": VIEW,
         "responseContentFormat": "markdown",
     })
 }
@@ -226,12 +247,21 @@ async fn ask(access: &str, tool: &str, given: Value, tries: usize) -> Result<Val
         match server.run(tool, given.clone()).await {
             // What isn't there won't be in a moment either.
             Err(Refusal::Refused(number)) if number != Some(404) => {}
-            said => return said,
+            said => return said.map(unpacked),
         }
         task::sleep(pause.milliseconds()).await;
         pause *= 2;
     }
-    server.run(tool, given).await
+    server.run(tool, given).await.map(unpacked)
+}
+
+/// What `said` is about: since autumn 2026 the server packs that into `data`, beside notes of
+/// its own.
+fn unpacked(mut said: Value) -> Value {
+    match said.get_mut("data") {
+        Some(data) if data.is_object() || data.is_array() => data.take(),
+        _ => said,
+    }
 }
 
 fn said_no(refusal: Refusal, what: &str) -> laravel::Error {

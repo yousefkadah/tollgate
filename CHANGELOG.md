@@ -18,7 +18,7 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - **The Integrations page says what a press does.** An arrow means that it takes you straight to the service. "Set up once" means that the service has to know your Tollgate first.
 - **A connection that stopped working offers both ways on its card:** connect it again, or use a token. And if Tollgate can't reach your company's GitHub, it says so before you make an app there.
 - **Tokens still work,** and so do the addresses of Slack channels. What you connected with one stays as it is, and you can go on without our small server. A Jira server of your own and Datadog's sites for governments take nothing else.
-- Jira goes through Atlassian's server for AI tools, because Atlassian lets apps without a secret in only there. A company's administrator can switch that off. Tollgate searches, reads and comments on issues there, and nothing more.
+- Jira goes through Atlassian's server for AI tools, because Atlassian lets apps without a secret in only there. A company's administrator can switch that off. Tollgate searches, reads and comments on issues there, and nothing more. It also sees whose account it is and which sites that reaches.
 - Linear, Bitbucket and Slack were connected with real accounts. So far the others were tried only with stand-ins that answer as each service does.
 
 **See what your agents get**

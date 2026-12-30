@@ -1816,7 +1816,7 @@ See THREAT-MODEL.md, T64.
 
 ## 0116 One press connects Jira, Datadog and a GitHub of one's own
 
-**Decided:** December 2026. Changes 0062 and 0069. Sentry, and what happens with several Jira sites, have changed since: see 0117. Bitbucket and Slack now connect this way too: see 0118. Each server has a page of its own to come back to: see 0119. Linear and GitLab know Tollgate now: see 0121.
+**Decided:** December 2026. Changes 0062 and 0069. Sentry, and what happens with several Jira sites, have changed since: see 0117. Bitbucket and Slack now connect this way too: see 0118. Each server has a page of its own to come back to: see 0119. Linear and GitLab know Tollgate now: see 0121. What Tollgate asks Atlassian for, and how it reads the answers, has changed: see 0125.
 
 The owner asked that no integration needs a token copied by hand: Tollgate opens the service, the person allows it there and comes back. 0069 had built that way and stopped a step short of it. A service has to know an app before anyone can allow it, and nobody had told any of them about Tollgate, so each person had to do that first. Jira, Datadog, PagerDuty and a GitHub of one's own took only a token.
 
@@ -2108,3 +2108,24 @@ No dependency was added, and the database is unchanged.
 **Trade-offs:** each start uses up to about 100,000 characters more of the plan. That a file which stays out is searched rests on Claude Code doing as it is told. The makers may change what Claude Code reads by itself, and what is handed over would differ from that until Tollgate follows.
 
 See THREAT-MODEL.md, T64 and T68.
+
+## 0125 Jira is asked as the real Atlassian wants it
+
+**Decided:** December 2026. Changes one part of 0116.
+
+0116 was tried only with a stand-in, and said that nobody knew whether Atlassian's server answers as reported. On 30 December the owner pressed Connect with a real account. Atlassian signed them in and then refused Tollgate, which kept nothing and said so. Its server isn't documented in this, so we read what other people report about it and how other public projects talk to it. Four things were wrong here.
+
+- **Two more permissions:** `read:me` and `read:account`. Without them the server says neither which sites there are nor anything about their issues. With them Tollgate can see whose account it is and what sites it reaches. It keeps only the address of the site.
+- **Answers come packed.** Since autumn 2026 the server puts them into `data`, beside notes of its own. Tollgate looked one level too high and would have failed at the next step. It reads both forms.
+- **Who wrote an issue** is left out of the server's usual view, also when an app asks for it. Every marked ticket would have waited for a person. Tollgate asks for the fuller view. If the author is still missing, the ticket waits, as before.
+- **A site without a Jira** is listed too, once Tollgate may see the account's sites. It is not offered.
+
+**A refusal is logged with its number,** and which question it was the answer to. Until now only the person saw that something was refused, and nobody could tell what. The server's own words still aren't read or kept.
+
+**Jira's tile says what to do if Atlassian's page lists no site.** Someone whose account has no Jira, such as one made for Bitbucket, is stuck on that page, and Tollgate can't say anything there.
+
+The stand-in in the tests now answers as those reports show the real server, and in the older form in one test. No dependency was added, and the database is unchanged.
+
+**Not known yet:** whether a real account connects now. The reports fit what the owner saw, but Atlassian gave no reason that we could read.
+
+See THREAT-MODEL.md, T65.

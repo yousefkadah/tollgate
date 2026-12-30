@@ -79,7 +79,10 @@ impl<'a> Server<'a> {
             })
             .unwrap_or_default();
         match refusal(&result, &said) {
-            Some(refusal) => Err(refusal),
+            Some(refusal) => {
+                tracing::warn!(tool, ?refusal, "a server for AI tools refused");
+                Err(refusal)
+            }
             None => Ok(said),
         }
     }
@@ -96,6 +99,7 @@ impl<'a> Server<'a> {
     }
 
     async fn send(&self, message: Value) -> Result<StreamedResponse, Refusal> {
+        let asked = message["method"].as_str().unwrap_or_default().to_string();
         let mut request = client::post(self.address)
             .configure_transport(no_redirects)
             .timeout(30.seconds())
@@ -109,7 +113,11 @@ impl<'a> Server<'a> {
             request = request.header("mcp-protocol-version", version);
         }
         let response = request.stream().await.map_err(|_| Refusal::Unanswered)?;
-        match response.status().as_u16() {
+        let status = response.status().as_u16();
+        if !response.successful() {
+            tracing::warn!(asked, status, "a server for AI tools refused");
+        }
+        match status {
             200..=299 => Ok(response),
             401 | 403 => Err(Refusal::NotAllowed),
             status @ (400 | 404 | 405 | 422) => Err(Refusal::Refused(Some(status.into()))),

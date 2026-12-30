@@ -3,12 +3,13 @@ import { expect, test } from 'vite-plus/test';
 import Index from '../../pages/Integrations/Index';
 import type { Organization } from '../../types';
 import { onPage } from '../onPage';
+import type { OnePress } from './services';
 
 const organizations = [
     { id: 1, name: 'Acme' },
     { id: 2, name: 'Umbrella' },
 ] as Organization[];
-const page = (query: string) =>
+const page = (query: string, onePress: Record<string, OnePress> = {}) =>
     onPage(
         <Index
             organizations={organizations}
@@ -17,7 +18,7 @@ const page = (query: string) =>
             question={null}
             adds_projects={[]}
             without_account={[]}
-            one_press={{ sentry: 'back' }}
+            one_press={{ sentry: 'back', ...onePress }}
             comes_back_to={{}}
         />,
         { url: `/integrations${query}`, auth: { user: null }, helper: null, guide: null },
@@ -38,4 +39,11 @@ test('the service someone came for is the one that stands out', () => {
         );
     expect(strong('?connect=sentry')).toEqual(['Connect Sentry']);
     expect(strong('')).toEqual([]);
+});
+
+test('who is about to be sent to Atlassian reads what to do if its page lists nothing', () => {
+    const hint = 'lists no site, your account there has no Jira';
+    expect(page('', { jira: 'back' })).toContain(hint);
+    // Where a form comes first, there is no such page.
+    expect(page('')).not.toContain(hint);
 });
