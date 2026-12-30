@@ -11,6 +11,7 @@ use laravel::db::col;
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::str;
+use laravel::task;
 use laravel::time::ZonedDateTime;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -363,10 +364,15 @@ pub async fn access_token(user_id: u64) -> laravel::Result<Result<String, NoToke
     if let Some(token) = fresh(&account) {
         return Ok(Ok(token));
     }
-    cache::lock(&format!("chatgpt-account:{}", account.id), 90.seconds())?
+    // On its own task, so closing the page can't lose the refresh token that ended the last one.
+    task::spawn(renewed(account.id)).await?
+}
+
+async fn renewed(account_id: u64) -> laravel::Result<Result<String, NoToken>> {
+    cache::lock(&format!("chatgpt-account:{account_id}"), 90.seconds())?
         .block(60.seconds())
         .get(async || {
-            let Some(mut account) = ChatgptAccount::find(account.id).await? else {
+            let Some(mut account) = ChatgptAccount::find(account_id).await? else {
                 return Ok(Err(NoToken::NotConnected));
             };
             if let Some(token) = fresh(&account) {

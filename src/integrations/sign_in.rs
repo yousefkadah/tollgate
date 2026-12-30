@@ -23,6 +23,7 @@ use laravel::cache;
 use laravel::http::client::{self, PendingRequest, Response};
 use laravel::model::update;
 use laravel::prelude::*;
+use laravel::task;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tollgate_core::connect;
@@ -633,6 +634,12 @@ pub async fn access(integration: &Integration) -> laravel::Result<String> {
     if let Some(tokens) = stored(integration).filter(is_fresh) {
         return Ok(tokens.access);
     }
+    // On its own task, so closing the page can't lose the refresh token that ended the last one.
+    let integration = integration.clone();
+    task::spawn(async move { renewed(&integration).await }).await?
+}
+
+async fn renewed(integration: &Integration) -> laravel::Result<String> {
     let provider = integration.provider;
     // Someone may connect it anew meanwhile, perhaps to another server. That one's token isn't
     // for where `integration` leads, and nothing here is written over it.
