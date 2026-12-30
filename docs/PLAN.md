@@ -998,6 +998,7 @@ The owner asked that nobody has to log in somewhere, make a token and copy it. A
 - [x] Linear connected with a real account in one press (2026-12-29), and Bitbucket and Slack (2026-12-30)
 - [x] Jira asked as the real Atlassian wants it, after its first try with a real account was refused (2026-12-30, 0125)
 - [x] Jira connected with a real account in one press (2026-12-30)
+- [x] GitLab connected with a real account in one press (2026-12-30)
 - [ ] A run started from a real Jira issue
 - [ ] The access renewed for real: Linear's after a day, Bitbucket's after two hours
 - [ ] Each of the others tried with a real account, and a change delivered to a real Bitbucket
