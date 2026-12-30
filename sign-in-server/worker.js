@@ -24,6 +24,8 @@ const services = {
         name: 'Bitbucket',
         authorize: 'https://bitbucket.org/site/oauth2/authorize',
         token: 'https://bitbucket.org/site/oauth2/access_token',
+        /** Shows its page also to a person who allowed Tollgate before. Without that, others could get in unseen. */
+        asks: { prompt: 'consent' },
         id: 'BITBUCKET_ID',
         secret: 'BITBUCKET_SECRET',
         /** The page of a Tollgate that its answers are for, and no other service's. */
@@ -37,7 +39,7 @@ const services = {
         name: 'Slack',
         authorize: 'https://slack.com/oauth/v2/authorize',
         token: 'https://slack.com/api/oauth.v2.access',
-        scope: 'incoming-webhook',
+        asks: { scope: 'incoming-webhook' },
         id: 'SLACK_ID',
         secret: 'SLACK_SECRET',
         comesBackTo: '/notifications/slack',
@@ -101,7 +103,7 @@ async function authorize(service, app, asked) {
     return goTo(service.authorize, {
         client_id: app.id,
         response_type: 'code',
-        ...(service.scope && { scope: service.scope }),
+        ...service.asks,
         state: await seal(app, 'started', { to, state, challenge }),
     });
 }

@@ -975,7 +975,7 @@ Acceptance tests:
 
 ### V44 Connect with one press
 
-The owner asked that nobody has to log in somewhere, make a token and copy it. A press opens the service, the person allows Tollgate there, and comes back connected (0116 to 0121).
+The owner asked that nobody has to log in somewhere, make a token and copy it. A press opens the service, the person allows Tollgate there, and comes back connected (0116 to 0122).
 
 - [x] Jira and Datadog connect with one press and nothing to set up first
 - [x] A GitHub Enterprise server, and a company's address at ghe.com, make a private app like github.com does
@@ -987,14 +987,16 @@ The owner asked that nobody has to log in somewhere, make a token and copy it. A
 - [x] Bitbucket and Slack connect with one press on a computer of one's own, by way of a small server that keeps the secrets they insist on (0118). On a server they do with apps of its own
 - [x] Everything there is to hear about can be switched on at once. The Notifications page refused more than five of the eight
 - [x] Each server sends people back to a page of its own, so none is handed another's answer (0119)
-- [ ] The small server online, with Tollgate registered at Bitbucket and Slack and its address in `secret_app::SERVER`. Until then both take a token or an address, and no release may say otherwise
-- [ ] Whether Bitbucket asks again who allowed Tollgate before. If it doesn't, the small server asks, before it goes online
+- [x] The small server online, with Tollgate registered at Bitbucket and Slack and its address in `secret_app::SERVER` (2026-12-30, 0122)
+- [x] Bitbucket asks again who allowed Tollgate before, and the small server has it do so every time
 - [ ] Tollgate registered once by its owner at GitLab and PagerDuty, each with its own page (0119), so that one press is enough there for everyone
 - [ ] Tollgate's app at Sentry told its own page, before the next release
 - [ ] Azure DevOps and Teams without anything to set up or paste
 - [ ] Figma, if Tollgate should read sketches there: it insists on a secret too, so it would need the small server
 - [x] Which Sentry project, PagerDuty service or Datadog tag belongs to a project is pressed on the project's page, which says what is still missing before anything is proposed (0120)
-- [ ] Each of them tried with a real account
+- [x] Linear connected with a real account in one press (2026-12-29), and Bitbucket and Slack (2026-12-30)
+- [ ] The access renewed for real: Linear's after a day, Bitbucket's after two hours
+- [ ] Each of the others tried with a real account, and a change delivered to a real Bitbucket
 - [ ] A release with V44
 
 Acceptance tests:

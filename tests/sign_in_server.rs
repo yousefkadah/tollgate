@@ -191,6 +191,30 @@ async fn bitbucket_is_connected_with_one_press(app: Application) -> laravel::Res
     Ok(())
 }
 
+/// Every release keeps the address it came with, so Tollgate's server has to stay there.
+#[laravel::test]
+async fn tollgate_comes_with_the_address_of_its_server(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let started = press(&app, &organization, &person, json!({ "provider": "bitbucket" })).await;
+    let url = there(&started);
+    assert!(
+        url.starts_with("https://connect.tollgate-app.workers.dev/bitbucket/authorize?client_id=tollgate&"),
+        "{url}"
+    );
+    let started = app
+        .post("/notifications/slack")
+        .header("host", HOST)
+        .json(json!({}))
+        .acting_as(&person)
+        .await;
+    let url = there(&started);
+    assert!(
+        url.starts_with("https://connect.tollgate-app.workers.dev/slack/authorize?client_id=tollgate&"),
+        "{url}"
+    );
+    Ok(())
+}
+
 /// Bitbucket for a company's own server has no such sign-in, and an app is no use without its
 /// secret, which this page doesn't ask for.
 #[laravel::test(app = with_the_server)]

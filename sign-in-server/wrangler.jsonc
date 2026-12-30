@@ -1,6 +1,6 @@
 // What Cloudflare's own tool, `npx wrangler deploy`, puts online. README.md says how.
 {
-    "name": "tollgate-connect",
+    "name": "connect",
     "main": "worker.js",
     "compatibility_date": "2026-12-01",
     "workers_dev": true,
