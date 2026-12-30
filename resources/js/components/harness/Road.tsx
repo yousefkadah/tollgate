@@ -34,6 +34,8 @@ export function Road({ harness, files }: { harness: Harness; files: Files | unde
 
     const read = files ? given(files, way) : [];
     const over = read.some((file) => file.over);
+    // What is too long to be handed over isn't on the truck.
+    const loaded = way.reads === 'handed' ? read.filter((file) => !file.over) : read;
     const limit = files ? limitOf(files, way) : null;
     const station = stations[at];
     const go = (index: number) => {
@@ -81,7 +83,7 @@ export function Road({ harness, files }: { harness: Harness; files: Files | unde
                     style={{ left: `${along(at)}%` }}
                     className={`absolute bottom-3.5 z-10 -translate-x-1/2 ${still ? '' : 'transition-[left] duration-1000 ease-in-out'}`}
                 >
-                    <Truck files={read.length} over={over} moving={riding && !still} />
+                    <Truck files={loaded.length} over={loaded.some((file) => file.over)} moving={riding && !still} />
                 </span>
             </div>
             <div className="p-4 sm:p-6">

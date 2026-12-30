@@ -24,7 +24,7 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 **See what your agents get**
 
 - **A new page, Harness, draws each project as a road:** what its agents are told, what they can use, what keeps them in, who checks them and what came of it. Send an agent along and read what waits at each stop.
-- **It says what an agent really reads,** which depends on how it starts. In a terminal and in the sandbox, Claude Code reads your `CLAUDE.md`. Started with the button on a run's page, it starts without any of the project's instructions.
+- **It says what an agent really reads,** which depends on how it starts. In a terminal and in the sandbox, Claude Code reads your `CLAUDE.md` itself. Started with the button on a run's page, it gets the same instructions from Tollgate, with your task. A file that is too long stays out there, and the page says so.
 - **It points out instructions that are too long.** Claude Code itself warns from 40,000 characters on, and Codex stops reading after 32 KB.
 - **A change that touches what later agents are told says so where you approve it,** and leads to the line. The same goes for agents' settings and hooks, which can start programs on your computer.
 

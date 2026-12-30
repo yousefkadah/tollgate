@@ -11,7 +11,18 @@ import { Logo } from '../logos';
 import { lasting } from '../map/LoopScene';
 import { ago } from '../progress';
 import { AtWork, Changed } from './AtWork';
-import { type OwnComputer, type State, type Stopped, asksFor, heading, kept, startsHere, stateOf } from './words';
+import {
+    type Claude,
+    type OwnComputer,
+    type State,
+    type Stopped,
+    asksFor,
+    heading,
+    instructed,
+    kept,
+    startsHere,
+    stateOf,
+} from './words';
 
 const primary =
     'flex items-center justify-center gap-2 rounded-lg bg-sign px-5 py-2.5 font-medium text-white shadow-sm hover:bg-sign-deep disabled:opacity-60';
@@ -47,7 +58,7 @@ export function OnTheirComputer({
     const yours = command !== null;
     const here = startsHere(claude);
     const ask = yours && claude?.may_start && !open && (
-        <Ask run={run} state={state} stopped={stopped} notes={claude.notes} team={team} week={week} />
+        <Ask run={run} state={state} stopped={stopped} claude={claude} team={team} week={week} />
     );
     return (
         <section
@@ -209,18 +220,19 @@ function Ask({
     run,
     state,
     stopped,
-    notes,
+    claude,
     team,
     week,
 }: {
     run: AgentRun;
     state: State;
     stopped: Stopped | null;
-    notes: string[];
+    claude: Claude;
     team: Team | null;
     week: { used_percent: number | null; limit_percent: number | null } | null;
 }) {
     const [afresh, setAfresh] = useState(false);
+    const { notes } = claude;
     const again = state !== 'new';
     const used = week?.used_percent ?? null;
     const limit = week?.limit_percent ?? null;
@@ -228,7 +240,7 @@ function Ask({
         <Form action={`/runs/${run.id}/claude`} method="post" options={{ preserveScroll: true }}>
             {({ errors, processing }) => (
                 <>
-                    {!again && <WhatItMayDo team={team} />}
+                    {!again && <WhatItMayDo claude={claude} team={team} />}
                     {notes.length > 0 && (
                         <div className="mb-4 text-sm">
                             <p className="font-medium">You told it already</p>
@@ -296,7 +308,8 @@ function Ask({
 }
 
 /** What pressing the button lets happen, before anyone does. */
-function WhatItMayDo({ team }: { team: Team | null }) {
+function WhatItMayDo({ claude, team }: { claude: Claude; team: Team | null }) {
+    const told = instructed(claude, team !== null);
     const facts: { icon: IconName; says: string }[] = [
         {
             icon: 'edit',
@@ -306,6 +319,7 @@ function WhatItMayDo({ team }: { team: Team | null }) {
                   ? `One agent plans who does what${team.see_first ? ', and you read the plan' : ''}. Then several work at the same time, each in its own copy.`
                   : 'One agent writes the tests first. Then another writes the code. Each has its own copy of your project.',
         },
+        ...(told ? [{ icon: 'megaphone' as const, says: told }] : []),
         { icon: 'blocked', says: 'It can’t run commands. Tollgate runs your checks once it is done.' },
         { icon: 'check', says: 'You see the change before it goes anywhere.' },
     ];
@@ -314,7 +328,7 @@ function WhatItMayDo({ team }: { team: Team | null }) {
             {facts.map(({ icon, says }) => (
                 <li key={says} className="flex items-start gap-2.5">
                     <Icon name={icon} className="mt-0.5 size-4 shrink-0 text-sign" />
-                    <span className="min-w-0">{says}</span>
+                    <span className="min-w-0 break-words">{says}</span>
                 </li>
             ))}
         </ul>

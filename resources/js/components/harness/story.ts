@@ -1,5 +1,5 @@
 import type { IconName } from '../icons';
-import type { Files, Harness, Length, Reader, Start, Taught, Way, WayKey } from './types';
+import type { Files, Harness, Length, Reads, Start, Taught, Way, WayKey } from './types';
 
 /** The places an agent passes on its way through a project. */
 export type Station = 'told' | 'use' | 'kept' | 'checked' | 'learned';
@@ -27,19 +27,23 @@ export const count = (number: number, one: string, many = `${one}s`) =>
 
 /** The files an agent started this way is given, in the order it reads them. */
 export function given(files: Files, way: Way): Start[] {
-    return way.reads === 'nothing' || way.reads === 'unknown' ? [] : (files.given[way.reads] ?? []);
+    return way.reads === 'unknown' ? [] : (files.given[way.reads] ?? []);
 }
 
 export function limitOf(files: Files, way: Way): number | null {
-    return way.reads === 'nothing' || way.reads === 'unknown' ? null : (files.limits[way.reads] ?? null);
+    return way.reads === 'unknown' ? null : (files.limits[way.reads] ?? null);
 }
 
 /** A limit as a road sign says it. Codex counts bytes, by the 1,024. */
 export const onASign = (limit: number) => `${limit % 1024 === 0 ? limit / 1024 : Math.round(limit / 1000)}k`;
 
 /** What the line through the lengths means. */
-export const lineSays = (reader: Reader, limit: number) =>
-    reader === 'codex' ? 'Codex stops reading here, after 32 KB' : `Too long from ${count(limit, 'character')} on`;
+export function lineSays(reads: Reads, limit: number): string {
+    if (reads === 'codex') return 'Codex stops reading here, after 32 KB';
+    return reads === 'handed'
+        ? `Tollgate leaves out a file with more than ${count(limit, 'character')}`
+        : `Too long from ${count(limit, 'character')} on`;
+}
 
 /** How many times the limit a file is, in words: `11 times`, or `1.4 times` while that says more. */
 export function times(characters: number, limit: number): string {
@@ -48,10 +52,16 @@ export function times(characters: number, limit: number): string {
 }
 
 /** What a file that is too long means for the agent that is given it. */
-export function tooLong(file: Start, reader: Reader, limit: number): string {
-    return reader === 'codex'
-        ? `Codex stops reading after 32 KB. It never sees the rest of ${file.path}.`
-        : `${file.path} is ${times(file.characters, limit)} the length from which Claude Code itself warns. All of it is read at every start: it uses up tokens, and the more it says, the less each line counts.`;
+export function tooLong(file: Start, reads: Reads, limit: number): string {
+    if (reads === 'codex') return `Codex stops reading after 32 KB. It never sees the rest of ${file.path}.`;
+    if (reads === 'handed') {
+        const why =
+            file.characters > limit
+                ? `is ${times(file.characters, limit)} as long as a file may be here`
+                : 'doesn’t fit in with the others';
+        return `${file.path} ${why}, so it stays out. Claude Code is told to look up in it what your task touches.`;
+    }
+    return `${file.path} is ${times(file.characters, limit)} the length from which Claude Code itself warns. All of it is read at every start: it uses up tokens, and the more it says, the less each line counts.`;
 }
 
 /** The skills and commands among a project's files, each named once. */
@@ -71,7 +81,7 @@ export function skills(files: Files): string[] {
 }
 
 /** Whether an agent started this way may use the project's own skills, settings and tool servers. */
-export const usesSetup = (way: Way) => way.reads !== 'nothing';
+export const usesSetup = (way: Way) => way.key !== 'page';
 
 /** Whether it works in Tollgate's sandbox, and not on the computer of whoever starts it. */
 export const inSandbox = (way: Way) => way.key !== 'page' && way.key !== 'terminal';
@@ -86,7 +96,6 @@ export function warns(station: Station, harness: Harness, files: Files | undefin
 export function says(station: Station, harness: Harness, files: Files | undefined, way: Way): string {
     switch (station) {
         case 'told': {
-            if (way.reads === 'nothing') return 'It is told your task, and none of the project’s own instructions.';
             if (way.reads === 'unknown') return 'It is told your task. What else it reads is up to your own program.';
             if (files === undefined) return 'Tollgate is looking at what the project tells it.';
             if (files.problem) return 'Tollgate can’t see what the project tells it.';
@@ -94,6 +103,13 @@ export function says(station: Station, harness: Harness, files: Files | undefine
             if (read.length === 0)
                 return `It is told your task. The project has no instructions ${ways[way.key].name} reads.`;
             const over = read.filter((file) => file.over).length;
+            if (way.reads === 'handed' && over > 0) {
+                if (over === read.length)
+                    return 'It is told your task. The project’s instructions are too long to come along.';
+                const rest =
+                    over === 1 ? 'Another one is too long and stays out.' : `${over} more are too long and stay out.`;
+                return `It gets ${count(read.length - over, 'file')} with your task. ${rest}`;
+            }
             const length = read.reduce((sum, file) => sum + file.characters, 0);
             const several = count(read.length, 'file');
             return over > 0

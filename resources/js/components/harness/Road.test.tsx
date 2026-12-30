@@ -10,7 +10,7 @@ const harness: Harness = {
     project: { id: 1, name: 'shop' },
     readable: true,
     ways: [
-        { key: 'page', reads: 'nothing' },
+        { key: 'page', reads: 'handed' },
         { key: 'terminal', reads: 'claude' },
     ],
     usual: 'terminal',
@@ -24,8 +24,13 @@ const files: Files = {
     problem: null,
     list: [{ path: 'CLAUDE.md', kind: 'instructions', may_change: false }],
     more: 0,
-    given: { claude: [{ path: 'CLAUDE.md', through: null, characters: 90_000, over: true }], codex: [], gemini: [] },
-    limits: { claude: 40_000, codex: 32_768 },
+    given: {
+        claude: [{ path: 'CLAUDE.md', through: null, characters: 90_000, over: true }],
+        codex: [],
+        gemini: [],
+        handed: [{ path: 'CLAUDE.md', through: null, characters: 90_000, over: true }],
+    },
+    limits: { claude: 40_000, codex: 32_768, handed: 40_000 },
 };
 
 describe('the road of a project', () => {
@@ -44,9 +49,18 @@ describe('the road of a project', () => {
         expect(onPage(<Road harness={harness} files={problem} />)).toContain('Tollgate can’t read /gone');
     });
 
+    it('says that a file which is too long stays out where Tollgate hands it over', () => {
+        const page = onPage(<Road harness={{ ...harness, usual: 'page' }} files={files} />);
+        expect(page).toMatch(/aria-pressed="true"[^>]*>.*?with the button/s);
+        expect(page).toContain('needs a look');
+        expect(page).toContain('CLAUDE.md is 2.3 times as long as a file may be here, so it stays out.');
+        expect(page).toContain('nothing in there starts by itself');
+        expect(page).not.toContain('Tollgate gives it the instructions');
+    });
+
     it('shows what keeps an agent in', () => {
         const page = onPage(
-            <Details station="kept" harness={harness} files={files} way={{ key: 'page', reads: 'nothing' }} />,
+            <Details station="kept" harness={harness} files={files} way={{ key: 'page', reads: 'handed' }} />,
         );
         expect(page).toContain('tests/**');
         expect(page).toContain('At most 20 changed files');

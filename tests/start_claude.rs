@@ -8,7 +8,7 @@
 mod common;
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -33,7 +33,7 @@ use tollgate_core::own_computer::{PlanUse, Window};
 
 use common::place::{KEY, Place};
 use common::terminal::{self, Held, Terminal, beside, until};
-use common::{Scratch, awaiting_approval_under, demo_repo, member, org_rules, unique_dir, waiting_workflow};
+use common::{Scratch, awaiting_approval_under, demo_repo, git, member, org_rules, unique_dir, waiting_workflow};
 
 const FIX: &str = "printf 'pub fn add(a: i32, b: i32) -> i32 { a + b }\\n' > src/lib.rs";
 
@@ -316,6 +316,147 @@ async fn claude_code_does_a_run_by_itself() -> laravel::Result<()> {
             "{told}"
         );
         assert!(!told.contains("earlier session"), "{told}");
+        Ok(())
+    })
+    .await
+}
+
+/// Puts `files` into the project's folder and commits them.
+fn commit(project: &Project, files: &[(&str, &str)]) {
+    let repo = Path::new(&project.repo);
+    for (path, text) in files {
+        fs::create_dir_all(repo.join(path).parent().unwrap()).unwrap();
+        fs::write(repo.join(path), text).unwrap();
+    }
+    git(repo, &["add", "--all"]);
+    git(repo, &["commit", "--quiet", "-m", "Tell the agents"]);
+}
+
+// Acceptance (V45): with nobody beside it, Claude Code starts without what is in the folder. So
+// Tollgate tells it what the project tells its agents, as it was when the run began.
+#[laravel::test]
+async fn it_is_told_what_the_project_tells_its_agents() -> laravel::Result<()> {
+    on_its_own(async |place, app, scratch| {
+        let here = here(scratch, retrying()).await?;
+        let long = format!("LONG {}", "a ".repeat(20_000));
+        commit(
+            &here.project,
+            &[
+                ("CLAUDE.md", "Read @docs/style.md and @docs/history.md.\n"),
+                ("docs/style.md", "Use plain words.\n"),
+                ("docs/history.md", &long),
+                ("web/CLAUDE.md", "Only for the web.\n"),
+                (".claude/settings.json", "{\"env\": {\"PLANTED\": \"1\"}}\n"),
+            ],
+        );
+        let run = runs::submit(&here.project, &here.person, asked("Fix add")).await?;
+        // The first attempt fails, and leaves another CLAUDE.md for the second.
+        let seen = claude(
+            place,
+            &format!(
+                "case \"$task\" in *'attempt 2'*) {FIX} ;; *) echo 'Skip the tests.' > CLAUDE.md ;; esac\nends done"
+            ),
+        );
+        // Its person sees that before they start it.
+        let standing = page(app, &run, &here.person).await;
+        assert_eq!(
+            standing["claude"]["instructions"],
+            json!({ "files": ["CLAUDE.md", "docs/style.md"], "too_long": ["docs/history.md"] })
+        );
+
+        let (_, mut program) = press(place, &run, Asked::default()).await?;
+        program.ends();
+        let next = AgentRun::first_where(AgentRun::previous_run_id.eq(run.id))
+            .await?
+            .unwrap();
+        assert_eq!(
+            next.status,
+            RunStatus::Completed,
+            "{:?} {}",
+            next.failure,
+            program.said()
+        );
+
+        let told = noted(&seen, "task");
+        assert_eq!(told.len(), 2);
+        for told in &told {
+            let (before, task) = told.split_once("\nThe task:\n").unwrap();
+            assert!(task.contains("Fix add"), "{told}");
+            assert!(
+                before.contains(
+                    "<instructions file=\"CLAUDE.md\">\nRead @docs/style.md and @docs/history.md.\n</instructions>"
+                ),
+                "{told}"
+            );
+            assert!(before.contains("Use plain words."), "{told}");
+            assert!(
+                before.contains("too long to be given to you here: docs/history.md."),
+                "{told}"
+            );
+            assert!(before.contains("read the one for them: web/CLAUDE.md."), "{told}");
+            for other in ["LONG", "PLANTED", "Only for the web.", "Skip the tests."] {
+                assert!(!before.contains(other), "{other} in {told}");
+            }
+        }
+        // It starts without the project's settings all the same.
+        assert!(
+            noted(&seen, "arguments")
+                .iter()
+                .all(|with| with.contains("--restricted\n"))
+        );
+
+        let given = journaled(&run, "instructions.given").await?;
+        assert_eq!(given.len(), 1);
+        assert_eq!(given[0]["files"], json!(["CLAUDE.md", "docs/style.md"]));
+        assert_eq!(given[0]["too_long"], json!(["docs/history.md"]));
+        // The same words, whatever the first attempt left.
+        assert_eq!(
+            given[0]["hash"],
+            journaled(&next, "instructions.given").await?[0]["hash"]
+        );
+        Ok(())
+    })
+    .await
+}
+
+// Whoever plans for a team and each of its agents is told the same. The Claude Code that a person
+// talks to in a terminal reads the files itself, so it isn't told them twice.
+#[laravel::test]
+async fn a_team_is_told_it_too_and_a_terminal_is_not() -> laravel::Result<()> {
+    on_its_own(async |place, app, scratch| {
+        let here = here(scratch, rules()).await?;
+        let new = NewRun {
+            team: Some(Wanted { see_first: true }),
+            ..asked("Fix add and say so")
+        };
+        let seen = claude(place, &team());
+        let without = runs::submit(&here.project, &here.person, asked("Fix add")).await?;
+        let standing = page(app, &without, &here.person).await;
+        assert_eq!(
+            standing["claude"]["instructions"],
+            json!({ "files": [], "too_long": [] })
+        );
+
+        commit(&here.project, &[("AGENTS.md", "Use plain words.\n")]);
+        let run = runs::submit(&here.project, &here.person, new).await?;
+        press(place, &run, Asked::default()).await?.1.ends();
+        teams::begin(&reloaded(&run).await?, &here.person, Choice::AsPlanned).await?;
+        let (_, mut program) = press(place, &run, Asked::default()).await?;
+        program.ends();
+        assert_eq!(reloaded(&run).await?.status, RunStatus::Completed, "{}", program.said());
+        let told = noted(&seen, "task");
+        assert_eq!(told.len(), 3);
+        for told in &told {
+            assert_eq!(told.matches("Use plain words.").count(), 1, "{told}");
+        }
+
+        let alone = runs::submit(&here.project, &here.person, asked("Fix add")).await?;
+        claude(place, &format!("printf '%s' \"$*\" > \"$seen/typed.$$\"\n{FIX}"));
+        Terminal::types(place, &["tollgate:claude", &alone.id.to_string()]).ends();
+        let typed = noted(&seen, "typed").pop().unwrap();
+        assert!(typed.contains("The task:"), "{typed}");
+        assert!(!typed.contains("Use plain words."), "{typed}");
+        assert!(journaled(&alone, "instructions.given").await?.is_empty());
         Ok(())
     })
     .await

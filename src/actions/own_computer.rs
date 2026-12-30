@@ -28,6 +28,7 @@ use laravel::task;
 use laravel::time::Timestamp;
 use serde_json::{Value, json};
 use tollgate_core::bundle::Bundle;
+use tollgate_core::harness::Handed;
 use tollgate_core::hash::sha256;
 use tollgate_core::lesson::{self, Where};
 use tollgate_core::own_computer::{self as core, PlanUse, Window};
@@ -39,7 +40,7 @@ use tollgate_core::tree::{Manifest, remove_tree};
 use crate::actions::agents::Agent;
 use crate::actions::rules::Rules;
 use crate::actions::runs::{self, AgentRan, RunDirs};
-use crate::actions::{claude_sessions, guides, journal, lessons, notifications, proofs, rules, teams};
+use crate::actions::{claude_sessions, guides, harness, journal, lessons, notifications, proofs, rules, teams};
 use crate::models::{
     AgentRun, ByItself, ClaudeAccount, JobKind, JobStatus, ModelRoute, Project, RunStatus, Study, TeamPlan, User,
     WorkerJob, resets_in,
@@ -116,6 +117,9 @@ pub struct Session {
     pub already: BTreeSet<String>,
     /// What its person added to the task.
     notes: Vec<String>,
+    /// What the project tells its agents, where its Claude Code doesn't look for it: nobody sits
+    /// beside that one, so it starts without everything a folder could start by itself.
+    instructions: Handed,
 }
 
 /// What a session made, ready to hand over.
@@ -409,17 +413,23 @@ async fn open_for(run_id: u64, claude_version: &str, alone: bool) -> laravel::Re
     let project = Project::find_or_fail(run.project_id).await?;
     let notes = claude_sessions::notes(&claude_sessions::whole(&run).await?).await?;
     let root = own_dir()?.join(folder_name(&run)?);
+    let unattended = alone || teams::unattended(&run).await?;
+    let instructions = match unattended {
+        true => harness::handed(&run).await?,
+        false => Handed::default(),
+    };
     let session = Session {
         folder: root.join(plain_name(&project.name)),
         control: root.join(CONTROL),
         root,
-        unattended: alone || teams::unattended(&run).await?,
+        unattended,
         alone,
         run,
         project,
         job: job.clone(),
         already: BTreeSet::new(),
         notes,
+        instructions,
     };
     // One that outlived whoever waited for it would go on changing these files.
     programs::end(&session.control.join(AT_WORK)).await?;
@@ -495,9 +505,13 @@ impl Session {
         task.push_str(&lessons::ask(&self.run, rules, place).await?);
         let head = head(&self.run, &self.project, read_only, self.unattended);
         let added = added(&self.notes);
+        let instructions = match self.instructions.brief() {
+            brief if brief.is_empty() => brief,
+            brief => format!("\n{brief}"),
+        };
         Ok(fs::write(
             self.control.join("task.md"),
-            format!("{head}{already}{added}\nThe task:\n\n{task}"),
+            format!("{head}{already}{added}{instructions}\nThe task:\n\n{task}"),
         )?)
     }
 
@@ -651,8 +665,13 @@ impl Session {
         let rules = rules::for_run(&self.run).await?;
         let mut task = runs::agent_task(&self.run).await?;
         task.push_str(&added(&self.notes));
+        let mut asked = self.instructions.brief();
+        if !asked.is_empty() {
+            asked.push('\n');
+        }
+        asked.push_str(&teams::lead_task(&self.run, &task, &rules));
         let at = self.root.join("task");
-        fs::write(&at, teams::lead_task(&self.run, &task, &rules))?;
+        fs::write(&at, asked)?;
         let mut command = Command::new(runs::settings().claude);
         command.args(guides::READ_ONLY);
         self.says_what_it_does(command, &at, withheld)
@@ -660,8 +679,8 @@ impl Session {
 
     /// Claude Code in the folder of its run or part. Nobody sits beside it to say yes to
     /// anything, so it can read and edit files there and has nothing to run a command with. It
-    /// starts without the settings and instructions that are in the folder, and prints what it
-    /// does.
+    /// starts without the settings, hooks and servers that are in the folder, is handed the
+    /// project's instructions with its task, and prints what it does.
     pub fn working(&self, withheld: &BTreeSet<String>) -> laravel::Result<Command> {
         // What stopped one in a terminal says nothing about this one, which prints what it uses.
         for old in [TALKED, STOP_TOOL, STOP_PROMPT] {
@@ -705,6 +724,17 @@ impl Session {
             tracing::warn!(%error, run = self.run.id, "could not write down which Claude Code is at work");
         }
         Ok(program)
+    }
+
+    /// Notes in the journal which of the project's instructions its Claude Code was handed.
+    pub async fn note_instructions(&self) -> laravel::Result<()> {
+        let brief = self.instructions.brief();
+        if brief.is_empty() {
+            return Ok(());
+        }
+        let mut given = harness::told(&self.instructions);
+        given["hash"] = json!(sha256(brief.as_bytes()).to_hex());
+        journal::record(&self.run, "instructions.given", given).await.map(drop)
     }
 
     /// How long nobody waits for more than.

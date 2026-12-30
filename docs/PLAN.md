@@ -1046,7 +1046,8 @@ The owner asked whether Tollgate can be the harness around their coding agents. 
 - [x] It differs by how an agent starts, and says what each one reads at its start. Tried once with the real Claude Code (2026-12-30)
 - [x] Instructions that are too long are pointed out, by the measure of the agent's own makers
 - [x] A change that touches what later agents are told, may use or start with says so beside its approval
-- [ ] Claude Code started with the button is told the project's own instructions, if the owner wants that: a long file uses up more of their plan
+- [x] Claude Code started with the button is told the project's own instructions (0124). A file that is too long stays out, and it is told to search it
+- [ ] The same tried with the real Claude Code, on a small task of the owner's
 - [ ] A file that an instruction file only names is marked too when a change touches it
 - [ ] What Codex and Gemini CLI read, tried with the real ones
 - [ ] Better instructions with Tollgate's help: shared ones for several projects, a reason that comes up again told to the next agents, a run that shortens a long file. Each as a change that a person approves
@@ -1057,7 +1058,10 @@ Acceptance tests:
 
 - [x] The page shows what each agent is given when it starts, also through a file that another one names (`tests/harness.rs`, `crates/tollgate-core/tests/harness.rs`)
 - [x] A file that is too long is pointed out, on the project's road and in the list of projects, and only what is committed counts (`tests/harness.rs`)
-- [x] Started with the button, Claude Code is shown to get none of the project's files. Only the ways the rules allow are offered, the one last used first (`tests/harness.rs`, `resources/js/components/harness/Road.test.tsx`)
+- [x] Only the ways the rules allow are offered, the one last used first (`tests/harness.rs`, `resources/js/components/harness/Road.test.tsx`)
+- [x] Started with the button, Claude Code is handed the project's instructions as they were sealed, whatever an earlier attempt wrote there, and the journal says which (`tests/start_claude.rs`)
+- [x] So are the lead and the agents of a team, and one in a terminal is handed nothing (`tests/start_claude.rs`)
+- [x] What is too long is only named, and so is what is for a part of the project (`crates/tollgate-core/tests/harness.rs`)
 - [x] A project on a code host is read there, and nothing of it stays (`tests/harness.rs`)
 - [x] Nobody sees this about a project they may not see, and one that can't be read says why (`tests/harness.rs`)
 - [x] A change to agents' instructions or setup is marked beside the approval, and another change isn't (`tests/harness.rs`)

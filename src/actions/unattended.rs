@@ -199,6 +199,7 @@ impl Agents {
             For::Work => session.working(withheld)?,
         };
         let mut claude = Running(session.start(&mut command)?);
+        session.note_instructions().await?;
         let says = claude.0.stdout.take();
         let says = says.ok_or_else(|| laravel::Error::msg("nobody hears what Claude Code says"))?;
         self.at_work.push(Agent {

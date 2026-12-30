@@ -7,10 +7,13 @@ export type WayKey = 'page' | 'terminal' | 'claude-code' | 'codex' | 'gemini' | 
 
 export type Reader = 'claude' | 'codex' | 'gemini';
 
+/** Who gets files at its start: an agent that looks for them, or the one Tollgate hands them to. */
+export type Reads = Reader | 'handed';
+
 export interface Way {
     key: WayKey;
-    /** Whose files it is given at its start. */
-    reads: Reader | 'nothing' | 'unknown';
+    /** Whose files it gets at its start. */
+    reads: Reads | 'unknown';
 }
 
 /** What a project's rules and runs say, which is there at once. */
@@ -38,6 +41,7 @@ export interface Start {
     /** The file that names it, if it isn't read for its own name. */
     through: string | null;
     characters: number;
+    /** Whether it is too long. The agent that is handed its files doesn't get this one. */
     over: boolean;
 }
 
@@ -46,8 +50,8 @@ export interface Files {
     problem: string | null;
     list: { path: string; kind: Kind; may_change: boolean | null }[];
     more: number;
-    given: Partial<Record<Reader, Start[]>>;
-    limits: Partial<Record<Reader, number>>;
+    given: Partial<Record<Reads, Start[]>>;
+    limits: Partial<Record<Reads, number>>;
 }
 
 /** How long what a project tells its agents is. */

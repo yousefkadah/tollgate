@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 
 import { byLength, given, onASign, says, skills, stations, taught, times, tooLong, warns } from './story';
-import type { Files, Harness, Length, Way, WayKey } from './types';
+import type { Files, Harness, Length, Start, Way, WayKey } from './types';
 
 const files: Files = {
     problem: null,
@@ -21,8 +21,12 @@ const files: Files = {
         ],
         codex: [{ path: 'AGENTS.md', through: null, characters: 1200, over: false }],
         gemini: [],
+        handed: [
+            { path: 'CLAUDE.md', through: null, characters: 60_000, over: true },
+            { path: 'docs/style.md', through: 'CLAUDE.md', characters: 900, over: false },
+        ],
     },
-    limits: { claude: 40_000, codex: 32_768 },
+    limits: { claude: 40_000, codex: 32_768, handed: 40_000 },
 };
 
 const harness: Harness = {
@@ -38,16 +42,21 @@ const harness: Harness = {
 };
 
 const way = (key: WayKey, reads: Way['reads']): Way => ({ key, reads });
-const page = way('page', 'nothing');
+const page = way('page', 'handed');
 const terminal = way('terminal', 'claude');
 
 describe('what an agent is told', () => {
     it('depends on how it starts', () => {
-        expect(given(files, page)).toEqual([]);
         expect(given(files, terminal)).toHaveLength(2);
         expect(says('told', harness, files, page)).toBe(
-            'It is told your task, and none of the project’s own instructions.',
+            'It gets 1 file with your task. Another one is too long and stays out.',
         );
+        const [long, short] = files.given.handed!;
+        const handed = (...read: Start[]) => says('told', harness, { ...files, given: { handed: read } }, page);
+        expect(handed(long)).toBe('It is told your task. The project’s instructions are too long to come along.');
+        expect(handed(short, long, long)).toContain('2 more are too long and stay out.');
+        expect(handed(short)).toBe('It takes in 1 file before your task, 900 characters in all.');
+        expect(handed()).toContain('no instructions Claude Code reads');
         expect(says('told', harness, files, terminal)).toBe(
             'It takes in 2 files before your task, and one is too long.',
         );
@@ -65,7 +74,7 @@ describe('what an agent is told', () => {
     });
 
     it('says how much too long a file is', () => {
-        expect(times(446_615, 40_000)).toBe('11 times');
+        expect(times(440_000, 40_000)).toBe('11 times');
         expect(times(60_000, 40_000)).toBe('1.5 times');
         expect([onASign(40_000), onASign(32_768)]).toEqual(['40k', '32k']);
         // Barely over is still over.
@@ -73,6 +82,9 @@ describe('what an agent is told', () => {
         const [long] = files.given.claude!;
         expect(tooLong(long, 'claude', 40_000)).toContain('CLAUDE.md is 1.5 times the length');
         expect(tooLong({ ...long, path: 'AGENTS.md' }, 'codex', 32_768)).toContain('never sees the rest of AGENTS.md');
+        expect(tooLong(long, 'handed', 40_000)).toContain('1.5 times as long as a file may be here, so it stays out');
+        // Many files that are fine by themselves can be too much together.
+        expect(tooLong({ ...long, characters: 30_000 }, 'handed', 40_000)).toContain('doesn’t fit in with the others');
     });
 });
 
@@ -81,8 +93,10 @@ describe('the road', () => {
         const warned = (one: Way, about = harness) =>
             stations.filter(({ key }) => warns(key, about, files, one)).map(({ key }) => key);
         expect(warned(terminal)).toEqual(['told']);
-        expect(warned(page)).toEqual([]);
+        expect(warned(page)).toEqual(['told']);
+        expect(warned(way('codex', 'codex'))).toEqual([]);
         expect(warned(page, { ...harness, checked: { checks: [], reviewers: [], security: false } })).toEqual([
+            'told',
             'checked',
         ]);
     });

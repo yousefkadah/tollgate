@@ -78,6 +78,9 @@ async fn the_page_shows_what_each_agent_is_given(app: Application) -> laravel::R
             assert_eq!(files["given"]["claude"][1]["through"], "CLAUDE.md");
             assert_eq!(given(&files, "codex"), ["AGENTS.md"]);
             assert_eq!(given(&files, "gemini"), [""; 0]);
+            // The button hands Claude Code what a terminal reads.
+            assert_eq!(files["given"]["handed"], files["given"]["claude"]);
+            assert_eq!(files["limits"]["handed"], files["limits"]["claude"]);
             let kinds: Vec<_> = files["list"]
                 .as_array()
                 .unwrap()
@@ -179,9 +182,9 @@ async fn the_page_says_how_agents_start_and_what_came_of_it(app: Application) ->
         .satisfies("harness.ways", |ways: Vec<Value>| {
             let keys: Vec<_> = ways.iter().map(|way| way["key"].as_str().unwrap()).collect();
             assert_eq!(keys, ["page", "terminal", "codex"]);
-            // Started with the button it gets none of the files that are in the folder.
+            // Started with the button it doesn't look for them, so Tollgate hands them over.
             let reads: Vec<_> = ways.iter().map(|way| way["reads"].as_str().unwrap()).collect();
-            assert_eq!(reads, ["nothing", "claude", "codex"]);
+            assert_eq!(reads, ["handed", "claude", "codex"]);
             true
         })
         .equals("harness.lessons", json!({ "on": true, "kept": 1 }))

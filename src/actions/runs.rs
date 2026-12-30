@@ -3060,7 +3060,7 @@ pub(crate) fn load_seal(dirs: &RunDirs, sealed: &Sealed) -> laravel::Result<Seal
 
 /// The seal by the list made with it, if that still has the recorded tree hash, and otherwise
 /// the seal on disk: a run sealed by an earlier Tollgate has no list.
-fn listed_seal(dirs: &RunDirs, sealed: &Sealed) -> laravel::Result<Seal> {
+pub(crate) fn listed_seal(dirs: &RunDirs, sealed: &Sealed) -> laravel::Result<Seal> {
     let listed = fs::read(&dirs.manifest)
         .ok()
         .and_then(|list| Manifest::from_list(&list, Digest::from_hex(&sealed.hash)?).ok());
