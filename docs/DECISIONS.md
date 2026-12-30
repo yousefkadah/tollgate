@@ -1940,7 +1940,7 @@ All services sent people back to one page, and Tollgate knew an answer by the ra
 
 **So each server has a page that is called like it,** such as `/integrations/callback/bitbucket.org`, and an answer counts only on the page of the server that was asked. The trust core names the page (`connect::page_of`) and compares it (`connect::accept`). No two servers' pages are called the same, whatever their addresses look like. The rules for this kind of sign-in recommend it (RFC 9700, section 4.4). The small server sends people back to Bitbucket's page and to Slack's, and to no other.
 
-**The page they had in common stays for the apps that were registered with it:** those that somebody made at GitLab's, Linear's, Microsoft's or PagerDuty's own cloud, and Tollgate's at Sentry. Only these clouds are asked with it, so nobody else waits for an answer there. Tollgate's next apps are registered with pages of their own, and the one at Sentry moves to its own before the next release.
+**The page they had in common stays for the apps that were registered with it:** those that somebody made at GitLab's, Linear's, Microsoft's or PagerDuty's own cloud. Only these clouds are asked with it, so nobody else waits for an answer there. Tollgate's own apps are registered with pages of their own. The one at Sentry was made before that and got its page on 30 December 2026, before the first release that has it.
 
 **Who made an app on a GitLab server of their own has one thing to do.** When they connect it again, they add the new address to that app, and the page shows it. What is connected goes on as before. docs/STABLE.md allows such a change only for security, and has the changelog say it on top.
 
@@ -2004,7 +2004,7 @@ The owner registered Tollgate with Linear on 29 December 2026 and with GitLab a 
 
 **On a server both need an app of its own,** as before. The Integrations page asks for it, instead of sending the person to an error page.
 
-**Each comes back to a page of its own** (0119), so none of the apps that Tollgate comes with is registered for the page they had in common, except the one at Sentry.
+**Each comes back to a page of its own** (0119), as every app that Tollgate comes with does.
 
 **GitLab is asked for `api`,** as a token there had to have it. That lets a program do all that the person may do. GitLab is about to let apps ask for less, and calls that not ready for use yet. Once it is, Tollgate should ask only for repositories, merge requests and issues.
 

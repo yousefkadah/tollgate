@@ -991,7 +991,7 @@ The owner asked that nobody has to log in somewhere, make a token and copy it. A
 - [x] Bitbucket asks again who allowed Tollgate before, and the small server has it do so every time
 - [ ] Tollgate registered once by its owner at PagerDuty, with a page of its own (0119), so that one press is enough there for everyone
 - [ ] GitLab asked for no more than Tollgate uses, once it lets apps have fine-grained permissions (0121)
-- [ ] Tollgate's app at Sentry told its own page, before the next release
+- [x] Tollgate's app at Sentry told its own page (2026-12-30), before the first release that has it (0119)
 - [ ] Azure DevOps and Teams without anything to set up or paste
 - [ ] Figma, if Tollgate should read sketches there: it insists on a secret too, so it would need the small server
 - [x] Which Sentry project, PagerDuty service or Datadog tag belongs to a project is pressed on the project's page, which says what is still missing before anything is proposed (0120)

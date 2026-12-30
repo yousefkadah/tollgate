@@ -696,7 +696,8 @@ async fn sentry_is_connected_with_one_press(app: Application) -> laravel::Result
     assert_eq!(query(&url, "code_challenge_method"), "S256");
     assert_eq!(
         query(&url, "redirect_uri"),
-        encoded("http://localhost:8000/integrations/callback")
+        encoded("http://localhost:8000/integrations/callback/sentry.io"),
+        "a page of its own, so no other service's answer is taken for Sentry's"
     );
     let scope = query(&url, "scope").replace("%3A", ":").replace("%20", " ");
     assert_eq!(scope, "org:read project:read event:read", "it only ever reads");
@@ -750,6 +751,11 @@ async fn sentry_shows_a_code_where_it_cant_send_people_back(app: Application) ->
         let url = there(&started);
         assert!(url.starts_with(leads_to), "{host} leads to {url}");
         let by_code = leads_to.ends_with("/device/");
+        if !by_code {
+            // Sentry was told both names of this computer without a port, and then takes any.
+            let back = format!("http://{host}/integrations/callback/sentry.io");
+            assert_eq!(query(&url, "redirect_uri"), encoded(&back));
+        }
         assert_eq!(started.json()["code"].is_string(), by_code, "{host}");
     }
     Ok(())

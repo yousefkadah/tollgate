@@ -359,8 +359,6 @@ impl Service {
     fn was_told_the_shared_page(&self, client_id: &str) -> bool {
         match self.provider {
             Provider::Jira | Provider::Datadog | Provider::Bitbucket => false,
-            // So was Tollgate's own there.
-            Provider::Sentry => self.is_the_cloud(),
             _ => self.is_the_cloud() && built_in(self.provider) != Some(client_id),
         }
     }
