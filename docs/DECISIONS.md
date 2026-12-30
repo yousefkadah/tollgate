@@ -546,7 +546,7 @@ The proposal outcomes chart on Metrics uses navy, amber, royal blue, periwinkle,
 Navigation, count tiles, steps and statuses gain line icons. Integrations and model routes show each service's logo, and each proposal shows the logo of the service its signal came from.
 
 - **No new packages.** The icons and logos are SVG drawn in two components, `icons.tsx` and `logos.tsx`, holding only the shapes used. Their sources and licences are recorded in NOTICE and LICENSES/: Lucide (ISC), Simple Icons (CC0), Devicon (MIT) and Lobe Icons (MIT). A new provider needs its logo added by hand; until then it shows its initials.
-- **Logos name services and nothing more.** They are their owners' trademarks and stay in each brand's own colours, unaltered.
+- **Logos name services and nothing more.** They are their owners' trademarks and stay in each brand's own colours, unaltered. Claude Code and Anthropic have signs of our own instead: see 0126.
 
 ## 0049 The remaining pages in the same visual style
 
@@ -2129,3 +2129,15 @@ The stand-in in the tests now answers as those reports show the real server, and
 **Not known yet:** whether a real account connects now. The reports fit what the owner saw, but Atlassian gave no reason that we could read.
 
 See THREAT-MODEL.md, T65.
+
+## 0126 Claude Code and Anthropic get signs of our own
+
+**Decided:** December 2026. Changes one part of 0048 and of 0049.
+
+0048 drew every service's logo to name it and nothing more. Anthropic's page on legal matters says that its logos may be shown only with its written permission. Tollgate has none, and showed Claude's logo in the app, on the website and in the pictures. The owner decided not to go on with that.
+
+**Claude Code has a small terminal as its sign, and Anthropic its first letter.** Both are drawn here in Tollgate's own colors, and neither looks like the logo. The names stay, because a person has to know which agent is meant. The pictures on the website and in the README were taken again.
+
+Everything else stays as it was, and a project's agent is the same as before. If Anthropic allows it one day, the logo is two drawings away.
+
+**Still open:** whether the other makers ask for the same. Their logos name the services Tollgate connects to, as 0048 says, and their terms haven't been read one by one.
