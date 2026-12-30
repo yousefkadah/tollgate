@@ -1,6 +1,6 @@
 # Guide
 
-How to use Tollgate, from your first project to a whole company. The [README](../README.md) installs it, and [SERVER.md](SERVER.md) puts it on a server for a team. [DECISIONS.md](DECISIONS.md) says why it works the way it does. What is marked *next release* isn't in 1.3 yet.
+How to use Tollgate, from your first project to a whole company. The [README](../README.md) installs it, and [SERVER.md](SERVER.md) puts it on a server for a team. [DECISIONS.md](DECISIONS.md) says why it works the way it does.
 
 | You want to | Read |
 | --- | --- |
@@ -61,7 +61,7 @@ A project may link to other repositories, as submodules for example. Those links
 
 With a Claude plan and Tollgate on your own computer, your own Claude Code does the work, signed in as you. You need no API key. Choose **Claude Code on your computer** when you start a run. If it isn't among the agents, allow it in the rules first, under **Agents and models**. Then it works by itself, or with you in a terminal.
 
-**By itself** (*next release*). Choose **It works by itself** when you start the run, or press **Start Claude Code** on the run's page:
+**By itself**. Choose **It works by itself** when you start the run, or press **Start Claude Code** on the run's page:
 
 1. Tollgate starts your own Claude Code in a copy of the source, with the task, anything you add to it, and [what the project tells its agents](#see-what-an-agent-gets).
 2. The page shows what it reads, what it changes and what it says. You can close the page. **Stop** ends it and keeps what it did, and **Go on** starts it again from there.
@@ -79,14 +79,14 @@ Nobody sits beside it to allow anything, so it can read and edit files in its co
 1. It opens your own Claude Code in a copy of the source, with the task. Claude Code first asks whether you trust that folder.
 2. When the work is done, leave with `/exit` and hand the change over. Tollgate holds it to the rules and runs the checks in the sandbox.
 3. If a check fails, the same terminal offers the next attempt, told what failed.
-4. Leave the terminal open, and once you approved in the browser, it [takes the change home](#a-project-in-a-folder) with you (*next release*).
+4. Leave the terminal open, and once you approved in the browser, it [takes the change home](#a-project-in-a-folder) with you.
 
 Good to know:
 
 - **You can begin in the terminal.** If no run waits for you, the command asks which project and what to do. Type the task and press Enter, or paste one of many lines. Where several people have an account, add `--as` and your email address.
-- **You can change your mind** (*next release*). Open a run in a terminal that worked by itself so far, or press **Go on** on the page of one you had open in a terminal. It finds what was done before, and what you added to the task on the page. The terminal also shows what Claude Code said last.
+- **You can change your mind**. Open a run in a terminal that worked by itself so far, or press **Go on** on the page of one you had open in a terminal. It finds what was done before, and what you added to the task on the page. The terminal also shows what Claude Code said last.
 - **You can close the terminal.** Before the hand-over your work is kept, and the same command offers to go on with it. After the hand-over the checks go on by themselves. The run's page says which one runs and about how long is left.
-- **Your Mac stays awake** while an agent or checks are at work, as long as its lid is open. `TOLLGATE_STAY_AWAKE=false` turns this off. On battery you are told to plug it in (*next release*).
+- **Your Mac stays awake** while an agent or checks are at work, as long as its lid is open. `TOLLGATE_STAY_AWAKE=false` turns this off. On battery you are told to plug it in.
 - **You set the limit.** On **Your accounts**, say how much of your plan it may reach in each 5 hours and in each week, such as 80%. Claude Code reports both as it works, and stops there. You alone are told when a limit is reached and when it has reset.
 
 Tollgate never reads your sign-in, and starts Claude Code only on a run you told it to. A marked ticket waits until you have read it. This agent runs outside Tollgate's sandbox. So in a terminal, read what Claude Code asks before you allow it, and use an agent in a sandbox for tickets from people you don't trust.
@@ -121,7 +121,7 @@ The **project switcher** at the top of the menu narrows every page to one projec
 
 ### A run's page
 
-It draws the task as a road of its own (*next release*; 1.3 has a map). Everyone who works on it has a yard, in the order they work. Trucks carry the work from one to the next, under your rules and through your checks to your gate, and on to your code host. The page refreshes itself while the run is in progress.
+It draws the task as a road of its own. Everyone who works on it has a yard, in the order they work. Trucks carry the work from one to the next, under your rules and through your checks to your gate, and on to your code host. The page refreshes itself while the run is in progress.
 
 - **Press an agent** to see what it got, which files it may change, what it handed over and what it never sees.
 - **Pick any step** to go back to it, or press **Play from the start** to watch the run again.
@@ -187,7 +187,7 @@ One agent is best for a small task. For a big one that splits well, such as an A
 
 If one part fails, the team stops, and its page says which part and why. If the checks fail, or you send the change back, one agent goes on from what the team made. A team uses more of your plan or budget than one agent would.
 
-With Claude Code on your computer, **Start Claude Code** on the run's page (*next release*) or one command runs the whole team: it plans, shows you the plan there, and starts the agents side by side. Nobody sits beside them, so they can read and edit files in their own copy and can run nothing.
+With Claude Code on your computer, **Start Claude Code** on the run's page or one command runs the whole team: it plans, shows you the plan there, and starts the agents side by side. Nobody sits beside them, so they can read and edit files in their own copy and can run nothing.
 
 From a terminal or the API, use `--team` or `"team": true`, and `--start-at-once` or `"start_at_once": true` to skip reading the plan. The rules set how many agents may share a task: up to 8, 4 when none says, 1 for no teams.
 
@@ -206,7 +206,7 @@ Your rules say where tests are, under **Tests**. If they keep every agent from y
 
 ### See what an agent gets
 
-**Harness** in the menu (*next release*) draws a project as a road with five signs, and an agent as a truck with its load:
+**Harness** in the menu draws a project as a road with five signs, and an agent as a truck with its load:
 
 | Sign | What it says |
 | --- | --- |
@@ -242,7 +242,7 @@ Lessons are advice. They change no rule and no check, agents that review a chang
 
 Press **Stop** on its page. Whoever started it can, and so can anyone who may decline its change. Its sandbox is killed within seconds, on this machine or on a worker, and it can't spend any more.
 
-With Claude Code on your own computer, **Stop** only stops Claude Code and keeps what it did (*next release*). **Give the run up** ends the run.
+With Claude Code on your own computer, **Stop** only stops Claude Code and keeps what it did. **Give the run up** ends the run.
 
 ## Before you approve
 
@@ -251,7 +251,7 @@ The run's page has the change file by file, with the words that changed marked. 
 - **Send it back** to the agent with notes. The next attempt starts from the same source with your notes in its task. It is checked again and needs its own approvals, up to the attempts your rules allow, three unless they say otherwise. The page then marks what is new since the last attempt.
 - **Decline it,** and say why.
 
-If the change touches what later agents are told, such as `CLAUDE.md` or a skill, or an agent's settings, an amber note above the code says so and leads to it (*next release*). Settings and hooks can start programs on the computer of whoever opens the project with an agent. To keep agents away from these files, protect them in the rules.
+If the change touches what later agents are told, such as `CLAUDE.md` or a skill, or an agent's settings, an amber note above the code says so and leads to it. Settings and hooks can start programs on the computer of whoever opens the project with an agent. To keep agents away from these files, protect them in the rules.
 
 The page also says who can still approve. Tollgate tells them as soon as the change waits, by email, Slack or Teams.
 
@@ -261,7 +261,7 @@ An agent can explain a change above its files: what happens before and now, and 
 
 ### See the bug before the fix, and gone with it
 
-*Next release.* Your checks were green with the bug in the code, so green checks don't show that it is gone. While the checks of a run on your own Claude plan run, `tollgate:claude` asks whether another Claude should show the bug, and `./tollgate tollgate:proof <run>` does it later.
+Your checks were green with the bug in the code, so green checks don't show that it is gone. While the checks of a run on your own Claude plan run, `tollgate:claude` asks whether another Claude should show the bug, and `./tollgate tollgate:proof <run>` does it later.
 
 1. **Another Claude writes the steps** that show the bug. It reads your task and the old code, and never the fix.
 2. **Tollgate runs them twice,** in the sandbox of your checks: on the old code, where the bug has to show, and on the new.
@@ -291,7 +291,7 @@ They are inputs to your decision, never approvers. With `{"review": {"reviewers"
 
 The run's page goes along until the change is merged: onto a new branch, committed, pushed, on to the pull request and back to your main branch. It looks in the folder, ticks off what is done and gives you the command that comes next. If a file isn't as you approved it, it says so.
 
-*Next release:* one command goes all of that way with you. It shows each Git command and asks before it runs it. Leave whenever you like, and the same command goes on from there.
+One command goes all of that way with you. It shows each Git command and asks before it runs it. Leave whenever you like, and the same command goes on from there.
 
 ```sh
 ./tollgate tollgate:take-home <run>
@@ -309,7 +309,7 @@ They are a form, one section each for paths, checks, approvals, agents and model
 
 **It takes two people, except when there is only one.** While you are the only member of your organization, you approve your own rule changes, after reading what they change. Each is marked as self-approved. As soon as someone else joins, a second admin is needed again, also for a change you proposed before. An organization people join through single sign-on always needs two.
 
-A version's replay shows which of the runs you had it would now stop or allow. If it would stop every run on some projects, because their code is more sensitive than it allows, its page names them before anyone approves it (*next release*).
+A version's replay shows which of the runs you had it would now stop or allow. If it would stop every run on some projects, because their code is more sensitive than it allows, its page names them before anyone approves it.
 
 ### Say who must approve
 
@@ -350,7 +350,7 @@ It shows three switches for each project, all off until your rules turn them on:
 
 **Turn it on in the rules** opens the form with the switch already set. For marked tickets you then name the tracker and the agent, and runs start in your name: your budget pays, and where the rules say so, someone else approves.
 
-**With your own Claude plan, no API key needed.** Choose Claude Code on your computer as the agent. Tollgate prepares each run, shows it on your dashboard and sends you a message. Read the task, then press **Start Claude Code** on the run's page (*next release*), or open it with the one command there. A run nobody starts ends after seven days.
+**With your own Claude plan, no API key needed.** Choose Claude Code on your computer as the agent. Tollgate prepares each run, shows it on your dashboard and sends you a message. Read the task, then press **Start Claude Code** on the run's page, or open it with the one command there. A run nobody starts ends after seven days.
 
 `./tollgate serve` looks for marked tickets every minute and at open pull requests every five, with no cron entry needed. `./tollgate tollgate:start-marked` and `./tollgate tollgate:follow-up-requests` do each once.
 
@@ -362,9 +362,9 @@ Approving stays yours. Shipping a change with nobody approving it is not part of
 
 On the **Integrations** page, press **Connect GitHub**. GitHub makes a private app for you with only the permissions Tollgate uses, you choose the repositories, and GitHub sends you back. There is no token to copy, and you can take it back on GitHub at any time.
 
-- **Your company's own GitHub** works the same way (*next release*): press **We have our own GitHub server** and give its address, also one that ends in `ghe.com`.
-- **Jira, GitLab, Linear, Sentry, Datadog and Bitbucket** need one press (*next release*): allow Tollgate there, and you come back connected. For Datadog you first press the address you use. If you have several Jira sites, or are in several Sentry organizations or Bitbucket workspaces, Tollgate then asks which one it may use. What is connected stays where it is until you press another one.
-- **Azure DevOps** and (*next release*) **PagerDuty** connect the same way, and so does a GitLab or Sentry server of your own. The first time, the page walks you through telling the service about your Tollgate. Linear needs that too if your Tollgate isn't on port 8000 of your own computer, and GitLab if it runs on a server.
+- **Your company's own GitHub** works the same way: press **We have our own GitHub server** and give its address, also one that ends in `ghe.com`.
+- **Jira, GitLab, Linear, Sentry, Datadog and Bitbucket** need one press: allow Tollgate there, and you come back connected. For Datadog you first press the address you use. If you have several Jira sites, or are in several Sentry organizations or Bitbucket workspaces, Tollgate then asks which one it may use. What is connected stays where it is until you press another one.
+- **Azure DevOps** and **PagerDuty** connect the same way, and so does a GitLab or Sentry server of your own. The first time, the page walks you through telling the service about your Tollgate. Linear needs that too if your Tollgate isn't on port 8000 of your own computer, and GitLab if it runs on a server.
 - **A Jira server of your own** and Datadog's sites for governments take a token. The page opens the right form there. A token works for the others too.
 - **Several accounts of one code host** can be connected side by side, such as your own GitHub and your company's. Each project uses its own.
 
@@ -395,7 +395,7 @@ Tollgate can propose improvements from what went wrong in production. It reads t
 - **PagerDuty:** an alert for each resolved incident a person opened, since no alert caught it, and a runbook for each one an integration opened.
 - **Datadog:** a runbook for each monitor that fired in the last 14 days and is OK again.
 
-Say what belongs to a project on its page (*next release*). On the **Projects** page, press **Change** beside it and look for **What it hears from production**. Press **Choose**, and then its Sentry project, PagerDuty service or Datadog tag in the list. Tollgate takes only one that it can read, and says what was there in the last two weeks.
+Say what belongs to a project on its page. On the **Projects** page, press **Change** beside it and look for **What it hears from production**. Press **Choose**, and then its Sentry project, PagerDuty service or Datadog tag in the list. Tollgate takes only one that it can read, and says what was there in the last two weeks.
 
 The page also shows what is still missing. The service has to be connected, the project's own place there chosen, and your rules have to ask for what it leads to. **Ask for it in the rules** opens them with that turned on. They apply once they are approved, and until then Tollgate proposes nothing. If a service couldn't be read at the last look, the page says that too.
 
@@ -409,15 +409,15 @@ In a terminal, give only the sources the project uses. One you leave out isn't r
 
 Rules turn each kind on under **Proposals from production**, and say where it may write. That opens nothing else: what your rules protect stays protected. In JSON: `{"improvements": {"tests": ["tests/**"], "alerts": ["monitoring/**"], "docs": ["docs/runbooks/**"]}}`.
 
-Every hour the proposals are listed on the **Proposals** page. **Look now** on the project's page doesn't wait for that (*next release*). Someone who may start runs reads one and starts it, and the run goes through the same gate as any other, able to change only that kind's paths. The agent's task holds only a few fields, such as an error's message and where it happened. It never holds variables, request data, incident descriptions or monitor messages.
+Every hour the proposals are listed on the **Proposals** page. **Look now** on the project's page doesn't wait for that. Someone who may start runs reads one and starts it, and the run goes through the same gate as any other, able to change only that kind's paths. The agent's task holds only a few fields, such as an error's message and where it happened. It never holds variables, request data, incident descriptions or monitor messages.
 
 Two weeks after the change merges, Tollgate asks the source once whether the error, the incident or the monitor came back, and the page says so. Not seen again isn't proof of a fix. `./tollgate tollgate:follow-up-proposals` does it by hand.
 
 ### Notifications
 
-Tollgate tells people when they're needed, and only those who can act: when a change waits for someone who can approve it, when a rule version waits for a second admin, when a proposal waits to be started, when a run waits for them to read its plan or to start their own Claude Code, when that stopped and needs them (*next release*), and when a run they started fails or is stopped.
+Tollgate tells people when they're needed, and only those who can act: when a change waits for someone who can approve it, when a rule version waits for a second admin, when a proposal waits to be started, when a run waits for them to read its plan or to start their own Claude Code, when that stopped and needs them, and when a run they started fails or is stopped.
 
-On the **Notifications** page, each person picks what reaches them by email, in Slack and in Teams. For Slack, press **Connect** and choose the channel there, or only yourself (*next release*). If Slack asks for your workspace first, give the first part of its address, such as `acme` for `acme.slack.com`. On your own computer that goes through [Tollgate's sign-in server](https://github.com/yousefkadah/tollgate/tree/main/sign-in-server) as well, and the messages go straight to Slack. Teams takes an address: open the menu of a channel there, then **Workflows**, and take **Send webhook alerts to a channel**. Slack can take one too. A chief engineer can share channels with the whole organization or one team, in the same way. A message carries the title, the project, the risk score, what is still needed and a link. It never carries the change, the task or hidden text, and nothing can be approved from it.
+On the **Notifications** page, each person picks what reaches them by email, in Slack and in Teams. For Slack, press **Connect** and choose the channel there, or only yourself. If Slack asks for your workspace first, give the first part of its address, such as `acme` for `acme.slack.com`. On your own computer that goes through [Tollgate's sign-in server](https://github.com/yousefkadah/tollgate/tree/main/sign-in-server) as well, and the messages go straight to Slack. Teams takes an address: open the menu of a channel there, then **Workflows**, and take **Send webhook alerts to a channel**. Slack can take one too. A chief engineer can share channels with the whole organization or one team, in the same way. A message carries the title, the project, the risk score, what is still needed and a link. It never carries the change, the task or hidden text, and nothing can be approved from it.
 
 Email goes to the log until you choose a provider: set `MAIL_MAILER=resend` and `RESEND_API_KEY`.
 

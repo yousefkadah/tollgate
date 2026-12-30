@@ -546,7 +546,7 @@ The proposal outcomes chart on Metrics uses navy, amber, royal blue, periwinkle,
 Navigation, count tiles, steps and statuses gain line icons. Integrations and model routes show each service's logo, and each proposal shows the logo of the service its signal came from.
 
 - **No new packages.** The icons and logos are SVG drawn in two components, `icons.tsx` and `logos.tsx`, holding only the shapes used. Their sources and licences are recorded in NOTICE and LICENSES/: Lucide (ISC), Simple Icons (CC0), Devicon (MIT) and Lobe Icons (MIT). A new provider needs its logo added by hand; until then it shows its initials.
-- **Logos name services and nothing more.** They are their owners' trademarks and stay in each brand's own colours, unaltered.
+- **Logos name services and nothing more.** They are their owners' trademarks and stay in each brand's own colours, unaltered. Claude Code and Anthropic have signs of our own instead: see 0126.
 
 ## 0049 The remaining pages in the same visual style
 
@@ -1940,7 +1940,7 @@ All services sent people back to one page, and Tollgate knew an answer by the ra
 
 **So each server has a page that is called like it,** such as `/integrations/callback/bitbucket.org`, and an answer counts only on the page of the server that was asked. The trust core names the page (`connect::page_of`) and compares it (`connect::accept`). No two servers' pages are called the same, whatever their addresses look like. The rules for this kind of sign-in recommend it (RFC 9700, section 4.4). The small server sends people back to Bitbucket's page and to Slack's, and to no other.
 
-**The page they had in common stays for the apps that were registered with it:** those that somebody made at GitLab's, Linear's, Microsoft's or PagerDuty's own cloud, and Tollgate's at Sentry. Only these clouds are asked with it, so nobody else waits for an answer there. Tollgate's next apps are registered with pages of their own, and the one at Sentry moves to its own before the next release.
+**The page they had in common stays for the apps that were registered with it:** those that somebody made at GitLab's, Linear's, Microsoft's or PagerDuty's own cloud. Only these clouds are asked with it, so nobody else waits for an answer there. Tollgate's own apps are registered with pages of their own. The one at Sentry was made before that and got its page on 30 December 2026, before the first release that has it.
 
 **Who made an app on a GitLab server of their own has one thing to do.** When they connect it again, they add the new address to that app, and the page shows it. What is connected goes on as before. docs/STABLE.md allows such a change only for security, and has the changelog say it on top.
 
@@ -2004,7 +2004,7 @@ The owner registered Tollgate with Linear on 29 December 2026 and with GitLab a 
 
 **On a server both need an app of its own,** as before. The Integrations page asks for it, instead of sending the person to an error page.
 
-**Each comes back to a page of its own** (0119), so none of the apps that Tollgate comes with is registered for the page they had in common, except the one at Sentry.
+**Each comes back to a page of its own** (0119), as every app that Tollgate comes with does.
 
 **GitLab is asked for `api`,** as a token there had to have it. That lets a program do all that the person may do. GitLab is about to let apps ask for less, and calls that not ready for use yet. Once it is, Tollgate should ask only for repositories, merge requests and issues.
 
@@ -2126,6 +2126,18 @@ See THREAT-MODEL.md, T64 and T68.
 
 The stand-in in the tests now answers as those reports show the real server, and in the older form in one test. No dependency was added, and the database is unchanged.
 
-**Not known yet:** whether a real account connects now. The reports fit what the owner saw, but Atlassian gave no reason that we could read.
+**Tried again on 30 December,** with this change, the owner's real account connected with one press. Reading, searching and commenting on real issues hasn't been tried yet.
 
 See THREAT-MODEL.md, T65.
+
+## 0126 Claude Code and Anthropic get signs of our own
+
+**Decided:** December 2026. Changes one part of 0048 and of 0049.
+
+0048 drew every service's logo to name it and nothing more. Anthropic's page on legal matters says that its logos may be shown only with its written permission. Tollgate has none, and showed Claude's logo in the app, on the website and in the pictures. The owner decided not to go on with that.
+
+**Claude Code has a small terminal as its sign, and Anthropic its first letter.** Both are drawn here in Tollgate's own colors, and neither looks like the logo. The names stay, because a person has to know which agent is meant. The pictures on the website and in the README were taken again.
+
+Everything else stays as it was, and a project's agent is the same as before. If Anthropic allows it one day, the logo is two drawings away.
+
+**Still open:** whether the other makers ask for the same. Their logos name the services Tollgate connects to, as 0048 says, and their terms haven't been read one by one.

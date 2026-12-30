@@ -850,7 +850,7 @@ Acceptance tests:
 - [x] The folder goes back to the main branch at the end, and the page says so while it hasn't
 - [x] A Mac on battery is told to be plugged in while a run works on it
 - [ ] Tried by the person it is for, on their own run
-- [ ] A release with V39
+- [x] A release with V39: [v1.4.0](https://github.com/yousefkadah/tollgate/releases/tag/v1.4.0)
 
 Acceptance tests:
 
@@ -873,7 +873,7 @@ A trial of the idea behind MiroFish let made-up people try three changes of this
 - [x] The run's page names the people whose approval would still count
 - [x] The evidence has the role of everyone who approved
 - [x] The healthcare, payments and infrastructure packs know files by their name
-- [ ] A release with V40
+- [x] A release with V40: [v1.4.0](https://github.com/yousefkadah/tollgate/releases/tag/v1.4.0)
 
 Acceptance tests:
 
@@ -895,7 +895,7 @@ A bug is shown on the old code and on the fixed code before anyone approves the 
 - [x] The journal, the evidence and Ask AI know it
 - [ ] Tried by the person it is for, on their own run
 - [ ] For agents in the sandbox, for workers and marked tickets, and for rules to ask for
-- [ ] A release with V41
+- [x] A release with V41: [v1.4.0](https://github.com/yousefkadah/tollgate/releases/tag/v1.4.0)
 
 Acceptance tests:
 
@@ -921,7 +921,7 @@ Tollgate is stable since 1.0, and what people read first now says so. How the ag
 - [x] The same in Tollgate itself, live, drawn from a person's own runs: every run has a road, with a yard for everyone who works on its task, what each got and gave, and what would happen if something went wrong (0114)
 - [x] The website shows that road too, with a made-up task and Tollgate's own code
 - [ ] Tried by the person it is for, on their own run
-- [ ] A release with V42
+- [x] A release with V42: [v1.4.0](https://github.com/yousefkadah/tollgate/releases/tag/v1.4.0)
 
 Acceptance tests:
 
@@ -951,7 +951,7 @@ The owner asked why they had to open a terminal to have Claude Code work. A pres
 - [ ] The same button for having a change explained, for the security check, the proof and the study of the projects
 - [ ] Anthropic's conditions for products that run Claude Code gone through again before a release
 - [ ] Tried by the person it is for, on their own run
-- [ ] A release with V43
+- [x] A release with V43: [v1.4.0](https://github.com/yousefkadah/tollgate/releases/tag/v1.4.0)
 
 Acceptance tests:
 
@@ -991,16 +991,17 @@ The owner asked that nobody has to log in somewhere, make a token and copy it. A
 - [x] Bitbucket asks again who allowed Tollgate before, and the small server has it do so every time
 - [ ] Tollgate registered once by its owner at PagerDuty, with a page of its own (0119), so that one press is enough there for everyone
 - [ ] GitLab asked for no more than Tollgate uses, once it lets apps have fine-grained permissions (0121)
-- [ ] Tollgate's app at Sentry told its own page, before the next release
+- [x] Tollgate's app at Sentry told its own page (2026-12-30), before the first release that has it (0119)
 - [ ] Azure DevOps and Teams without anything to set up or paste
 - [ ] Figma, if Tollgate should read sketches there: it insists on a secret too, so it would need the small server
 - [x] Which Sentry project, PagerDuty service or Datadog tag belongs to a project is pressed on the project's page, which says what is still missing before anything is proposed (0120)
 - [x] Linear connected with a real account in one press (2026-12-29), and Bitbucket and Slack (2026-12-30)
 - [x] Jira asked as the real Atlassian wants it, after its first try with a real account was refused (2026-12-30, 0125)
-- [ ] Jira connected with a real account
+- [x] Jira connected with a real account in one press (2026-12-30)
+- [ ] A run started from a real Jira issue
 - [ ] The access renewed for real: Linear's after a day, Bitbucket's after two hours
 - [ ] Each of the others tried with a real account, and a change delivered to a real Bitbucket
-- [ ] A release with V44
+- [x] A release with V44: [v1.4.0](https://github.com/yousefkadah/tollgate/releases/tag/v1.4.0)
 
 Acceptance tests:
 
@@ -1056,7 +1057,7 @@ The owner asked whether Tollgate can be the harness around their coding agents. 
 - [ ] What Codex and Gemini CLI read, tried with the real ones
 - [ ] Better instructions with Tollgate's help: shared ones for several projects, a reason that comes up again told to the next agents, a run that shortens a long file. Each as a change that a person approves
 - [ ] Whether a change of the instructions helps, measured on tasks that were done before
-- [ ] A release with V45
+- [x] A release with V45: [v1.4.0](https://github.com/yousefkadah/tollgate/releases/tag/v1.4.0)
 
 Acceptance tests:
 
