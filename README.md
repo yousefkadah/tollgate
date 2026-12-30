@@ -4,7 +4,7 @@
 
 Tollgate is an open-source control plane for AI coding agents: the gate between them and your code. You set one set of rules for every agent and every project. Tollgate runs each agent in a sandbox under those rules, checks its work itself, and delivers only the exact change a person approved. It runs on your own computer, or on a server of yours for a whole team.
 
-**[Website](https://yousefkadah.github.io/tollgate/)** | **[See how it works](https://yousefkadah.github.io/tollgate/#network)** | **[Quickstart](#quickstart)** | **[Guide](docs/GUIDE.md)** | **[What's new in 1.3](CHANGELOG.md)**
+**[Website](https://yousefkadah.github.io/tollgate/)** | **[See how it works](https://yousefkadah.github.io/tollgate/#network)** | **[Quickstart](#quickstart)** | **[Guide](docs/GUIDE.md)** | **[What's new in 1.4](CHANGELOG.md)**
 
 ![The live road on Tollgate's dashboard: garages for the projects, sandboxes where agents work, an arch for the rules, a hall for the checks, and your gate before the bridge to GitHub. Each truck is a run. Two wait at the gate, and a list beside the road opens them.](site/live-road.jpg)
 
@@ -34,14 +34,14 @@ AI agents made writing code faster and trusting it slower. Reviews pile up, nobo
 
 - **A closed sandbox.** The agent reaches its model and nothing else. It holds no key to push or deploy with.
 - **A live road.** You see where every agent is, how long it usually takes, and what waits for you.
-- **A road for each task.** Everyone who works on it has a place there. Press one to see what it got and what it never sees. *In the next release.*
+- **A road for each task.** Everyone who works on it has a place there. Press one to see what it got and what it never sees.
 - **Tests by another agent.** One writes the tests from your task. The one that writes the code can't touch them.
 
 **Before you say yes**
 
 - **The change, easy to read:** file by file, with the words that changed marked, and explained by an agent if you like.
 - **A risk score with its reasons.** When it is high, your rules can ask for more people, or for a chief engineer.
-- **The bug before the fix, and gone with it.** Another agent that never sees the fix writes steps that show the bug, and Tollgate runs them on the old code and the new. *In the next release.*
+- **The bug before the fix, and gone with it.** Another agent that never sees the fix writes steps that show the bug, and Tollgate runs them on the old code and the new.
 
 **After your yes**
 
@@ -70,10 +70,10 @@ See the gate stop an agent in about ten minutes, with one program and one file a
 Download [the latest release](https://github.com/yousefkadah/tollgate/releases/latest) for your computer. With the [GitHub CLI](https://cli.github.com) 2.49 or newer, signed in with `gh auth login`, on a Mac with an Apple chip:
 
 ```sh
-gh release download v1.3.0 --repo yousefkadah/tollgate --pattern '*aarch64-apple-darwin*'
-gh attestation verify tollgate-v1.3.0-aarch64-apple-darwin.tar.gz --repo yousefkadah/tollgate
-tar -xzf tollgate-v1.3.0-aarch64-apple-darwin.tar.gz
-cd tollgate-v1.3.0-aarch64-apple-darwin
+gh release download v1.4.0 --repo yousefkadah/tollgate --pattern '*aarch64-apple-darwin*'
+gh attestation verify tollgate-v1.4.0-aarch64-apple-darwin.tar.gz --repo yousefkadah/tollgate
+tar -xzf tollgate-v1.4.0-aarch64-apple-darwin.tar.gz
+cd tollgate-v1.4.0-aarch64-apple-darwin
 ```
 
 The second command checks that this repository's release workflow built the file ([SECURITY.md](SECURITY.md#verifying-a-release)). Then, in that folder, as an ordinary user who may use Docker:
@@ -155,7 +155,7 @@ The Compose file is in every release, as `deploy/compose.yaml`. It brings Postgr
 ## Good to know
 
 - **It is stable.** What you build on Tollgate, such as its API, the evidence and your rules, works the same in every 1.x. [docs/STABLE.md](docs/STABLE.md) says what exactly.
-- **It is yours.** It runs on your computer or your server, and your code goes to the model your rules allow, to your code host, and to E2B if you choose it. Nothing is sent to us, with one exception from the next release on: if you connect Bitbucket or Slack with one press, that sign-in goes through [a small server of ours](https://github.com/yousefkadah/tollgate/tree/main/sign-in-server). It keeps nothing and never sees your code, and you can do without it.
+- **It is yours.** It runs on your computer or your server, and your code goes to the model your rules allow, to your code host, and to E2B if you choose it. Nothing is sent to us, with one exception: if you connect Bitbucket or Slack with one press, that sign-in goes through [a small server of ours](https://github.com/yousefkadah/tollgate/tree/main/sign-in-server). It keeps nothing and never sees your code, and you can do without it.
 - **What has met the real world.** Changes have gone from a task to the merge on GitHub, with Claude Code on a Claude plan. Linear, Bitbucket and Slack have been connected with real accounts, but no change has gone to Bitbucket yet. The other code hosts, trackers and model providers, and E2B, are tested against stand-ins, and nobody has tried Kata Containers yet. If you try one, [tell us how it went](https://github.com/yousefkadah/tollgate/issues).
 - **What is still to come.** Nobody outside the project has reviewed the [threat model](docs/THREAT-MODEL.md) yet. It lists what Tollgate protects against, and what it doesn't.
 

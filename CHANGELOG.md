@@ -2,7 +2,9 @@
 
 What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](docs/DECISIONS.md) says why.
 
-## Not released yet
+## 1.4.0 (December 2026)
+
+You need the terminal much less now: a button on a run's page starts your own Claude Code, and services connect with one press instead of a copied token. For a bug fix you see the bug on the old code and gone on the new, before you approve. Every run has a road of its own, and a new page shows what each agent is given. A person still approves every change.
 
 **If you made an app for Tollgate on a GitLab server of your own,** add one address to it before you connect that server again. The page shows it. Each server now sends you back to a page of its own, so an answer can never be taken for another server's. What is connected goes on as it is.
 
@@ -19,7 +21,6 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - **A connection that stopped working offers both ways on its card:** connect it again, or use a token. And if Tollgate can't reach your company's GitHub, it says so before you make an app there.
 - **Tokens still work,** and so do the addresses of Slack channels. What you connected with one stays as it is, and you can go on without our small server. A Jira server of your own and Datadog's sites for governments take nothing else.
 - Jira goes through Atlassian's server for AI tools, because Atlassian lets apps without a secret in only there. A company's administrator can switch that off. Tollgate searches, reads and comments on issues there, and nothing more. It also sees whose account it is and which sites that reaches.
-- Linear, Bitbucket and Slack were connected with real accounts. So far the others were tried only with stand-ins that answer as each service does.
 
 **See what your agents get**
 
@@ -83,7 +84,7 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - The list of runs counts a run that waits for you to start your Claude Code under "Waiting for a person". It used to say "In progress".
 - For development without a sandbox: a check that takes too long now ends with everything it started, on Ubuntu 24.04 too.
 - A button that turns something on in your rules goes on from a version that still waits for approval, so approving one doesn't take back the other. You can start from the version in force instead.
-- The database gets new tables and columns, so run `./tollgate migrate` when you upgrade.
+- Claude Code and Anthropic have plain signs of our own instead of their logos, which may be shown only with Anthropic's permission.
 
 **Fixed**
 
@@ -95,6 +96,17 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - **Two weeks after a merge, Tollgate asks the PagerDuty service or Datadog tag the proposal came from.** If the project had another one by then, it asked that one.
 - One error that Sentry couldn't show kept the ones after it from being proposed. Of Datadog's monitors with a tag, Tollgate read the first 100, and now reads 1,000. With pasted Datadog keys it follows no redirect.
 - **The hint for Microsoft Teams names the way that works.** Microsoft switched off the old incoming webhooks in May 2026. The addresses Teams' own Workflows give out work, as before.
+
+**Tried for real, and not yet**
+
+- The button for Claude Code was tried with the real one, on a real plan and made-up projects, also with a team. The steps that show a bug were tried on ten old bug fixes of a real project. Neither has been through somebody's daily work yet.
+- Linear, Bitbucket and Slack were connected with real accounts. A first try with a real Jira was refused. What was missing is there now, but it hasn't been tried again. GitLab, Sentry, Datadog, PagerDuty and a company's own GitHub were tried only with stand-ins that answer as each service does. No change has gone to a real Bitbucket yet.
+- The roads were tried in Chrome's engine on a Mac, at desktop and phone size. Safari, Firefox and a real phone are still to come.
+- What 1.3.0 hadn't tried is still so, and nobody outside the project has reviewed the threat model yet.
+
+**Upgrading from 1.3.0**
+
+Stop Tollgate when no run is at work, and back up your database. Unpack the new release beside the old one, copy your `.env` into it, and replace its empty `storage` folder with yours. Then run `./tollgate migrate`, and `./tollgate serve`. On a server, [docs/SERVER.md](docs/SERVER.md) has the steps. The database gets new tables and columns, so to go back to 1.3.0, put your backup back. Your rules, settings and connections stay as they are.
 
 ## 1.3.0 (December 2026)
 
