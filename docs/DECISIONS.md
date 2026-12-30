@@ -2126,7 +2126,7 @@ See THREAT-MODEL.md, T64 and T68.
 
 The stand-in in the tests now answers as those reports show the real server, and in the older form in one test. No dependency was added, and the database is unchanged.
 
-**Not known yet:** whether a real account connects now. The reports fit what the owner saw, but Atlassian gave no reason that we could read.
+**Tried again on 30 December,** with this change, the owner's real account connected with one press. Reading, searching and commenting on real issues hasn't been tried yet.
 
 See THREAT-MODEL.md, T65.
 

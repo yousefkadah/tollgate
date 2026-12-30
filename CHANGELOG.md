@@ -100,7 +100,7 @@ You need the terminal much less now: a button on a run's page starts your own Cl
 **Tried for real, and not yet**
 
 - The button for Claude Code was tried with the real one, on a real plan and made-up projects, also with a team. The steps that show a bug were tried on ten old bug fixes of a real project. Neither has been through somebody's daily work yet.
-- Linear, Bitbucket and Slack were connected with real accounts. A first try with a real Jira was refused. What was missing is there now, but it hasn't been tried again. GitLab, Sentry, Datadog, PagerDuty and a company's own GitHub were tried only with stand-ins that answer as each service does. No change has gone to a real Bitbucket yet.
+- Jira, Linear, Bitbucket and Slack were connected with real accounts. Nobody has started a run from a real Jira issue yet. GitLab, Sentry, Datadog, PagerDuty and a company's own GitHub were tried only with stand-ins that answer as each service does. No change has gone to a real Bitbucket yet.
 - The roads were tried in Chrome's engine on a Mac, at desktop and phone size. Safari, Firefox and a real phone are still to come.
 - What 1.3.0 hadn't tried is still so, and nobody outside the project has reviewed the threat model yet.
 

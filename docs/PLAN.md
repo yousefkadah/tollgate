@@ -997,7 +997,8 @@ The owner asked that nobody has to log in somewhere, make a token and copy it. A
 - [x] Which Sentry project, PagerDuty service or Datadog tag belongs to a project is pressed on the project's page, which says what is still missing before anything is proposed (0120)
 - [x] Linear connected with a real account in one press (2026-12-29), and Bitbucket and Slack (2026-12-30)
 - [x] Jira asked as the real Atlassian wants it, after its first try with a real account was refused (2026-12-30, 0125)
-- [ ] Jira connected with a real account
+- [x] Jira connected with a real account in one press (2026-12-30)
+- [ ] A run started from a real Jira issue
 - [ ] The access renewed for real: Linear's after a day, Bitbucket's after two hours
 - [ ] Each of the others tried with a real account, and a change delivered to a real Bitbucket
 - [x] A release with V44: [v1.4.0](https://github.com/yousefkadah/tollgate/releases/tag/v1.4.0)
