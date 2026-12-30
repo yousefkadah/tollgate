@@ -122,6 +122,7 @@ async fn a_run_turned_back_stays_a_week_with_its_reason(app: Application) -> lar
 
 #[laravel::test(app = common::app)]
 async fn a_run_says_how_long_its_step_usually_takes(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
     let mut scratch = Scratch::new();
     let organization = Organization::factory().create().await?;
     let mut billing = project(&organization, &demo_repo(&mut scratch), &["true"]).await?;

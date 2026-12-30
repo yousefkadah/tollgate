@@ -14,6 +14,7 @@ pub mod exports;
 pub mod gateway;
 pub mod github_apps;
 pub mod github_installations;
+pub mod harness;
 pub mod helper_messages;
 pub mod improvement_dismissals;
 pub mod improvement_runs;

@@ -1,0 +1,429 @@
+//! What the agents of a project are given to work with: the files that tell them how, what they
+//! may use, what keeps them in, who checks them and what came of it. The trust core says which
+//! files those are and which agent is given which; this puts them beside the project's rules.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use laravel::{str, task};
+use serde::Serialize;
+use tollgate_core::harness::{self as core, Found, Given, Limit, Reader};
+
+use crate::actions::agents::Agent;
+use crate::actions::lessons::FirstTime;
+use crate::actions::{lessons, rules, runs};
+use crate::integrations::repository::{fetch_names, fetch_objects};
+use crate::integrations::{Connection, code_host};
+use crate::models::{AgentRun, ClaudeSession, CodeHost, Project, RunStatus, User};
+
+/// The most files a page lists of one project.
+const LISTED: usize = 200;
+
+/// How many projects are read at the same time, and how many of those on a code host are read at
+/// all where the page lists several.
+const AT_ONCE: usize = 6;
+const HOSTED: usize = 12;
+
+/// One way an agent may be started in a project.
+#[derive(Debug, Serialize)]
+pub struct Way {
+    /// `page` and `terminal` are Claude Code on the computer of whoever starts it: with the
+    /// button, or by hand. The others are the agents Tollgate runs in its sandbox.
+    pub key: &'static str,
+    /// The kind of agent whose files it is given, `nothing`, or `unknown` for a program of the
+    /// project's own.
+    pub reads: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Named {
+    pub id: u64,
+    pub name: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Lessons {
+    /// Whether the rules pass them on. `None` if they can't be read.
+    pub on: Option<bool>,
+    pub kept: usize,
+}
+
+/// What the rules keep an agent in with.
+#[derive(Debug, Default, Serialize)]
+pub struct KeptIn {
+    /// Where it may write: one list for each level that says so. A file has to be in all of them.
+    pub writable: Vec<Vec<String>>,
+    pub protected: Vec<String>,
+    pub max_changed_files: Option<u32>,
+    pub budget_cents: Option<u64>,
+}
+
+/// What looks at a change before a person does.
+#[derive(Debug, Default, Serialize)]
+pub struct Checked {
+    pub checks: Vec<String>,
+    pub reviewers: Vec<String>,
+    /// Whether an agent goes through the security lists the change touches.
+    pub security: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Learned {
+    /// The first attempts that got as far as the checks, and how many passed them.
+    pub first: FirstTime,
+    pub sent_back: u64,
+    pub delivered: u64,
+}
+
+/// What the rules and the runs of a project say, which is there at once.
+#[derive(Debug, Serialize)]
+pub struct Harness {
+    pub project: Named,
+    /// Whether its rules can be read. Nothing starts there if they can't.
+    pub readable: bool,
+    pub ways: Vec<Way>,
+    /// How its latest run was started, or else the first way it may be.
+    pub usual: Option<&'static str>,
+    pub lessons: Lessons,
+    /// How many services the agent gets its own copies of.
+    pub services: usize,
+    pub kept_in: KeptIn,
+    pub checked: Checked,
+    pub learned: Learned,
+}
+
+pub async fn of(user: &User, project: &Project) -> laravel::Result<Harness> {
+    let rules = rules::combine(&rules::in_force(project).await?).ok();
+    let mut ways = Vec::new();
+    if let Some(rules) = &rules {
+        if rules.own_computer && rules.allows_agent(Agent::OWN_COMPUTER) {
+            // One nobody sits beside starts without what is in the folder (`own_computer::working`).
+            ways.push(way("page", "nothing"));
+            ways.push(way("terminal", Reader::ClaudeCode.as_str()));
+        }
+        let own_command = !project.agent_command.is_empty();
+        ways.extend(
+            [
+                way("claude-code", Reader::ClaudeCode.as_str()),
+                way("codex", Reader::Codex.as_str()),
+                way("gemini", Reader::Gemini.as_str()),
+            ]
+            .into_iter()
+            .chain(
+                own_command
+                    .then_some([way("acp", "unknown"), way("command", "unknown")])
+                    .into_iter()
+                    .flatten(),
+            )
+            .filter(|way| rules.allows_agent(way.key)),
+        );
+    }
+    let latest = latest_way(project).await?;
+    let usual = ways
+        .iter()
+        .find(|way| Some(way.key) == latest.as_deref())
+        .or(ways.first())
+        .map(|way| way.key);
+
+    let standing = lessons::standings(user, std::slice::from_ref(project)).await?.remove(0);
+    let ended = async |status: RunStatus| {
+        AgentRun::whole()
+            .filter(AgentRun::project_id.eq(project.id) & AgentRun::status.eq(status))
+            .count()
+            .await
+    };
+    Ok(Harness {
+        project: Named {
+            id: project.id,
+            name: project.name.clone(),
+        },
+        readable: rules.is_some(),
+        ways,
+        usual,
+        lessons: Lessons {
+            on: standing.on,
+            kept: lessons::for_the_next_run(project.id).await?.len(),
+        },
+        services: rules
+            .as_ref()
+            .filter(|rules| rules.agent_services)
+            .map_or(0, |rules| rules.services.iter().count()),
+        kept_in: rules.as_ref().map(kept_in).unwrap_or_default(),
+        checked: rules
+            .as_ref()
+            .map(|rules| Checked {
+                checks: rules.checks.iter().map(|check| check.name.clone()).collect(),
+                reviewers: rules.reviewers.iter().map(|reviewer| reviewer.name.clone()).collect(),
+                security: rules.security.is_some(),
+            })
+            .unwrap_or_default(),
+        learned: Learned {
+            first: FirstTime {
+                passed: standing.with.passed + standing.without.passed,
+                of: standing.with.of + standing.without.of,
+            },
+            sent_back: ended(RunStatus::SentBack).await?,
+            delivered: ended(RunStatus::Delivered).await?,
+        },
+    })
+}
+
+fn way(key: &'static str, reads: &'static str) -> Way {
+    Way { key, reads }
+}
+
+/// How the latest run in `project` was started.
+async fn latest_way(project: &Project) -> laravel::Result<Option<String>> {
+    let latest = AgentRun::whole()
+        .filter(AgentRun::project_id.eq(project.id))
+        .latest(AgentRun::id)
+        .first()
+        .await?;
+    let Some(run) = latest else { return Ok(None) };
+    if !run.on_own_computer() {
+        return Ok(Some(run.agent));
+    }
+    let by_page = ClaudeSession::query()
+        .filter(ClaudeSession::agent_run_id.eq(run.id))
+        .exists()
+        .await?;
+    Ok(Some(if by_page { "page" } else { "terminal" }.to_string()))
+}
+
+fn kept_in(rules: &rules::Rules) -> KeptIn {
+    let written = |patterns: &[tollgate_core::glob::Pattern]| {
+        patterns
+            .iter()
+            .map(|pattern| pattern.as_str().to_string())
+            .collect::<Vec<_>>()
+    };
+    let mut protected: Vec<String> = Vec::new();
+    for (_, pattern) in rules.scope.protected() {
+        if !protected.iter().any(|one| one == pattern.as_str()) {
+            protected.push(pattern.as_str().to_string());
+        }
+    }
+    KeptIn {
+        writable: rules.scope.writable().map(written).collect(),
+        protected,
+        max_changed_files: rules.scope.max_changed_files(),
+        budget_cents: rules.budget_cents,
+    }
+}
+
+/// A file that tells agents something.
+#[derive(Debug, Serialize)]
+pub struct Told {
+    pub path: String,
+    pub kind: &'static str,
+    /// Whether an agent may change it here. `None` if the rules can't be read.
+    pub may_change: Option<bool>,
+}
+
+/// A file an agent is given when it starts.
+#[derive(Debug, Serialize)]
+pub struct Start {
+    pub path: String,
+    pub through: Option<String>,
+    pub characters: usize,
+    pub over: bool,
+}
+
+impl From<Given> for Start {
+    fn from(given: Given) -> Start {
+        Start {
+            path: given.path,
+            through: given.through,
+            characters: given.characters,
+            over: given.over,
+        }
+    }
+}
+
+/// What a project's repository holds for its agents.
+#[derive(Debug, Default, Serialize)]
+pub struct Files {
+    /// Why it couldn't be read.
+    pub problem: Option<String>,
+    pub list: Vec<Told>,
+    /// How many more there are.
+    pub more: usize,
+    /// What each kind of agent is given when it starts.
+    pub given: BTreeMap<&'static str, Vec<Start>>,
+    /// From where on each says a file is too long, or stops reading.
+    pub limits: BTreeMap<&'static str, usize>,
+}
+
+/// Reads what is committed for agents on the project's branch.
+pub async fn files(project: &Project) -> laravel::Result<Files> {
+    let found = match read(project).await? {
+        Ok(found) => found,
+        Err(problem) => {
+            return Ok(Files {
+                problem: Some(problem),
+                ..Files::default()
+            });
+        }
+    };
+    let rules = rules::combine(&rules::in_force(project).await?).ok();
+    let list = found.files.iter().take(LISTED).map(|(path, kind)| Told {
+        path: path.clone(),
+        kind: kind.as_str(),
+        may_change: rules.as_ref().map(|rules| rules.scope.denial(path).is_none()),
+    });
+    Ok(Files {
+        problem: None,
+        list: list.collect(),
+        more: found.files.len().saturating_sub(LISTED),
+        given: Reader::ALL
+            .iter()
+            .map(|reader| {
+                let given = reader.given(&found.texts).into_iter().map(Start::from);
+                (reader.as_str(), given.collect())
+            })
+            .collect(),
+        limits: Reader::ALL
+            .iter()
+            .filter_map(|reader| match reader.limit()? {
+                Limit::Warns(most) | Limit::Stops(most) => Some((reader.as_str(), most)),
+            })
+            .collect(),
+    })
+}
+
+/// How long what a project tells its agents is, for a list of projects.
+#[derive(Debug, Serialize)]
+pub struct Length {
+    pub project_id: u64,
+    /// Whether it was looked at. Of many projects on code hosts only some are.
+    pub read: bool,
+    pub problem: Option<String>,
+    /// The longest file any agent is given, one that is too long before all others.
+    pub longest: Option<Start>,
+}
+
+pub async fn lengths(projects: Vec<Project>) -> laravel::Result<Vec<Length>> {
+    let mut hosted = 0;
+    let projects: Vec<(Project, bool)> = projects
+        .into_iter()
+        .map(|project| {
+            hosted += usize::from(project.code_host != CodeHost::Local);
+            let read = project.code_host == CodeHost::Local || hosted <= HOSTED;
+            (project, read)
+        })
+        .collect();
+    task::map(projects, AT_ONCE, async |(project, wanted)| {
+        let read = match wanted {
+            true => Some(read(&project).await?),
+            false => None,
+        };
+        let (found, problem) = match read {
+            Some(Ok(found)) => (Some(found), None),
+            Some(Err(problem)) => (None, Some(problem)),
+            None => (None, None),
+        };
+        let longest = found.iter().flat_map(|found| {
+            let given = Reader::ALL.iter().flat_map(|reader| reader.given(&found.texts));
+            given.max_by_key(|file| (file.over, file.characters))
+        });
+        laravel::Result::Ok(Length {
+            project_id: project.id,
+            read: wanted,
+            problem,
+            longest: longest.map(Start::from).next(),
+        })
+    })
+    .await
+}
+
+/// What the branch of `project` holds for agents. `Err` says why it can't be read, for whoever
+/// opened the page.
+async fn read(project: &Project) -> laravel::Result<Result<Found, String>> {
+    let branch = project.default_branch.clone();
+    let place = match project.code_host {
+        CodeHost::Local => Place::Folder(PathBuf::from(&project.repo)),
+        _ => match Connection::for_project(project).await {
+            Ok(connection) => Place::Hosted {
+                remote: code_host::remote_url(&connection, project),
+                authorization: connection.git_authorization(),
+                protocols: runs::settings().git_protocols.clone(),
+                dir: runs::settings()
+                    .work_dir()
+                    .join("harness")
+                    .join(format!("{}-{}", project.id, str::uuid())),
+            },
+            Err(error) => return Ok(Err(error.to_string())),
+        },
+    };
+    let read = task::spawn_blocking(move || place.read(&branch)).await?;
+    Ok(read.map_err(|error| format!("Tollgate can’t read {}: {error}", project.repo)))
+}
+
+enum Place {
+    Folder(PathBuf),
+    Hosted {
+        remote: String,
+        authorization: Option<String>,
+        protocols: String,
+        /// Where it is fetched to, until it is read.
+        dir: PathBuf,
+    },
+}
+
+impl Place {
+    fn read(&self, branch: &str) -> laravel::Result<Found> {
+        match self {
+            Place::Folder(folder) => Ok(core::read(folder, &format!("refs/heads/{branch}"), |_| Ok(()))?),
+            Place::Hosted {
+                remote,
+                authorization,
+                protocols,
+                dir,
+            } => {
+                runs::fresh(dir)?;
+                let found = fetched(dir, remote, branch, authorization.as_deref(), protocols);
+                runs::remove(dir)?;
+                found
+            }
+        }
+    }
+}
+
+fn fetched(
+    dir: &Path,
+    remote: &str,
+    branch: &str,
+    authorization: Option<&str>,
+    protocols: &str,
+) -> laravel::Result<Found> {
+    let origin = dir.join("origin.git");
+    let tip = fetch_names(&origin, remote, branch, authorization, protocols)?;
+    let found = core::read(&origin, &tip, |objects| {
+        fetch_objects(&origin, remote, objects, authorization, protocols).map_err(|error| {
+            tollgate_core::Error::Command {
+                command: "git fetch".into(),
+                message: error.to_string(),
+            }
+        })
+    })?;
+    Ok(found)
+}
+
+/// A file a change touches that tells later agents something.
+#[derive(Debug, Serialize)]
+pub struct Taught {
+    pub path: String,
+    pub kind: &'static str,
+}
+
+/// What the change of `run` would tell the agents after it.
+pub fn teaches(run: &AgentRun) -> laravel::Result<Vec<Taught>> {
+    let changes = rules::stored_changes(run)?;
+    Ok(core::touched(&changes)
+        .into_iter()
+        .map(|(path, kind)| Taught {
+            path: path.to_string(),
+            kind: kind.as_str(),
+        })
+        .collect())
+}

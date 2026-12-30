@@ -24,6 +24,7 @@ const menu: { label: string | null; items: Item[] }[] = [
             { href: '/runs', label: 'Runs', icon: 'runs' },
             { href: '/improvements', label: 'Proposals', icon: 'proposals' },
             { href: '/lessons', label: 'Lessons', icon: 'lessons' },
+            { href: '/harness', label: 'Harness', icon: 'harness' },
             { href: '/structure', label: 'Structure', icon: 'structure' },
             { href: '/security', label: 'Security', icon: 'guard' },
             { href: '/autopilot', label: 'Autopilot', icon: 'autopilot' },

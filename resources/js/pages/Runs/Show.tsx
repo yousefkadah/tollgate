@@ -14,6 +14,8 @@ import { Text } from '../../components/changes/Text';
 import UsedBy, { type UsingProject } from '../../components/changes/UsedBy';
 import { readPatch } from '../../components/changes/patch';
 import { hostNames } from '../../components/map/LoopScene';
+import { Taught } from '../../components/harness/Taught';
+import type { Taught as TaughtFile } from '../../components/harness/types';
 import DraftNote from '../../components/helper/DraftNote';
 import { draftSent, useDraft } from '../../components/helper/store';
 import Layout, { Badge, Hash, Section } from '../../components/Layout';
@@ -150,6 +152,8 @@ interface Props {
     /** Which part of a team's task this is, when it is one. */
     part: PartOf | null;
     /** The security lists it is about, and what a check of its change said. */
+    /** The files its change touches that tell later agents something. */
+    teaches: TaughtFile[];
     security: RunSecurity | null;
     /** What its agents were told by earlier runs, and what they leave for later ones. */
     lessons: RunLessons;
@@ -218,6 +222,7 @@ export default function Show({
     team,
     part,
     lessons,
+    teaches,
     security,
 }: Props) {
     const { auth } = usePage<SharedProps>().props;
@@ -624,6 +629,8 @@ export default function Show({
 
             {run.status === 'awaiting_approval' && code ? (
                 <ApprovalPanel
+                    teaches={teaches}
+                    openFile={(path) => goTo({ path, line: null })}
                     security={security}
                     runId={run.id}
                     code={code}
@@ -973,6 +980,8 @@ function ChallengerNote({ draw }: { draw: ChallengerDraw }) {
 }
 
 function ApprovalPanel({
+    teaches,
+    openFile,
     security,
     runId,
     code,
@@ -988,6 +997,10 @@ function ApprovalPanel({
     stillNeeded,
     challenger,
 }: {
+    /** What it would tell later agents. */
+    teaches: TaughtFile[];
+    /** Shows a file of the change above. */
+    openFile: (path: string) => (() => void) | null;
     security: RunSecurity | null;
     runId: number;
     code: string;
@@ -1027,6 +1040,7 @@ function ApprovalPanel({
                     </span>
                 </p>
             )}
+            <Taught files={teaches} open={openFile} />
             {tests && <div className="mt-3">{tests}</div>}
             {proof && <div className="mt-3">{proof}</div>}
             <StillNeeded needed={stillNeeded} you={you} />

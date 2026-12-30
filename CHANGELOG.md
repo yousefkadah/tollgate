@@ -21,6 +21,13 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - Jira goes through Atlassian's server for AI tools, because Atlassian lets apps without a secret in only there. A company's administrator can switch that off. Tollgate searches, reads and comments on issues there, and nothing more.
 - Linear, Bitbucket and Slack were connected with real accounts. So far the others were tried only with stand-ins that answer as each service does.
 
+**See what your agents get**
+
+- **A new page, Harness, draws each project as a road:** what its agents are told, what they can use, what keeps them in, who checks them and what came of it. Send an agent along and read what waits at each stop.
+- **It says what an agent really reads,** which depends on how it starts. In a terminal and in the sandbox, Claude Code reads your `CLAUDE.md`. Started with the button on a run's page, it starts without any of the project's instructions.
+- **It points out instructions that are too long.** Claude Code itself warns from 40,000 characters on, and Codex stops reading after 32 KB.
+- **A change that touches what later agents are told says so where you approve it,** and leads to the line. The same goes for agents' settings and hooks, which can start programs on your computer.
+
 **Start Claude Code from the page**
 
 - **A button on the run's page starts your own Claude Code,** on the Claude plan you have. You need no terminal for it any more. Choose "It works by itself" when you start a run, and it begins with the run. You see what it reads, changes and says, and you can close the page.

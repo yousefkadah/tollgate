@@ -8,6 +8,15 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+/// One commit with everything in it.
+const WHOLE: &[&str] = &["--depth=1"];
+
+/// One commit without what is in its files.
+const NAMES_ONLY: &[&str] = &["--depth=1", "--filter=blob:none"];
+
+/// Single files, as Git itself gets those it finds missing.
+const OBJECTS: &[&str] = &["--no-write-fetch-head", "--filter=blob:none"];
+
 /// Fetches `commit` from `remote` into a new bare repository at `dest`.
 pub fn fetch_commit(
     dest: &Path,
@@ -25,6 +34,7 @@ pub fn fetch_commit(
         &format!("+{commit}:refs/tollgate/base"),
         authorization,
         protocols,
+        WHOLE,
     )?;
 
     let check = git(dest, protocols)
@@ -47,6 +57,57 @@ pub fn fetch_branch(
     authorization: Option<&str>,
     protocols: &str,
 ) -> laravel::Result<String> {
+    fetch_tip(dest, remote, branch, authorization, protocols, WHOLE)
+}
+
+/// [`fetch_branch`] without what is in the files, where the code host can leave that out:
+/// [`fetch_objects`] gets the few that are read. A host that has nothing to say for half a
+/// minute isn't waited for.
+pub fn fetch_names(
+    dest: &Path,
+    remote: &str,
+    branch: &str,
+    authorization: Option<&str>,
+    protocols: &str,
+) -> laravel::Result<String> {
+    fetch_tip(dest, remote, branch, authorization, protocols, NAMES_ONLY)
+}
+
+/// Fetches those of `objects` from `remote` that the repository at `dest` lacks.
+pub fn fetch_objects(
+    dest: &Path,
+    remote: &str,
+    objects: &[String],
+    authorization: Option<&str>,
+    protocols: &str,
+) -> laravel::Result<()> {
+    let mut missing = Vec::new();
+    for object in objects {
+        let there = git(dest, protocols)
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .args(["cat-file", "-e", object])
+            .stderr(Stdio::null())
+            .status()?;
+        // Two files can be the same object.
+        if !there.success() && !missing.contains(&object.as_str()) {
+            missing.push(object.as_str());
+        }
+    }
+    if missing.is_empty() {
+        return Ok(());
+    }
+    fetch_into(dest, remote, &missing, authorization, protocols, OBJECTS)
+}
+
+/// The tip of `branch`, fetched the way `how` says.
+fn fetch_tip(
+    dest: &Path,
+    remote: &str,
+    branch: &str,
+    authorization: Option<&str>,
+    protocols: &str,
+    how: &[&str],
+) -> laravel::Result<String> {
     let reference = format!("refs/heads/{branch}");
     let valid = git(dest.parent().unwrap_or(dest), protocols)
         .args(["check-ref-format", &reference])
@@ -60,6 +121,7 @@ pub fn fetch_branch(
         &format!("+{reference}:refs/tollgate/tip"),
         authorization,
         protocols,
+        how,
     )?;
 
     let tip = git(dest, protocols)
@@ -81,6 +143,7 @@ fn fetch(
     refspec: &str,
     authorization: Option<&str>,
     protocols: &str,
+    how: &[&str],
 ) -> laravel::Result<()> {
     if remote.starts_with('-') {
         return Err(laravel::Error::msg("the remote URL is not valid"));
@@ -92,8 +155,24 @@ fn fetch(
             .arg(dest),
         "create the repository",
     )?;
+    fetch_into(dest, remote, &[refspec], authorization, protocols, how)
+}
 
+/// One fetch of `refspecs` into the bare repository at `dest`.
+fn fetch_into(
+    dest: &Path,
+    remote: &str,
+    refspecs: &[&str],
+    authorization: Option<&str>,
+    protocols: &str,
+    how: &[&str],
+) -> laravel::Result<()> {
     let mut fetch = git(dest, protocols);
+    if how != WHOLE {
+        fetch.args(["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=30"]);
+        // Otherwise the host is told that the commit is here, and leaves out its missing files.
+        fetch.args(["-c", "fetch.negotiationAlgorithm=noop"]);
+    }
     if let Some(header) = authorization {
         fetch
             .env("GIT_CONFIG_COUNT", "1")
@@ -101,16 +180,11 @@ fn fetch(
             .env("GIT_CONFIG_VALUE_0", format!("Authorization: {header}"));
     }
     fetch
-        .args([
-            "fetch",
-            "--quiet",
-            "--no-tags",
-            "--no-recurse-submodules",
-            "--depth=1",
-            "--",
-        ])
+        .args(["fetch", "--quiet", "--no-tags", "--no-recurse-submodules"])
+        .args(how)
+        .arg("--")
         .arg(remote)
-        .arg(refspec);
+        .args(refspecs);
     run(&mut fetch, "fetch from the code host")
 }
 

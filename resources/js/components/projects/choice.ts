@@ -10,6 +10,7 @@ const FOLLOWING = [
     '/runs',
     '/improvements',
     '/lessons',
+    '/harness',
     '/structure',
     '/security',
     '/autopilot',

@@ -2042,3 +2042,34 @@ The owner set it up on 29 and 30 December 2026. It answers at `https://connect.t
 No dependency was added, and the database is unchanged.
 
 **Trade-offs:** both apps belong to workspaces of the owner's. If one is deleted, its app goes with it, and so does everyone's connection. In 2026 Bitbucket deleted free workspaces that were empty or that nobody had used for six months, so that one holds a copy of the repository and has to be used. Cloudflare calls its free addresses fit for small projects, so a domain of Tollgate's own would be better in the long run.
+
+## 0123 A page shows what each project's agents are given, and a sign says when a change alters it
+
+**Decided:** December 2026.
+
+What an agent does well or badly depends on more than the model: on what it is told, what it can use, what keeps it in and who checks it. People call this its harness. Tollgate had most of it, spread over the rules, the lessons, the security lists and the files of each project, and nobody could see it in one place. The **Harness** page draws it as a road with five stops: told, can use, kept in, checked and learned.
+
+**Which files tell an agent something, the trust core says** (`harness::kind`), by their path alone, in any folder and any letter case: instructions such as `CLAUDE.md`, skills and commands, and an agent's setup, which is its settings, hooks and tool servers. What isn't known in an agent's own folder counts as setup, so a new kind of file is pointed out and not missed.
+
+**What an agent is given depends on how it starts,** so the page shows one way at a time. The core knows the rules of each (`harness::Reader`), after the makers' documentation: Claude Code reads `CLAUDE.md`, what that names after an `@` and `.claude/rules`, and `AGENTS.md` only where there is no `CLAUDE.md`. Codex reads one `AGENTS.md`, Gemini CLI `GEMINI.md`.
+
+**Tried with the real Claude Code on 30 December 2026,** on a made-up project with a word hidden in each file. Started as in a terminal, it knew the words in `CLAUDE.md`, in the file that one names and in `.claude/rules`. Started as the button on a run's page does it, it knew none of them, because Tollgate leaves out what is in the folder there (0115), and neither did the sessions that only read. So the page says so. The sandbox starts it like a terminal does, which wasn't tried by itself. What Codex and Gemini CLI read is taken from their documentation, and hasn't been tried.
+
+**Too long is what the makers call too long.** Claude Code itself warns about a file from 40,000 characters on. Codex stops reading after 32 KiB. The page measures against those and names no number of tokens or dollars, because it would have to guess it.
+
+**Only what is committed on the project's branch counts,** because runs start from there. A folder is read in place, and nothing is written there. For a project on a code host Tollgate fetches the names of the files, without what is in them where the host can leave that out, then the few it reads, and removes them right after. That works the same at every host, with the connection the project has. The page is there at once and the files come after it. With all projects chosen, at most twelve that are on a code host are read.
+
+**A change that touches one of these files says so beside its approval.** Whoever approves it decides what later agents are told, and a line in `CLAUDE.md` is easily taken for documentation. A changed setup is worse: a hook or a tool server starts a program on the computer of whoever opens the project with an agent. The sign names the files and leads to them. It asks for nothing more: rules can already close these files to agents, or ask for more approvals.
+
+We decided against:
+
+- **Showing what the files say.** Whoever may see a project in Tollgate may not be allowed to read its code. Names and lengths are enough here.
+- **A box to tick, or one more approval.** People tick what is always there. An organization that wants more says so in its rules.
+- **Protecting these files by default.** Teams have agents keep them up to date, and their runs would stop with the next release.
+- **Each host's own API for files.** Five of them would have to be kept working, and Git does it already.
+
+No dependency was added, and the database is unchanged.
+
+**Trade-offs:** a file that an instruction file only names, such as `docs/style.md`, isn't marked when a change touches it, because the sign goes by the path alone. Files in subfolders that Claude Code reads once it works there are listed, but not as read at the start. The makers may change what their agents read, and the page would then be wrong until Tollgate follows. In a terminal Claude Code also reads the person's own instructions and settings, which the page doesn't look at.
+
+See THREAT-MODEL.md, T68.

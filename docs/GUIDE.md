@@ -204,6 +204,27 @@ If the checks fail, only the code is worked on again. If you send the change bac
 
 Your rules say where tests are, under **Tests**. If they keep every agent from your tests, the start form offers **Let a test writer in**: a rule change you read and approve, after which whoever writes the code still can't touch them. The rules can also ask for a test writer in every run. From a terminal or the API, use `--tests-first` or `"tests_first": true`.
 
+### See what an agent gets
+
+**Harness** in the menu (*next release*) draws a project as a road with five signs, and an agent as a truck with its load:
+
+| Sign | What it says |
+| --- | --- |
+| **Told** | The files it reads before your task, how long each is, and the lessons and security lists it gets |
+| **Can use** | Commands, the internet, services, and the project's skills |
+| **Kept in** | Where it may write, what is closed to it, and what it may spend |
+| **Checked** | The checks, reviewers and people that look at its change |
+| **Learned** | How often the first attempt passed, what was delivered and what you sent back |
+
+Press a sign to see what is there, or **Send an agent along** to drive past all of them. Above the road you say how the agent starts, because that changes what it gets:
+
+- **In a terminal and in the sandbox,** Claude Code reads the project's `CLAUDE.md`, the files that one names and `.claude/rules`. It reads `AGENTS.md` only if there is no `CLAUDE.md`. Codex reads `AGENTS.md`, and Gemini CLI `GEMINI.md`.
+- **With the button on a run's page,** Claude Code reads none of them at its start, so that nothing in a folder can start by itself on your computer. It is told your task, your lessons and the security lists, and can still open a file on its own.
+
+An amber mark means that a file is too long. Claude Code itself warns from 40,000 characters on, and Codex stops reading after 32 KB. Keep what every task needs, and move the rest into rules for some paths or into skills. With **All projects** chosen, those with a file that is too long come first.
+
+Tollgate reads only what is committed on the project's branch, and shows names and lengths, never what the files say.
+
 ### Let agents learn from each other
 
 Every agent starts from nothing, so it finds out the same things again: a command that has to run first, a setting the tests need, a place that looks right and isn't. **Lessons** in the menu pass that on:
@@ -229,6 +250,8 @@ The run's page has the change file by file, with the words that changed marked. 
 
 - **Send it back** to the agent with notes. The next attempt starts from the same source with your notes in its task. It is checked again and needs its own approvals, up to the attempts your rules allow, three unless they say otherwise. The page then marks what is new since the last attempt.
 - **Decline it,** and say why.
+
+If the change touches what later agents are told, such as `CLAUDE.md` or a skill, or an agent's settings, an amber note above the code says so and leads to it (*next release*). Settings and hooks can start programs on the computer of whoever opens the project with an agent. To keep agents away from these files, protect them in the rules.
 
 The page also says who can still approve. Tollgate tells them as soon as the change waits, by email, Slack or Teams.
 
