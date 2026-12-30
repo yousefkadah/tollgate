@@ -28,27 +28,28 @@ Whoever runs this server could read what passes through it, and so could someone
 
 ## Putting it online
 
-Only the people who release Tollgate need this, or who release a version of their own. It runs on a free Cloudflare account, which takes 100,000 requests a day.
+Tollgate's own server is at `https://connect.tollgate-app.workers.dev`. Only the people who release Tollgate need what follows, or who release a version of their own. It runs on a free Cloudflare account, which takes 100,000 requests a day.
 
-1. Put it online, from this folder. Cloudflare's tool asks you to allow it in your browser, and then names the server's address:
+1. Put it online, from this folder. Cloudflare's tool asks you to allow it in your browser, and then names the server's address. It begins with the `name` in [wrangler.jsonc](wrangler.jsonc):
 
    ```sh
    npx wrangler deploy
    ```
 
-2. At Bitbucket, open the workspace's settings, then **OAuth consumers** and **Add consumer**. The callback URL is `https://<address>/bitbucket/back`. Tick **Account: Read**, **Repositories: Write** and **Pull requests: Write**.
-3. At Slack, [create an app](https://api.slack.com/apps?new_app=1) from the manifest below. Then activate its public distribution, or only your own workspace can use it.
+2. At Bitbucket, open the workspace's settings, then **OAuth clients** and **Create OAuth client**. Choose **Authorization code** and leave **Client credentials** off. The callback URL is `https://<address>/bitbucket/back`. Under **Scopes**, tick **Account: Read**, **Repositories: Write** and **Pull requests: Write**. The app is gone when its workspace is, and in 2026 Bitbucket deleted free workspaces that were empty or that nobody had used for six months. So take one that is in use.
+3. At Slack, [create an app](https://api.slack.com/apps?new_app=1) from the manifest below. Then activate its public distribution under **Manage Distribution**, or only your own workspace can use it.
 4. At Cloudflare, open the Worker's **Settings**, then **Variables and Secrets**, and add these four with the type **Secret**: `BITBUCKET_ID`, `BITBUCKET_SECRET`, `SLACK_ID` and `SLACK_SECRET`. Until both of a service are there, the server says it can't connect that one yet.
-5. Connect Bitbucket twice with the same account. If Bitbucket doesn't ask you the second time, a page on your computer could get your access without you noticing. Then this server has to ask you itself first, before anyone else uses it.
+5. Connect Bitbucket twice with the same account. It has to ask you both times. If it ever doesn't, a page on your computer could get your access without you noticing, and this server has to ask you itself first.
 6. Put the address into `SERVER` in [secret_app.rs](../src/integrations/secret_app.rs).
 
-Every release keeps the address it came with, so the server has to stay online there for as long as people use that release. Cloudflare calls its free `workers.dev` addresses fit for small projects. If Tollgate has a domain of its own by then, use that one instead.
+Every release keeps the address it came with, so the server has to stay online there for as long as people use that release. Cloudflare calls its free `workers.dev` addresses fit for small projects. If Tollgate gets a domain of its own one day, later releases can use that one, while the server goes on answering at the old address too.
 
 The manifest of the Slack app:
 
 ```json
 {
   "display_information": { "name": "Tollgate" },
+  "features": { "bot_user": { "display_name": "Tollgate" } },
   "oauth_config": {
     "scopes": { "bot": ["incoming-webhook"] },
     "redirect_urls": ["https://<address>/slack/back"]

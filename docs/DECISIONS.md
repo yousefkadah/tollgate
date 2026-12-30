@@ -1895,7 +1895,7 @@ See THREAT-MODEL.md, T38 and T65.
 
 ## 0118 A small server keeps the secrets that Bitbucket and Slack insist on
 
-**Decided:** December 2026. Changes 0052, 0069 and 0116.
+**Decided:** December 2026. Changes 0052, 0069 and 0116. The server is online and was tried with real accounts, and Bitbucket is asked to show its page every time: see 0122.
 
 The owner asked for one press at every service. Bitbucket and Slack let only an app with a secret sign people in, and Tollgate ships none, because everyone could read it (0062). 0116 left open whether a server of Tollgate's own should keep such secrets. The owner said yes on 29 December 2026. It is one JavaScript file without packages, in `sign-in-server/`, and runs on Cloudflare Workers.
 
@@ -2009,3 +2009,25 @@ We decided against registering more ports. Any program can listen on one of them
 No dependency was added, and the database is unchanged.
 
 **Trade-off:** the app belongs to the owner's workspace at Linear. If it is deleted there, the connections made with it stop, and nobody can make a new one until Tollgate ships another. An operator's own `TOLLGATE_LINEAR_APP_ID` doesn't depend on that, nor does an API key.
+
+## 0122 The sign-in server is online
+
+**Decided:** December 2026. Changes 0118.
+
+The owner set it up on 29 and 30 December 2026. It answers at `https://connect.tollgate-app.workers.dev`, Tollgate is registered at Bitbucket and at Slack, and the address ships in `secret_app::SERVER`. So on a computer of one's own, one press connects Bitbucket and Slack with nothing to set up.
+
+**The address stays.** Every release carries the one it came with, and a sign-in at Bitbucket is renewed only where it was made. If Tollgate gets a domain of its own one day, later releases can name that one, while the server goes on answering here.
+
+**It has a Cloudflare account of its own.** Nothing else runs there. So the address carries no other project's name, and whoever works on another project of the owner's can't reach the secrets.
+
+**The repository names neither app.** Only the secrets have to stay secret, but Atlassian's terms keep an app's credentials out of open source. So both IDs stand in the server's settings, beside the secrets, and a Tollgate calls itself `tollgate` there.
+
+**Bitbucket is asked to show its page every time.** 0118 left open whether it asks a person again who allowed Tollgate before. If it didn't, another program on their computer, or a page that one shows, could get their access unseen. Since the summer of 2026 Bitbucket shows its page at every sign-in, and its makers plan a way for apps to skip it. The server asks for the page with each sign-in (`prompt=consent`).
+
+**Bitbucket changed how it renews.** Since May 2026 each renewal gives a new key for the next one, and the old key ends minutes later. Tollgate already keeps the newest one before it uses the access, and lets only one renewal run at a time (0069).
+
+**Seen with real accounts, on 30 December 2026:** the owner connected Bitbucket and Slack with one press each, through this server. Bitbucket names Tollgate and what it asks for, and its API takes the access. It shows the same page again to a person who allowed Tollgate before. Slack lets them choose the channel and sends them back connected. A person whose browser isn't signed in at Slack has to give the address of their workspace first, which is not its name. **Not seen yet:** a renewal at Bitbucket, a change delivered there, and a message in the channel.
+
+No dependency was added, and the database is unchanged.
+
+**Trade-offs:** both apps belong to workspaces of the owner's. If one is deleted, its app goes with it, and so does everyone's connection. In 2026 Bitbucket deleted free workspaces that were empty or that nobody had used for six months, so that one holds a copy of the repository and has to be used. Cloudflare calls its free addresses fit for small projects, so a domain of Tollgate's own would be better in the long run.

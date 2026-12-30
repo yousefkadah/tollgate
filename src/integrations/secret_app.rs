@@ -19,7 +19,7 @@ use crate::config::tollgate::{Hidden, Tollgate};
 /// Where Tollgate's sign-in server is. Every release keeps the address it came with, and a
 /// sign-in is renewed only where it was made. So if it ever moves, [`App::renews_at`] has to
 /// know the old address too.
-const SERVER: Option<&str> = None;
+const SERVER: &str = "https://connect.tollgate-app.workers.dev";
 
 /// What Tollgate is called there.
 const TOLLGATE: &str = "tollgate";
@@ -120,9 +120,9 @@ impl App {
     /// Tollgate's own, whose secret its sign-in server keeps.
     fn ours(service: Service) -> Option<App> {
         let server = match &laravel::config().section::<Tollgate>().sign_in_server {
-            Some(given) => server_address(given).or_else(|| loopback(given)),
-            None => SERVER.map(String::from),
-        }?;
+            Some(given) => server_address(given).or_else(|| loopback(given))?,
+            None => SERVER.to_string(),
+        };
         let name = match service {
             Service::Bitbucket => "bitbucket",
             Service::Slack => "slack",

@@ -1235,7 +1235,6 @@ async fn a_service_without_tollgates_app_says_so(app: Application) -> laravel::R
         ("gitlab", Some("http://gitlab.example.com"), Some("app-id"), "url"),
         ("azure_devops", None, Some("app-id"), "url"),
         ("pagerduty", None, None, "client_id"),
-        ("bitbucket", None, Some("app-id"), "provider"),
     ] {
         app.post("/integrations/sign-in")
             .acting_as(&person)

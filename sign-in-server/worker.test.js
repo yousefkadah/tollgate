@@ -42,10 +42,9 @@ const bitbucketAllows = (number) =>
     json(200, {
         access_token: `access-${number}`,
         refresh_token: `refresh-${number}`,
-        expires_in: 3600,
-        scopes: 'repository:write pullrequest:write account',
+        expires_in: 7200,
+        scope: 'account repository:write pullrequest:write',
         token_type: 'bearer',
-        state: 'authorization_code',
     });
 
 const slackAllows = () =>
@@ -115,7 +114,8 @@ test('a person goes to Bitbucket and comes back to their own Tollgate, connected
     expect(there.status).toBe(302);
     expect(there.headers.get('location')).toMatch(/^https:\/\/bitbucket\.org\/site\/oauth2\/authorize\?/);
     const { state, ...sent } = queryOf(there);
-    expect(sent).toEqual({ client_id: env.BITBUCKET_ID, response_type: 'code' });
+    // Bitbucket asks also a person who allowed Tollgate before, or another program could get in unseen.
+    expect(sent).toEqual({ client_id: env.BITBUCKET_ID, response_type: 'code', prompt: 'consent' });
     expect(state).not.toContain('the-state-of-their-tollgate');
 
     const back = await get(`/bitbucket/back?code=the-code-of-the-service&state=${state}`);
@@ -131,7 +131,7 @@ test('a person goes to Bitbucket and comes back to their own Tollgate, connected
     expect(await tokens.json()).toEqual({
         access_token: 'access-1',
         refresh_token: 'refresh-1',
-        expires_in: 3600,
+        expires_in: 7200,
         token_type: 'bearer',
     });
     const [question] = asked;
@@ -305,7 +305,7 @@ test('access that runs out is renewed with the secret', async () => {
     expect(await renewed.json()).toEqual({
         access_token: 'access-1',
         refresh_token: 'refresh-1',
-        expires_in: 3600,
+        expires_in: 7200,
         token_type: 'bearer',
     });
     expect(asked[0].form).toEqual({ grant_type: 'refresh_token', refresh_token: 'refresh-0' });
@@ -441,6 +441,10 @@ test('Cloudflare keeps no log of it either, and gives it one address', () => {
     const settings = readFileSync(new URL('wrangler.jsonc', import.meta.url), 'utf8');
     expect(settings).toMatch(/^ {4}"observability": \{ "enabled": false \},$/m);
     expect(settings).toMatch(/^ {4}"preview_urls": false,$/m);
+    // The address begins with this name, and every release of Tollgate keeps the one it came with.
+    const tollgate = readFileSync(new URL('../src/integrations/secret_app.rs', import.meta.url), 'utf8');
+    const [, name] = /^const SERVER: &str = "https:\/\/([a-z-]+)\.[a-z.-]+";$/m.exec(tollgate);
+    expect(settings).toContain(`"name": "${name}",`);
 });
 
 test('its own page says what it is', async () => {

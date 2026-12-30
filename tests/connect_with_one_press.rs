@@ -1447,10 +1447,13 @@ async fn the_page_knows_what_one_press_connects(app: Application) -> laravel::Re
     let page = app.get("/integrations").header("host", HOST).acting_as(&person).await;
     page.assert_ok()
         .assert_inertia()
-        // The service sends them back, or they allow a code there.
+        // The service sends them back, by itself or by way of Tollgate's sign-in server, or they
+        // allow a code there.
         .equals(
             "one_press",
-            json!({ "jira": "back", "linear": "back", "sentry": "back", "datadog": "back" }),
+            json!({
+                "jira": "back", "linear": "back", "sentry": "back", "datadog": "back", "bitbucket": "relayed",
+            }),
         )
         // What to give a service that has to be told about Tollgate once.
         .equals("comes_back_to.gitlab", "http://localhost:8000/integrations/callback")
