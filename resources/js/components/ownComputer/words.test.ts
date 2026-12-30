@@ -8,6 +8,7 @@ import {
     type Working,
     doesNow,
     heading,
+    instructed,
     lookedFor,
     placeOf,
     soFar,
@@ -57,6 +58,7 @@ const standing = (claude: Partial<Claude> | null = {}, more: Partial<OwnComputer
         at_work: null,
         stopped: null,
         notes: [],
+        instructions: null,
         ...claude,
     },
     ...more,
@@ -103,6 +105,30 @@ describe('how a run stands with the Claude Code of whoever started it', () => {
         expect(by([agent([], { title: 'The tests' })])).toBe('One agent is at work on “The tests”');
         expect(by([agent([], { title: 'The page' }), agent([], { title: 'The API' })])).toBe('2 agents are at work');
         expect(by([agent()], true)).toBe('Claude Code is stopping');
+    });
+});
+
+describe('what the project tells it', () => {
+    const says = (files: string[], too_long: string[] = [], several = false) =>
+        instructed(standing({ instructions: { files, too_long } }).claude!, several);
+
+    it('is named before anyone starts it', () => {
+        expect(says(['CLAUDE.md'])).toBe('It gets your project’s own instructions: CLAUDE.md.');
+        expect(says(['CLAUDE.md', 'a.md', 'b.md'], [], true)).toBe(
+            'Each of them gets your project’s own instructions: CLAUDE.md, a.md and b.md.',
+        );
+        expect(says(['CLAUDE.md', 'a.md', 'b.md', 'c.md'])).toContain('CLAUDE.md, a.md and 2 more.');
+        expect(says([])).toBeNull();
+        expect(instructed(standing().claude!, false)).toBeNull();
+    });
+
+    it('stays out where it is too long', () => {
+        expect(says([], ['CLAUDE.md'])).toBe(
+            'CLAUDE.md is too long to give, so it looks up there what the task needs.',
+        );
+        expect(says(['a.md'], ['CLAUDE.md', 'b.md'])).toBe(
+            'It gets your project’s own instructions: a.md. CLAUDE.md and b.md are too long to give, so it looks up there what the task needs.',
+        );
     });
 });
 

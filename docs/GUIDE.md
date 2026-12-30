@@ -63,7 +63,7 @@ With a Claude plan and Tollgate on your own computer, your own Claude Code does 
 
 **By itself** (*next release*). Choose **It works by itself** when you start the run, or press **Start Claude Code** on the run's page:
 
-1. Tollgate starts your own Claude Code in a copy of the source, with the task and anything you add to it.
+1. Tollgate starts your own Claude Code in a copy of the source, with the task, anything you add to it, and [what the project tells its agents](#see-what-an-agent-gets).
 2. The page shows what it reads, what it changes and what it says. You can close the page. **Stop** ends it and keeps what it did, and **Go on** starts it again from there.
 3. When it is done, Tollgate holds the change to the rules and runs the checks in the sandbox. Where your rules retry failed checks, it goes on by itself, told what failed.
 4. You read the change, with Claude Code's closing words above it. Then you approve it, or send it back with notes, and it goes on with those.
@@ -219,7 +219,7 @@ Your rules say where tests are, under **Tests**. If they keep every agent from y
 Press a sign to see what is there, or **Send an agent along** to drive past all of them. Above the road you say how the agent starts, because that changes what it gets:
 
 - **In a terminal and in the sandbox,** Claude Code reads the project's `CLAUDE.md`, the files that one names and `.claude/rules`. It reads `AGENTS.md` only if there is no `CLAUDE.md`. Codex reads `AGENTS.md`, and Gemini CLI `GEMINI.md`.
-- **With the button on a run's page,** Claude Code reads none of them at its start, so that nothing in a folder can start by itself on your computer. It is told your task, your lessons and the security lists, and can still open a file on its own.
+- **With the button on a run's page,** Tollgate gives Claude Code the same files with your task, as they were when the run began. The settings and hooks in the folder stay out, so that nothing there can start by itself on your computer. A file that is too long stays out as well, and Claude Code is told to look up in it what your task touches.
 
 An amber mark means that a file is too long. Claude Code itself warns from 40,000 characters on, and Codex stops reading after 32 KB. Keep what every task needs, and move the rest into rules for some paths or into skills. With **All projects** chosen, those with a file that is too long come first.
 

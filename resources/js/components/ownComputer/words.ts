@@ -66,6 +66,24 @@ export interface Claude {
     stopped: Stopped | null;
     /** What its person added to the task so far, the latest last. It is told all of that. */
     notes: string[];
+    /** The project's own instructions that it gets, and those too long for that. Null once it is at work. */
+    instructions: { files: string[]; too_long: string[] } | null;
+}
+
+/** What it gets of the project's own instructions, for whoever is about to start it. Null if there are none. */
+export function instructed({ instructions }: Claude, several: boolean): string | null {
+    const { files, too_long } = instructions ?? { files: [], too_long: [] };
+    const told = `${several ? 'Each of them gets' : 'It gets'} your project’s own instructions: ${listed(files)}.`;
+    if (too_long.length === 0) return files.length === 0 ? null : told;
+    const one = too_long.length === 1;
+    const long = `${listed(too_long)} ${one ? 'is' : 'are'} too long to give, so ${several ? 'they look' : 'it looks'} up there what the task needs.`;
+    return files.length === 0 ? long : `${told} ${long}`;
+}
+
+/** The first few of `names`, as a sentence says them. */
+function listed(names: string[]): string {
+    const shown = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names;
+    return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown.join('');
 }
 
 /** How a run stands with whoever runs its agent on their own computer. */

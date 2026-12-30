@@ -26,7 +26,7 @@ use tollgate_core::scope::Violation;
 use crate::actions::own_computer::{self, HandedOver, Held, Turn};
 use crate::actions::runs::{self, user_identity};
 use crate::actions::unattended::{Agents, AtWork, Board, Came, Ended, For, Next, Why};
-use crate::actions::{journal, notifications, teams};
+use crate::actions::{harness, journal, notifications, teams};
 use crate::models::{AgentRun, ByItself, ClaudeSession, RunStatus, SessionEnd, User};
 use crate::support::awake::Awake;
 use crate::support::meanwhile::{self, since};
@@ -228,6 +228,15 @@ pub async fn shown(run: &AgentRun, user: &User) -> laravel::Result<Option<Value>
         (None, Some(session)) => stopped(&session, &agents),
         _ => None,
     };
+    // What it would be told by the project, before anyone starts it.
+    let instructions = match who.is_none() && why_not.is_none() && run.seal_hash.is_some() {
+        true => harness::handed(&run).await.map(|handed| harness::told(&handed)),
+        false => Ok(Value::Null),
+    }
+    .unwrap_or_else(|error| {
+        tracing::warn!(%error, run = run.id, "could not read what the project tells its agents");
+        Value::Null
+    });
     let at_work = who.map(|who| match who {
         Who::Page(session) => json!({
             "by": "page",
@@ -244,6 +253,7 @@ pub async fn shown(run: &AgentRun, user: &User) -> laravel::Result<Option<Value>
         "at_work": at_work,
         "stopped": stopped,
         "notes": notes(&run).await?,
+        "instructions": instructions,
     })))
 }
 

@@ -2073,3 +2073,38 @@ No dependency was added, and the database is unchanged.
 **Trade-offs:** a file that an instruction file only names, such as `docs/style.md`, isn't marked when a change touches it, because the sign goes by the path alone. Files in subfolders that Claude Code reads once it works there are listed, but not as read at the start. The makers may change what their agents read, and the page would then be wrong until Tollgate follows. In a terminal Claude Code also reads the person's own instructions and settings, which the page doesn't look at.
 
 See THREAT-MODEL.md, T68.
+
+## 0124 The button hands Claude Code the project's own instructions, as text
+
+**Decided:** December 2026. Changes one part of 0115 and of 0123.
+
+Claude Code started with the button on a run's page knew nothing of the project's `CLAUDE.md`. It starts without what is in the folder, because nobody sits beside it to say no to a hook or a tool server (0115). So it worked without the team's own rules, and its change came back for things that were written down. The owner wants it to know them, also at the price of a little more of their plan.
+
+**Tollgate puts the instructions before the task, as text.** Claude Code offers no way to read the instructions of a folder and leave its settings, hooks and servers alone, so its start stays as it was. The trust core gathers what it would have read in a terminal (`harness::sealed`, `Found::handed`): `CLAUDE.md`, what that names after an `@`, and the rules for all paths, or `AGENTS.md` where there is no `CLAUDE.md`. Each file stands there under its name. The text says that the task and what Tollgate says come first, and that no command can be run here, because many such files tell an agent to run the tests.
+
+**They come from the sealed source,** each checked against the seal. What an earlier attempt wrote into a `CLAUDE.md` tells the next attempt nothing, and tells later runs something only once a person approved it and it was merged.
+
+**A file that is too long stays out,** and Claude Code is told to search it for what its task touches. Too long is what the Harness page already calls that: more than 40,000 characters. All of them together may have 100,000, and what doesn't fit in stays out the same way. A whole file of several hundred thousand characters would use up a good part of a plan at every attempt.
+
+**Instructions for a part of the project are named, not given:** a `CLAUDE.md` in a subfolder, and a rule for some paths. Claude Code would load those once it works there. Here it is told to read them before it changes files there.
+
+**Everyone who works like this gets them:** the lead of a team, its agents and a test writer too, also when a terminal started them, because they start the same way. A Claude Code that a person works with in a terminal reads the folder itself, and is handed nothing. Agents that review, explain or prove a change aren't either. They look at the change with fresh eyes.
+
+**Hidden characters are taken out** of what is handed over, as they are from a ticket. A comment in the file stays, since a person sees it there.
+
+**It can be seen.** The run's page names the files above the button, and those that stay out. The Harness page shows the same for the project. The journal of the run records the files and a hash of the text that was given.
+
+We decided against:
+
+- **Letting Claude Code read the folder,** with its settings switched off one by one. A new kind of setting would then be on until Tollgate knows it.
+- **Cutting a long file off** where it gets too long. Half a rule can say the opposite, and nobody would see which half was read.
+- **Shortening it with a model at the start.** That costs more of the plan, and a person hasn't read what comes out. A shorter file belongs into the project, as a change somebody approves.
+- **The skills of the project.** Most of them run commands, which this Claude Code can't.
+
+Tried with a stand-in for Claude Code, on a made-up project, which kept what it was given. Whether changes come back less often because of it hasn't been measured.
+
+No dependency was added, and the database is unchanged.
+
+**Trade-offs:** each start uses up to about 100,000 characters more of the plan. That a file which stays out is searched rests on Claude Code doing as it is told. The makers may change what Claude Code reads by itself, and what is handed over would differ from that until Tollgate follows.
+
+See THREAT-MODEL.md, T64 and T68.

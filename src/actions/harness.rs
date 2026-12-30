@@ -7,10 +7,12 @@ use std::path::{Path, PathBuf};
 
 use laravel::{str, task};
 use serde::Serialize;
-use tollgate_core::harness::{self as core, Found, Given, Limit, Reader};
+use serde_json::{Value, json};
+use tollgate_core::harness::{self as core, Found, Given, Handed, Limit, Reader};
 
 use crate::actions::agents::Agent;
 use crate::actions::lessons::FirstTime;
+use crate::actions::runs::RunDirs;
 use crate::actions::{lessons, rules, runs};
 use crate::integrations::repository::{fetch_names, fetch_objects};
 use crate::integrations::{Connection, code_host};
@@ -24,14 +26,17 @@ const LISTED: usize = 200;
 const AT_ONCE: usize = 6;
 const HOSTED: usize = 12;
 
+/// The agent that doesn't look for instructions in its folder: Claude Code with nobody beside it.
+/// Tollgate hands it what it would have read (`own_computer`).
+const HANDED: &str = "handed";
+
 /// One way an agent may be started in a project.
 #[derive(Debug, Serialize)]
 pub struct Way {
     /// `page` and `terminal` are Claude Code on the computer of whoever starts it: with the
     /// button, or by hand. The others are the agents Tollgate runs in its sandbox.
     pub key: &'static str,
-    /// The kind of agent whose files it is given, `nothing`, or `unknown` for a program of the
-    /// project's own.
+    /// Which of [`Files::given`] it gets, or `unknown` for a program of the project's own.
     pub reads: &'static str,
 }
 
@@ -97,8 +102,7 @@ pub async fn of(user: &User, project: &Project) -> laravel::Result<Harness> {
     let mut ways = Vec::new();
     if let Some(rules) = &rules {
         if rules.own_computer && rules.allows_agent(Agent::OWN_COMPUTER) {
-            // One nobody sits beside starts without what is in the folder (`own_computer::working`).
-            ways.push(way("page", "nothing"));
+            ways.push(way("page", HANDED));
             ways.push(way("terminal", Reader::ClaudeCode.as_str()));
         }
         let own_command = !project.agent_command.is_empty();
@@ -248,7 +252,8 @@ pub struct Files {
     pub list: Vec<Told>,
     /// How many more there are.
     pub more: usize,
-    /// What each kind of agent is given when it starts.
+    /// What each kind of agent is given when it starts. The one that is `handed` them gets those
+    /// that are too long only by name.
     pub given: BTreeMap<&'static str, Vec<Start>>,
     /// From where on each says a file is too long, or stops reading.
     pub limits: BTreeMap<&'static str, usize>,
@@ -271,24 +276,43 @@ pub async fn files(project: &Project) -> laravel::Result<Files> {
         kind: kind.as_str(),
         may_change: rules.as_ref().map(|rules| rules.scope.denial(path).is_none()),
     });
+    let started = |files: Vec<Given>| files.into_iter().map(Start::from).collect::<Vec<_>>();
+    let limit = |reader: Reader| match reader.limit()? {
+        Limit::Warns(most) | Limit::Stops(most) => Some(most),
+    };
     Ok(Files {
         problem: None,
         list: list.collect(),
         more: found.files.len().saturating_sub(LISTED),
         given: Reader::ALL
             .iter()
-            .map(|reader| {
-                let given = reader.given(&found.texts).into_iter().map(Start::from);
-                (reader.as_str(), given.collect())
-            })
+            .map(|reader| (reader.as_str(), started(reader.given(&found.texts))))
+            .chain([(HANDED, started(found.handed().files))])
             .collect(),
         limits: Reader::ALL
             .iter()
-            .filter_map(|reader| match reader.limit()? {
-                Limit::Warns(most) | Limit::Stops(most) => Some((reader.as_str(), most)),
-            })
+            .map(|reader| (reader.as_str(), *reader))
+            .chain([(HANDED, Reader::ClaudeCode)])
+            .filter_map(|(key, reader)| Some((key, limit(reader)?)))
             .collect(),
     })
+}
+
+/// What an agent of `run` is handed of the project's instructions, if it doesn't look for them
+/// itself. They come from the sealed source, so nothing an agent changed since is among them.
+pub async fn handed(run: &AgentRun) -> laravel::Result<Handed> {
+    let sealed = runs::sealed(run)?;
+    let dirs = RunDirs::of(run.id);
+    task::spawn_blocking(move || Ok(core::sealed(&runs::listed_seal(&dirs, &sealed)?)?.handed())).await?
+}
+
+/// The files of `handed` by name: those it gets whole, and those that are too long for that.
+pub fn told(handed: &Handed) -> Value {
+    let named = |over: bool| -> Vec<&str> {
+        let files = handed.files.iter().filter(|file| file.over == over);
+        files.map(|file| file.path.as_str()).collect()
+    };
+    json!({ "files": named(false), "too_long": named(true) })
 }
 
 /// How long what a project tells its agents is, for a list of projects.

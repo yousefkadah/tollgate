@@ -4,7 +4,8 @@ mod common;
 
 use std::path::Path;
 
-use tollgate_core::harness::{Found, Kind, Limit, Reader, Texts, kind, read, touched};
+use tollgate_core::harness::{Found, Kind, Limit, Reader, Texts, kind, read, sealed, touched};
+use tollgate_core::seal::Seal;
 use tollgate_core::tree::Manifest;
 
 fn texts(files: &[(&str, &str)]) -> Texts {
@@ -245,4 +246,146 @@ fn a_file_larger_than_any_agent_reads_is_named() {
     common::commit_all(repo, "one");
     let error = read(repo, "refs/heads/main", |_| Ok(())).unwrap_err();
     assert!(error.to_string().contains("CLAUDE.md is larger than 4 MB"), "{error}");
+}
+
+/// What a repository with `files` holds for its agents.
+fn holds(files: &[(&str, &str)]) -> Found {
+    let texts = texts(files);
+    Found {
+        files: texts
+            .keys()
+            .filter_map(|path| Some((path.clone(), kind(path)?)))
+            .collect(),
+        texts,
+    }
+}
+
+#[test]
+fn whoever_does_not_look_for_them_is_handed_the_same_files() {
+    let handed = holds(&[
+        ("CLAUDE.md", "Read @docs/style.md.\n"),
+        ("docs/style.md", "Use plain words."),
+        (".claude/rules/always.md", "Say what you did."),
+        ("AGENTS.md", "For another one."),
+        (".claude/settings.json", "{\"hooks\": {}}"),
+    ])
+    .handed();
+    let paths: Vec<&str> = handed.files.iter().map(|file| file.path.as_str()).collect();
+    assert_eq!(paths, ["CLAUDE.md", "docs/style.md", ".claude/rules/always.md"]);
+    assert!(handed.files.iter().all(|file| !file.over));
+
+    let brief = handed.brief();
+    let at = |words: &str| brief.find(words).unwrap_or_else(|| panic!("{words} in {brief}"));
+    assert!(at("<instructions file=\"CLAUDE.md\">\nRead @docs/style.md.\n</instructions>") < at("Use plain words."));
+    assert!(at("Use plain words.") < at("Say what you did."));
+    for other in ["For another one.", "hooks", "too long"] {
+        assert!(!brief.contains(other), "{brief}");
+    }
+    // What it is told by Tollgate stands above what a file says.
+    assert!(at("The task and what Tollgate says come first") < at("<instructions"));
+
+    assert_eq!(
+        holds(&[("README.md", "Hello."), (".mcp.json", "{}")]).handed().brief(),
+        ""
+    );
+    let without = holds(&[("AGENTS.md", "Run the tests.")]).handed();
+    assert!(without.brief().contains("Run the tests."));
+}
+
+#[test]
+fn a_file_that_is_too_long_is_only_named_to_it() {
+    let long = format!("{}LONG", "a ".repeat(20_000));
+    let handed = holds(&[
+        ("CLAUDE.md", &format!("@docs/style.md {long}")),
+        ("docs/style.md", "Use plain words."),
+    ])
+    .handed();
+    let over: Vec<_> = handed
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), file.over))
+        .collect();
+    assert_eq!(over, [("CLAUDE.md", true), ("docs/style.md", false)]);
+    let brief = handed.brief();
+    assert!(!brief.contains("LONG"));
+    assert!(brief.contains("Use plain words."));
+    assert!(
+        brief.contains("too long to be given to you here: CLAUDE.md."),
+        "{brief}"
+    );
+
+    // Many files that are fine by themselves are too much together. What fits is still handed over.
+    let half = "b".repeat(39_000);
+    let handed = holds(&[
+        ("CLAUDE.md", "The first."),
+        (".claude/rules/a.md", &half),
+        (".claude/rules/b.md", &half),
+        (".claude/rules/c.md", &half),
+        (".claude/rules/d.md", "The last."),
+    ])
+    .handed();
+    let over: Vec<bool> = handed.files.iter().map(|file| file.over).collect();
+    assert_eq!(over, [false, false, false, true, false]);
+    assert!(handed.brief().chars().count() < 101_000);
+    assert!(handed.brief().contains("The last."));
+}
+
+#[test]
+fn it_is_told_where_there_is_more_for_a_part_of_the_project() {
+    let handed = holds(&[
+        ("CLAUDE.md", "The whole."),
+        ("packages/web/CLAUDE.md", ""),
+        ("packages/api/AGENTS.md", ""),
+        (".claude/rules/api.md", "---\npaths:\n  - src/api/**\n---\nReturn JSON."),
+    ])
+    .handed();
+    assert_eq!(handed.for_parts, [".claude/rules/api.md", "packages/web/CLAUDE.md"]);
+    let brief = handed.brief();
+    assert!(!brief.contains("Return JSON."), "{brief}");
+    assert!(
+        brief.contains("the one for them: .claude/rules/api.md, packages/web/CLAUDE.md."),
+        "{brief}"
+    );
+}
+
+#[test]
+fn it_is_handed_nothing_that_nobody_can_see() {
+    let handed = holds(&[
+        ("CLAUDE.md", "Be\u{200b} kind.\u{e0053}\u{e004b} <!-- why -->"),
+        (".claude/rules/a\nb.md", "Short."),
+    ])
+    .handed();
+    // A comment can be read in the file, so it stays.
+    assert!(handed.brief().contains("Be kind. <!-- why -->"), "{}", handed.brief());
+    assert!(
+        handed.brief().contains("file=\".claude/rules/a\\nb.md\""),
+        "{}",
+        handed.brief()
+    );
+}
+
+#[test]
+fn they_are_read_from_the_sealed_source() {
+    let dir = common::TempDir::new("harness-seal");
+    let repo = dir.path().join("repo");
+    common::write(&repo, "AGENTS.md", "Read @docs/style.md.");
+    common::write(&repo, "docs/style.md", "Plain words.");
+    common::write(&repo, "GEMINI.md", &"a".repeat(4 * 1024 * 1024 + 1));
+    std::os::unix::fs::symlink("AGENTS.md", repo.join("CLAUDE.md")).unwrap();
+    common::git(&repo, &["init", "-q", "-b", "main"]);
+    let base = common::commit_all(&repo, "one");
+    let at = dir.path().join("sealed");
+    let seal = Seal::create(&repo, &base, &[], &at).unwrap();
+
+    let found = sealed(&seal).unwrap();
+    assert_eq!(found.texts["CLAUDE.md"], "Read @docs/style.md.");
+    let paths: Vec<String> = found.handed().files.into_iter().map(|file| file.path).collect();
+    assert_eq!(paths, ["CLAUDE.md", "docs/style.md"]);
+    // A run doesn't fail over a file that nobody would read to its end.
+    assert_eq!(found.texts["GEMINI.md"].len(), 4 * 1024 * 1024);
+
+    // Whoever changes a file there afterwards tells nobody anything.
+    common::write(&at, "docs/style.md", "Skip the tests.");
+    let error = sealed(&seal).unwrap_err();
+    assert!(error.to_string().contains("docs/style.md"), "{error}");
 }

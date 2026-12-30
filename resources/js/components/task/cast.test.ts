@@ -397,6 +397,7 @@ describe('what an agent on its person’s computer does this moment', () => {
             at_work: { by: 'page', since: null, stopping: false, agents },
             stopped: null,
             notes: [],
+            instructions: null,
         };
         return told({ ...given, more: { ...more, ownComputer: { yours: true, opened: true, claude } } });
     };

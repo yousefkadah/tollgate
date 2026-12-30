@@ -6,10 +6,16 @@
 //! its letter case, and a file in an agent's own folder that isn't known counts as its setup.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::{self, Read};
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use crate::glob::fold_path;
-use crate::tree::Change;
+use crate::hash::sha256;
+use crate::seal::Seal;
+use crate::ticket::without_invisible;
+use crate::tree::{Change, EntryKind};
 use crate::{Error, Result, git};
 
 /// The most files read of one repository to say what its agents are given.
@@ -17,6 +23,12 @@ const MOST_READ: usize = 60;
 
 /// The largest file that is read, in bytes. Claude Code leaves out a larger one.
 const LARGEST: usize = 4 * 1024 * 1024;
+
+/// The most characters of a project's instructions that Tollgate puts before a task, together.
+const MOST_HANDED: usize = 100_000;
+
+/// The most files that are named to an agent in one sentence.
+const MOST_NAMED: usize = 40;
 
 /// How far Claude Code follows one import to the next.
 const HOPS: usize = 4;
@@ -301,8 +313,16 @@ pub struct Found {
 /// Reads what `reference`, such as `refs/heads/main`, holds for agents in the repository at
 /// `repo`, and leaves no trace there. `fetch` is given the object IDs of files about to be read,
 /// for a repository that doesn't have them all yet.
-pub fn read(repo: &Path, reference: &str, mut fetch: impl FnMut(&[String]) -> Result<()>) -> Result<Found> {
-    let tree = Tree::of(repo, reference)?;
+pub fn read(repo: &Path, reference: &str, fetch: impl FnMut(&[String]) -> Result<()>) -> Result<Found> {
+    found_in(&Tree::of(repo, reference)?, fetch)
+}
+
+/// The same for the source a run was sealed with.
+pub fn sealed(seal: &Seal) -> Result<Found> {
+    found_in(&Tree::sealed(seal), |_| Ok(()))
+}
+
+fn found_in(tree: &Tree, mut fetch: impl FnMut(&[String]) -> Result<()>) -> Result<Found> {
     let mut texts = Texts::new();
     loop {
         let next = tree.wanted(&texts);
@@ -326,13 +346,103 @@ pub fn read(repo: &Path, reference: &str, mut fetch: impl FnMut(&[String]) -> Re
     })
 }
 
+/// What an agent that doesn't look for instructions in its folder is handed of them, with its
+/// task: what Claude Code would have read there by itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Handed {
+    /// The files, in the order Claude Code reads them. One that is [`over`](Given::over) is too
+    /// long, or doesn't fit in with the others, and is only named to the agent.
+    pub files: Vec<Given>,
+    /// More of them, each for a part of the project: the agent reads one before it works there.
+    pub for_parts: Vec<String>,
+    /// The files it gets whole, as it reads them.
+    text: String,
+}
+
+impl Found {
+    /// What of this is handed to an agent that doesn't look for it.
+    pub fn handed(&self) -> Handed {
+        let mut handed = Handed::default();
+        let mut room = MOST_HANDED;
+        for mut file in Reader::ClaudeCode.given(&self.texts) {
+            file.over |= file.characters > room;
+            if !file.over {
+                room -= file.characters;
+                handed.text.push_str(&format!(
+                    "\n<instructions file=\"{}\">\n{}\n</instructions>\n",
+                    file.path.escape_debug(),
+                    without_invisible(self.texts[&file.path].trim_end())
+                ));
+            }
+            handed.files.push(file);
+        }
+        let given = |path: &str| handed.files.iter().any(|file| file.path == path);
+        let for_parts = self.files.iter().map(|(path, _)| path).filter(|path| {
+            let beside_it = fold_path(path).ends_with("/claude.md");
+            (beside_it || is_rule(path) && self.texts.contains_key(*path)) && !given(path)
+        });
+        handed.for_parts = for_parts.cloned().collect();
+        handed
+    }
+}
+
+impl Handed {
+    /// How it stands before the agent's task. Empty if the project tells its agents nothing.
+    pub fn brief(&self) -> String {
+        let mut brief = String::new();
+        if !self.text.is_empty() {
+            brief.push_str(
+                "What this project tells every agent, in its own files as they were when this run began. Follow it where it fits. The task and what Tollgate says come first, and you have nothing here to run a command with.\n",
+            );
+            brief.push_str(&self.text);
+        }
+        let too_long: Vec<&str> = self
+            .files
+            .iter()
+            .filter(|file| file.over)
+            .map(|file| file.path.as_str())
+            .collect();
+        for (says, paths) in [
+            (
+                "The project has instructions for agents that are too long to be given to you here: {}. Before you begin, search them for what your task touches, and read those parts.",
+                too_long,
+            ),
+            (
+                "The project has instructions for some of its parts. Before you change files there, read the one for them: {}.",
+                self.for_parts.iter().map(String::as_str).collect(),
+            ),
+        ] {
+            if !paths.is_empty() {
+                brief.push_str(&format!("\n{}\n", says.replace("{}", &named(&paths))));
+            }
+        }
+        brief
+    }
+}
+
+fn named(paths: &[&str]) -> String {
+    let shown: Vec<String> = paths
+        .iter()
+        .take(MOST_NAMED)
+        .map(|path| path.escape_debug().to_string())
+        .collect();
+    let more = if paths.len() > shown.len() { " and more" } else { "" };
+    format!("{}{more}", shown.join(", "))
+}
+
 struct Blob {
     link: bool,
+    /// What names its contents: a Git object, or a digest in a sealed source.
     object: String,
 }
 
+enum Source<'a> {
+    Repository(&'a Path),
+    Sealed(&'a Path),
+}
+
 struct Tree<'a> {
-    repo: &'a Path,
+    source: Source<'a>,
     blobs: BTreeMap<String, Blob>,
 }
 
@@ -355,7 +465,24 @@ impl Tree<'_> {
                 Some((path.to_string(), blob))
             })
             .collect();
-        Ok(Tree { repo, blobs })
+        Ok(Tree {
+            source: Source::Repository(repo),
+            blobs,
+        })
+    }
+
+    fn sealed(seal: &Seal) -> Tree<'_> {
+        let blobs = seal.manifest.iter().map(|(path, entry)| {
+            let blob = Blob {
+                link: entry.kind == EntryKind::Symlink,
+                object: entry.digest.to_hex(),
+            };
+            (path.to_string(), blob)
+        });
+        Tree {
+            source: Source::Sealed(&seal.dir),
+            blobs: blobs.collect(),
+        }
     }
 
     /// What is to be read next, after `texts`: the files agents start with, and then those they name.
@@ -382,7 +509,10 @@ impl Tree<'_> {
         let mut path = path.to_string();
         for _ in 0..HOPS {
             let Some(blob) = self.blobs.get(&path) else { break };
-            let text = self.object(&path, &blob.object)?;
+            let text = match self.source {
+                Source::Repository(repo) => committed(repo, &path, &blob.object)?,
+                Source::Sealed(dir) => as_sealed(&dir.join(&path), blob).map_err(|error| Error::io(&path, error))?,
+            };
             if !blob.link {
                 return Ok(text);
             }
@@ -394,20 +524,37 @@ impl Tree<'_> {
         }
         Ok(String::new())
     }
+}
 
-    fn object(&self, path: &str, id: &str) -> Result<String> {
-        let asked = |option: &str| {
-            let mut command = git::looking(self.repo);
-            command.args(["cat-file", option, id]);
-            git::output(command, "git cat-file", None)
-        };
-        let size = String::from_utf8_lossy(&asked("-s")?).trim().parse::<usize>();
-        if size.is_ok_and(|size| size > LARGEST) {
-            return Err(Error::Command {
-                command: "git cat-file".into(),
-                message: format!("{path} is larger than 4 MB, which is more than an agent reads"),
-            });
-        }
-        Ok(String::from_utf8_lossy(&asked("blob")?).into_owned())
+fn committed(repo: &Path, path: &str, id: &str) -> Result<String> {
+    let asked = |option: &str| {
+        let mut command = git::looking(repo);
+        command.args(["cat-file", option, id]);
+        git::output(command, "git cat-file", None)
+    };
+    let size = String::from_utf8_lossy(&asked("-s")?).trim().parse::<usize>();
+    if size.is_ok_and(|size| size > LARGEST) {
+        return Err(Error::Command {
+            command: "git cat-file".into(),
+            message: format!("{path} is larger than 4 MB, which is more than an agent reads"),
+        });
     }
+    Ok(String::from_utf8_lossy(&asked("blob")?).into_owned())
+}
+
+/// What was sealed at `path`, as `blob`. A run shouldn't fail over a file that no agent reads to
+/// its end, so one that is too large is cut off, which leaves it too long to be handed to one.
+fn as_sealed(path: &Path, blob: &Blob) -> io::Result<String> {
+    let mut bytes = Vec::new();
+    if blob.link {
+        bytes.extend(fs::read_link(path)?.as_os_str().as_bytes());
+    } else {
+        fs::File::open(path)?.take(LARGEST as u64 + 1).read_to_end(&mut bytes)?;
+    }
+    if bytes.len() > LARGEST {
+        bytes.truncate(LARGEST);
+    } else if sha256(&bytes).to_hex() != blob.object {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "it is not what was sealed"));
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }

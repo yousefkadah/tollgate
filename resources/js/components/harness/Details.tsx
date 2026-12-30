@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { Icon, type IconName } from '../icons';
 import { useChoice } from '../projects/choice';
 import { type Station, count, given, inSandbox, limitOf, lineSays, skills, tooLong, usesSetup } from './story';
-import type { Files, Harness, Reader, Start, Way } from './types';
+import type { Files, Harness, Reader, Reads, Start, Way } from './types';
 
 interface Shown {
     harness: Harness;
@@ -45,27 +45,28 @@ function Told({ harness, files, way }: Shown) {
                 >
                     <Icon name="warning" className="mt-0.5 size-5" />
                     <div className="max-w-3xl">
-                        <p>{tooLong(file, way.reads as Reader, limit!)}</p>
+                        <p>{tooLong(file, way.reads as Reads, limit!)}</p>
                         <p className="mt-1.5">
                             {way.reads === 'codex' ? (
                                 'Keep what every task needs, and put that first.'
                             ) : (
                                 <>
                                     Keep in it what every task needs. The rest can go into files in{' '}
-                                    <code>.claude/rules</code> that name the paths they are for, or into skills: those
-                                    are read only when a task needs them.
+                                    <code>.claude/rules</code> that name the paths they are for
+                                    {usesSetup(way) && ', or into skills'}: those are read only when a task needs them.
                                 </>
                             )}
                         </p>
                     </div>
                 </div>
             ))}
-            {read.length > 0 && <Lengths files={read} limit={limit} reader={way.reads as Reader} />}
-            {way.reads === 'nothing' && (
+            {read.length > 0 && <Lengths files={read} limit={limit} reads={way.reads as Reads} />}
+            {way.reads === 'handed' && read.length > 0 && (
                 <p className="mb-5 max-w-3xl text-sm">
-                    On your own computer it starts without the settings and instructions that are in the folder, so that
-                    nothing in there starts by itself. It may still open a file such as <code>CLAUDE.md</code> on its
-                    own.
+                    Nobody sits beside it, so it starts without the settings and hooks that are in the folder, and
+                    nothing in there starts by itself.
+                    {read.some((file) => !file.over) &&
+                        ' Tollgate gives it the instructions with your task, as they were when the run began.'}
                 </p>
             )}
             <ul className="space-y-2.5 text-sm">
@@ -83,13 +84,13 @@ function Told({ harness, files, way }: Shown) {
                     The <To href="/security">security lists</To> its task touches
                 </Fact>
             </ul>
-            <WhoMayChange files={files} way={way} />
+            <WhoMayChange files={files} />
         </>
     );
 }
 
 /** Each file by its length, with a line where it gets too long. */
-function Lengths({ files, limit, reader }: { files: Start[]; limit: number | null; reader: Reader }) {
+function Lengths({ files, limit, reads }: { files: Start[]; limit: number | null; reads: Reads }) {
     const longest = Math.max(...files.map((file) => file.characters), (limit ?? 0) * 1.1, 1);
     const share = (characters: number) => `${(characters / longest) * 100}%`;
     return (
@@ -121,7 +122,7 @@ function Lengths({ files, limit, reader }: { files: Start[]; limit: number | nul
             {limit !== null && (
                 <li className="flex items-center gap-2 text-xs text-muted">
                     <span aria-hidden="true" className="h-3.5 w-0.5 bg-stop" />
-                    {lineSays(reader, limit)}
+                    {lineSays(reads, limit)}
                 </li>
             )}
         </ul>
@@ -131,7 +132,7 @@ function Lengths({ files, limit, reader }: { files: Start[]; limit: number | nul
 const readers: Record<Reader, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' };
 
 /** Every instruction file of the project, who reads it at its start, and whether agents may change it. */
-function WhoMayChange({ files, way }: { files: Files; way: Way }) {
+function WhoMayChange({ files }: { files: Files }) {
     const listed = files.list.filter((file) => file.kind === 'instructions');
     if (listed.length === 0) return null;
     const readBy = (path: string) =>
@@ -139,7 +140,7 @@ function WhoMayChange({ files, way }: { files: Files; way: Way }) {
             .filter((reader) => files.given[reader]?.some((file) => file.path === path))
             .map((reader) => readers[reader]);
     return (
-        <details className="mt-5 border-t border-rule pt-4 text-sm" open={way.reads === 'nothing'}>
+        <details className="mt-5 border-t border-rule pt-4 text-sm">
             <summary className="min-h-8 cursor-pointer font-medium hover:text-sign">
                 {count(listed.length, 'file')} in the project {listed.length === 1 ? 'instructs' : 'instruct'} agents
             </summary>

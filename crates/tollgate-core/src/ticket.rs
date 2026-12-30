@@ -99,6 +99,11 @@ fn strip_markdown_comments(text: &str, hidden: &mut Vec<Hidden>) -> String {
     out.join("\n")
 }
 
+/// `text` without the characters that show nothing.
+pub(crate) fn without_invisible(text: &str) -> String {
+    strip_invisible(text, &mut Vec::new())
+}
+
 fn strip_invisible(text: &str, hidden: &mut Vec<Hidden>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut counts: Vec<(char, usize)> = Vec::new();

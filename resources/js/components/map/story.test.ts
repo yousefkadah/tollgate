@@ -40,6 +40,7 @@ describe('what a run on someone’s own computer says it needs', () => {
         at_work: null,
         stopped: null,
         notes: [],
+        instructions: null,
         ...more,
     });
     const stopped: Stopped = { why: 'nothing', title: null, detail: null, said: 'Which page?', changed: [], at: '' };
