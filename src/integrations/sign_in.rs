@@ -37,7 +37,10 @@ use crate::models::{Integration, Provider};
 /// The apps registered for Tollgate at the services' own clouds, which every copy of
 /// Tollgate signs in with where it [`fits`]. The IDs are public.
 const BUILT_IN: [(Provider, Option<&str>); 5] = [
-    (Provider::Gitlab, None),
+    (
+        Provider::Gitlab,
+        Some("6746c7f7a5aae6dba0676d01eaed9fc689c37db54a6c1c9a3be57e0be6c9262b"),
+    ),
     (Provider::Linear, Some("15eb8ac844b7f76e89229bc3a1ca169b")),
     // Sends people back to `localhost` and `127.0.0.1` only, on any port.
     (
@@ -60,8 +63,8 @@ const SIGNS_IN: [Provider; 8] = [
     Provider::Datadog,
 ];
 
-/// Where Tollgate runs for someone who uses it on their own computer. Its apps at services
-/// that compare the port are registered with these alone.
+/// Where Tollgate runs for someone who uses it on their own computer. Its app at Linear, which
+/// compares the port, is registered with these alone.
 const USUAL: [&str; 2] = ["http://localhost:8000", "http://127.0.0.1:8000"];
 
 /// How long before it ends a sign-in is renewed.
@@ -342,7 +345,11 @@ impl Service {
     /// what they were sent there with, and could send them on to another service with it: that
     /// one's answer comes back elsewhere, and so isn't handed to it ([`connect::accept`]).
     fn own_page(&self, origin: &str) -> String {
-        let shared = comes_back_to(self.provider, origin);
+        let shared = match self.provider {
+            // Tollgate's own app there. GitLab ignores the port at `127.0.0.1`, and not at `localhost`.
+            Provider::Gitlab if self.is_the_cloud() => by_number(origin),
+            _ => comes_back_to(self.provider, origin),
+        };
         format!("{shared}/{}", connect::page_of(&self.authorize))
     }
 
@@ -546,9 +553,9 @@ fn fits(provider: Provider, origin: &str) -> bool {
     match provider {
         // Elsewhere they allow a code there.
         Provider::Sentry => true,
-        // These two ignore the port.
+        // These ignore the port.
         Provider::AzureDevops => origin.starts_with("http://localhost") && loopback(origin).is_some(),
-        Provider::Pagerduty => loopback(origin).is_some(),
+        Provider::Gitlab | Provider::Pagerduty => loopback(origin).is_some(),
         _ => USUAL.contains(&origin),
     }
 }
@@ -566,12 +573,18 @@ pub fn page_behind(address: &str) -> String {
 
 /// Where `provider` sends someone back to who uses Tollgate at `origin`, unless the server has
 /// a page of its own ([`Service::comes_back_to`]).
-///
-/// PagerDuty and Datadog accept `127.0.0.1` and refuse `localhost`, where a browser keeps a
-/// session of its own. So who uses Tollgate there comes back by way of [`PASSED_ON`].
 pub fn comes_back_to(provider: Provider, origin: &str) -> String {
-    let by_number = matches!(provider, Provider::Pagerduty | Provider::Datadog);
-    match loopback(origin).filter(|_| by_number && origin.starts_with("http://localhost")) {
+    match provider {
+        // They accept `127.0.0.1` and refuse `localhost`.
+        Provider::Pagerduty | Provider::Datadog => by_number(origin),
+        _ => format!("{origin}{CALLBACK}"),
+    }
+}
+
+/// The page at `127.0.0.1` for who uses Tollgate at `localhost`. A browser keeps a session of
+/// its own there, so they come back by way of [`PASSED_ON`].
+fn by_number(origin: &str) -> String {
+    match loopback(origin).filter(|_| origin.starts_with("http://localhost")) {
         Some(there) => format!("{there}{PASSED_ON}"),
         None => format!("{origin}{CALLBACK}"),
     }
@@ -911,7 +924,10 @@ mod tests {
             fits_at("http://localhost:8000"),
             [Gitlab, Linear, Sentry, AzureDevops, Pagerduty]
         );
-        assert_eq!(fits_at("http://localhost:3000"), [Sentry, AzureDevops, Pagerduty]);
+        assert_eq!(
+            fits_at("http://localhost:3000"),
+            [Gitlab, Sentry, AzureDevops, Pagerduty]
+        );
         assert_eq!(fits_at("http://127.0.0.1:8000"), [Gitlab, Linear, Sentry, Pagerduty]);
         assert_eq!(fits_at("https://tollgate.example.com"), [Sentry]);
         assert_eq!(fits_at("http://localhost.evil.test"), [Sentry]);

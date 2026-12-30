@@ -1,6 +1,6 @@
-//! Acceptance: Jira and Datadog take an app in by itself, and Sentry and Linear know Tollgate,
-//! so connecting them is one press: the person allows Tollgate there and comes back, with
-//! nothing to register, copy or paste. PagerDuty does the same once it knows Tollgate, and
+//! Acceptance: Jira and Datadog take an app in by itself, and Sentry, GitLab and Linear know
+//! Tollgate, so connecting them is one press: the person allows Tollgate there and comes back,
+//! with nothing to register, copy or paste. PagerDuty does the same once it knows Tollgate, and
 //! says itself which region an account is in.
 //!
 //! A sign-in at Atlassian or Sentry can reach several places. Then the person says which one,
@@ -10,8 +10,9 @@
 //! read and commented on through that one. It names the pages of its own sign-in, and is
 //! believed only about Atlassian's.
 //!
-//! PagerDuty and Datadog refuse to send people back to `localhost`. They come back by the
-//! computer's number instead, where their browser has no session, and are passed on.
+//! PagerDuty and Datadog refuse to send people back to `localhost`, and GitLab knows only one
+//! port there. They come back by the computer's number instead, where their browser has no
+//! session, and are passed on.
 
 mod common;
 
@@ -1149,6 +1150,97 @@ async fn who_may_no_longer_connect_services_answers_nothing(app: Application) ->
     Ok(())
 }
 
+/// The app that Tollgate's owner made at GitLab. Its ID is public.
+const TOLLGATE_AT_GITLAB: &str = "6746c7f7a5aae6dba0676d01eaed9fc689c37db54a6c1c9a3be57e0be6c9262b";
+
+/// Whatever port their Tollgate has.
+#[laravel::test(app = common::app)]
+async fn gitlab_is_connected_with_one_press(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    for (host, there_is, passed_on) in [
+        (
+            "localhost:8000",
+            "http://127.0.0.1:8000/integrations/back/gitlab.com",
+            true,
+        ),
+        (
+            "localhost:3000",
+            "http://127.0.0.1:3000/integrations/back/gitlab.com",
+            true,
+        ),
+        (
+            "127.0.0.1:3000",
+            "http://127.0.0.1:3000/integrations/callback/gitlab.com",
+            false,
+        ),
+    ] {
+        let http = client::fake()
+            .with(
+                "gitlab.com/oauth/token",
+                tokens(
+                    "gitlab",
+                    &[
+                        "client_id=6746c7f7a5aae6dba0676d01eaed9fc689c37db54a6c1c9a3be57e0be6c9262b",
+                        "redirect_uri=http%3A%2F%2F127.0.0.1%3A",
+                    ],
+                ),
+            )
+            .with("gitlab.com/api/v4/*", |request: &Request| {
+                let url = request.url();
+                if !bearer(request, "gitlab") {
+                    refuse(401)
+                } else if url.ends_with("/user") {
+                    ok(json!({ "username": "mona" }))
+                } else if url.contains("/projects?") {
+                    ok(json!([{ "path_with_namespace": "mona/shop" }]))
+                } else {
+                    refuse(404)
+                }
+            })
+            .prevent_stray_requests();
+        let started = press_at(host, &app, &organization, &person, json!({ "provider": "gitlab" })).await;
+        let url = there(&started);
+        assert!(url.starts_with("https://gitlab.com/oauth/authorize?"), "{url}");
+        assert_eq!(query(&url, "client_id"), TOLLGATE_AT_GITLAB);
+        assert_eq!(query(&url, "scope"), "api");
+        assert_eq!(query(&url, "redirect_uri"), encoded(there_is));
+        let answer = format!("code=the-code&state={}", query(&url, "state"));
+        if passed_on {
+            app.get(format!("/integrations/back/gitlab.com?{answer}"))
+                .header("host", host.replace("localhost", "127.0.0.1"))
+                .await
+                .assert_redirect_to(format!("http://{host}/integrations/callback/gitlab.com?{answer}"));
+        }
+        app.get(format!("/integrations/callback/gitlab.com?{answer}"))
+            .header("host", host)
+            .with_cookies_from(&started)
+            .acting_as(&person)
+            .await
+            .assert_redirect_to(page_of(&organization))
+            .assert_session_has("status", "GitLab is connected.");
+        let kept = stored(&organization, Provider::Gitlab).await?.unwrap();
+        assert_eq!(kept.settings["who"], json!("mona"));
+        // It is renewed with the same app.
+        app.travel(2.hours());
+        connections::check(kept).await?.unwrap();
+        http.assert_sent(|request| request.has_header("authorization", "Bearer gitlab-2"));
+        app.travel_back();
+        stored(&organization, Provider::Gitlab).await?.unwrap().delete().await?;
+    }
+
+    // Nobody told it a server's address.
+    press_at(
+        "tollgate.example.com",
+        &app,
+        &organization,
+        &person,
+        json!({ "provider": "gitlab" }),
+    )
+    .await
+    .assert_unprocessable();
+    Ok(())
+}
+
 /// The app that Tollgate's owner made at Linear. Its ID is public.
 const TOLLGATE_AT_LINEAR: &str = "15eb8ac844b7f76e89229bc3a1ca169b";
 
@@ -1452,7 +1544,8 @@ async fn the_page_knows_what_one_press_connects(app: Application) -> laravel::Re
         .equals(
             "one_press",
             json!({
-                "jira": "back", "linear": "back", "sentry": "back", "datadog": "back", "bitbucket": "relayed",
+                "gitlab": "back", "jira": "back", "linear": "back", "sentry": "back", "datadog": "back",
+                "bitbucket": "relayed",
             }),
         )
         // What to give a service that has to be told about Tollgate once.

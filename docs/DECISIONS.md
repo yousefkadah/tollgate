@@ -1816,7 +1816,7 @@ See THREAT-MODEL.md, T64.
 
 ## 0116 One press connects Jira, Datadog and a GitHub of one's own
 
-**Decided:** December 2026. Changes 0062 and 0069. Sentry, and what happens with several Jira sites, have changed since: see 0117. Bitbucket and Slack now connect this way too: see 0118. Each server has a page of its own to come back to: see 0119. Linear knows Tollgate now: see 0121.
+**Decided:** December 2026. Changes 0062 and 0069. Sentry, and what happens with several Jira sites, have changed since: see 0117. Bitbucket and Slack now connect this way too: see 0118. Each server has a page of its own to come back to: see 0119. Linear and GitLab know Tollgate now: see 0121.
 
 The owner asked that no integration needs a token copied by hand: Tollgate opens the service, the person allows it there and comes back. 0069 had built that way and stopped a step short of it. A service has to know an app before anyone can allow it, and nobody had told any of them about Tollgate, so each person had to do that first. Jira, Datadog, PagerDuty and a GitHub of one's own took only a token.
 
@@ -1992,23 +1992,34 @@ No dependency was added. The database gets two columns: what PagerDuty calls a s
 
 **Trade-offs:** at most a thousand of Sentry's projects or PagerDuty's services are listed, and a thousand of Datadog's monitors with one tag are read. Sentry gives the address of the next part of its list beside each part. Tollgate takes only the place in the list from it and asks the server that was connected. With pasted Datadog keys it follows no redirect. What the patterns alone don't show is left to the gate, as before, so a run can still start and have its change refused. Datadog lists the tags of the monitors that are there now, so a tag has to be on a monitor before it can be chosen. Tried only with stand-ins that answer as each service documents.
 
-## 0121 Linear knows Tollgate
+## 0121 Linear and GitLab know Tollgate
 
 **Decided:** December 2026. Changes 0116.
 
-The owner registered Tollgate with Linear on 29 December 2026, so its public ID ships in `sign_in::BUILT_IN`, as Sentry's does (0117). Connecting Linear is one press now. The app has no part in anybody's workspace: it is a name that Linear shows when a person is asked to allow Tollgate, and the two addresses it sends them back to. Linear made a secret for it as well. Tollgate doesn't need one (PKCE), and nobody read or kept it.
+The owner registered Tollgate with Linear on 29 December 2026 and with GitLab a day later, so its public IDs there ship in `sign_in::BUILT_IN`, as the one at Sentry does (0117). Connecting either is one press now. The apps have no part in anybody's account: each is a name that the service shows when a person is asked to allow Tollgate, and the addresses it sends them back to. Linear made a secret for it as well. Tollgate doesn't need one (PKCE), and nobody read or kept it.
 
-**It works at `localhost:8000` and at `127.0.0.1:8000`, and at no other address.** Linear compares the whole address, and its page refuses any other port, also on one's own computer. 0116 had only the first of the two. Anywhere else the Integrations page asks for an app of one's own, as before, instead of sending the person to an error page.
+**At Linear it works at `localhost:8000` and at `127.0.0.1:8000`, and at no other address.** Linear compares the whole address, and its page refuses any other port, also on one's own computer. 0116 had only the first of the two.
 
-**It comes back to a page of its own** (0119), so none of the apps that Tollgate comes with is registered for the page they had in common, except the one at Sentry.
+**At GitLab it works on one's own computer, with any port.** 0116 said that GitLab compares the port. It does at `localhost`, and ignores it at `127.0.0.1`, as the rules for programs on a computer have it (RFC 8252). So whoever uses Tollgate at `localhost` comes back by the number and is passed on, as from PagerDuty and Datadog (0116). An app that somebody made at GitLab themselves goes on with the address it was told (STABLE.md).
 
-We decided against registering more ports. Any program can listen on one of them, and every port more is one where the answer to a sign-in could be waited for. Without the value that never left Tollgate it is worth nothing (PKCE), but a person would have allowed something they didn't ask for.
+**On a server both need an app of its own,** as before. The Integrations page asks for it, instead of sending the person to an error page.
 
-**Seen at the real Linear:** its page names Tollgate and the workspace, and asks for reading and writing. It takes both addresses and refuses others. The same day the owner connected their own workspace from `localhost:8000` with one press. That access is renewed without a secret has so far been tried only with a stand-in, after Linear's documentation. It ends after a day.
+**Each comes back to a page of its own** (0119), so none of the apps that Tollgate comes with is registered for the page they had in common, except the one at Sentry.
+
+**GitLab is asked for `api`,** as a token there had to have it. That lets a program do all that the person may do. GitLab is about to let apps ask for less, and calls that not ready for use yet. Once it is, Tollgate should ask only for repositories, merge requests and issues.
+
+We decided against:
+
+- **More ports at Linear.** Any program can listen on one of them, and each one more is another where the answer to a sign-in could be waited for. Without the value that never left Tollgate it is worth nothing (PKCE), but a person would have allowed something they didn't ask for.
+- **A code at GitLab for Tollgates on a server,** as at Sentry (0117). It would save registering an app there. But whoever allows a code that somebody sent them gives that person what they allow. At Sentry that is reading errors, and at GitLab it is writing to every repository. We don't want people to get used to it.
+
+**Seen at the real services:** both pages name Tollgate and say what it asks for. Linear's takes both addresses and refuses others. On 29 December the owner connected their own Linear workspace from `localhost:8000` with one press. GitLab's page takes port 8000 and any other at `127.0.0.1`, and refuses an address with another path. It also names the owner, who added the app. Nobody has connected an account there yet. That access is renewed without a secret has so far been tried only with stand-ins, after the documentation. It ends after a day at Linear, and after two hours at GitLab.
 
 No dependency was added, and the database is unchanged.
 
-**Trade-off:** the app belongs to the owner's workspace at Linear. If it is deleted there, the connections made with it stop, and nobody can make a new one until Tollgate ships another. An operator's own `TOLLGATE_LINEAR_APP_ID` doesn't depend on that, nor does an API key.
+**Trade-offs:** the apps belong to the owner's accounts at Linear and GitLab. If one is deleted there, the connections made with it stop, and nobody can make a new one until Tollgate ships another. An operator's own `TOLLGATE_LINEAR_APP_ID` or `TOLLGATE_GITLAB_APP_ID` doesn't depend on that, nor does a token. The IDs are public, so another program on the person's computer can ask in Tollgate's name. The guide says to allow Tollgate only right after pressing Connect. A stranger can't do it from afar with a code they send: GitLab lets an app switch codes off, Tollgate's has them off, and GitLab refuses to make one.
+
+See THREAT-MODEL.md, T38 and T65.
 
 ## 0122 The sign-in server is online
 
