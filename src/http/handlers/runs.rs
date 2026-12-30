@@ -12,8 +12,8 @@ use crate::actions::live_map::LoopRules;
 use crate::actions::project_choice::Choice;
 use crate::actions::runs::{self as stages, NewRun};
 use crate::actions::{
-    change_sets, checking, claude_sessions, guides, lessons, own_computer, plans, progress, project_uses, proofs,
-    rules, security, studies, take_home, teams,
+    change_sets, checking, claude_sessions, guides, harness, lessons, own_computer, plans, progress, project_uses,
+    proofs, rules, security, studies, take_home, teams,
 };
 use crate::integrations::{Connection, TicketSource, tickets};
 use crate::models::{
@@ -651,6 +651,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             changeGuide => guide,
             proof,
             security,
+            teaches => harness::teaches(&agent_run)?,
             usedBy => used_by,
             changeSet => change_sets::of(&agent_run, &user).await?,
             mayLetGo => may_let_go,

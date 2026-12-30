@@ -38,6 +38,8 @@
 //!   made into one change.
 //! - [`test_writer`]: an agent that writes the tests and one that writes the code, held apart
 //!   by where each may write.
+//! - [`harness`]: the files that tell agents how to work: which they are, which of them an agent
+//!   is given, and which of them a change touches.
 //! - [`lesson`]: what one run learned about a project, when that counts, and how the runs
 //!   after it are told.
 //! - [`solo`]: when one person alone may approve their own rule change, and add projects
@@ -81,6 +83,7 @@ pub mod gateway;
 mod git;
 pub mod glob;
 pub mod guide;
+pub mod harness;
 pub mod hash;
 pub mod helper;
 pub mod improvement;
