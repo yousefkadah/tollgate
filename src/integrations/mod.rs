@@ -10,6 +10,7 @@ pub mod code_host;
 pub mod datadog;
 pub mod exports;
 pub mod github_app;
+pub mod github_sign_in;
 pub mod jira;
 pub mod marked;
 pub mod mcp;
@@ -38,6 +39,16 @@ use serde_json::Value;
 
 use crate::models::{CodeHost, Integration, Provider};
 use mcp::Refusal;
+use tollgate_core::ticket;
+
+/// Whether `text`, which another service gives as someone's address, can be shown and kept.
+fn is_address(text: &str) -> bool {
+    let halves = text.split_once('@');
+    text.len() <= 255
+        && halves.is_some_and(|(name, domain)| !name.is_empty() && !domain.is_empty() && !domain.contains('@'))
+        && !text.chars().any(|c| c.is_whitespace() || c.is_control())
+        && !ticket::inspect(text).has_hidden()
+}
 
 /// Takes a redirect as the answer, for calls that carry a secret or the record: following
 /// one would let whoever answers send them on to an address nobody here named.

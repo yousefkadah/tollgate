@@ -4,8 +4,9 @@ import type { ReactNode } from 'react';
 import Layout from '../../components/Layout';
 import { NewPassword, TextField } from '../../components/auth/Entrance';
 import { Icon, type IconName } from '../../components/icons';
-import OwnMicrosoft, { type OwnAccount } from '../../components/people/OwnMicrosoft';
+import OwnDoor from '../../components/people/OwnDoor';
 import { PersonMark } from '../../components/people/Person';
+import { type Door, type OwnAccount, doorNames } from '../../components/people/door';
 import { type Role, roleNames } from '../../components/people/roles';
 import Tokens, { type NewToken, type Token } from '../../components/you/Tokens';
 import TwoSteps, { type On, type Pairing } from '../../components/you/TwoSteps';
@@ -21,18 +22,19 @@ interface Props {
     twoSteps: On | null;
     /** Whether an identity provider signs them in. */
     signsInElsewhere: boolean;
-    /** Their account at the company's Microsoft, where that is on. */
-    microsoft: OwnAccount | null;
+    /** Their company accounts, where those let people in. */
+    doors: (OwnAccount & { door: Door })[];
     hasPassword: boolean;
     usualDays: number;
     longestDays: number;
 }
 
 export default function Index(props: Props) {
-    const { belongs, signsInElsewhere, microsoft, hasPassword, twoSteps } = props;
+    const { belongs, signsInElsewhere, doors, hasPassword, twoSteps } = props;
     const { auth } = usePage<SharedProps>().props;
     const user = auth.user!;
     const own = hasPassword && !signsInElsewhere;
+    const through = doors.find((one) => one.yours);
     return (
         <Layout title="Your sign-in">
             <div className="mb-6 flex items-center gap-4">
@@ -48,14 +50,14 @@ export default function Index(props: Props) {
 
             <div className="max-w-3xl space-y-6">
                 <Way
-                    elsewhere={microsoft?.yours ? 'Microsoft' : signsInElsewhere ? 'Your identity provider' : null}
+                    elsewhere={through ? doorNames[through.door] : signsInElsewhere ? 'Your identity provider' : null}
                     second={twoSteps !== null}
                 />
-                {microsoft && (
-                    <Card icon="people" title="Sign in with Microsoft">
-                        <OwnMicrosoft account={microsoft} />
+                {doors.map((one) => (
+                    <Card key={one.door} icon="people" title={`Sign in with ${doorNames[one.door]}`}>
+                        <OwnDoor door={one.door} account={one} />
                     </Card>
-                )}
+                ))}
                 {own ? (
                     <>
                         <Card icon="lock" title="A second step">
@@ -65,7 +67,7 @@ export default function Index(props: Props) {
                             <ChangePassword />
                         </Card>
                     </>
-                ) : microsoft?.yours ? null : (
+                ) : through ? null : (
                     <Card icon="key" title="Your password">
                         <p className="text-sm text-muted">
                             Your identity provider signs you in, so your password and its second step are kept there.
@@ -125,7 +127,7 @@ function Way({ elsewhere, second }: { elsewhere: string | null; second: boolean 
             </ol>
             <figcaption className="mt-4 text-center text-sm text-muted">
                 {elsewhere
-                    ? `${elsewhere === 'Microsoft' ? 'Microsoft' : 'Your provider'} is asked again after a while, so a removed account stops here too.`
+                    ? `${elsewhere} is asked again after a while, so a removed account stops here too.`
                     : second
                       ? 'Somebody who learns your password still stands in front of a closed gate.'
                       : 'Whoever learns your password gets through. A second step closes the gate that is open.'}

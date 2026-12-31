@@ -8,12 +8,12 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use crate::actions::{arrivals, backups, lessons, microsoft, own_computer, runs};
+use crate::actions::{arrivals, backups, doors, lessons, own_computer, runs};
 use crate::models::{
-    AgentRun, AgentRunPolicy, Improvement, ImprovementPolicy, ImprovementState, Invitation, InvitationPolicy,
-    InvitationState, Lesson, LessonPolicy, MarkedTicket, MarkedTicketState, Membership, MicrosoftSignInPolicy,
-    ModelRoute, ModelRoutePolicy, Project, ProjectPolicy, Role, RuleLevel, RuleSet, RuleStatus, RuleVersion,
-    RuleVersionPolicy, RunStatus, User,
+    AgentRun, AgentRunPolicy, Door, Improvement, ImprovementPolicy, ImprovementState, Invitation, InvitationPolicy,
+    InvitationState, Lesson, LessonPolicy, MarkedTicket, MarkedTicketState, Membership, ModelRoute, ModelRoutePolicy,
+    Project, ProjectPolicy, Role, RuleLevel, RuleSet, RuleStatus, RuleVersion, RuleVersionPolicy, RunStatus,
+    SignInAppPolicy, User,
 };
 
 /// About how many entries of each kind are looked at. What a person has to do is a short
@@ -56,7 +56,7 @@ pub enum Kind {
     OwnComputer,
     /// A rule version another admin proposed.
     Rules,
-    /// Someone who came from Microsoft and has no role yet.
+    /// Someone who signed in at Microsoft or GitHub and has no role yet.
     Arrival,
     /// Someone who joins, or gets a role with more of a say, once a second person agrees.
     Person,
@@ -64,7 +64,7 @@ pub enum Kind {
     Link,
     /// Their own new role, which holds once they enter the code of whoever agreed.
     Code,
-    /// The app at Microsoft that lets people in, once a second person agrees.
+    /// The app at Microsoft or GitHub that lets people in, once a second person agrees.
     SignIn,
     /// Where a model route sends code, once a second person agrees.
     Route,
@@ -237,19 +237,21 @@ pub async fn of(user: &User, projects: &[Project], organizations: &BTreeMap<u64,
         }
     }
 
-    if let Some(setup) = microsoft::setup().await?.filter(|setup| setup.tried_at.is_some())
-        && let Some(name) = organizations.get(&setup.organization_id)
-        && user.can(MicrosoftSignInPolicy::approve, &setup).await?
-    {
-        for_you.push(Item {
-            kind: Kind::SignIn,
-            id: setup.id,
-            title: "Sign in with Microsoft".to_string(),
-            place: name.clone(),
-            project: None,
-            tier: None,
-            since: setup.updated_at,
-        });
+    for door in Door::ALL {
+        if let Some(app) = doors::setup(door).await?.asked.filter(|app| app.tried_at.is_some())
+            && let Some(name) = organizations.get(&app.organization_id)
+            && user.can(SignInAppPolicy::approve, &app).await?
+        {
+            for_you.push(Item {
+                kind: Kind::SignIn,
+                id: app.id,
+                title: format!("Sign in with {}", door.label()),
+                place: name.clone(),
+                project: None,
+                tier: None,
+                since: app.updated_at,
+            });
+        }
     }
 
     let routes = ModelRoute::query()

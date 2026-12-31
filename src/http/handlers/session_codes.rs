@@ -8,6 +8,7 @@ use tollgate_core::second_step::waits;
 use crate::actions::{people, second_step};
 use crate::http::handlers::dashboard;
 use crate::http::handlers::sessions::too_many;
+use crate::http::handlers::single_sign_on::VOUCHED_AT;
 use crate::models::User;
 
 /// Who gave the right password in this session and still owes a code, and when that was.
@@ -64,6 +65,7 @@ pub async fn store(auth: Auth<User>, session: Session, Valid(form): Valid<GiveCo
     }
     rate_limit::clear(&tries).await?;
     session.forget(OWES);
+    session.forget(VOUCHED_AT);
     auth.login(&user).await?;
     people::signed_in(&user, "password_and_code", laravel::now().timestamp()).await?;
     Ok(Redirect::intended(dashboard::index, ()))

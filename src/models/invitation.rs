@@ -16,7 +16,7 @@ pub struct Invitation {
     pub organization_id: u64,
     /// Whoever already belongs and gets another role. None for someone new.
     pub user_id: Option<u64>,
-    /// Whoever came from Microsoft and gets their first role. They need no link.
+    /// Whoever signed in at Microsoft or GitHub and gets their first role. They need no link.
     pub arrival_id: Option<u64>,
     pub email: String,
     pub role: Role,

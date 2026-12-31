@@ -10,7 +10,7 @@ export interface NewCode {
     email: string;
     /** A member who gets another role, rather than someone new. */
     member: string | null;
-    /** Whether `member` signed in with Microsoft and gets a first role. */
+    /** Whether `member` signed in with a company account and gets a first role. */
     arrived: boolean;
     code: string;
 }

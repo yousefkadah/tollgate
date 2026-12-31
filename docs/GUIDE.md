@@ -546,7 +546,7 @@ A project's name, branch and image can be changed on the Projects page, and a pr
 ## People
 
 - **Invite someone** on the **People** page, change what they may do or remove them. A picture shows what each role may do.
-- **A say needs two.** Once you aren't alone, someone who gets a say in approvals or rules needs a second person's OK. You send them the link, and the second person gives them a code, so nobody can make up a colleague. With single sign-on, your identity provider does all of this. With Microsoft it says who someone is, and you give the role.
+- **A say needs two.** Once you aren't alone, someone who gets a say in approvals or rules needs a second person's OK. You send them the link, and the second person gives them a code, so nobody can make up a colleague. With single sign-on, your identity provider does all of this. With Microsoft or GitHub, those say who someone is, and you give the role.
 - **Who sees which project.** A project is open to everyone in the organization, until you choose the people it is for. For anyone else it isn't there.
 - **Signing in.** The three dots beside your name, at the foot of the menu, open **Your sign-in**, **Your accounts** and **Log out**. Turn on a second step under **Your sign-in**. API tokens are there too: each ends on a date, and you can cancel it at any time.
 - **Who did what.** The **Activity** page tells it in plain words: who approved, who changed a rule and what it was before, who let whom in.
@@ -573,6 +573,22 @@ Then the page asks whether that account is your own way in from now on. Your pas
 
 **Someone who left** is out within 12 hours of their account being closed at Microsoft. If it can't wait, remove them under **People** too.
 
-**Turn it off** at the bottom of the same page. It says first who goes back to a password and who can't get in any more. If Microsoft is down, `./tollgate tollgate:reset-password <email> --without-microsoft` gives someone a password.
+**Turn it off** at the bottom of the same page. It says first who goes back to a password and who can't get in any more. Remove whoever left your company under **People** before that, because Microsoft no longer says so afterwards. If Microsoft is down, `./tollgate tollgate:reset-password <email> --without-microsoft` gives someone a password.
 
 Microsoft sends people back only to an address with `https`, or to `localhost`. So for a team, Tollgate has to run [on a server](SERVER.md).
+
+### Sign in with GitHub
+
+Developers can come in with the account they already use for your code. Only members of your organization at GitHub can. Use it beside Microsoft or alone. Someone comes in with one of the two, never with both.
+
+**Set it up once.** Open **People** and press **Set it up** beside GitHub. You need to be a chief engineer here and an owner of the organization at GitHub. There is nothing to copy.
+
+1. **Let GitHub make the app.** Check the name of your organization and press **Go to GitHub**. There, press **Create GitHub App**. Everything is filled in.
+2. **Install it and try it.** GitHub goes on by itself. Press **Install**, then **Authorize**, and you are back. If you work here alone, the button is on the login page now.
+3. **A second person agrees,** if several people work here. They look up at GitHub whether the app belongs to your organization, and who its owners are.
+
+The app sees who is a member and their email address. It sees none of your code. It isn't the app Tollgate reads your repositories with, and changes nothing about that one.
+
+Everything else is [as with Microsoft](#sign-in-with-microsoft): someone new waits for a role from you, whoever has a password connects their account under **Your sign-in**, and you can turn it off. Someone you take out of the organization is out here within 12 hours. If GitHub is down, `./tollgate tollgate:reset-password <email> --without-github` gives someone a password.
+
+If your Tollgate moves to another address, such as from your computer to a server, let GitHub make a new app on the same page. The page tells you. GitHub sends nobody back to the new address before that, so log in with a password for it. If everyone in charge signs in with GitHub, run `./tollgate tollgate:reset-password <email> --without-github` for one of them first.

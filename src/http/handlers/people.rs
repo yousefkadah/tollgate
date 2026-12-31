@@ -6,11 +6,11 @@ use serde_json::{Value, json};
 use tollgate_core::people::{Need, Say, need_for};
 use tollgate_core::solo::People;
 
-use crate::actions::{arrivals, microsoft, second_step};
+use crate::actions::{arrivals, doors, github_sign_in, second_step};
 use crate::config::sso::Sso;
 use crate::models::{
-    ApiToken, Arrival, Invitation, InvitationPolicy, InvitationState, Membership, MicrosoftSignIn,
-    MicrosoftSignInPolicy, Organization, OrganizationPolicy, Project, ProjectPerson, Role, User,
+    ApiToken, Arrival, Door, Invitation, InvitationPolicy, InvitationState, Membership, Organization,
+    OrganizationPolicy, Project, ProjectPerson, Role, SignInApp, SignInAppPolicy, User,
 };
 
 /// Everyone in the person's organizations, what each may do, and who was asked in. Someone in
@@ -86,7 +86,7 @@ async fn shown(organization: &Organization, user: &User) -> laravel::Result<Valu
                 "joined": membership.created_at,
                 "signed_in": may_manage.then_some(person.signed_in_at).flatten(),
                 "single_sign_on": person.vouched_for(),
-                "microsoft": person.by_microsoft(),
+                "door": person.door(),
                 // Whose account is easier to get into is nobody else's business.
                 "two_steps": (may_manage || person.id == user.id).then(|| second_step::on(person)),
                 "tokens": tokens.get(&person.id).cloned().unwrap_or_default(),
@@ -111,69 +111,94 @@ async fn shown(organization: &Organization, user: &User) -> laravel::Result<Valu
         "members": members,
         "limited": if sees_every { limited.len() } else { 0 },
         "second_person": second_person(people),
-        // Whether the company's Microsoft is on here, off, or can't be.
-        "microsoft": if may_manage { microsoft_of(organization).await? } else { None },
-        "invites": !people.single_sign_on && microsoft::gives_passwords().await?,
-        // The app at Microsoft that waits for a second person.
-        "asked_app": waiting_app(organization, user).await?,
+        // Whether the company's Microsoft and its GitHub are on here, off, or can't be.
+        "doors": if may_manage { Some(states_of(organization).await?) } else { None },
+        "invites": !people.single_sign_on && doors::gives_passwords().await?,
+        // The apps at Microsoft and GitHub that wait for a second person.
+        "asked_apps": waiting_apps(organization, user).await?,
         "arrivals": if may_manage { arrived(organization).await? } else { Vec::new() },
         "invitations": invitations(organization, user).await?,
         "your_role": your_role(organization, user).await?,
     }))
 }
 
-/// The app at Microsoft that is to let people in once someone agrees, for whoever could say yes
-/// or no to it.
-async fn waiting_app(organization: &Organization, user: &User) -> laravel::Result<Option<Value>> {
-    let theirs = microsoft::setup()
-        .await?
-        .filter(|setup| setup.organization_id == organization.id && setup.tried_at.is_some());
-    Ok(match theirs {
-        Some(setup) if user.can(MicrosoftSignInPolicy::decline, &setup).await? => asked_app(&setup, user).await?,
-        _ => None,
-    })
+/// The apps that are to let people in once someone agrees, for whoever could say yes or no to
+/// them.
+async fn waiting_apps(organization: &Organization, user: &User) -> laravel::Result<Vec<Value>> {
+    let mut waiting = Vec::new();
+    for door in Door::ALL {
+        let asked = doors::setup(door)
+            .await?
+            .asked
+            .filter(|app| app.organization_id == organization.id && app.tried_at.is_some());
+        if let Some(app) = asked
+            && user.can(SignInAppPolicy::decline, &app).await?
+        {
+            waiting.push(asked_app(&app, user).await?);
+        }
+    }
+    Ok(waiting)
 }
 
-/// The app at Microsoft someone asked for, as `user` sees it.
-pub async fn asked_app(setup: &MicrosoftSignIn, user: &User) -> laravel::Result<Option<Value>> {
-    let Some(app) = &setup.asked_client_id else {
-        return Ok(None);
-    };
-    let asker = match setup.asked_by_id {
+/// An app someone asked for, as `user` sees it.
+pub async fn asked_app(app: &SignInApp, user: &User) -> laravel::Result<Value> {
+    let asker = match app.asked_by_id {
         Some(id) => User::find(id).await?.map(|asker| asker.name),
         None => None,
     };
-    let tried = setup.tried_at.is_some();
-    Ok(Some(json!({
-        "id": setup.id,
-        "domain": setup.domain,
-        "company": setup.tenant_id,
-        "app_id": app,
-        "instead_of": setup.client_id,
+    let tried = app.tried_at.is_some();
+    let works_with = match app.door {
+        Door::Github => {
+            let organization = Organization::find_or_fail(app.organization_id).await?;
+            github_sign_in::works_with_others(&organization, &app.named).await?
+        }
+        Door::Microsoft => Vec::new(),
+    };
+    Ok(json!({
+        "id": app.id,
+        "door": app.door,
+        "named": app.named,
+        "company": app.company,
+        "app_id": app.client_id,
+        "page": app.page_url,
+        "instead_of": doors::there(app.door).await?.in_force.map(|one| one.client_id),
         "tried": tried,
         "asked_by": asker,
-        "yours": setup.asked_by_id == Some(user.id),
-        "may_approve": tried && user.can(MicrosoftSignInPolicy::approve, setup).await?,
-        "stamp": setup.stamp(),
-    })))
+        "yours": app.asked_by_id == Some(user.id),
+        "may_approve": tried && user.can(SignInAppPolicy::approve, app).await?,
+        "stale": doors::stale(app).await?,
+        // The accounts the repositories come from, if the app is at another one.
+        "works_with": works_with,
+        "stamp": app.stamp(),
+    }))
 }
 
-/// Whether the company's Microsoft is on, waits for a second person, waits to be tried, or is
-/// off. Nothing where it can't be set up.
-pub async fn microsoft_of(organization: &Organization) -> laravel::Result<Option<&'static str>> {
+/// Whether `door` is on, waits for a second person, waits to be tried, or is off. Nothing where
+/// it can't be set up.
+pub async fn state_of(organization: &Organization, door: Door) -> laravel::Result<Option<&'static str>> {
     if laravel::config().section::<Sso>().enabled() {
         return Ok(None);
     }
-    Ok(match microsoft::setup().await? {
-        Some(setup) if setup.organization_id != organization.id => None,
-        Some(setup) if setup.client_id.is_some() => Some("on"),
-        Some(setup) if setup.tried_at.is_some() => Some("waits"),
-        Some(_) => Some("untried"),
-        None => Some("off"),
+    let Some(setup) = doors::setup(door).await?.seen_by(organization.id) else {
+        return Ok(None);
+    };
+    Ok(match (&setup.in_force, &setup.asked) {
+        (Some(_), _) => Some("on"),
+        (None, Some(asked)) if asked.tried_at.is_some() => Some("waits"),
+        (None, Some(_)) => Some("untried"),
+        (None, None) => Some("off"),
     })
 }
 
-/// Who came from Microsoft and has no role, and who was turned away.
+async fn states_of(organization: &Organization) -> laravel::Result<Value> {
+    let mut states = BTreeMap::new();
+    for door in Door::ALL {
+        states.insert(door.key(), state_of(organization, door).await?);
+    }
+    Ok(json!(states))
+}
+
+/// Who came from Microsoft or GitHub and has no role, and who was turned away.
 async fn arrived(organization: &Organization) -> laravel::Result<Vec<Value>> {
     Ok(arrivals::of(organization.id)
         .await?
@@ -181,8 +206,10 @@ async fn arrived(organization: &Organization) -> laravel::Result<Vec<Value>> {
         .map(|arrival| {
             json!({
                 "id": arrival.id,
+                "door": arrival.door,
                 "name": arrival.name,
                 "email": arrival.email,
+                "login": arrival.login,
                 "guest": arrival.guest,
                 "seen": arrival.seen_at,
                 "turned_away": arrival.turned_away_at.is_some(),
@@ -230,9 +257,14 @@ async fn invitations(organization: &Organization, user: &User) -> laravel::Resul
             None => None,
         };
         let arrived = match invitation.arrival_id {
-            Some(id) => Arrival::find(id)
-                .await?
-                .map(|person| json!({ "name": person.name, "guest": person.guest })),
+            Some(id) => Arrival::find(id).await?.map(|person| {
+                json!({
+                    "door": person.door,
+                    "name": person.name,
+                    "login": person.login,
+                    "guest": person.guest,
+                })
+            }),
             None => None,
         };
         let from = match invitation.user_id {
@@ -244,7 +276,7 @@ async fn invitations(organization: &Organization, user: &User) -> laravel::Resul
             "email": invitation.email,
             // A member who gets another role, rather than someone new.
             "member": member,
-            // Someone who came from Microsoft, who needs no link.
+            // Someone who signed in at Microsoft or GitHub, who needs no link.
             "arrived": arrived,
             "from": from,
             "role": invitation.role,

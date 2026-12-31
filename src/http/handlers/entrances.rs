@@ -2,13 +2,13 @@ use laravel::auth::Auth;
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
 use laravel::validation::invalid;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::actions::arrivals::{self, Standing};
-use crate::actions::microsoft::{self, Proven};
+use crate::actions::doors;
 use crate::actions::people::Entered;
 use crate::http::handlers::{dashboard, people as page, sessions};
-use crate::models::{Membership, MicrosoftSignIn, Organization, Role, User};
+use crate::models::{Membership, Organization, Role, User};
 
 #[laravel::input]
 #[validate(anyone)]
@@ -17,15 +17,15 @@ pub struct Enter {
     code: Option<String>,
 }
 
-/// Where someone who came from Microsoft waits until a person gives them a role.
+/// Where someone who came from Microsoft or GitHub waits until a person gives them a role.
 pub async fn show(auth: Auth<User>, session: Session) -> laravel::Result<Response> {
     if auth.user().await?.is_some() {
         return Ok(redirect!(dashboard::index).into_response());
     }
-    let Some((setup, who)) = here(&session).await? else {
+    let Some((app, who)) = arrivals::arrived(&session).await? else {
         return Ok(redirect!(sessions::create).into_response());
     };
-    let organization = Organization::find_or_fail(setup.organization_id).await?;
+    let organization = Organization::find_or_fail(app.organization_id).await?;
     let (state, offered) = match arrivals::standing(organization.id, &who).await? {
         Standing::In(_) => ("in", None),
         Standing::Waits => ("waits", None),
@@ -45,7 +45,8 @@ pub async fn show(auth: Auth<User>, session: Session) -> laravel::Result<Respons
         props! {
             state,
             organization => organization.name.clone(),
-            person => json!({ "name": who.name, "email": who.email }),
+            door => who.door,
+            person => who.shown(),
             // Someone from another company isn't told who is in charge of this one.
             in_charge => if who.guest { Vec::new() } else { in_charge(organization.id).await? },
             code_from,
@@ -57,14 +58,14 @@ pub async fn show(auth: Auth<User>, session: Session) -> laravel::Result<Respons
 
 /// They are in: at once if they have a role, or with the code of whoever agreed to it.
 pub async fn store(auth: Auth<User>, session: Session, Valid(form): Valid<Enter>) -> laravel::Result<Redirect> {
-    let Some((setup, who)) = here(&session).await? else {
-        return Ok(redirect!(sessions::create).with("problem", "Sign in with Microsoft again."));
+    let Some((app, who)) = arrivals::arrived(&session).await? else {
+        return Ok(redirect!(sessions::create).with("problem", "Sign in again."));
     };
-    let user = match arrivals::standing(setup.organization_id, &who).await? {
+    let user = match arrivals::standing(app.organization_id, &who).await? {
         Standing::In(user) => user,
         Standing::Code(_) => {
             let code = form.code.as_deref().unwrap_or_default();
-            match arrivals::enter(setup.organization_id, &who, code).await? {
+            match arrivals::enter(app.organization_id, &who, code).await? {
                 Entered::In(user) => user,
                 Entered::WrongCode(wrong) => invalid!(code => wrong),
                 Entered::Gone => return Ok(redirect!(show)),
@@ -73,16 +74,9 @@ pub async fn store(auth: Auth<User>, session: Session, Valid(form): Valid<Enter>
         _ => return Ok(redirect!(show)),
     };
     arrivals::forget(&session);
-    microsoft::sign_in(&auth, &session, &user, &who).await?;
-    let organization = Organization::find_or_fail(setup.organization_id).await?;
+    doors::sign_in(&auth, &session, &user, &who).await?;
+    let organization = Organization::find_or_fail(app.organization_id).await?;
     Ok(redirect!(dashboard::index).with("status", format!("Welcome to {}.", organization.name)))
-}
-
-async fn here(session: &Session) -> laravel::Result<Option<(MicrosoftSignIn, Proven)>> {
-    let Some(setup) = microsoft::on().await? else {
-        return Ok(None);
-    };
-    Ok(arrivals::arrived(session, &setup).map(|who| (setup, who)))
 }
 
 async fn in_charge(organization_id: u64) -> laravel::Result<Vec<String>> {

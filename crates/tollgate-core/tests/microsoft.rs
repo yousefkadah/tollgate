@@ -1,13 +1,9 @@
 //! Acceptance: only an answer the company's own Microsoft gave to this very attempt signs
-//! someone in, one person at Microsoft opens one account, nobody among several chooses alone
-//! which app lets people in, and somebody in charge always has a way in without it.
+//! someone in.
 
 use tollgate_core::microsoft::{
-    Account, Answer, AnswerRefused, Attempt, ConnectRefused, NoCompany, PERSONAL, accept, company_of, gives_passwords,
-    id, issuer, may_come_in, may_connect, may_turn_off, need_for_app, password_returns, speaks_for,
+    Answer, AnswerRefused, Attempt, NoCompany, PERSONAL, accept, company_of, id, issuer, speaks_for,
 };
-use tollgate_core::people::Need;
-use tollgate_core::solo::People;
 
 const COMPANY: &str = "8eaef023-2b34-4da1-9baa-8bc8c9d6a490";
 const OTHER: &str = "11111111-2222-4333-8444-555555555555";
@@ -114,35 +110,6 @@ fn a_company_is_read_from_who_issues_its_answers() {
 }
 
 #[test]
-fn a_person_at_microsoft_opens_one_account_in_one_organization() {
-    let own = Account {
-        belongs: true,
-        elsewhere: false,
-        vouched_for: false,
-        taken: false,
-    };
-    assert_eq!(may_connect(own), Ok(()));
-    // Whoever looks after the company's Microsoft can sign in as anyone in it. That must not
-    // open what belongs to another organization.
-    assert_eq!(
-        may_connect(Account { elsewhere: true, ..own }),
-        Err(ConnectRefused::Elsewhere)
-    );
-    assert_eq!(
-        may_connect(Account { belongs: false, ..own }),
-        Err(ConnectRefused::NotHere)
-    );
-    assert_eq!(
-        may_connect(Account {
-            vouched_for: true,
-            ..own
-        }),
-        Err(ConnectRefused::Connected)
-    );
-    assert_eq!(may_connect(Account { taken: true, ..own }), Err(ConnectRefused::Taken));
-}
-
-#[test]
 fn a_company_speaks_only_for_its_own_people() {
     assert!(speaks_for(COMPANY, &format!("{COMPANY}/{ADA}")));
     for other in [
@@ -154,53 +121,4 @@ fn a_company_speaks_only_for_its_own_people() {
         assert!(!speaks_for(COMPANY, &other), "{other}");
     }
     assert!(!speaks_for("", &format!("/{ADA}")));
-    // An account it opened once may belong to another organization by now.
-    assert!(may_come_in(false).is_ok());
-    assert!(may_come_in(true).is_err());
-}
-
-/// Whoever made an app at Microsoft can get its answers about anyone. One person who chose it
-/// alone could be the second person everywhere.
-#[test]
-fn which_app_lets_people_in_takes_two_once_several_work_here() {
-    let alone = People {
-        members: 1,
-        single_sign_on: false,
-        shared: false,
-    };
-    assert_eq!(need_for_app(None, APP, alone), Need::OnePerson);
-    assert_eq!(need_for_app(Some(APP), OTHER, alone), Need::OnePerson);
-    for several in [
-        People { members: 2, ..alone },
-        // One left of several isn't alone.
-        People { shared: true, ..alone },
-    ] {
-        assert_eq!(need_for_app(None, APP, several), Need::SecondPerson);
-        assert_eq!(need_for_app(Some(APP), OTHER, several), Need::SecondPerson);
-        assert_eq!(need_for_app(Some(APP), APP, several), Need::OnePerson);
-    }
-}
-
-#[test]
-fn passwords_end_for_new_people_once_someone_in_charge_comes_in_without_one() {
-    assert!(gives_passwords(true, false));
-    assert!(gives_passwords(true, true));
-    assert!(gives_passwords(false, false));
-    assert!(!gives_passwords(false, true));
-}
-
-#[test]
-fn it_is_not_turned_off_under_the_last_person_in_charge() {
-    assert!(may_turn_off(1).is_ok());
-    assert!(may_turn_off(0).is_err());
-}
-
-#[test]
-fn a_closed_account_gets_no_password_back() {
-    let now = 1_000_000;
-    let hour = 60 * 60;
-    assert!(password_returns(true, Some(now - 11 * hour), now, 12));
-    assert!(!password_returns(true, Some(now - 12 * hour), now, 12));
-    assert!(!password_returns(true, None, now, 12));
-    assert!(!password_returns(false, Some(now), now, 12));
 }

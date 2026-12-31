@@ -119,7 +119,7 @@ pub fn new_app_url(server: &str, owner: Option<&str>, state: &str) -> String {
 
 /// The page of the app `slug` at `server`, which `named` is if it is one: the person is
 /// sent there, so what the server says counts only in the two forms GitHub has.
-fn page_url(server: &str, slug: &str, named: Option<&str>) -> String {
+pub(super) fn page_url(server: &str, slug: &str, named: Option<&str>) -> String {
     let [shared, own] = ["apps", "github-apps"].map(|place| format!("{server}/{place}/{slug}"));
     match named {
         Some(named) if named == shared => shared,
@@ -178,10 +178,9 @@ pub fn out_of_reach(server: &str) -> String {
     )
 }
 
-/// Exchanges the code of the GitHub at `server` for the app it made. `Err` says why there is
-/// none: the code works once, for an hour. The app's other secrets are not kept, since
-/// nothing uses them.
-pub async fn collect(server: &str, code: &str) -> Result<MadeApp, String> {
+/// What the GitHub at `server` says about the app it made, for the code it gave. The code works
+/// once, for an hour.
+pub(super) async fn converted(server: &str, code: &str) -> Result<Value, String> {
     let response = client::base_url(api_of(server))
         .configure_transport(no_redirects)
         .timeout(30.seconds())
@@ -193,18 +192,28 @@ pub async fn collect(server: &str, code: &str) -> Result<MadeApp, String> {
         .redact_url()
         .await
         .map_err(|_| out_of_reach(server))?;
-    let body: Value = response
+    Ok(response
         .json()
         .ok()
         .filter(|_| response.successful())
-        .unwrap_or_default();
+        .unwrap_or_default())
+}
+
+/// Whether `slug` can be an app's name in GitHub's addresses.
+pub(super) fn is_slug(slug: &str) -> bool {
+    !slug.is_empty() && slug.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// Exchanges the code of the GitHub at `server` for the app it made. `Err` says why there is
+/// none. The app's other secrets are not kept, since nothing uses them.
+pub async fn collect(server: &str, code: &str) -> Result<MadeApp, String> {
+    let body = converted(server, code).await?;
     let text = |key: &str| body[key].as_str().unwrap_or_default().to_string();
     let owner = body["owner"]["login"].as_str().unwrap_or_default().to_string();
     let (id, slug, private_key) = (body["id"].as_u64(), text("slug"), text("pem"));
     // The slug becomes part of an address the person is sent to.
-    let readable = !slug.is_empty() && slug.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
     match id {
-        Some(id) if readable && !owner.is_empty() && parse_key(&private_key).is_ok() => Ok(MadeApp {
+        Some(id) if is_slug(&slug) && !owner.is_empty() && parse_key(&private_key).is_ok() => Ok(MadeApp {
             id: id.to_string(),
             page_url: page_url(server, &slug, body["html_url"].as_str()),
             slug,

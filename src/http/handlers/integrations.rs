@@ -9,7 +9,7 @@ use crate::http::handlers::people;
 use crate::integrations::reach::{self, About};
 use crate::integrations::{accounts, datadog, own_system, sentry, sign_in};
 use crate::models::{
-    Integration, IntegrationPolicy, Membership, Organization, OrganizationPolicy, Project, Provider, User,
+    Door, Integration, IntegrationPolicy, Membership, Organization, OrganizationPolicy, Project, Provider, User,
 };
 
 #[laravel::input]
@@ -86,7 +86,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
     let mut github_setups = Vec::new();
     // Where this person may add a project from what they just connected.
     let mut adds_projects = Vec::new();
-    // Where this person may let people sign in with Microsoft, and whether that is on.
+    // Where this person may let people sign in with Microsoft or GitHub, and whether that is on.
     let mut sign_ins = Vec::new();
     // Whose account was disconnected, or never connected.
     let mut without_account = Vec::new();
@@ -105,10 +105,12 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
         {
             adds_projects.push(organization.id);
         }
-        if user.can(OrganizationPolicy::manage_people, organization).await?
-            && let Some(state) = people::microsoft_of(organization).await?
-        {
-            sign_ins.push(json!({ "organization_id": organization.id, "state": state }));
+        if user.can(OrganizationPolicy::manage_people, organization).await? {
+            for door in Door::ALL {
+                if let Some(state) = people::state_of(organization, door).await? {
+                    sign_ins.push(json!({ "organization_id": organization.id, "door": door, "state": state }));
+                }
+            }
         }
         let waiting = Project::kept()
             .filter(Project::organization_id.eq(organization.id) & Project::integration_id.is_null())

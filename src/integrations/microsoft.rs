@@ -15,8 +15,8 @@ use serde_json::Value;
 use tollgate_core::microsoft::{Answer, NoCompany, SIGN_IN, company_of};
 use tollgate_core::ticket;
 
-use crate::integrations::{sign_in, signed};
-use crate::models::MicrosoftSignIn;
+use crate::integrations::{is_address, sign_in, signed};
+use crate::models::SignInApp;
 
 /// Where Microsoft sends people back to. The company names this address in its Microsoft.
 pub const CALLBACK_PATH: &str = "/auth/microsoft/callback";
@@ -44,12 +44,12 @@ pub async fn company(domain: &str) -> Result<String, NotFound> {
     company_of(said["issuer"].as_str().unwrap_or_default()).map_err(NotFound::No)
 }
 
-/// Where someone in `company` signs in to `app`. `choose` lets them pick one of several
+/// Where someone in the company signs in to `app`. `choose` lets them pick one of several
 /// accounts, rather than taking the one their browser is signed in with.
-pub fn authorize_url(company: &str, app: &str, back: &str, state: &str, nonce: &str, choose: bool) -> String {
-    let page = format!("{SIGN_IN}/{company}/oauth2/v2.0/authorize");
+pub fn authorize_url(app: &SignInApp, back: &str, state: &str, nonce: &str, choose: bool) -> String {
+    let page = format!("{SIGN_IN}/{}/oauth2/v2.0/authorize", app.company);
     let mut query = vec![
-        ("client_id", app),
+        ("client_id", app.client_id.as_str()),
         ("response_type", "id_token"),
         ("response_mode", "form_post"),
         ("redirect_uri", back),
@@ -93,10 +93,10 @@ impl Said {
     }
 }
 
-/// What `token` says, if the company's Microsoft signed it.
-pub async fn read(setup: &MicrosoftSignIn, token: &str) -> laravel::Result<Option<Said>> {
-    let keys = format!("microsoft:keys:{}", setup.tenant_id);
-    if let Some(claims) = signed::claims(token, &known_keys(&keys, setup).await?) {
+/// What `token` says, if the Microsoft of `company`, its ID there, signed it.
+pub async fn read(company: &str, token: &str) -> laravel::Result<Option<Said>> {
+    let keys = format!("microsoft:keys:{company}");
+    if let Some(claims) = signed::claims(token, &known_keys(&keys, company).await?) {
         return Ok(Some(said(&claims)));
     }
     // Microsoft changes its keys now and then. Anyone can post something here, so it is asked
@@ -105,14 +105,14 @@ pub async fn read(setup: &MicrosoftSignIn, token: &str) -> laravel::Result<Optio
         return Ok(None);
     }
     cache::forget(&keys).await?;
-    Ok(signed::claims(token, &known_keys(&keys, setup).await?).map(|claims| said(&claims)))
+    Ok(signed::claims(token, &known_keys(&keys, company).await?).map(|claims| said(&claims)))
 }
 
-async fn known_keys(name: &str, setup: &MicrosoftSignIn) -> laravel::Result<Value> {
+async fn known_keys(name: &str, company: &str) -> laravel::Result<Value> {
     if let Some(keys) = cache::get::<Value>(name).await? {
         return Ok(keys);
     }
-    let page = format!("/{}/discovery/v2.0/keys", setup.tenant_id);
+    let page = format!("/{company}/discovery/v2.0/keys");
     let answer = microsoft().get(&page).await?;
     if !answer.successful() {
         return Err(laravel::Error::msg(format!(
@@ -145,15 +145,6 @@ fn said(claims: &Value) -> Said {
         nonce: claims["nonce"].as_str().map(String::from),
         expires_at: claims["exp"].as_u64().unwrap_or(0),
     }
-}
-
-/// Whether `text` can be shown and kept as someone's address.
-fn is_address(text: &str) -> bool {
-    let halves = text.split_once('@');
-    text.len() <= 255
-        && halves.is_some_and(|(name, domain)| !name.is_empty() && !domain.is_empty() && !domain.contains('@'))
-        && !text.chars().any(|c| c.is_whitespace() || c.is_control())
-        && !ticket::inspect(text).has_hidden()
 }
 
 /// What went wrong at Microsoft, in words of our own. What its page posts comes through the

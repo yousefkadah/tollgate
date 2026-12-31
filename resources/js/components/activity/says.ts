@@ -1,5 +1,6 @@
 import type { IconName } from '../icons';
 import { systemName } from '../integrations/known';
+import { type Door, doorNames } from '../people/door';
 import { type Role, aRole, roleNames } from '../people/roles';
 import { NOT_CHECKED } from '../security/types';
 
@@ -91,6 +92,7 @@ const ways: Record<string, string> = {
     password_and_code: 'with a password and a code',
     single_sign_on: 'through the identity provider',
     microsoft: 'with Microsoft',
+    github: 'with GitHub',
 };
 
 /** Which open security points somebody approved a change with. */
@@ -116,6 +118,9 @@ export function says(entry: Entry): Said {
     const version = word(detail, 'version', 'number');
     const route = word(detail, 'route', 'name');
     const people = { href: '/people' };
+    const door = word(detail, 'how');
+    const theirs = doorNames[door as Door] ?? 'a company account';
+    const setup = { href: door in doorNames ? `/people/${door}` : '/people' };
     switch (kind) {
         case 'run.submitted':
             return { icon: 'runs', text: 'started a run', href: run };
@@ -209,47 +214,29 @@ export function says(entry: Entry): Said {
         case 'person.arrived':
             return {
                 icon: 'people',
-                text: `${person} signed in with Microsoft and waits for a role`,
+                text: `asks for a role for ${person}, who signed in with ${theirs}`,
                 more: detail.guest === true ? 'Their account belongs to another company' : undefined,
                 ...people,
             };
         case 'person.turned_away':
             return { icon: 'blocked', text: `turned ${person} away`, tone: 'no', ...people };
         case 'person.connected':
-            return { icon: 'key', text: `signs in with Microsoft from now on, as ${word(detail, 'as')}`, ...people };
-        case 'microsoft.set_up':
-            return {
-                icon: 'key',
-                text: `set up signing in with Microsoft for ${word(detail, 'domain')}`,
-                href: '/people/microsoft',
-            };
-        case 'microsoft.tried':
-            return {
-                icon: 'key',
-                text: 'tried signing in with Microsoft. It waits for a second person',
-                href: '/people',
-            };
-        case 'microsoft.works':
+            return { icon: 'key', text: `signs in with ${theirs} from now on, as ${word(detail, 'as')}`, ...people };
+        case 'sign_in.set_up':
+            return { icon: 'key', text: `set up signing in with ${theirs} for ${word(detail, 'named')}`, ...setup };
+        case 'sign_in.tried':
+            return { icon: 'key', text: `tried signing in with ${theirs}. It waits for a second person`, ...people };
+        case 'sign_in.works':
             return {
                 icon: 'check',
-                text: `turned on signing in with Microsoft for ${word(detail, 'domain')}`,
+                text: `turned on signing in with ${theirs} for ${word(detail, 'named')}`,
                 tone: 'yes',
-                href: '/people/microsoft',
+                ...setup,
             };
-        case 'microsoft.declined':
-            return {
-                icon: 'blocked',
-                text: 'turned down an app for signing in with Microsoft',
-                tone: 'no',
-                href: '/people/microsoft',
-            };
-        case 'microsoft.turned_off':
-            return {
-                icon: 'unplug',
-                text: 'turned off signing in with Microsoft',
-                tone: 'no',
-                href: '/people/microsoft',
-            };
+        case 'sign_in.declined':
+            return { icon: 'blocked', text: `turned down an app for signing in with ${theirs}`, tone: 'no', ...setup };
+        case 'sign_in.turned_off':
+            return { icon: 'unplug', text: `turned off signing in with ${theirs}`, tone: 'no', ...setup };
         case 'person.joined':
             return themselves
                 ? { icon: 'connected', text: `joined${as}`, ...people }

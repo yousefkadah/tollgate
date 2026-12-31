@@ -35,7 +35,7 @@ export const kinds: Record<
     lessons: { icon: 'lessons', says: 'Learned on a run', action: 'Decide', href: () => '/lessons' },
     arrival: {
         icon: 'people',
-        says: 'Signed in with Microsoft, needs a role',
+        says: 'Signed in, needs a role',
         action: 'Decide',
         href: () => '/people',
     },

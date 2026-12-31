@@ -26,7 +26,7 @@ import { canSignIn } from '../../components/integrations/ways';
 import Which from '../../components/integrations/Which';
 import WithoutAccount from '../../components/integrations/WithoutAccount';
 import { Logo } from '../../components/logos';
-import { type MicrosoftState, microsoftAction } from '../../components/people/OwnMicrosoft';
+import { type Door, type DoorState, doorAction, doorNames } from '../../components/people/door';
 
 /** A service that isn't connected, and the way to connect it. */
 function Tile({
@@ -116,36 +116,56 @@ function Tile({
 
 interface SignIn {
     organization_id: number;
-    state: MicrosoftState;
+    door: Door;
+    state: DoorState;
 }
 
-/** The company's Microsoft, which lets people in rather than work. */
-function PeopleSignIn({ state }: { state: SignIn['state'] }) {
+const accounts: Record<Door, { title: string; off: string; on: string }> = {
+    microsoft: {
+        title: 'Microsoft 365',
+        off: 'Your team signs in with their work email, and needs no password here.',
+        on: 'Your team can sign in with their work email.',
+    },
+    github: {
+        title: 'GitHub',
+        off: 'Your developers sign in with the account they use for your code, and need no password here.',
+        on: 'The members of your organization can sign in with their account.',
+    },
+};
+
+/** The company's accounts, which let people in rather than work. */
+function PeopleSignIn({ signIns }: { signIns: SignIn[] }) {
     return (
         <section aria-labelledby="sign-in">
             <Heading id="sign-in" title="How your people sign in" />
-            <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-rule bg-white p-4 shadow-sm">
-                <Logo service="microsoft" name="Microsoft" size="size-11" />
-                <div className="min-w-0 flex-1 basis-64">
-                    <h3 className="font-semibold">Microsoft 365</h3>
-                    <p className="mt-0.5 text-sm text-muted">
-                        {state === 'on'
-                            ? 'Your team can sign in with their work email.'
-                            : state === 'waits'
-                              ? 'It works. Your team can use it once a second person agrees.'
-                              : state === 'untried'
-                                ? 'It is set up. Try it once with your own account.'
-                                : 'Your team signs in with their work email, and needs no password here.'}
-                    </p>
-                </div>
-                <Link
-                    href="/people/microsoft"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-sign bg-white px-4 py-1.5 text-sm font-medium text-sign hover:bg-sign hover:text-white"
-                >
-                    {microsoftAction[state]}
-                    <Icon name="arrow" className="size-3.5" />
-                </Link>
-            </div>
+            <ul className="grid gap-3 lg:grid-cols-2">
+                {signIns.map(({ door, state }) => (
+                    <li
+                        key={door}
+                        className="flex flex-wrap items-center gap-4 rounded-2xl border border-rule bg-white p-4 shadow-sm"
+                    >
+                        <Logo service={door} name={doorNames[door]} size="size-11" />
+                        <div className="min-w-0 flex-1 basis-48">
+                            <h3 className="font-semibold">{accounts[door].title}</h3>
+                            <p className="mt-0.5 text-sm text-muted">
+                                {state === 'waits'
+                                    ? 'It works. Your team can use it once a second person agrees.'
+                                    : state === 'untried'
+                                      ? 'It is set up. Try it once with your own account.'
+                                      : accounts[door][state]}
+                            </p>
+                        </div>
+                        <Link
+                            href={`/people/${door}`}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-sign bg-white px-4 py-1.5 text-sm font-medium text-sign hover:bg-sign hover:text-white"
+                        >
+                            {doorAction[state]}
+                            <span className="sr-only"> for {accounts[door].title}</span>
+                            <Icon name="arrow" className="size-3.5" />
+                        </Link>
+                    </li>
+                ))}
+            </ul>
         </section>
     );
 }
@@ -186,7 +206,7 @@ export default function Index({
     adds_projects: number[];
     /** Projects on a code host whose account is gone. */
     without_account: Waiting[];
-    /** Where this person may let people sign in with Microsoft, and whether that is on. */
+    /** Where this person may let people sign in with a company account, and whether that is on. */
     sign_ins: SignIn[];
     /** The services that know Tollgate, or take it in by themselves. */
     one_press: Record<string, OnePress | undefined>;
@@ -216,7 +236,7 @@ export default function Index({
     const setup = github_setups.find(here);
     const asked = question && here(question) ? question : undefined;
     const almost = [setup && 'github', asked?.provider];
-    const signIn = sign_ins.find(here);
+    const signIns = sign_ins.filter(here);
     const absent = all.filter((provider) => !row(provider) && !almost.includes(provider));
     const missing = families
         .map((family) => ({ ...family, services: family.services.filter((provider) => absent.includes(provider)) }))
@@ -363,7 +383,7 @@ export default function Index({
                                 </div>
                             </section>
                         )}
-                        {signIn && <PeopleSignIn state={signIn.state} />}
+                        {signIns.length > 0 && <PeopleSignIn signIns={signIns} />}
                     </div>
                     {open && (
                         <ServiceSheet

@@ -1,17 +1,17 @@
-//! People who signed in with their work account at Microsoft and have no role here yet. Whoever
-//! is in charge gives them one or turns them away. The trust core decides whose word it takes,
+//! People who signed in with their account at the company's Microsoft or GitHub and have no role
+//! here yet. Whoever is in charge gives them one or turns them away. The trust core decides whose word it takes,
 //! the same as for someone who is invited (`tollgate_core::people`).
 
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde_json::{Value, json};
-use tollgate_core::microsoft::may_come_in;
 use tollgate_core::people::{self as rules, INVITATION_DAYS, Need, Say};
+use tollgate_core::vouching::may_come_in;
 
+use crate::actions::doors::{self, Proven};
 use crate::actions::journal;
-use crate::actions::microsoft::{self, PROVIDER, Proven};
 use crate::actions::people::{self, Asked, Entered, check_code, named, one_at_a_time, record, replace};
-use crate::models::{Arrival, Invitation, InvitationState, Membership, MicrosoftSignIn, Organization, Role, User};
+use crate::models::{Arrival, Invitation, InvitationState, Membership, Organization, Role, SignInApp, User};
 
 /// How long someone who doesn't come back is kept.
 const KEPT_DAYS: i64 = 30;
@@ -19,7 +19,7 @@ const KEPT_DAYS: i64 = 30;
 /// Where the session keeps who arrived.
 const ARRIVED: &str = "arrived";
 
-/// Where someone who came from Microsoft stands.
+/// Where someone who came that way stands.
 pub enum Standing {
     /// They have a role, and this account.
     In(User),
@@ -50,6 +50,7 @@ pub async fn arrive(session: &Session, organization_id: u64, who: &Proven) -> la
             update!(known {
                 name: &who.name,
                 email: &who.email,
+                login: who.login.clone(),
                 guest: who.guest,
                 seen_at,
             })
@@ -58,9 +59,11 @@ pub async fn arrive(session: &Session, organization_id: u64, who: &Proven) -> la
         }
         create!(Arrival {
             organization_id,
+            door: who.door,
             identity: &who.identity,
             name: &who.name,
             email: &who.email,
+            login: who.login.clone(),
             guest: who.guest,
             seen_at,
         })
@@ -71,7 +74,7 @@ pub async fn arrive(session: &Session, organization_id: u64, who: &Proven) -> la
             json!({
                 "person": { "name": who.name, "email": who.email },
                 "guest": who.guest,
-                "how": PROVIDER,
+                "how": who.door,
                 "by": null,
             }),
         )
@@ -85,14 +88,19 @@ pub async fn arrive(session: &Session, organization_id: u64, who: &Proven) -> la
     Ok(())
 }
 
-/// Who arrived in this session, while Microsoft's word for them holds and `setup` still goes by
-/// it.
-pub fn arrived(session: &Session, setup: &MicrosoftSignIn) -> Option<Proven> {
-    let who = session.get::<Proven>(ARRIVED).filter(|who| who.counts_for(setup))?;
+/// Who arrived in this session and through which app, while the word for them holds and the app
+/// still lets people in.
+pub async fn arrived(session: &Session) -> laravel::Result<Option<(SignInApp, Proven)>> {
+    let Some(who) = session.get::<Proven>(ARRIVED) else {
+        return Ok(None);
+    };
     let seconds = |at: i64| u64::try_from(at).ok();
     let now = laravel::now().timestamp().as_second();
     let hours = laravel::config().section::<crate::config::sso::Sso>().holds_for();
-    rules::session_holds(seconds(who.at), seconds(now)?, hours).then_some(who)
+    if !rules::session_holds(seconds(who.at), seconds(now).unwrap_or(u64::MAX), hours) {
+        return Ok(None);
+    }
+    Ok(who.through().await?.map(|app| (app, who)))
 }
 
 /// Forgets who arrived, once they are in or have to start again.
@@ -101,7 +109,7 @@ pub fn forget(session: &Session) {
 }
 
 pub async fn standing(organization_id: u64, who: &Proven) -> laravel::Result<Standing> {
-    if let Some(user) = microsoft::account_of(&who.identity).await?
+    if let Some(user) = doors::account_of(who.door, &who.identity).await?
         && Membership::role_of(organization_id, user.id).await?.is_some()
     {
         return Ok(Standing::In(user));
@@ -262,7 +270,7 @@ pub async fn at_address(email: &str) -> laravel::Result<Option<User>> {
 
 /// The account `arrival` had here, if any, or why they can't get a role.
 async fn account_for(arrival: &Arrival) -> laravel::Result<Result<Option<User>, String>> {
-    let account = microsoft::account_of(&arrival.identity).await?;
+    let account = doors::account_of(arrival.door, &arrival.identity).await?;
     if let Some(account) = &account {
         let belongs = Membership::of(account).await?;
         let elsewhere = belongs.iter().any(|one| one.organization_id != arrival.organization_id);
@@ -270,14 +278,24 @@ async fn account_for(arrival: &Arrival) -> laravel::Result<Result<Option<User>, 
             return Ok(Err(refused.to_string()));
         }
     }
-    let there = at_address(&arrival.email).await?;
-    if there.is_some_and(|there| account.as_ref().is_none_or(|account| account.id != there.id)) {
-        return Ok(Err(format!(
-            "{} has an account here already. They log in with its password and connect Microsoft on their own page.",
-            arrival.email
-        )));
-    }
-    Ok(Ok(account))
+    let there = at_address(&arrival.email)
+        .await?
+        .filter(|there| account.as_ref().is_none_or(|account| account.id != there.id));
+    Ok(match there {
+        Some(there) => Err(match there.door() {
+            Some(door) => format!(
+                "{} has an account here already, and signs in with {}.",
+                arrival.email,
+                door.label()
+            ),
+            None => format!(
+                "{} has an account here already. They log in with its password and connect {} on their own page.",
+                arrival.email,
+                arrival.door.label()
+            ),
+        }),
+        None => Ok(account),
+    })
 }
 
 /// Takes the address of `arrival` from the account of someone who left. What they did keeps
@@ -294,7 +312,7 @@ async fn free_address(arrival: &Arrival, account: Option<&User>) -> laravel::Res
 }
 
 /// Makes the person of `arrival` a member: with the `account` they had, or a new one that only
-/// Microsoft opens.
+/// the service they came from opens.
 async fn admit(
     organization: &Organization,
     arrival: Arrival,
@@ -313,7 +331,7 @@ async fn admit(
             create!(User {
                 name: &arrival.name,
                 email: &arrival.email,
-                provider: PROVIDER,
+                provider: arrival.door.key(),
                 provider_id: &arrival.identity,
             })
             .await?
@@ -327,7 +345,7 @@ async fn admit(
             json!({
                 "person": named(&user),
                 "role": role,
-                "how": PROVIDER,
+                "how": arrival.door,
                 "by": by,
                 "approved_by": approved_by,
             }),

@@ -1,6 +1,7 @@
 import { type CSSProperties, useState } from 'react';
 
 import { Icon } from '../icons';
+import type { Door } from './door';
 import { type Driver, drive, drivers, stops } from './drive';
 
 /** Where each stop is on the road, in the drawing's own units. */
@@ -10,10 +11,10 @@ const BEFORE = 46;
 const paint: Record<Driver, string> = { new: '#0f5fa8', works_here: '#0b6e6e', left: '#9a4a00' };
 
 /** The way in with a work account, for trying who gets how far. */
-export default function WorkRoad({ hours }: { hours: number }) {
+export default function WorkRoad({ door, hours }: { door: Door; hours: number }) {
     const [who, setWho] = useState<Driver>('new');
     const [given, setGiven] = useState(false);
-    const now = drive(who, given, hours);
+    const now = drive(door, who, given, hours);
     const waits = now.at < 3;
     const to = AT[now.at] - (waits ? BEFORE : 0);
     const from = who === 'new' && given ? AT[2] - BEFORE : AT[0];
@@ -54,7 +55,7 @@ export default function WorkRoad({ hours }: { hours: number }) {
                         fill="none"
                     />
                     <Screen />
-                    <Gate x={AT[1]} open={now.microsoft} />
+                    <Gate x={AT[1]} open={now.known} />
                     <Gate x={AT[2]} open={now.role} />
                     <House lit={!waits} />
                     <g
@@ -72,7 +73,7 @@ export default function WorkRoad({ hours }: { hours: number }) {
                     </g>
                 </svg>
                 <ol className="mt-2 grid grid-cols-4 text-center text-xs" aria-label="The way in">
-                    {stops.map((stop, index) => (
+                    {stops(door).map((stop, index) => (
                         <li
                             key={stop}
                             aria-current={index === now.at ? 'step' : undefined}

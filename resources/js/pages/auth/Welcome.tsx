@@ -4,12 +4,14 @@ import type { ReactNode } from 'react';
 import Entrance, { TextField, card, primary } from '../../components/auth/Entrance';
 import { Icon, type IconName } from '../../components/icons';
 import { Doors } from '../../components/people/RoleCards';
+import { type Door, type Shown, account, doorNames } from '../../components/people/door';
 import { type May, aRole } from '../../components/people/roles';
 
 interface Props {
     state: 'waits' | 'code' | 'in' | 'turned_away';
     organization: string;
-    person: { name: string; email: string };
+    door: Door;
+    person: Shown;
     /** Who can give them a role. */
     in_charge: string[];
     /** Whoever agreed to their role and has a code for them. */
@@ -19,15 +21,16 @@ interface Props {
 
 const LOOK_AGAIN_MS = 10_000;
 
-const said: Record<Props['state'], { icon: IconName; title: (organization: string) => string }> = {
-    waits: { icon: 'waiting', title: () => 'Microsoft knows you. Now you need a role' },
+const said: Record<Props['state'], { icon: IconName; title: (organization: string, door: Door) => string }> = {
+    waits: { icon: 'waiting', title: (_, door) => `${doorNames[door]} knows you. Now you need a role` },
     code: { icon: 'key', title: () => 'One code, and you are in' },
     in: { icon: 'connected', title: (organization) => `You are in ${organization}` },
     turned_away: { icon: 'blocked', title: (organization) => `${organization} didn’t let you in` },
 };
 
-/** Where someone who signed in with Microsoft waits for a role. */
-export default function Welcome({ state, organization, person, in_charge: inCharge, code_from: from, may }: Props) {
+/** Where someone who signed in with a company account waits for a role. */
+export default function Welcome(props: Props) {
+    const { state, organization, door, person, in_charge: inCharge, code_from: from, may } = props;
     usePoll(LOOK_AGAIN_MS, { only: ['state', 'code_from', 'may'] });
     const { icon, title } = said[state];
     return (
@@ -54,8 +57,8 @@ export default function Welcome({ state, organization, person, in_charge: inChar
                         <Icon name={icon} className="size-5" />
                     </span>
                     <div className="min-w-0">
-                        <h1 className="text-xl font-semibold break-words">{title(organization)}</h1>
-                        <p className="mt-0.5 text-sm break-all text-muted">{person.email}</p>
+                        <h1 className="text-xl font-semibold break-words">{title(organization, door)}</h1>
+                        <p className="mt-0.5 text-sm break-all text-muted">{account(person)}</p>
                     </div>
                 </div>
                 {state === 'waits' && (
@@ -113,7 +116,7 @@ export default function Welcome({ state, organization, person, in_charge: inChar
                 <p className="border-t border-rule pt-4 text-sm text-muted">
                     Not you?{' '}
                     <a
-                        href="/auth/microsoft/redirect?other=true"
+                        href={`/auth/${door}/redirect?other=true`}
                         className="font-medium text-sign underline-offset-4 hover:underline"
                     >
                         Use another account

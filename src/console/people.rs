@@ -5,10 +5,10 @@ use serde_json::Value;
 use tollgate_core::people::INVITATION_DAYS;
 
 use crate::actions::people::{self, Asked, Who};
-use crate::actions::{microsoft, second_step};
+use crate::actions::{doors, second_step};
 use crate::console::projects::named_or_only;
 use crate::http::handlers::password_resets::{self, stamp};
-use crate::models::{Membership, Role, User};
+use crate::models::{Door, Membership, Role, User};
 
 /// How long a link for a new password works.
 const RESET_MINUTES: i64 = 60;
@@ -100,22 +100,30 @@ pub async fn reset_password(
     /// is turned off here.
     #[arg(long)]
     without_microsoft: bool,
+    /// The same for someone who signs in with GitHub.
+    #[arg(long)]
+    without_github: bool,
     console: &mut Console,
 ) -> laravel::Result<u8> {
     let Some(mut user) = User::first_where(User::email.eq(email.trim().to_lowercase())).await? else {
         console.error(format!("No user has the email address `{email}`."));
         return Ok(2);
     };
-    if user.by_microsoft() {
-        if !without_microsoft {
-            console.error(
-                "This person signs in with Microsoft. Add --without-microsoft to let them in with a password instead.",
-            );
+    if let Some(door) = user.door() {
+        let (name, without) = match door {
+            Door::Microsoft => (door.label(), without_microsoft),
+            Door::Github => (door.label(), without_github),
+        };
+        if !without {
+            console.error(format!(
+                "This person signs in with {name}. Add --without-{} to let them in with a password instead.",
+                door.key()
+            ));
             return Ok(1);
         }
-        microsoft::unlink(&[user.id]).await?;
+        doors::unlink(door, &[user.id]).await?;
         user = User::find_or_fail(user.id).await?;
-        console.line("They don't sign in with Microsoft anymore.");
+        console.line(format!("They don't sign in with {name} anymore."));
     }
     if user.vouched_for() {
         console.error("This person comes in through your identity provider. Reset their password there.");
