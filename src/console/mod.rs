@@ -8,6 +8,7 @@ mod go_on;
 mod guide;
 mod handing_over;
 mod people;
+mod prepare_project;
 mod projects;
 mod proof;
 mod quickstart;

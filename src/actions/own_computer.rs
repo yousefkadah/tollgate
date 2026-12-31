@@ -64,7 +64,7 @@ const EDITS_ONLY: [&str; 6] = [
 ];
 
 /// Has it print what it does as it goes along, one message in a line (`support::stream`).
-const TELLS: [&str; 2] = ["--output-format=stream-json", "--verbose"];
+pub(crate) const TELLS: [&str; 2] = ["--output-format=stream-json", "--verbose"];
 
 /// What a Claude Code finds in its environment when another one started the program that starts
 /// it, such as this Tollgate. It would take itself for a part of that one.
@@ -1464,7 +1464,7 @@ fn assigned(file: &str) -> Vec<String> {
         .collect()
 }
 
-fn own_dir() -> laravel::Result<PathBuf> {
+pub(crate) fn own_dir() -> laravel::Result<PathBuf> {
     let set = runs::settings().own_computer_dir.filter(|dir| !dir.trim().is_empty());
     let dir = match set {
         Some(dir) => PathBuf::from(dir.trim()),

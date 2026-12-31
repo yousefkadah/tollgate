@@ -1,8 +1,9 @@
 //! Projects the owner's own Claude Code prepared, for them to read and add.
 //!
-//! The skill in `skills/add-to-tollgate` has Claude Code read a person's repositories and
-//! write down what Tollgate needs to know about each. `tollgate:suggest-projects` takes
-//! that, builds the image from the committed files, and tries the checks in the sandbox: on
+//! Claude Code reads a person's repositories and writes down what Tollgate needs to know about
+//! each: in their terminal, with the skill in `skills/add-to-tollgate` that hands it to
+//! `tollgate:suggest-projects`, or by itself after a press on the page (`preparations`).
+//! Tollgate takes that, builds the image from the committed files, and tries the checks in the sandbox: on
 //! the branch as it is, where they must pass, and with every file an agent may change
 //! broken, which at least one of them must notice.
 //!
@@ -22,6 +23,7 @@ use laravel::task;
 use laravel::time::ToSpan;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tollgate_core::review::MAX_ANSWER;
 use tollgate_core::sandbox::{Exit, Image, Stop};
 use tollgate_core::seal::Seal;
 use tollgate_core::ticket;
@@ -30,15 +32,18 @@ use tollgate_core::{patch::Patch, solo::Source};
 
 use crate::actions::projects::{self, NewProject};
 use crate::actions::{rules, runs};
-use crate::integrations::{Connection, accounts};
+use crate::integrations::{Connection, accounts, code_host, repository};
 use crate::models::{
-    CameTo, CheckSpec, CodeHost, Organization, Project, ProjectSuggestion, ProjectUse, RequestDocument, ReviewDocument,
-    RuleDocument, ServiceSpec, SuggestedUse, Trial, TrialStep, TriedCheck, User,
+    CameTo, CheckSpec, CodeHost, Integration, Organization, Project, ProjectSuggestion, ProjectUse, RequestDocument,
+    ReviewDocument, RuleDocument, ServiceSpec, SuggestedUse, Trial, TrialStep, TriedCheck, User,
 };
 use crate::support::slug_or;
 
 /// The most projects one file may suggest.
 const MOST: usize = 20;
+
+/// The most links to other repositories named for one project.
+const SUBMODULES_SHOWN: usize = 20;
 
 /// The longest an image may take to build: a large project has many packages to fetch.
 const BUILD_MINUTES: i64 = 30;
@@ -58,7 +63,9 @@ struct File {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Suggested {
-    folder: String,
+    #[serde(default)]
+    folder: Option<String>,
+    #[serde(default)]
     pub name: String,
     about: String,
     #[serde(default)]
@@ -101,6 +108,9 @@ pub fn read(text: &str) -> Result<Vec<Suggested>, String> {
     let mut names = BTreeSet::new();
     for project in &file.projects {
         project.check().map_err(|wrong| format!("{}: {wrong}", project.name))?;
+        if project.folder.is_none() {
+            return Err(format!("{}: give its folder.", project.name));
+        }
         if !names.insert(&project.name) {
             return Err(format!("Two projects are named {}.", project.name));
         }
@@ -108,7 +118,167 @@ pub fn read(text: &str) -> Result<Vec<Suggested>, String> {
     Ok(file.projects)
 }
 
+/// Reads the one project in an answer of Claude Code, which may say more around it. Tollgate
+/// knows what it is called and where it is. `Err` says what is wrong with it, for Claude Code.
+pub fn read_answer(answer: &str, name: &str) -> Result<Suggested, String> {
+    if answer.len() > MAX_ANSWER {
+        return Err(format!("It is longer than {} KiB.", MAX_ANSWER / 1024));
+    }
+    let begins = answer.match_indices("\"projects\"").find_map(|(at, _)| {
+        let before = answer[..at].trim_end();
+        before.ends_with('{').then(|| before.len() - 1)
+    });
+    let Some(begins) = begins else {
+        return Err("There is no JSON object with \"projects\" in it.".to_string());
+    };
+    let mut objects = serde_json::Deserializer::from_str(&answer[begins..]).into_iter::<File>();
+    let mut file = match objects.next() {
+        Some(Ok(file)) => file,
+        Some(Err(error)) => return Err(format!("The JSON can't be read: {error}")),
+        None => return Err("The JSON is empty.".to_string()),
+    };
+    let (Some(mut project), true) = (file.projects.pop(), file.projects.is_empty()) else {
+        return Err("Give exactly one project.".to_string());
+    };
+    project.name = name.to_string();
+    project.check()?;
+    Ok(project)
+}
+
+/// Where the code of a project is that someone wants to add.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// In a folder on this computer.
+    Folder(String),
+    /// On a code host, read through the account with this ID.
+    Hosted { host: CodeHost, repo: String, account: u64 },
+}
+
+impl Place {
+    /// How Git gets at the code for `organization`. `Err` says why it can't, for people to read.
+    pub async fn origin(&self, organization_id: u64) -> laravel::Result<Result<Origin, String>> {
+        let (host, repo, account) = match self {
+            Place::Folder(folder) => return Ok(Ok(Origin::Folder(PathBuf::from(folder)))),
+            Place::Hosted { host, repo, account } => (host, repo, account),
+        };
+        let ours = Integration::id.eq(*account) & Integration::organization_id.eq(organization_id);
+        let Some(account) = Integration::first_where(ours).await? else {
+            return Ok(Err(
+                "The account it is read through isn't connected any more. Connect it again on the Integrations page."
+                    .to_string(),
+            ));
+        };
+        if account.carries(organization_id, *host, repo).is_err() {
+            return Ok(Err(format!("{} doesn't reach {repo}.", account.named())));
+        }
+        let connection = Connection::of(&account).await?;
+        Ok(Ok(Origin::Remote {
+            url: code_host::repository_url(&connection, repo),
+            authorization: connection.git_authorization(),
+            protocols: runs::settings().git_protocols.clone(),
+        }))
+    }
+
+    /// What it is known by here and on its code host.
+    pub async fn known_as(&self) -> laravel::Result<KnownAs> {
+        Ok(match self {
+            Place::Folder(folder) => KnownAs {
+                hosted: projects::hosted_at(folder).await?,
+                folder: Some(folder.clone()),
+            },
+            Place::Hosted { host, repo, .. } => KnownAs {
+                folder: None,
+                hosted: Some((*host, repo.clone())),
+            },
+        })
+    }
+}
+
+/// How Git gets at the code of a [`Place`].
+pub enum Origin {
+    Folder(PathBuf),
+    Remote {
+        url: String,
+        authorization: Option<String>,
+        protocols: String,
+    },
+}
+
+impl Origin {
+    pub fn branches(&self) -> laravel::Result<Vec<String>> {
+        match self {
+            Origin::Folder(folder) => projects::branches(folder),
+            Origin::Remote {
+                url,
+                authorization,
+                protocols,
+            } => repository::branches(url, authorization.as_deref(), protocols),
+        }
+    }
+
+    /// Seals what is committed on `branch` into `sealed`, inside the folder `dir`.
+    pub fn seal(&self, branch: &str, dir: &Path, sealed: &Path) -> laravel::Result<Seal> {
+        match self {
+            Origin::Folder(folder) => Ok(Seal::create(folder, &format!("refs/heads/{branch}"), &[], sealed)?),
+            Origin::Remote {
+                url,
+                authorization,
+                protocols,
+            } => {
+                let origin = dir.join("origin.git");
+                let tip = repository::fetch_branch(&origin, url, branch, authorization.as_deref(), protocols)?;
+                let seal = Seal::create(&origin, &tip, &[], sealed);
+                runs::remove(&origin)?;
+                Ok(seal?)
+            }
+        }
+    }
+}
+
+/// The names of one repository: its folder here, and its path on its code host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KnownAs {
+    pub folder: Option<String>,
+    pub hosted: Option<(CodeHost, String)>,
+}
+
+impl KnownAs {
+    /// Whether `other` is the same one. Two folders are two, wherever they came from.
+    pub fn is(&self, other: &KnownAs) -> bool {
+        match (&self.folder, &other.folder) {
+            (Some(one), Some(another)) => one == another,
+            _ => self.hosted.is_some() && self.hosted == other.hosted,
+        }
+    }
+}
+
+impl ProjectSuggestion {
+    pub fn known_as(&self) -> KnownAs {
+        KnownAs {
+            folder: self.folder.clone(),
+            hosted: self.code_host.zip(self.host_repo.clone()),
+        }
+    }
+
+    /// Where its code is. `None` once the account it was read through is gone.
+    pub fn place(&self) -> Option<Place> {
+        if let Some(folder) = &self.folder {
+            return Some(Place::Folder(folder.clone()));
+        }
+        Some(Place::Hosted {
+            host: self.code_host?,
+            repo: self.host_repo.clone()?,
+            account: self.integration_id?,
+        })
+    }
+}
+
 impl Suggested {
+    /// The folder its file names.
+    pub fn place(&self) -> Place {
+        Place::Folder(self.folder.clone().unwrap_or_default())
+    }
+
     fn check(&self) -> Result<(), String> {
         plain("name", &self.name, 100)?;
         plain("about", &self.about, 500)?;
@@ -194,23 +364,35 @@ fn is_plain(line: &str) -> bool {
     !ticket::inspect(line).has_hidden() && !line.chars().any(|c| c.is_control() && c != '\t')
 }
 
-/// Keeps `suggested` for the organization's owner to read, in place of what was suggested
-/// for the same folder before, and at the same place in the order unless `position` gives
-/// another. `Err` says why it can't be a project, for whoever suggested it.
+/// Keeps `suggested`, whose code is at `place`, for the organization's owner to read, instead of
+/// what was suggested for the same code before, and as far up as that was unless `position` says
+/// otherwise. `Err` says why it can't be a project, for whoever suggested it.
 pub async fn keep(
     organization: &Organization,
+    place: Place,
     position: Option<usize>,
     suggested: Suggested,
 ) -> laravel::Result<Result<ProjectSuggestion, String>> {
-    let found = match projects::look(&suggested.folder).await? {
-        Ok(found) => found,
+    let place = match place {
+        Place::Folder(folder) => match projects::look(&folder).await? {
+            Ok(found) => Place::Folder(found.repo),
+            Err(problem) => return Ok(Err(problem)),
+        },
+        hosted @ Place::Hosted { .. } => hosted,
+    };
+    let origin = match place.origin(organization.id).await? {
+        Ok(origin) => origin,
         Err(problem) => return Ok(Err(problem)),
     };
-    if !projects::is_branch(&suggested.branch) || !projects::has_branch(&found.repo, &suggested.branch).await? {
-        return Ok(Err(format!("This clone has no branch named {}.", suggested.branch)));
+    let branches = task::spawn_blocking(move || origin.branches()).await??;
+    if !projects::is_branch(&suggested.branch) || !branches.contains(&suggested.branch) {
+        return Ok(Err(match place {
+            Place::Folder(_) => format!("This clone has no branch named {}.", suggested.branch),
+            Place::Hosted { .. } => format!("The repository has no branch named {}.", suggested.branch),
+        }));
     }
-    let hosted = projects::hosted_at(&found.repo).await?;
-    if let Some(project) = already(organization, &found.repo, hosted.as_ref()).await? {
+    let known_as = place.known_as().await?;
+    if let Some(project) = already(organization, &known_as).await? {
         return Ok(Err(match project.removed_at {
             Some(_) => projects::name_taken(&project),
             None => format!(
@@ -247,15 +429,20 @@ pub async fn keep(
         None => None,
     };
 
-    let (code_host, host_repo) = hosted.unzip();
+    let (code_host, host_repo) = known_as.hosted.clone().unzip();
+    let integration_id = match place {
+        Place::Folder(_) => None,
+        Place::Hosted { account, .. } => Some(account),
+    };
     db::transaction(async |_tx| {
         let mut before = open(organization).await?;
+        let is_it = |other: &ProjectSuggestion| other.known_as().is(&known_as);
         let place = before
             .iter()
-            .find(|other| other.folder == found.repo)
+            .find(|other| is_it(other))
             .or(before.last())
-            .map_or(1, |other| other.position + i32::from(other.folder != found.repo));
-        before.retain(|other| other.folder == found.repo);
+            .map_or(1, |other| other.position + i32::from(!is_it(other)));
+        before.retain(is_it);
         for replaced in before {
             replaced.delete().await?;
         }
@@ -264,13 +451,14 @@ pub async fn keep(
             position: position
                 .and_then(|position| i32::try_from(position).ok())
                 .unwrap_or(place),
-            folder: found.repo,
+            folder: known_as.folder.clone(),
             name: suggested.name,
             about: suggested.about,
             why_here: suggested.why_here,
             branch: suggested.branch,
             code_host,
             host_repo,
+            integration_id,
             dockerfile: suggested.dockerfile,
             image,
             document,
@@ -283,21 +471,25 @@ pub async fn keep(
     .map(Ok)
 }
 
-/// The organization's project in `folder`, or for the repository on its code host.
-async fn already(
-    organization: &Organization,
-    folder: &str,
-    hosted: Option<&(CodeHost, String)>,
-) -> laravel::Result<Option<Project>> {
+/// The organization's project for that repository, in its folder or on its code host.
+pub async fn already(organization: &Organization, known_as: &KnownAs) -> laravel::Result<Option<Project>> {
     let ours = Project::organization_id.eq(organization.id);
-    let here = Project::code_host.eq(CodeHost::Local) & Project::repo.eq(folder);
-    if let Some(project) = Project::first_where(ours.clone() & here).await? {
-        return Ok(Some(project));
+    if let Some(folder) = &known_as.folder {
+        let here = Project::code_host.eq(CodeHost::Local) & Project::repo.eq(folder);
+        if let Some(project) = Project::first_where(ours.clone() & here).await? {
+            return Ok(Some(project));
+        }
     }
-    match hosted {
+    match &known_as.hosted {
         Some((host, repo)) => Project::first_where(ours & Project::code_host.eq(*host) & Project::repo.eq(repo)).await,
         None => Ok(None),
     }
+}
+
+/// What is prepared for that repository and nobody has added yet.
+pub async fn prepared(organization: &Organization, known_as: &KnownAs) -> laravel::Result<Option<ProjectSuggestion>> {
+    let open = open(organization).await?;
+    Ok(open.into_iter().find(|suggestion| suggestion.known_as().is(known_as)))
 }
 
 /// The suggestions nobody has added yet, in the order advised.
@@ -397,13 +589,23 @@ async fn try_in(
         stray_submodules: false,
         at: laravel::now().timestamp(),
     };
+    let origin = match suggestion.place() {
+        Some(place) => place.origin(suggestion.organization_id).await?,
+        None => Err("The account it is read through isn't connected any more.".to_string()),
+    };
+    let origin = match origin {
+        Ok(origin) => origin,
+        Err(problem) => {
+            trial.problem = Some(problem);
+            return Ok(trial);
+        }
+    };
     let sealed = dir.join("sealed");
     let sealing = {
-        let (dir, sealed, folder) = (dir.to_path_buf(), sealed.clone(), PathBuf::from(&suggestion.folder));
-        let branch = format!("refs/heads/{}", suggestion.branch);
+        let (dir, sealed, branch) = (dir.to_path_buf(), sealed.clone(), suggestion.branch.clone());
         move || -> laravel::Result<_> {
             runs::fresh(&dir)?;
-            Ok(Seal::create(&folder, &branch, &[], &sealed))
+            Ok(origin.seal(&branch, &dir, &sealed))
         }
     };
     let seal = match task::spawn_blocking(sealing).await?? {
@@ -533,6 +735,54 @@ fn tried(check: verify::CheckResult, hollow: &[String]) -> TriedCheck {
     }
 }
 
+/// What came of a trial, line by line.
+pub fn told(trial: &Trial) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(problem) = &trial.problem {
+        lines.push(format!("  ✗ {problem}"));
+        lines.extend(trial.printed.iter().map(|printed| indented(printed)));
+    }
+    for check in &trial.checks {
+        let name = &check.name;
+        let time = match check.seconds {
+            0 => "under a second".to_string(),
+            seconds => format!("{seconds}s"),
+        };
+        lines.push(match check.came_to {
+            CameTo::Passed => format!("  ✓ {name} passed in {time}"),
+            CameTo::Failed => format!("  ✗ {name} failed after {time}"),
+            CameTo::TimedOut => format!("  ✗ {name} was still going after {time}, and was stopped"),
+            CameTo::ProvesNothing => {
+                format!("  ! {name} passes even with every file an agent may change broken, so it proves nothing")
+            }
+        });
+        if !check.printed.is_empty() {
+            lines.push(indented(&check.printed));
+        }
+    }
+    if !trial.submodules.is_empty() {
+        lines.push("  Links to other repositories, left out of every copy and closed to agents:".to_string());
+        let paths = trial.submodules.iter().take(SUBMODULES_SHOWN);
+        lines.extend(paths.map(|path| format!("    {}", path.escape_debug())));
+        if let more @ 1.. = trial.submodules.len().saturating_sub(SUBMODULES_SHOWN) {
+            lines.push(format!("    and {more} more"));
+        }
+        if trial.stray_submodules {
+            lines.push(
+                "  No .gitmodules says where they lead, so they were probably committed by accident.".to_string(),
+            );
+        }
+    }
+    lines
+}
+
+fn indented(text: &str) -> String {
+    text.lines()
+        .map(|line| format!("    {line}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Builds the image from the committed files alone, so nothing Git ignores, such as a
 /// `.env`, can end up in it. `Err` says why there is none, with what Docker printed.
 async fn build(
@@ -606,11 +856,15 @@ pub async fn add(
     let mut document = suggestion.document.0.clone();
     let (repo, integration_id) = match (host, &suggestion.host_repo) {
         (CodeHost::Local, _) => {
+            let Some(folder) = suggestion.folder.clone() else {
+                return Ok(Err("It isn't in a folder on this computer.".to_string()));
+            };
             // No pull request is opened from a folder, so there is nothing to wait for on one.
             document.request = None;
-            (suggestion.folder.clone(), None)
+            (folder, None)
         }
         (host, Some(repo)) if suggestion.code_host == Some(host) => {
+            let chose = chose.or(suggestion.integration_id);
             match on_host(&organization, host, repo, chose).await? {
                 Ok((repo, account)) => (repo, Some(account)),
                 Err(problem) => return Ok(Err(problem)),

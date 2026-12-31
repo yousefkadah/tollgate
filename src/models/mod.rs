@@ -16,6 +16,7 @@ mod model_route;
 mod notification;
 pub(crate) mod organization;
 mod policy_repository;
+mod preparation;
 pub mod project;
 mod project_suggestion;
 mod project_use;
@@ -51,6 +52,7 @@ pub use notification::{
 };
 pub use organization::{Membership, Organization, OrganizationEvent, OrganizationFactory, OrganizationPolicy, Role};
 pub use policy_repository::{PolicyProblem, PolicyRepository};
+pub use preparation::Preparation;
 pub use project::{CodeHost, Project, ProjectFactory, ProjectPerson, ProjectPolicy};
 pub use project_suggestion::{CameTo, ProjectSuggestion, SuggestedUse, Trial, TrialStep, TriedCheck};
 pub use project_use::{ProjectUse, ProjectUsePolicy};

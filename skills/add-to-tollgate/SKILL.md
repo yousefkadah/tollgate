@@ -67,7 +67,7 @@ Where a check runs:
 - Without the files of submodules or of other repositories committed inside this one. No agent may change those links either. If a check needs what is behind one, say so in `watch_out`.
 - **With no network at all.** Everything the check needs is in the image already, or in a service you declare.
 - As an ordinary user, not root. Only `/work` and `/tmp` can be written, `HOME` may not be, and programs can't be run from `/tmp`.
-- With 2 CPUs, 4 GB of memory and 30 minutes.
+- With 2 CPUs, 4 GB of memory and 30 minutes. A test runner may still count every CPU of the computer and start as many tests at once. A check that runs out of memory that way can stand still until its time is up. So limit it: `--concurrency=2` for Flutter, `--maxWorkers=2` for Vitest and Jest, `-p 2` for Go. Split a big suite into several checks.
 - As one line for `sh`, starting in `/work`.
 
 So the image needs the project's packages, in a place the copy at `/work` doesn't cover. Write a Dockerfile that starts from an official image of the version CI uses, copies only the manifests and lock files, and installs from them:
@@ -79,7 +79,26 @@ So the image needs the project's packages, in a place the copy at `/work` doesn'
 | Python | copy `requirements.txt`, `pip install -r` | `python -m pytest` |
 | Go | copy `go.*`, `go mod download` | `GOTMPDIR=$PWD go test ./...` |
 | Rust | copy the sources, `cargo fetch` | `cargo test --offline` |
-| Flutter | copy `pubspec.*`, `flutter pub get`, with `PUB_CACHE` readable by everyone | `flutter test --no-pub` |
+| Flutter | see below | `flutter-tool test --no-pub --concurrency=2`, with the line below before it |
+
+Some projects keep packages in folders of their own: npm workspaces, a Composer repository of the type `path`, `path:` in `pubspec.yaml`. Copy those folders before the install, and put them in `sensitive`.
+
+Flutter has no official image, and its launcher writes into its own folder, which can't be written in the sandbox. This starts the same tool without that, with the version CI uses in place of `3.35.0`:
+
+```dockerfile
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends bash ca-certificates curl git unzip xz-utils
+RUN git clone --depth 1 -b 3.35.0 https://github.com/flutter/flutter.git /opt/flutter && git config --system --add safe.directory '*'
+ENV PATH=/opt/flutter/bin:$PATH PUB_CACHE=/opt/pub-cache CI=true
+RUN flutter config --no-analytics && flutter precache --universal && flutter --version
+WORKDIR /deps
+COPY pubspec.yaml pubspec.lock ./
+RUN flutter pub get --enforce-lockfile && chmod -R a+rX /opt/flutter /opt/pub-cache /deps
+RUN printf '#!/bin/sh\nexec /opt/flutter/bin/cache/dart-sdk/bin/dart /opt/flutter/bin/cache/flutter_tools.snapshot "$@"\n' > /usr/local/bin/flutter-tool && chmod 755 /usr/local/bin/flutter-tool
+ENV FLUTTER_ROOT=/opt/flutter FLUTTER_ALREADY_LOCKED=true
+```
+
+Each of its checks begins with `mkdir -p .home && export HOME=$PWD/.home TMPDIR=$PWD/.home && cp -r /deps/.dart_tool . &&`.
 
 The build has network and gets only the committed files. Never put a password or a token in a Dockerfile. If the packages come from a private registry, stop and ask the owner. A check that needs a settings file makes one from the example first, such as `cp .env.example .env`.
 

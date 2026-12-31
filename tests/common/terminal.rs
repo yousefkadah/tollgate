@@ -147,6 +147,8 @@ pub fn shared(place: &Place) -> Vec<(&'static str, String)> {
         ("CACHE_STORE", "database".into()),
         ("QUEUE_CONNECTION", "sync".into()),
         ("TOLLGATE_SANDBOX", "local".into()),
+        // A folder can stand in for a code host.
+        ("TOLLGATE_GIT_PROTOCOLS", "https:file".into()),
         ("TOLLGATE_STAY_AWAKE", "false".into()),
         ("TOLLGATE_WORK_DIR", folder("work")),
         ("TOLLGATE_CLAUDE", folder("claude")),

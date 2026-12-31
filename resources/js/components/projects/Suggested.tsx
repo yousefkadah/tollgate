@@ -9,6 +9,7 @@ import { Logo } from '../logos';
 import { hostNames } from '../map/LoopScene';
 import { type StepperItem, Stepper } from '../progress';
 import { LeftOut } from './LeftOut';
+import { LetClaude } from './LetClaude';
 import { Mark } from './Prepare';
 import { Simulator } from './Simulator';
 import type { Simulated } from './simulation';
@@ -23,7 +24,8 @@ interface TriedCheck {
 /** A project someone's own Claude Code prepared, and what came of Tollgate's own try. */
 export interface Suggestion {
     id: number;
-    folder: string;
+    /** Its folder on this computer, unless it was read on its code host. */
+    folder: string | null;
     name: string;
     about: string;
     why_here: string | null;
@@ -81,16 +83,30 @@ function standingOf({ proven, trial, doing }: Suggestion) {
     return { state: 'waiting', label: 'Not tried yet', look: 'bg-paper text-muted', icon: 'waiting' } as const;
 }
 
+/** Where its code is, which stays when it is handed in again as a new suggestion. */
+const whereOf = ({ folder, places }: Suggestion) => folder ?? places[0].repo;
+
 /** The projects waiting to be read and added, in the order Claude Code advises. */
-export function Suggestions({ suggestions }: { suggestions: Suggestion[] }) {
-    // By folder, since one handed in again is a new suggestion.
+export function Suggestions({
+    organization,
+    suggestions,
+    claude,
+    skilled,
+}: {
+    organization: number;
+    suggestions: Suggestion[];
+    /** Whether one press has their own Claude Code go on with one. */
+    claude: boolean;
+    /** Whether it knows the words for doing so in a terminal. */
+    skilled: boolean;
+}) {
     const [picked, setPicked] = useState<string | null>();
     const list = useRef<HTMLOListElement>(null);
     const open =
-        picked === null || suggestions.some(({ folder }) => folder === picked) ? picked : suggestions[0].folder;
+        picked === null || suggestions.some((one) => whereOf(one) === picked) ? picked : whereOf(suggestions[0]);
     const ready = suggestions.filter((suggestion) => suggestion.proven).length;
     const go = (index: number) => {
-        setPicked(suggestions[index].folder);
+        setPicked(whereOf(suggestions[index]));
         // Once the card that was open has closed, since that moves this one.
         requestAnimationFrame(() =>
             list.current?.children[index]?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
@@ -110,7 +126,7 @@ export function Suggestions({ suggestions }: { suggestions: Suggestion[] }) {
                             const { state, label } = standingOf(suggestion);
                             return { label: suggestion.name, detail: label, state };
                         })}
-                        picked={suggestions.findIndex(({ folder }) => folder === open)}
+                        picked={suggestions.findIndex((one) => whereOf(one) === open)}
                         onPick={go}
                     />
                 </div>
@@ -118,11 +134,14 @@ export function Suggestions({ suggestions }: { suggestions: Suggestion[] }) {
             <ol ref={list} className="space-y-4">
                 {suggestions.map((suggestion, index) => (
                     <Card
-                        key={suggestion.folder}
+                        key={whereOf(suggestion)}
+                        organization={organization}
                         suggestion={suggestion}
+                        claude={claude}
+                        skilled={skilled}
                         number={index + 1}
-                        open={suggestion.folder === open}
-                        toggle={() => setPicked(suggestion.folder === open ? null : suggestion.folder)}
+                        open={whereOf(suggestion) === open}
+                        toggle={() => setPicked(whereOf(suggestion) === open ? null : whereOf(suggestion))}
                     />
                 ))}
             </ol>
@@ -131,12 +150,18 @@ export function Suggestions({ suggestions }: { suggestions: Suggestion[] }) {
 }
 
 function Card({
+    organization,
     suggestion,
+    claude,
+    skilled,
     number,
     open,
     toggle,
 }: {
+    organization: number;
     suggestion: Suggestion;
+    claude: boolean;
+    skilled: boolean;
     number: number;
     open: boolean;
     toggle: () => void;
@@ -152,7 +177,10 @@ function Card({
         trial.checks.every(({ came_to: came }) => came === 'passed' || came === 'proves_nothing');
     // Unless they chose, a failed one opens on what can fix it.
     const [shown, setShown] = useState<'simulator' | 'claude' | 'none'>();
-    const panel = shown === 'simulator' && !known ? 'none' : (shown ?? (failed ? 'claude' : 'none'));
+    // The words name a folder's project, and one that was read on its code host has no folder here.
+    const asks = skilled && suggestion.folder !== null;
+    const first = failed && !claude && asks ? 'claude' : 'none';
+    const panel = shown === 'simulator' && !known ? 'none' : (shown ?? first);
     const show = (which: 'simulator' | 'claude') => setShown(panel === which ? 'none' : which);
     return (
         <li className="scroll-mt-20 rounded-xl border border-rule bg-white shadow-sm">
@@ -254,39 +282,50 @@ function Card({
                                     {suggestion.dockerfile.trim()}
                                 </pre>
                             )}
-                            <p className="break-all text-muted">Read from {suggestion.folder}</p>
+                            <p className="break-all text-muted">Read from {whereOf(suggestion)}</p>
                         </div>
                     </details>
-                    <div>
-                        <div className="flex flex-wrap gap-2">
-                            {known && (
-                                <Toggle on={panel === 'simulator'} icon="autopilot" click={() => show('simulator')}>
-                                    See what would happen
-                                </Toggle>
-                            )}
-                            <Toggle on={panel === 'claude'} icon="terminal" click={() => show('claude')}>
-                                Ask your Claude Code
-                            </Toggle>
-                        </div>
-                        {panel !== 'none' && (
-                            <div className="mt-3">
-                                {panel === 'simulator' ? (
-                                    <Simulator name={name} project={simulated(suggestion)} />
-                                ) : (
-                                    <Ask name={name} failed={failed} />
+                    {(known || asks) && (
+                        <div>
+                            <div className="flex flex-wrap gap-2">
+                                {known && (
+                                    <Toggle on={panel === 'simulator'} icon="autopilot" click={() => show('simulator')}>
+                                        See what would happen
+                                    </Toggle>
+                                )}
+                                {asks && (
+                                    <Toggle on={panel === 'claude'} icon="terminal" click={() => show('claude')}>
+                                        Ask your Claude Code
+                                    </Toggle>
                                 )}
                             </div>
-                        )}
-                    </div>
+                            {panel !== 'none' && (
+                                <div className="mt-3">
+                                    {panel === 'simulator' ? (
+                                        <Simulator name={name} project={simulated(suggestion)} />
+                                    ) : (
+                                        <Ask name={name} failed={failed} />
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    )}
                     {proven && !doing ? (
                         <Add suggestion={suggestion} />
                     ) : (
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-rule pt-4">
                             <p className="min-w-0 flex-1 basis-60 text-sm text-muted">
                                 {failed
-                                    ? 'It can’t be added yet: with checks like these, no change could be trusted. Ask Claude Code to fix it.'
+                                    ? 'It can’t be added yet: with checks like these, no change could be trusted. Claude Code can fix it.'
                                     : 'Tollgate tries its checks first. This page follows along by itself.'}
                             </p>
+                            {claude && !doing && (
+                                <LetClaude
+                                    organization={organization}
+                                    sent={{ suggestion_id: id }}
+                                    says={failed ? 'Let Claude fix it' : 'Try its checks'}
+                                />
+                            )}
                             <Leave id={id} name={name} />
                         </div>
                     )}

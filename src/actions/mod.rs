@@ -30,6 +30,7 @@ pub mod own_tasks;
 pub mod people;
 pub mod plans;
 pub mod policy_repository;
+pub mod preparations;
 pub mod progress;
 pub mod project_choice;
 pub mod project_suggestions;

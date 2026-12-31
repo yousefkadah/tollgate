@@ -5,6 +5,7 @@ import { send, words } from '../api';
 import DraftNote from '../helper/DraftNote';
 import { draftSent } from '../helper/store';
 import { Icon } from '../icons';
+import { leaving } from '../leaving';
 import { Copied } from './Copied';
 import { Field, Step } from './fields';
 import { type IntegrationRow, type OnePress, services } from './services';
@@ -36,7 +37,7 @@ export async function signIn(
         provider,
         ...given,
     })) as unknown as Next;
-    if (!next.code) window.location.assign(next.url);
+    if (!next.code) await leaving(() => window.location.assign(next.url));
     return next;
 }
 

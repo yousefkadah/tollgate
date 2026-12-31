@@ -6,6 +6,9 @@ use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+use laravel::task;
 
 /// How long the log may get before it starts over.
 const LONGEST_LOG: u64 = 1024 * 1024;
@@ -28,6 +31,16 @@ pub fn start(command: &[&str]) -> io::Result<Child> {
         .stderr(log().map_or_else(|_| Stdio::null(), Stdio::from))
         .process_group(0)
         .spawn()
+}
+
+/// Waits for the end of `program`, which nobody else asks after: one that ended stays in the
+/// system's list until someone does.
+pub fn look_after(mut program: Child) {
+    task::spawn(async move {
+        while let Ok(None) = program.try_wait() {
+            task::sleep(Duration::from_secs(1)).await;
+        }
+    });
 }
 
 /// Where that work logs what goes wrong.

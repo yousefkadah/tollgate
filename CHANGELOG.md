@@ -4,6 +4,13 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 ## Not released yet
 
+**Adding a project**
+
+- **You don't have to guess how a project is checked.** When you add one, press **Let Claude fill this in**. Your own Claude Code reads the code, its packages and its CI workflow, and writes down the checks, the image they run in and what no agent may touch. Tollgate then builds the image, runs the checks, and runs them again with the code broken. What fails goes back to Claude Code, up to three times. You see each step on the Projects page, can stop it, and nothing is added until you read it and say so. It works for a folder and for a repository on GitHub or another code host that you connected. It needs no terminal. [The guide](docs/GUIDE.md#let-your-claude-code-prepare-your-projects) has more.
+- **A prepared project whose checks fail has a button to fix it,** also one that you prepared in a terminal.
+- **Tollgate knows a Flutter app now,** and says that it has no guess for its checks. It used to suggest `npm test` if there was a `package.json` as well.
+- **The Models page says that your Claude plan needs nothing there.** You choose Claude Code when you start a run.
+
 **Your own system as a tracker**
 
 - **Start a run from a ticket in the CRM or tracker that your company built.** Give the address where it describes its API (OpenAPI), or of its server for AI tools (MCP), allow Tollgate there, and you come back connected. If Claude or ChatGPT can already use your system, it has such a server. The Integrations page says what else it needs, for you to show to whoever runs it. [The guide](docs/GUIDE.md#a-system-you-built-yourself) has it in full.
@@ -12,8 +19,13 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - **Tollgate only reads there.** It uses the requests that only fetch something, or the tools that say they only read, and only those whose names say that they list or show tickets. From an API it asks for the permissions to list and read tasks alone. It sees what the person who connected it sees.
 - It was tried with a made-up system only. Nobody has connected a real one yet.
 
+**Signing in**
+
+- **An eye shows the password you typed,** wherever Tollgate asks for one. It is hidden again when you press the eye or send the form.
+
 **Fixed**
 
+- **One press on Connect starts one sign-in.** The button worked again before the service's page was there. A second press started another sign-in, and the service could then refuse the first.
 - **A connection isn't lost any more when you leave the page at the wrong moment.** Many services give Tollgate a new key every few hours and end the old one. If you closed the page or pressed something else right then, the new key could get lost, and you had to connect the service again. The same went for a ChatGPT sign-in.
 
 ## 1.4.0 (December 2026)

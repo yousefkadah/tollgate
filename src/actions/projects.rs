@@ -452,7 +452,9 @@ impl Found {
             repo,
             name,
             branch,
-            stack: stack.map(|stack| stack.name),
+            stack: stack
+                .map(|stack| stack.name)
+                .or_else(|| files.contains(&UNGUESSED.0).then_some(UNGUESSED.1)),
             image: stack.map(|stack| stack.image),
             check: stack.map(|stack| stack.check),
             build: None,
@@ -540,6 +542,9 @@ struct Stack {
 
 impl Stack {
     fn of(files: &[&str]) -> Option<&'static Stack> {
+        if files.contains(&UNGUESSED.0) {
+            return None;
+        }
         STACKS.iter().find(|stack| files.contains(&stack.sign))
     }
 }
@@ -565,6 +570,10 @@ const PYTHON: &str = "python:3-slim-bookworm";
 // Go runs the tests it builds, which `/tmp` in the sandbox doesn't allow.
 const GO_TEST: &str = "GOTMPDIR=$PWD go test ./...";
 const COMPOSER: &str = "WORKDIR /deps\nCOPY composer.* ./\nRUN composer install --no-scripts --no-interaction";
+
+/// The sign and the name of an app that no official image has the tools for. A `package.json` beside
+/// it is for something else, so its tests aren't the ones that count.
+const UNGUESSED: (&str, &str) = ("pubspec.yaml", "flutter");
 
 /// The first whose file is there wins, so a lock file comes before the manifest it is for.
 /// Node finds packages in a folder above the project's, and PHP needs them in it.
@@ -721,6 +730,21 @@ fn default_branch(repo: &Path) -> String {
 pub async fn has_branch(folder: &str, branch: &str) -> laravel::Result<bool> {
     let (folder, branch) = (PathBuf::from(folder), branch.to_string());
     task::spawn_blocking(move || Ok(has_branch_at(&folder, &branch))).await?
+}
+
+/// The branches of the repository at `folder`, the one changed last first.
+pub fn branches(folder: &Path) -> laravel::Result<Vec<String>> {
+    let listed = git(
+        folder,
+        &[
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(refname:lstrip=2)",
+            "refs/heads",
+        ],
+    )
+    .map_err(laravel::Error::msg)?;
+    Ok(listed.lines().map(String::from).collect())
 }
 
 fn has_branch_at(repo: &Path, branch: &str) -> bool {

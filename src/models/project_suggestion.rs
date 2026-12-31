@@ -15,8 +15,8 @@ pub struct ProjectSuggestion {
     pub organization_id: u64,
     /// Its place in the order Claude Code advises, from 1.
     pub position: i32,
-    /// The repository's own folder on this computer.
-    pub folder: String,
+    /// The repository's own folder on this computer, if it is in one.
+    pub folder: Option<String>,
     pub name: String,
     /// What the project is, in a sentence.
     pub about: String,
@@ -26,6 +26,8 @@ pub struct ProjectSuggestion {
     /// The code host its remote is on, and its path there.
     pub code_host: Option<CodeHost>,
     pub host_repo: Option<String>,
+    /// The account it is read through there, if it is in no folder here.
+    pub integration_id: Option<u64>,
     /// What Tollgate builds the image from, with the committed files beside it.
     pub dockerfile: Option<String>,
     /// Pinned by digest. `None` until Tollgate has built it.
