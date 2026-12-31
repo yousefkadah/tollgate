@@ -2334,3 +2334,34 @@ We decided against:
 No dependency was added, and the database is unchanged.
 
 **Trade-offs:** fetching the code of a big project still takes its minute, and each run fetches it again.
+
+## 0133 A run starts from a report
+
+**Decided:** December 2026.
+
+A run that only analyzes ends in a report, such as 14 mistakes on a page. To have some of them fixed, its owner had to copy them into a new run by hand. And the setup list said "Approve your first change" with the button "Read the change", though a report changes nothing.
+
+**A person ticks points in the report and starts one run for them.** Each point can get a note, and there is room for what goes for all of them. The form of the next run opens with the task written: the ticked points word for word, the notes, and that the agent looks each point up first and leaves alone what isn't true. The person reads it, changes what they like and presses **Start run**.
+
+**The report says which of its points have a run,** and how each run stands. A change that was sent back shows its latest attempt, and a task that was tried again shows the run that does. The run says which report and which points it came from, and its journal does too (`run.from_report`).
+
+**Points are what the report numbers:** titles, lines in bold or a list, whichever it uses (`src/actions/reports.rs`). Claude Code is now asked for one numbered title for each point. A report without numbers starts a run as a whole.
+
+**A point that already has a run isn't ticked by "Tick all",** or two runs would change the same lines. A person may still tick it by hand.
+
+**What a reader wouldn't see is taken out and shown.** A report is an agent's words about code that anyone may have written, so it is read like a ticket.
+
+**Notes stay in the browser tab until the run starts.** They aren't in the address, which ends up in a browser's history and a server's log.
+
+**The setup list looks at what is there.** A change that waits comes first, then one that is being made, then a report. Without any of them it leads to a new run.
+
+We decided against:
+
+- **Starting runs by itself for everything a report found.** A person decides which points are true and worth it.
+- **One run for each point.** Points on one page often touch the same file. Whoever wants several runs ticks and starts several times.
+
+No dependency was added. A run has two new columns: the run whose report it came from, and the points.
+
+**Trade-offs:** a point is known by its place in the report, which never changes once it is there. The agent that fixes gets the points and not the rest of the report. If its change is delivered, the report says "is done", and nobody looked again whether the point is really gone.
+
+See THREAT-MODEL.md, T71.

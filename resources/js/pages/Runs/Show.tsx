@@ -31,6 +31,8 @@ import { LessonsOnRun } from '../../components/lessons/OnRun';
 import type { RunLessons } from '../../components/lessons/types';
 import { OnTheirComputer } from '../../components/ownComputer/OnTheirComputer';
 import type { OwnComputer } from '../../components/ownComputer/words';
+import { FromReport, Report } from '../../components/report/Report';
+import type { Analysis } from '../../components/report/types';
 import { Looks, SecurityOnRun, lookAt } from '../../components/security/OnRun';
 import { type Point, type RunSecurity, fixes } from '../../components/security/types';
 import { Looking, WhatIsLeft } from '../../components/takeHome/WhatIsLeft';
@@ -133,6 +135,10 @@ interface Props {
     battery: number | null;
     /** Whether the run studied how projects are built. */
     study: boolean;
+    /** What the run found, point by point, if it only analyzed and is done. */
+    analysis: Analysis | null;
+    /** The report this run was started from. */
+    fromReport: { run: number; titles: string[] } | null;
     /** How far a delivered change is in the folder it was made for. Missing while Git looks there. */
     home?: Home | null;
     /** The last attempt at this change that made one, from the same source. */
@@ -217,6 +223,8 @@ export default function Show({
     mayLetGo,
     steps,
     study,
+    analysis,
+    fromReport,
     loopRules,
     week,
     team,
@@ -272,6 +280,7 @@ export default function Show({
                             <p className="mt-2 max-w-3xl break-words whitespace-pre-wrap text-muted">{details}</p>
                         </details>
                     )}
+                    {fromReport && <FromReport {...fromReport} />}
                     {run.ticket_source && (
                         <p className="mt-1 text-sm text-muted">
                             From{' '}
@@ -408,11 +417,15 @@ export default function Show({
 
             {report && (
                 <Section title="The report" id="report">
-                    <div className="rounded-xl border border-rule bg-white p-4 shadow-sm sm:p-6">
-                        <div className="max-w-3xl leading-relaxed">
-                            <Said text={report} />
+                    {analysis ? (
+                        <Report run={run} analysis={analysis} />
+                    ) : (
+                        <div className="rounded-xl border border-rule bg-white p-4 shadow-sm sm:p-6">
+                            <div className="max-w-3xl leading-relaxed">
+                                <Said text={report} />
+                            </div>
                         </div>
-                    </div>
+                    )}
                 </Section>
             )}
 

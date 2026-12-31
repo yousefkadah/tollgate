@@ -890,7 +890,7 @@ function ended(run: AgentRun, now: boolean): Part {
     return {
         title: now ? 'Finishing' : analysis ? 'The report is ready' : 'The change is ready to read',
         text: analysis
-            ? 'The agent read the code and changed nothing.'
+            ? 'The agent read the code and changed nothing. Tick in its report what the next run should fix.'
             : 'A run in assist mode ends here. The change is checked, and nothing is delivered.',
         moving: [{ way: analysis ? 'read' : 'result', kind: 'result' }],
         action:

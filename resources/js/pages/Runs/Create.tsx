@@ -9,6 +9,9 @@ import { ToldList, lessonsOf } from '../../components/lessons/OnRun';
 import type { ToldLesson } from '../../components/lessons/types';
 import { Logo } from '../../components/logos';
 import { OWN_COMPUTER } from '../../components/rules/summary';
+import { forget, none, useMarks } from '../../components/report/marks';
+import { taskOf } from '../../components/report/task';
+import type { Picked } from '../../components/report/types';
 import { SecurityPicker } from '../../components/security/Picker';
 import type { Topic } from '../../components/security/types';
 import TaskPicker from '../../components/task/TaskPicker';
@@ -28,6 +31,8 @@ interface Props {
         after: number | null;
         suggestion: number | null;
         again: number | null;
+        report: number | null;
+        points: string | null;
     };
     ticket: TicketSource | null;
     agentText: string | null;
@@ -37,6 +42,8 @@ interface Props {
     suggested: string | null;
     /** The run that was turned back and whose task is tried again. */
     again: { run: number; task: string; why: string | null; mode: RunMode } | null;
+    /** What was picked from the report of a run that only analyzed. */
+    report: Picked | null;
     /** The security lists that suggestion is about, by key. */
     suggestedLists: string[];
     /** Every security list there is. */
@@ -96,6 +103,29 @@ function Again({ run, why }: { run: number; why: string | null }) {
                 </p>
                 {why && <p className="mt-0.5 break-words">{why}</p>}
                 <p className="mt-1 text-muted">Change what the agent should do differently, then start.</p>
+            </div>
+        </div>
+    );
+}
+
+/** Where the task came from when a person picked points in a report, and that their notes are in it. */
+function FromPoints({ picked, noted }: { picked: Picked; noted: boolean }) {
+    const count = picked.points.length;
+    return (
+        <div className="mb-4 flex items-start gap-3 rounded-lg border border-sign/30 bg-tint px-4 py-3 text-sm">
+            <Icon name="analyze" className="mt-0.5 size-4 shrink-0 text-sign" />
+            <div className="min-w-0">
+                <p className="font-medium">
+                    Tollgate wrote this task from{' '}
+                    {count === 0 ? 'the report' : count === 1 ? 'one point' : `${count} points`} of{' '}
+                    <Link href={`/runs/${picked.run}#report`} className="text-sign underline-offset-2 hover:underline">
+                        run {picked.run}
+                    </Link>
+                    {noted && ', with your notes'}
+                </p>
+                <p className="mt-0.5 text-muted">
+                    Read it, and write into it whatever else the agent should know. Then press Start run.
+                </p>
             </div>
         </div>
     );
@@ -512,6 +542,7 @@ export default function Create({
     suggested,
     suggestedLists,
     again,
+    report,
     securityLists,
     previewError,
     ownComputer,
@@ -539,7 +570,12 @@ export default function Create({
     const followOn = projectId === preview.project_id ? following : null;
     const suggestion = projectId === preview.project_id ? suggested : null;
     const before = projectId === preview.project_id ? again : null;
-    const written = followOn ?? suggestion ?? before?.task ?? null;
+    const reported = projectId === preview.project_id ? report : null;
+    const kept = useMarks(reported?.run ?? 0);
+    const marks = reported ? kept : none;
+    const noted =
+        marks.more.trim() !== '' || (reported?.points.some(({ number }) => marks.notes[number]?.trim()) ?? false);
+    const written = followOn ?? suggestion ?? before?.task ?? (reported && taskOf(reported, marks));
     const opened = useDraft('run');
     const draft = opened && !fromTicket && opened.fields.project_id === projectId ? opened.fields : null;
     const [mode, setMode] = useState<string>(draft?.mode ?? again?.mode ?? 'build');
@@ -605,8 +641,8 @@ export default function Create({
                 itself, and nothing is delivered until a person approves the exact change.
             </p>
 
-            {/* The task that is tried again is already there. */}
-            {!before && (
+            {/* The task that is tried again, or comes from a report, is already there. */}
+            {!before && !reported && (
                 <Section title="From a ticket">
                     <div className="space-y-4 rounded-xl border border-rule bg-white p-4 shadow-sm">
                         <div>
@@ -709,7 +745,13 @@ export default function Create({
             )}
 
             {before && !draft && <Again {...before} />}
-            {written && !before && !draft && (
+            {reported && !draft && <FromPoints picked={reported} noted={noted} />}
+            {reported && reported.hidden.length > 0 && (
+                <div className="mb-4">
+                    <HiddenText items={reported.hidden} subject="report" />
+                </div>
+            )}
+            {written && !before && !reported && !draft && (
                 <p className="mb-4 flex items-start gap-2 rounded-lg border border-sign/30 bg-tint px-4 py-3 text-sm">
                     <Icon name={followOn ? 'chain' : 'structure'} className="mt-0.5 size-4 shrink-0 text-sign" />
                     Tollgate wrote this task for {project?.name} from the {followOn ? 'change' : 'suggestion'} you came
@@ -722,6 +764,7 @@ export default function Create({
                 action="/runs"
                 method="post"
                 className="rounded-xl border border-rule bg-white p-5 shadow-sm"
+                onSuccess={() => reported && forget(reported.run)}
             >
                 {({ errors, processing }) => (
                     <>
@@ -735,11 +778,16 @@ export default function Create({
                         ) : (
                             <>
                                 <label htmlFor="ticket" className="mb-1 block text-sm font-medium">
-                                    {before ? 'The task' : 'Or describe the task'}
+                                    {reported
+                                        ? 'The task and your notes'
+                                        : before
+                                          ? 'The task'
+                                          : 'Or describe the task'}
                                 </label>
                                 <textarea
                                     id="ticket"
                                     name="ticket"
+                                    dir="auto"
                                     rows={written ? 14 : 6}
                                     placeholder="What should the agent do?"
                                     defaultValue={draft?.task ?? written ?? undefined}
@@ -750,6 +798,12 @@ export default function Create({
                         )}
                         {preview.again && projectId === preview.project_id && (
                             <input type="hidden" name="again" value={preview.again} />
+                        )}
+                        {reported && (
+                            <>
+                                <input type="hidden" name="report" value={reported.run} />
+                                <input type="hidden" name="points" value={preview.points ?? ''} />
+                            </>
                         )}
                         {suggestion && preview.suggestion && !fromTicket && (
                             <input type="hidden" name="suggestion" value={preview.suggestion} />

@@ -393,6 +393,8 @@ export interface AgentRun {
     budget_reserved_cents: number;
     budget_spent_cents: number;
     ticket_source: TicketSource | null;
+    /** The run whose report this one was started from. */
+    report_run_id: number | null;
     /** Whether several agents share the task. */
     team: boolean;
     /** The team's run, when this is one of its agents. */

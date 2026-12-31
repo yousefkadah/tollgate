@@ -1278,7 +1278,7 @@ fn head(run: &AgentRun, project: &Project, read_only: &[String], unattended: boo
     let reports = run.mode == RunMode::Analyze;
     let then = match unattended {
         _ if reports => {
-            "Nobody is here to answer, so decide what you must and go on until it is done. You can read files, and change and run nothing. Your last message is the report: whoever asked reads that and nothing you say before it, so put into it all you found, with the file and line of each point. Lay it out with titles and lists, not with tables."
+            "Nobody is here to answer, so decide what you must and go on until it is done. You can read files, and change and run nothing. Your last message is the report: whoever asked reads that and nothing you say before it, so put into it all you found, with the file and line of each point. Give each point a title of its own with a number, such as `### 1. The form forgets the language`: a person picks from them what the next run changes. Lay the rest out with titles without numbers and with lists, not with tables."
         }
         true => {
             "Nobody is here to answer, so decide what you must and go on until it is done. You can read and edit files and run nothing: Tollgate runs the checks."
