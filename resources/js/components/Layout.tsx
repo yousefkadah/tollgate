@@ -1,5 +1,5 @@
 import { Head, usePage } from '@inertiajs/react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useSyncExternalStore } from 'react';
 
 import type { SharedProps } from '../types';
 import AskBar from './helper/AskBar';
@@ -7,6 +7,7 @@ import HelperPanel from './helper/Panel';
 import { useHelper } from './helper/store';
 import { Icon } from './icons';
 import { SideMenu, TopBar, useIconsOnly } from './Menu';
+import { newVersion } from './newVersion';
 import { ChoiceNote } from './projects/Switcher';
 import { isShared, useChoiceInAddress } from './projects/choice';
 
@@ -34,6 +35,7 @@ export default function Layout({ title, children }: { title: string; children: R
                 </a>
                 <SideMenu icons={icons} toggle={helping ? undefined : toggle} />
                 <TopBar />
+                <NewVersion />
                 <main
                     id="content"
                     className={`mx-auto max-w-6xl px-4 pt-6 sm:px-6 lg:px-8 lg:pt-8 ${helper ? 'pb-24' : 'pb-8'}`}
@@ -63,6 +65,27 @@ export default function Layout({ title, children }: { title: string; children: R
                 {helper && <HelperPanel />}
             </div>
         </>
+    );
+}
+
+/** Tollgate was updated under this page, which would lose what someone typed if it loaded itself again. */
+function NewVersion() {
+    const waits = useSyncExternalStore(newVersion.subscribe, newVersion.waits, () => false);
+    if (!waits) return null;
+    return (
+        <div
+            role="status"
+            className="sticky top-0 z-30 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 border-b border-amber bg-amber px-4 py-2 text-sm text-ink"
+        >
+            <p>Tollgate was updated. This page shows nothing new until you load it again.</p>
+            <button
+                type="button"
+                onClick={newVersion.load}
+                className="rounded-lg bg-white px-3 py-1.5 font-medium hover:bg-paper"
+            >
+                Load it again
+            </button>
+        </div>
     );
 }
 

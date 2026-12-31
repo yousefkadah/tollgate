@@ -2280,3 +2280,35 @@ It follows the rule for adding projects (0060): someone alone, on a Tollgate whe
 **Trade-offs:** a team on a server still fills in the form, and other agents than Claude Code can't do this yet. Reading and trying takes from minutes to an hour, on the person's plan. It was tried with a stand-in for Claude Code.
 
 See THREAT-MODEL.md, T70.
+
+## 0131 Your own Claude Code can analyze
+
+**Decided:** December 2026. Takes back one sentence of 0059, that Claude Code on the person's own computer can't analyze.
+
+The owner of this Tollgate wanted their public home page checked, and only a report of what is wrong. That is what analyze mode is for. But 0059 kept it from the one agent they have: at that time a session could hand back nothing but a change. Since 0115 its last words come back too.
+
+**It can only read.** Tollgate starts it with `Read`, `Grep` and `Glob` and nothing else, as it does for a guide (0072) and for a team's lead. So it can neither change a file nor run a command, and it is told so.
+
+**It works by itself.** There is no change to work on together, so the form offers no choice, and the command in a terminal needs nobody beside it either. What it says last is the report. It is told that whoever asked reads only that.
+
+**The trust core still holds it to reading.** `scope::inspect` takes every changed file in analyze mode as a violation. A report beside a change is refused before it is handed over, and once more on the seal if it is handed over all the same. The next start puts the files back.
+
+**No words are no report.** Then the run stays open, and says so.
+
+**`own_computer::may_run` asks only whether the rules allow it.** Reading the code outside the sandbox is what the rule is about, and that is the same in every mode. Studies aren't touched: the agent they name still has to be one of the sandbox's.
+
+Two more things stood in the way:
+
+- **Start from is filled in.** The field was empty and said "The default branch", though Tollgate knew that this project's is `develop`. It is sent as if it had been typed, so the run says which branch it started from.
+- **An open page notices an update.** A page that asks for news by itself is answered with "there is a new version" from then on, and Inertia doesn't load that for a request in the background. The page stood still and looked fine. It now loads itself again. If something was typed there, or it did so within the last minute, it shows a line with a button instead.
+
+We decided against:
+
+- **A choice between working by itself and in a terminal.** Questions about the code are asked in Claude Code itself, without a run.
+- **Tables in a report.** The page lays out titles, lists and code of what an AI wrote, and no tables, so the report is asked for that way.
+
+No dependency was added, and the database is unchanged.
+
+**Trade-offs:** it reads code and never sees the page as a visitor does. Nobody gets a message when a report is ready. It was tried with a stand-in for Claude Code.
+
+See THREAT-MODEL.md, T33.

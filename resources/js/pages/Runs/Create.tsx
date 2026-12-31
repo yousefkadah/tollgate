@@ -226,8 +226,21 @@ export function AgentPicker({
 }
 
 /** Whether their own Claude Code starts with the run, or waits for them to open it in a terminal. */
-function HowItRuns({ waits }: { waits: string | null }) {
+function HowItRuns({ waits, reports }: { waits: string | null; reports: boolean }) {
     const [alone, setAlone] = useState(true);
+    // There is no change to work on together.
+    if (waits === null && reports) {
+        return (
+            <p className="mt-2 flex items-start gap-2 rounded-xl bg-paper p-3 text-sm">
+                <input type="hidden" name="alone" value="1" />
+                <Icon name="analyze" className="mt-0.5 size-4 shrink-0 text-sign" />
+                <span className="min-w-0">
+                    Claude Code starts with the run and reads the code by itself. It changes nothing, and its report
+                    comes to the run’s page.
+                </span>
+            </p>
+        );
+    }
     if (waits !== null) {
         return (
             <p className="mt-2 flex items-start gap-2 rounded-xl bg-paper p-3 text-sm">
@@ -810,7 +823,7 @@ export default function Create({
                                 ownComputer={projectId !== undefined && ownComputer.includes(projectId)}
                                 command={project === undefined || project.agent_command.length > 0}
                             >
-                                <HowItRuns waits={claudeWaits} />
+                                <HowItRuns waits={claudeWaits} reports={mode === 'analyze'} />
                             </AgentPicker>
                         </fieldset>
 
@@ -821,12 +834,18 @@ export default function Create({
                             <div className="flex items-center gap-2 rounded-lg border border-rule px-3 focus-within:border-sign">
                                 <Icon name="branch" className="size-4 text-muted" />
                                 <input
+                                    key={projectId}
                                     id="base_ref"
                                     name="base_ref"
-                                    placeholder="The default branch"
+                                    defaultValue={project?.default_branch}
+                                    placeholder={project?.default_branch}
+                                    aria-describedby="base_ref-help"
                                     className="w-full py-2 font-mono outline-none"
                                 />
                             </div>
+                            <p id="base_ref-help" className="mt-1 text-xs text-muted">
+                                The branch of {project?.name}. Change it only to start from another one.
+                            </p>
                         </div>
                         {Object.entries(errors)
                             .filter(([field]) => ['mode', 'agent', 'team', 'base_ref', 'project_id'].includes(field))

@@ -2,8 +2,8 @@
 //!
 //! Anthropic doesn't let another product hold a person's Claude sign-in or send requests
 //! through it, but anyone may run the unmodified Claude Code with their own. So for these
-//! runs Tollgate only prepares the source and takes back the change. It never sees the
-//! sign-in, and nothing passes through its gateway.
+//! runs Tollgate only prepares the source and takes back the change, or the report of a run
+//! that only analyzes. It never sees the sign-in, and nothing passes through its gateway.
 //!
 //! That means the agent runs outside Tollgate's sandbox, with whichever model the person
 //! picks. So it needs rules that say so ([`allowed`]), and what comes back is trusted no
@@ -22,8 +22,6 @@
 //! <https://code.claude.com/docs/en/legal-and-compliance>.
 
 use std::fmt;
-
-use crate::rules::Mode;
 
 /// What a run's records name as its sandbox. It is none, and no rule can list it as one.
 pub const NAME: &str = "own-computer";
@@ -51,8 +49,6 @@ pub fn allowed(levels: &[Level]) -> bool {
 pub enum Refusal {
     /// The rules don't say it may.
     NotAllowed,
-    /// The run would only report findings, and only a change comes back.
-    NothingToHandBack,
     /// Someone else started the run, and it works on their plan.
     NotTheirRun,
     /// Others have accounts on this Tollgate, so its computer's Claude Code may be anyone's.
@@ -65,9 +61,6 @@ impl fmt::Display for Refusal {
             Refusal::NotAllowed => {
                 "The rules don't let people run Claude Code on their own computer, outside Tollgate's sandbox."
             }
-            Refusal::NothingToHandBack => {
-                "Claude Code on your own computer hands back a change, so choose assist or build."
-            }
             Refusal::NotTheirRun => "Only whoever started a run can start Claude Code for it: it works on their plan.",
             Refusal::SharedComputer => {
                 "Other people have accounts on this Tollgate, so the Claude Code on its computer may not be yours. Open yours in a terminal."
@@ -76,16 +69,14 @@ impl fmt::Display for Refusal {
     }
 }
 
-/// Whether a run in `mode` may happen on a person's own computer, where `allowed` is what
-/// the rules say.
-pub fn may_run(allowed: bool, mode: Mode) -> Result<(), Refusal> {
-    if !allowed {
-        return Err(Refusal::NotAllowed);
+/// Whether a run may happen on a person's own computer, where `allowed` is what the rules say.
+/// Its mode makes no difference: one that only reports reads the code outside the sandbox like
+/// any other.
+pub fn may_run(allowed: bool) -> Result<(), Refusal> {
+    match allowed {
+        true => Ok(()),
+        false => Err(Refusal::NotAllowed),
     }
-    if !mode.writes() {
-        return Err(Refusal::NothingToHandBack);
-    }
-    Ok(())
 }
 
 /// Whether a page may start the Claude Code on Tollgate's own computer for a run. `theirs` says

@@ -74,6 +74,8 @@ With a Claude plan and Tollgate on your own computer, your own Claude Code does 
 3. When it is done, Tollgate holds the change to the rules and runs the checks in the sandbox. Where your rules retry failed checks, it goes on by itself, told what failed.
 4. You read the change, with Claude Code's closing words above it. Then you approve it, or send it back with notes, and it goes on with those.
 
+**Only to look at something**. Choose the mode **Analyze**, and Claude Code reads the code by itself and changes nothing. It gets tools to read and search, and none to change a file or run a command. What it says last is the report, and it comes to the run's page. There is nothing to approve. It reads code only: it doesn't open your website or use your app.
+
 Nobody sits beside it to allow anything, so it can read and edit files in its copy and can run no command at all. If it stops before it is done, the page says why, such as a question it has, a plan with nothing left, or a file your rules keep from it. Answer it there, or give it a hint, and let it go on. This button is there when you are the only one with an account on your Tollgate.
 
 **With you, in a terminal.** Choose **You work with it**, and paste the command from the run's page:
@@ -155,7 +157,7 @@ Either way:
 
 ### Start one
 
-Press **Start a run** on the Runs page. Describe the task, or name a ticket on GitHub, GitLab, Jira or Linear. If your company's [own system](#a-system-you-built-yourself) is connected, its open tickets and tasks are listed there: press the one you want. Then choose what may come of it:
+Press **Start a run** on the Runs page. Describe the task, or name a ticket on GitHub, GitLab, Jira or Linear. If your company's [own system](#a-system-you-built-yourself) is connected, its open tickets and tasks are listed there: press the one you want. The run starts from the project's branch, which **Start from** shows. Change that only to start from another one. Then choose what may come of it:
 
 | Mode | What the agent does |
 | --- | --- |
@@ -248,7 +250,7 @@ Lessons are advice. They change no rule and no check, agents that review a chang
 
 Press **Stop** on its page. Whoever started it can, and so can anyone who may decline its change. Its sandbox is killed within seconds, on this machine or on a worker, and it can't spend any more.
 
-With Claude Code on your own computer, **Stop** only stops Claude Code and keeps what it did. **Give the run up** ends the run.
+With Claude Code on your own computer, **Stop** only stops Claude Code and keeps what it changed. **Give the run up** ends the run.
 
 ## Before you approve
 

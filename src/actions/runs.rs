@@ -286,7 +286,7 @@ async fn record(
         ));
     }
     if agent == Agent::OwnComputer
-        && let Err(refusal) = own_computer::may_run(rules.own_computer, new.mode.core())
+        && let Err(refusal) = own_computer::may_run(rules.own_computer)
     {
         return Err(laravel::abort_with(422, refusal.to_string()));
     }

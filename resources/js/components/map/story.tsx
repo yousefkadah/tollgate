@@ -289,6 +289,7 @@ const command = below('Show the command');
 function waitsForThem({ run, ownComputer, requester, team }: Told): Part | null {
     if (!ownComputer || ownComputer.opened) return null;
     const { yours, begun, claude } = ownComputer;
+    const reports = run.mode === 'analyze';
     if (!yours) {
         return {
             tag: 'Waiting',
@@ -299,10 +300,15 @@ function waitsForThem({ run, ownComputer, requester, team }: Told): Part | null 
         };
     }
     const part = { tag: 'Your turn', tone: 'you' as Tone };
-    if (claude?.stopped) return { ...part, ...whyItStopped(claude.stopped), action: below('See what to do') };
+    if (claude?.stopped) return { ...part, ...whyItStopped(claude.stopped, reports), action: below('See what to do') };
     const here = startsHere(claude);
     if (begun) {
-        return { ...part, ...closed(here), action: here ? <StartClaude runId={run.id} says="Go on" /> : command };
+        const again = reports ? 'Start it again' : 'Go on';
+        return {
+            ...part,
+            ...closed(here, reports),
+            action: here ? <StartClaude runId={run.id} says={again} /> : command,
+        };
     }
     // Nobody asked for this one, and the panel below has the ticket's text above its button.
     if (here && run.by_itself === 'marked_ticket') {
@@ -322,7 +328,7 @@ function waitsForThem({ run, ownComputer, requester, team }: Told): Part | null 
                 ? 'One agent plans who does what, and the others work at the same time, on your own Claude plan.'
                 : team
                   ? 'One agent writes the tests, and then another the code, on your own Claude plan.'
-                  : 'It works in its own copy of the project, on your own Claude plan. Watch it here, or close this page.',
+                  : `It ${reports ? 'only reads its' : 'works in its'} own copy of the project, on your own Claude plan. Watch it here, or close this page.`,
             action: <StartClaude runId={run.id} />,
         };
     }
@@ -333,7 +339,9 @@ function waitsForThem({ run, ownComputer, requester, team }: Told): Part | null 
             ? 'One command plans, runs every agent and hands the change over, on your own Claude plan.'
             : team
               ? 'One command has the tests written, and then opens Claude Code for the code, on your own Claude plan.'
-              : 'One command opens it on your computer, with the task and a sealed copy of the project.',
+              : reports
+                ? 'One command has it read a sealed copy of the project on your computer. Its report comes here.'
+                : 'One command opens it on your computer, with the task and a sealed copy of the project.',
         action: command,
     };
 }
@@ -515,17 +523,18 @@ function atWork(step: RunStep, told: Told, now: boolean, failed: boolean, why: s
         if (waits) return { ...part, ...waits };
         const yours = ownComputer?.yours ?? requester.you;
         const page = working?.by === 'page';
+        const reports = run.mode === 'analyze';
         return {
             ...part,
-            ...(page ? {} : { tag: yours ? 'Your turn' : 'Waiting', tone: 'you' as Tone }),
+            ...(page || reports ? {} : { tag: yours ? 'Your turn' : 'Waiting', tone: 'you' as Tone }),
             title: page
                 ? working.stopping
                     ? 'Claude Code is stopping'
-                    : titleOf(agents)
-                : `Claude Code is open on ${yours ? 'your' : `${requester.name}’s`} computer`,
+                    : titleOf(agents, reports)
+                : `Claude Code ${reports ? 'reads the code' : 'is open'} on ${yours ? 'your' : `${requester.name}’s`} computer`,
             text: page
-                ? 'It works in its own copy of the project. You can watch it here, or close this page.'
-                : 'Tollgate hears from it again when the change is handed over.',
+                ? `It ${reports ? 'only reads its' : 'works in its'} own copy of the project. You can watch it here, or close this page.`
+                : `Tollgate hears from it again when ${reports ? 'its report is there' : 'the change is handed over'}.`,
             action: page ? below('Watch what it does') : ownComputer ? below('See how to go on') : undefined,
         };
     }
@@ -541,9 +550,12 @@ function atWork(step: RunStep, told: Told, now: boolean, failed: boolean, why: s
     return {
         ...part,
         title: `${name} handed its work over`,
-        text: own
-            ? 'It ran outside Tollgate’s sandbox, so Tollgate rebuilds the change on its own copy and trusts nothing else.'
-            : 'What it says about its work counts for nothing here. Tollgate looks at the files itself.',
+        text:
+            own && run.mode === 'analyze'
+                ? 'It ran outside Tollgate’s sandbox, so Tollgate looks itself whether any file changed.'
+                : own
+                  ? 'It ran outside Tollgate’s sandbox, so Tollgate rebuilds the change on its own copy and trusts nothing else.'
+                  : 'What it says about its work counts for nothing here. Tollgate looks at the files itself.',
     };
 }
 
@@ -876,10 +888,16 @@ function ended(run: AgentRun, now: boolean): Part {
         };
     }
     return {
-        title: now ? 'Finishing' : analysis ? 'The findings are ready' : 'The change is ready to read',
+        title: now ? 'Finishing' : analysis ? 'The report is ready' : 'The change is ready to read',
         text: analysis
             ? 'The agent read the code and changed nothing.'
             : 'A run in assist mode ends here. The change is checked, and nothing is delivered.',
         moving: [{ way: analysis ? 'read' : 'result', kind: 'result' }],
+        action:
+            analysis && !now && run.findings ? (
+                <a href="#report" className={button}>
+                    Read the report
+                </a>
+            ) : undefined,
     };
 }

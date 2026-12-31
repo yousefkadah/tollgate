@@ -2,7 +2,8 @@
 //! agents of a team, each in a folder of its own, and a run that its person started from its
 //! page (`claude_sessions`).
 //!
-//! It can read and edit files in its folder and has nothing to run a command with. It prints
+//! It can read and edit files in its folder, or only read them where a run asks for no more, and
+//! has nothing to run a command with. It prints
 //! what it does (`support::stream`), so whoever looks on sees that, and so its person's plan is
 //! kept to: at the share they set, every one of them is ended. None of what it prints counts
 //! for anything else. What it made is read from its files, and the rules hold for that.
@@ -20,7 +21,7 @@ use tollgate_core::sandbox::Exit;
 
 use crate::actions::own_computer::{self, Made, Running, Session};
 use crate::actions::runs;
-use crate::models::AgentRun;
+use crate::models::{AgentRun, RunMode};
 use crate::support::programs::{GRACE, ask_to_end, end_now, is_at_work};
 use crate::support::stream::{Heard, Listener, Step, Trouble};
 
@@ -38,6 +39,18 @@ pub enum For {
     Plan,
     /// To do the task, or its part of it.
     Work,
+    /// To read the code and say what it found. It changes nothing.
+    Report,
+}
+
+impl For {
+    /// What the agent of `run` is started for, or that of a part of it.
+    pub fn task_of(run: &AgentRun) -> For {
+        match run.mode {
+            RunMode::Analyze => For::Report,
+            RunMode::Assist | RunMode::Build => For::Work,
+        }
+    }
 }
 
 /// What one of them does now, for whoever looks on.
@@ -197,6 +210,7 @@ impl Agents {
         let mut command = match what {
             For::Plan => session.planning(withheld).await?,
             For::Work => session.working(withheld)?,
+            For::Report => session.reporting(withheld)?,
         };
         let mut claude = Running(session.start(&mut command)?);
         session.note_instructions().await?;

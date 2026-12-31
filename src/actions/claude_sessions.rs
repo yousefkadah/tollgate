@@ -3,7 +3,7 @@
 //! The button on the page asks for it, and Tollgate starts a program of its own for it, apart
 //! from the page (`tollgate:claude-alone`): neither closing the page nor restarting Tollgate ends
 //! it. That program has the run to itself, has Claude Code do whatever the run needs of it
-//! (`unattended`), hands each change over as a terminal does, and goes on with the attempts the
+//! (`unattended`), hands each change or report over as a terminal does, and goes on with the attempts the
 //! rules prepare after failed checks. What the page shows meanwhile is what Claude Code prints.
 //!
 //! Only the browser of whoever started the run gets this far. The trust core decides who may, and
@@ -702,7 +702,7 @@ impl Program<'_> {
             }
             let (what, parts) = match turn {
                 Turn::Lead => (For::Plan, vec![run.clone()]),
-                Turn::Work(parts) => (For::Work, parts),
+                Turn::Work(parts) => (For::task_of(&run), parts),
                 Turn::Decide(_) => return Ok(Went::Through),
                 Turn::Done if self.handed.is_empty() && !is_checked(run.status) => return Ok(Went::Through),
                 Turn::Done | Turn::Wait => {
@@ -809,7 +809,13 @@ impl Program<'_> {
         } = ended;
         let (why, detail) = match came {
             // A part may have nothing to change. A whole run without a change is a question.
-            Came::Done(made) if what == For::Work && !session.run.is_part() && made.inspection.changes.is_empty() => {
+            Came::Done(made)
+                if match what {
+                    For::Plan => false,
+                    For::Work => !session.run.is_part() && made.inspection.changes.is_empty(),
+                    For::Report => said.is_none(),
+                } =>
+            {
                 (SessionEnd::Nothing, None)
             }
             Came::Done(made) => match session.hand_over(made, Exit::Code(0), worked, said).await {
