@@ -1,4 +1,4 @@
-import { Form, Link, usePage } from '@inertiajs/react';
+import { Link, usePage } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
 
 import type { SharedProps } from '../types';
@@ -7,6 +7,7 @@ import { Icon, type IconName } from './icons';
 import { TollgateLogo } from './logos';
 import { Switcher } from './projects/Switcher';
 import { useChoice } from './projects/choice';
+import { Account } from './you/Account';
 
 interface Item {
     href: string;
@@ -130,36 +131,7 @@ function Entries({ look, onChoose }: { look: Look; onChoose?: () => void }) {
                     <span className="mt-2 block truncate text-xs text-muted">Next: {next.title}</span>
                 </Link>
             )}
-            {auth.user && (
-                <div className="border-t border-rule px-3 py-3">
-                    <ul className="space-y-0.5">
-                        <Entry
-                            item={{ href: '/accounts', label: 'Your accounts', icon: 'key' }}
-                            look={look}
-                            onChoose={onChoose}
-                        />
-                        <Entry
-                            item={{ href: '/you', label: 'Your sign-in', icon: 'lock' }}
-                            look={look}
-                            onChoose={onChoose}
-                        />
-                    </ul>
-                    <Form action="/logout" method="post" className={`mt-1 flex h-10 items-center ${row[look]}`}>
-                        <span className={`min-w-0 flex-1 ${only[look]}`}>
-                            <span className="block truncate text-sm font-medium">{auth.user.name}</span>
-                            <span className="block truncate text-xs text-muted">{auth.user.email}</span>
-                        </span>
-                        <button
-                            type="submit"
-                            title="Log out"
-                            className="flex size-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-paper hover:text-ink"
-                        >
-                            <Icon name="logout" className="size-5" />
-                            <span className="sr-only">Log out</span>
-                        </button>
-                    </Form>
-                </div>
-            )}
+            {auth.user && <Account user={auth.user} look={look} onChoose={onChoose} />}
         </>
     );
 }

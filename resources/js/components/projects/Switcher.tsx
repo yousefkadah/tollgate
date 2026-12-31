@@ -2,6 +2,7 @@ import { Link, router, usePage } from '@inertiajs/react';
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 
 import type { ListedProject } from '../../types';
+import { useAway } from '../away';
 import { Icon } from '../icons';
 import { Dot } from '../overview';
 import { AllMark, ProjectMark } from './Mark';
@@ -17,14 +18,7 @@ export function Switcher({ look }: { look: 'whole' | 'icons' | 'fits' | 'bar' })
     const [open, setOpen] = useState(false);
     const place = useRef<HTMLDivElement>(null);
     const button = useRef<HTMLButtonElement>(null);
-    useEffect(() => {
-        if (!open) return;
-        const away = (event: PointerEvent) => {
-            if (!place.current?.contains(event.target as Node)) setOpen(false);
-        };
-        document.addEventListener('pointerdown', away);
-        return () => document.removeEventListener('pointerdown', away);
-    }, [open]);
+    useAway(open, place, () => setOpen(false));
     if (projects.length < 2) return null;
 
     const elsewhere = projects.filter((one) => one.id !== id).reduce((sum, one) => sum + one.waiting, 0);

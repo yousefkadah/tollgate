@@ -143,8 +143,8 @@ async fn let_in(
         return Ok(redirect!(sessions::create).with(
             "problem",
             format!(
-                "There is an account for {} here already. Log in with its password, then open your name in the menu \
-                 and connect Microsoft there.",
+                "There is an account for {} here already. Log in with its password, then press the three dots beside your \
+                 name in the menu, open Your sign-in and connect Microsoft there.",
                 who.email
             ),
         ));
