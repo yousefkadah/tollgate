@@ -65,7 +65,7 @@ const standing = (claude: Partial<Claude> | null = {}, more: Partial<OwnComputer
 });
 
 const opened = { opened_at: '2026-12-28T10:00:00Z' };
-const title = (at: OwnComputer, team = false) => heading(at, 'Sam', team).title;
+const title = (at: OwnComputer, team = false) => heading(at, 'Sam', { team }).title;
 
 describe('how a run stands with the Claude Code of whoever started it', () => {
     it('is their turn until someone is at work on it', () => {
@@ -88,9 +88,9 @@ describe('how a run stands with the Claude Code of whoever started it', () => {
         expect(title(standing(null, { command: null }))).toBe('Waiting for Sam');
         expect(title(standing(null, { command: null, left_alone: false }))).toBe('At work on Sam’s computer');
         expect(title(standing({}, opened))).toBe('Claude Code isn’t open any more');
-        expect(heading(standing({}, opened), 'Sam', false).text).toContain('Go on here');
-        expect(heading(standing(terminal, opened), 'Sam', false).text).toContain('The same command');
-        expect(heading(standing({ in_terminal: true }, opened), 'Sam', false).text).toContain('The same command');
+        expect(heading(standing({}, opened), 'Sam').text).toContain('Go on here');
+        expect(heading(standing(terminal, opened), 'Sam').text).toContain('The same command');
+        expect(heading(standing({ in_terminal: true }, opened), 'Sam').text).toContain('The same command');
         expect(title(standing({ stopped: stopped('signed_out') }))).toBe(
             'Claude Code isn’t signed in on this computer',
         );
@@ -105,6 +105,34 @@ describe('how a run stands with the Claude Code of whoever started it', () => {
         expect(by([agent([], { title: 'The tests' })])).toBe('One agent is at work on “The tests”');
         expect(by([agent([], { title: 'The page' }), agent([], { title: 'The API' })])).toBe('2 agents are at work');
         expect(by([agent()], true)).toBe('Claude Code is stopping');
+    });
+});
+
+describe('a run that only reports', () => {
+    const says = (at: OwnComputer) => Object.values(heading(at, 'Sam', { reports: true })).join(' ');
+
+    it('never speaks of a change, or of work that is kept', () => {
+        const whys = ['asked', 'share', 'nothing_left', 'too_long', 'refused', 'nothing', 'failed', 'gone'] as const;
+        const every = [
+            standing(),
+            standing({ in_terminal: true }),
+            standing({}, opened),
+            standing({ in_terminal: true }, opened),
+            standing({ at_work: atWork('page', [agent()]) }, opened),
+            standing({ at_work: atWork('page', [agent()], true) }, opened),
+            standing({ at_work: atWork('terminal') }, opened),
+            standing(null, { command: null }),
+            standing(null, { command: null, left_alone: false }),
+            ...whys.map((why) => standing({ stopped: stopped(why) }, opened)),
+        ].map(says);
+        for (const words of every) expect(words).not.toMatch(/ kept|hand the change|change comes|found nothing/);
+        expect(new Set(every).size).toBe(every.length);
+    });
+
+    it('says where the report comes', () => {
+        expect(says(standing({ at_work: atWork('page', [agent()]) }, opened))).toContain('Claude Code reads your code');
+        expect(says(standing({ at_work: atWork('terminal') }, opened))).toContain('report comes here');
+        expect(says(standing({ stopped: stopped('nothing') }, opened))).toContain('without a report');
     });
 });
 

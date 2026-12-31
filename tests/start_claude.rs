@@ -860,6 +860,133 @@ async fn a_terminal_takes_the_run_over_with_what_its_person_said() -> laravel::R
     .await
 }
 
+/// A run whose person wants to know something, and no change.
+fn analyzes(ticket: &str) -> NewRun {
+    NewRun {
+        mode: RunMode::Analyze,
+        ..asked(ticket)
+    }
+}
+
+// Acceptance (V48): a run that only analyzes works with a person's own Claude Code too. It can
+// read and nothing else, and what it says last is the report on the run's page.
+#[laravel::test]
+async fn it_only_reads_and_reports_when_that_is_all_a_run_asks_for() -> laravel::Result<()> {
+    on_its_own(async |place, app, scratch| {
+        let here = here(scratch, rules()).await?;
+        commit(&here.project, &[("CLAUDE.md", "Say it in one line.\n")]);
+        let seen = claude(
+            place,
+            "words 'I look at add first.'; uses Read src/lib.rs; ends 'add subtracts: src/lib.rs, line 1.'",
+        );
+        let run = runs::submit(&here.project, &here.person, analyzes("What is wrong with add?")).await?;
+        let (session, mut program) = press(place, &run, Asked::default()).await?;
+        program.ends();
+
+        let run = reloaded(&run).await?;
+        assert_eq!(run.status, RunStatus::Completed, "{:?} {}", run.failure, program.said());
+        assert_eq!(run.findings.as_deref(), Some("add subtracts: src/lib.rs, line 1."));
+        assert!(run.changes.as_ref().unwrap().is_empty());
+        assert_eq!((run.patch_text(), run.report.is_none()), (None, true));
+        assert_eq!(journaled(&run, "findings").await?.len(), 1);
+        assert_eq!(ClaudeSession::find_or_fail(session.id).await?.stopped, None);
+        assert_eq!(folder(place), 0, "source was left on this computer");
+        app.get(format!("/runs/{}", run.id))
+            .acting_as(&here.person)
+            .await
+            .assert_inertia()
+            .equals("run.findings", "add subtracts: src/lib.rs, line 1.");
+
+        let arguments = noted(&seen, "arguments").pop().unwrap();
+        assert!(arguments.contains("--print\n"), "{arguments}");
+        assert!(arguments.contains("--tools=Read,Grep,Glob\n"), "{arguments}");
+        for not in ["Edit", "Write", "Bash", "acceptEdits"] {
+            assert!(!arguments.contains(not), "it may use {not}: {arguments}");
+        }
+        let told = noted(&seen, "task").pop().unwrap();
+        for wanted in [
+            "What is wrong with add?",
+            "Your last message is the report",
+            "Say it in one line.",
+        ] {
+            assert!(told.contains(wanted), "{told}");
+        }
+        // Nobody asks it for a change, so nothing is said of what one may touch.
+        assert!(
+            !told.contains("Tollgate runs the checks") && !told.contains("protect"),
+            "{told}"
+        );
+        Ok(())
+    })
+    .await
+}
+
+// It may have a file changed all the same: by a hand of its person's, or by a Claude Code that
+// isn't what it says. That is no report, and the next one starts from the source.
+#[laravel::test]
+async fn a_report_beside_a_change_is_not_taken() -> laravel::Result<()> {
+    on_its_own(async |place, _app, scratch| {
+        let here = here(scratch, rules()).await?;
+        let run = runs::submit(&here.project, &here.person, analyzes("What is wrong with add?")).await?;
+        for (work, why) in [
+            (format!("{FIX}; ends 'I fixed add.'"), SessionEnd::Refused),
+            ("ends ''".to_string(), SessionEnd::Nothing),
+        ] {
+            claude(place, &work);
+            let (session, mut program) = press(place, &run, Asked::default()).await?;
+            program.ends();
+            let session = ClaudeSession::find_or_fail(session.id).await?;
+            assert_eq!(session.stopped, Some(why), "{}", program.said());
+            let run = reloaded(&run).await?;
+            assert_eq!((run.status, run.findings), (RunStatus::Running, None));
+        }
+
+        claude(place, "grep -q 'a - b' src/lib.rs && ends 'add subtracts.'");
+        press(place, &run, Asked::default()).await?.1.ends();
+        let run = reloaded(&run).await?;
+        assert_eq!(run.status, RunStatus::Completed, "{:?}", run.failure);
+        assert_eq!(run.findings.as_deref(), Some("add subtracts."));
+        Ok(())
+    })
+    .await
+}
+
+// The command does the same: nobody has to sit beside a Claude Code that only reads.
+#[laravel::test]
+async fn a_terminal_brings_the_report_too() -> laravel::Result<()> {
+    on_its_own(async |place, _app, scratch| {
+        let here = here(scratch, rules()).await?;
+        let run = runs::submit(&here.project, &here.person, analyzes("What is wrong with add?")).await?;
+        let types = || Terminal::types(place, &["tollgate:claude", &run.id.to_string()]);
+        claude(place, "fails 'Not logged in · Please run /login'");
+        let mut terminal = types();
+        terminal.ends();
+        assert!(terminal.said().contains("There is no report."), "{}", terminal.said());
+        assert_eq!(reloaded(&run).await?.status, RunStatus::Running);
+
+        let seen = claude(place, "ends 'add subtracts.'");
+        let mut terminal = types();
+        terminal.ends();
+        let said = terminal.said();
+        let run = reloaded(&run).await?;
+        assert_eq!(run.status, RunStatus::Completed, "{:?} {said}", run.failure);
+        assert_eq!(run.findings.as_deref(), Some("add subtracts."));
+        assert!(
+            said.contains("add subtracts.") && said.contains("The report is ready"),
+            "{said}"
+        );
+        assert!(!said.contains("checks"), "{said}");
+        assert!(
+            noted(&seen, "arguments")
+                .pop()
+                .unwrap()
+                .contains("--tools=Read,Grep,Glob\n")
+        );
+        Ok(())
+    })
+    .await
+}
+
 // What is left of one that was stopped isn't done. Whoever only presses Enter in a terminal goes on
 // with it, and doesn't hand it over.
 #[laravel::test]

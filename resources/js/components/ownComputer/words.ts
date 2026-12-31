@@ -110,8 +110,12 @@ export function stateOf({ claude, opened_at }: OwnComputer): State {
     return opened_at === null ? 'new' : 'left';
 }
 
-/** Who has it, or what its person can do now. `team` says whether the run is one of a team. */
-export function heading(standing: OwnComputer, requester: string, team: boolean): { title: string; text: string } {
+/** Who has it, or what its person can do now: in a run of a `team`, or one that only `reports`. */
+export function heading(
+    standing: OwnComputer,
+    requester: string,
+    { team = false, reports = false }: { team?: boolean; reports?: boolean } = {},
+): { title: string; text: string } {
     const { command, claude } = standing;
     if (command === null) {
         return standing.left_alone
@@ -121,27 +125,34 @@ export function heading(standing: OwnComputer, requester: string, team: boolean)
               }
             : {
                   title: `At work on ${requester}’s computer`,
-                  text: 'Their own Claude Code has it. The change comes here once it is done.',
+                  text: `Their own Claude Code has it. The ${reports ? 'report' : 'change'} comes here once it is done.`,
               };
     }
     const here = startsHere(claude);
     switch (stateOf(standing)) {
         case 'working':
             return claude?.at_work?.stopping
-                ? { title: 'Claude Code is stopping', text: 'What it did so far is kept.' }
+                ? { title: 'Claude Code is stopping', text: soFarIt(reports) }
                 : {
-                      title: atWork(claude?.at_work?.agents ?? []),
-                      text: 'You can close this page. It goes on without it.',
+                      title: atWork(claude?.at_work?.agents ?? [], reports),
+                      text: reports
+                          ? 'Its report comes here once it is done. You can close this page meanwhile.'
+                          : 'You can close this page. It goes on without it.',
                   };
         case 'terminal':
-            return {
-                title: 'Claude Code is open in your terminal',
-                text: 'Leave it with /exit once it is done, and hand the change over there.',
-            };
+            return reports
+                ? {
+                      title: 'Claude Code reads your code, started in your terminal',
+                      text: 'It needs nothing from you. Its report comes here once it is done.',
+                  }
+                : {
+                      title: 'Claude Code is open in your terminal',
+                      text: 'Leave it with /exit once it is done, and hand the change over there.',
+                  };
         case 'stopped':
-            return whyItStopped(claude!.stopped!);
+            return whyItStopped(claude!.stopped!, reports);
         case 'left':
-            return closed(here);
+            return closed(here, reports);
         case 'new':
             return {
                 title: here
@@ -152,17 +163,23 @@ export function heading(standing: OwnComputer, requester: string, team: boolean)
     }
 }
 
+/** What there is of its work so far. One that only `reports` leaves nothing behind before it is done. */
+const soFarIt = (reports: boolean) => (reports ? 'There is no report yet.' : 'What it did so far is kept.');
+
 /** It was open, and nobody has it now. `here` says whether it goes on from this page. */
-export const closed = (here: boolean) => ({
+export const closed = (here: boolean, reports = false) => ({
     title: 'Claude Code isn’t open any more',
-    text: here
-        ? 'What it did is kept. Go on here, or in a terminal.'
-        : 'What it did is kept. The same command goes on where it was.',
+    text: reports
+        ? `There is no report yet. ${here ? 'Start it again here, or in a terminal.' : 'The same command starts it again.'}`
+        : here
+          ? 'What it did is kept. Go on here, or in a terminal.'
+          : 'What it did is kept. The same command goes on where it was.',
 });
 
 /** What they all do, as a title. */
-export function atWork(agents: Working[]): string {
+export function atWork(agents: Working[], reports = false): string {
     if (agents.length === 0) return 'Claude Code is starting';
+    if (reports) return 'Claude Code reads your code';
     if (agents.some((agent) => agent.plans)) return 'Claude Code plans who does what';
     if (agents.length > 1) return `${agents.length} agents are at work`;
     const [only] = agents;
@@ -220,17 +237,18 @@ export function soFar({ read, changed }: Working): string | null {
 export const kept = (count: number) => `${files(count)} changed so far`;
 
 /** Why it stopped and what to do about it. */
-export function whyItStopped({ why, title, detail, said }: Stopped): { title: string; text: string } {
+export function whyItStopped({ why, title, detail, said }: Stopped, reports = false): { title: string; text: string } {
     const it = title ? `“${title}”` : 'Claude Code';
+    const kept = reports ? 'There is no report yet.' : 'What it did is kept.';
     switch (why) {
         case 'asked':
-            return { title: 'You stopped Claude Code', text: 'What it did so far is kept.' };
+            return { title: 'You stopped Claude Code', text: soFarIt(reports) };
         case 'share':
-            return { title: 'Claude Code stopped at your share of the plan', text: detail ?? 'What it did is kept.' };
+            return { title: 'Claude Code stopped at your share of the plan', text: detail ?? kept };
         case 'nothing_left':
             return {
                 title: 'Your Claude plan has nothing left for now',
-                text: 'What it did is kept. Go on once the plan resets.',
+                text: `${kept} ${reports ? 'Start it again' : 'Go on'} once the plan resets.`,
             };
         case 'signed_out':
             return {
@@ -240,14 +258,26 @@ export function whyItStopped({ why, title, detail, said }: Stopped): { title: st
         case 'too_long':
             return {
                 title: `${it} took longer than an agent may`,
-                text: 'What it did is kept. It may need a smaller task, or a hint.',
+                text: `${kept} It may need a smaller task, or a hint.`,
             };
         case 'refused':
+            if (reports) {
+                return {
+                    title: 'Files changed in a run that only reads',
+                    text: 'So its report doesn’t count. Start it again, and the files are put back first.',
+                };
+            }
             return {
                 title: `Your rules refuse what ${it} changed`,
                 text: 'Go on, and it is told why. Files your rules keep from it are put back first.',
             };
         case 'nothing':
+            if (reports) {
+                return {
+                    title: 'Claude Code ended without a report',
+                    text: 'Tell it more about what you want to know, and start it again.',
+                };
+            }
             return {
                 title: said
                     ? 'Claude Code has a question, or found nothing to change'
@@ -259,12 +289,12 @@ export function whyItStopped({ why, title, detail, said }: Stopped): { title: st
         case 'failed':
             return {
                 title: `${it} stopped with an error`,
-                text: detail ?? 'What it did is kept. Going on often helps.',
+                text: detail ?? `${kept} ${reports ? 'Starting it again' : 'Going on'} often helps.`,
             };
         case 'gone':
             return {
                 title: 'Claude Code ended without a word',
-                text: 'This computer was switched off, or something ended it. What it did is kept.',
+                text: `This computer was switched off, or something ended it. ${kept}`,
             };
     }
 }

@@ -9,6 +9,7 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use app::actions::claude_sessions::Stop;
 use app::actions::own_computer::Next;
 use app::actions::runs::{self, NewRun};
 use app::actions::{lessons, own_computer, scorecards};
@@ -16,8 +17,8 @@ use app::config::tollgate::Tollgate;
 use app::models::{
     AgentRun, AutomaticDocument, ByItself, ChannelKind, ClaudeAccount, Integration, JobKind, JobStatus, Lesson,
     ModelProvider, ModelRoute, NotificationChannel, NotificationEvent, Organization, Project, Provider, Role,
-    RuleDocument, RuleLevel, RuleSet, RuleStatus, RuleVersion, RunEvent, RunMode, RunStatus, User, Worker, WorkerJob,
-    WorkerLocation,
+    RuleDocument, RuleLevel, RuleSet, RuleStatus, RuleVersion, RunEvent, RunMode, RunStatus, SessionEnd, User, Worker,
+    WorkerJob, WorkerLocation,
 };
 use app::notifications::{Notice, Person, PlanNotice};
 use app::workers::coordinator;
@@ -441,11 +442,13 @@ async fn a_run_needs_rules_that_let_people_leave_the_sandbox(app: Application) -
         page.assert_inertia().prop("ownComputer"),
         Some(&json!([open.project.id]))
     );
-    let analyze = NewRun {
+    // One that only reports reads the code outside the sandbox like any other.
+    let analyze = || NewRun {
         mode: RunMode::Analyze,
         ..asked()
     };
-    assert!(refused(&open, analyze).await.contains("hands back a change"));
+    assert_eq!(refused(&silent, analyze()).await, refused(&silent, asked()).await);
+    runs::submit(&open.project, &open.person, analyze()).await?;
 
     // How sensitive the code may be holds here too.
     let capped = place(
@@ -516,6 +519,74 @@ async fn the_control_plane_refuses_what_the_rules_do(app: Application) -> larave
     let run = handed.run().await?;
     assert_eq!(run.status, RunStatus::Rejected);
     assert!(run.failure.unwrap().contains("tests/add.rs"));
+    Ok(())
+}
+
+// Whoever hands a change over with a report gets neither: the control plane looks itself.
+#[laravel::test(app = local_app)]
+async fn a_report_never_brings_a_change_along(_app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let place = place(&mut scratch, rules()).await?;
+    let analyze = NewRun {
+        mode: RunMode::Analyze,
+        ..asked()
+    };
+    let run = runs::submit(&place.project, &place.person, analyze).await?;
+    let session = own_computer::open(run.id, "test").await?;
+    fs::write(session.folder.join("src/lib.rs"), "// gone\n").unwrap();
+    let made = session.made().await?;
+    assert!(!made.inspection.report.passed());
+    let exit = tollgate_core::sandbox::Exit::Code(0);
+    let said = Some("All is well.".to_string());
+    let handed = session.hand_over(made, exit, std::time::Duration::ZERO, said).await?;
+    let run = handed.run().await?;
+    assert_eq!(run.status, RunStatus::Rejected);
+    assert!(
+        run.failure.as_ref().unwrap().contains("src/lib.rs"),
+        "{:?}",
+        run.failure
+    );
+    assert_eq!(run.patch_text(), None);
+    Ok(())
+}
+
+// A run that only reads leaves nothing to go on from, and nobody is told that it did.
+#[laravel::test]
+async fn a_message_about_a_report_that_didnt_come_promises_no_work(_app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let place = place(&mut scratch, rules()).await?;
+    let notifications = notification::fake();
+    let ends = [
+        SessionEnd::Failed,
+        SessionEnd::TooLong,
+        SessionEnd::Nothing,
+        SessionEnd::Refused,
+    ];
+    for (mode, reports) in [(RunMode::Analyze, true), (RunMode::Assist, false)] {
+        let run = runs::submit(&place.project, &place.person, NewRun { mode, ..asked() }).await?;
+        for why in ends {
+            let stop = Stop {
+                why,
+                title: None,
+                detail: None,
+                said: None,
+                changed: Vec::new(),
+            };
+            app::actions::notifications::claude_stopped(&run, &stop).await;
+        }
+        let sent = notifications.sent::<Notice>();
+        let told: Vec<&str> = sent
+            .iter()
+            .map(|sent| sent.notification())
+            .filter(|notice| notice.url == runs::run_url(run.id))
+            .map(|notice| notice.needed.as_str())
+            .collect();
+        assert_eq!(told.len(), ends.len());
+        for needed in told {
+            assert_eq!(needed.contains("report"), reports, "{needed}");
+            assert!(!(reports && needed.contains("is kept")), "{needed}");
+        }
+    }
     Ok(())
 }
 

@@ -3,7 +3,7 @@ use laravel::validation::invalid;
 
 use crate::actions::claude_sessions::{self, Asked};
 use crate::actions::runs as stages;
-use crate::models::{AgentRun, AgentRunPolicy, User};
+use crate::models::{AgentRun, AgentRunPolicy, RunMode, User};
 
 #[laravel::input]
 #[validate(authorize(AgentRunPolicy::view, route))]
@@ -48,12 +48,16 @@ pub(super) async fn go_on(status: String, run: AgentRun, before: u64, user: User
     })
 }
 
-/// Stops it. What it did so far stays in the run's folder.
+/// Stops it. What it changed so far stays in the run's folder.
 pub async fn destroy(Authenticated(user): Authenticated<User>, agent_run: AgentRun) -> laravel::Result<Redirect> {
     user.authorize(AgentRunPolicy::view, &agent_run).await?;
     let run = claude_sessions::whole(&agent_run).await?;
     if let Err(why) = claude_sessions::stop(&run, &user).await? {
         invalid!(claude => why);
     }
-    Ok(Redirect::back().with("status", "Claude Code stopped. What it did is kept."))
+    let status = match run.mode {
+        RunMode::Analyze => "Claude Code stopped. There is no report yet.",
+        RunMode::Assist | RunMode::Build => "Claude Code stopped. What it did is kept.",
+    };
+    Ok(Redirect::back().with("status", status))
 }

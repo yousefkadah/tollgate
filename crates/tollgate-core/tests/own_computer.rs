@@ -2,7 +2,6 @@
 //! and it stops at the share of their plan the person set.
 
 use tollgate_core::own_computer::{Level, PlanUse, Refusal, Window, allowed, may_run, may_start, share_reached};
-use tollgate_core::rules::Mode;
 
 const NOW: u64 = 1_800_000_000;
 
@@ -29,12 +28,10 @@ fn a_level_that_names_sandboxes_or_models_is_not_loosened_by_another() {
 }
 
 #[test]
-fn a_run_must_be_allowed_and_have_a_change_to_hand_back() {
-    assert_eq!(may_run(true, Mode::Build), Ok(()));
-    assert_eq!(may_run(true, Mode::Assist), Ok(()));
-    assert_eq!(may_run(true, Mode::Analyze), Err(Refusal::NothingToHandBack));
-    assert_eq!(may_run(false, Mode::Build), Err(Refusal::NotAllowed));
-    assert_eq!(may_run(false, Mode::Analyze), Err(Refusal::NotAllowed));
+fn a_run_must_be_allowed_whatever_comes_back_from_it() {
+    assert_eq!(may_run(true), Ok(()));
+    // One that only reports reads the code outside the sandbox like any other.
+    assert_eq!(may_run(false), Err(Refusal::NotAllowed));
 }
 
 // A button on a page starts the Claude Code of whoever is signed in to this computer.

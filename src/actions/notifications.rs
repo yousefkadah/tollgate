@@ -11,7 +11,7 @@ use crate::actions::claude_sessions::Stop;
 use crate::actions::runs;
 use crate::models::{
     AgentRun, ByItself, Improvement, Membership, NotificationChannel, NotificationEvent, Organization, Project,
-    Reached, Role, RuleLevel, RuleSet, RuleVersion, RunStatus, SessionEnd, User, resets_in,
+    Reached, Role, RuleLevel, RuleSet, RuleVersion, RunMode, RunStatus, SessionEnd, User, resets_in,
 };
 use crate::notifications::{Notice, Person, PlanNotice, Subject};
 use crate::support::artifacts::StoredAssessment;
@@ -72,11 +72,24 @@ pub async fn person_wanted(run: &AgentRun) {
 /// The Claude Code that a run's person started from its page stopped before its work was done:
 /// tell them why, and what they can do.
 pub async fn claude_stopped(run: &AgentRun, stop: &Stop) {
+    let reports = run.mode == RunMode::Analyze;
     let why = match stop.why {
         SessionEnd::SignedOut => {
             "it isn’t signed in on your computer. Open a terminal, start claude, type /login, and go on on the run's page"
         }
         SessionEnd::NothingLeft => "your Claude plan has nothing left for now. Go on on the run's page once it resets",
+        SessionEnd::Refused if reports => {
+            "files changed in a run that only reads, so its report doesn’t count. Start it again on the run's page"
+        }
+        SessionEnd::Nothing if reports => {
+            "it ended without a report. Tell it more on the run's page, and start it again"
+        }
+        SessionEnd::TooLong if reports => {
+            "it took longer than an agent may, and there is no report yet. Start it again on the run's page, with a smaller task"
+        }
+        _ if reports => {
+            "something went wrong, and there is no report yet. Open the run to see what, and start it again"
+        }
         SessionEnd::Refused => {
             "your rules refuse what it changed. Open the run to see why, and let it go on without that"
         }

@@ -23,6 +23,25 @@ describe('what an agent at work is said to do', () => {
     });
 });
 
+describe('a run that only reports', () => {
+    const ends = (mode: 'analyze' | 'assist', findings: string | null) => {
+        const steps = stepsTo('completed', 'done', ['sealed', 'agent', 'scope', 'completed']);
+        return tell(
+            steps.find(({ key }) => key === 'completed')!,
+            told({ run: { mode, findings }, steps }),
+            null,
+        );
+    };
+
+    it('leads to its report', () => {
+        const { title, action } = ends('analyze', 'The link to the shop leads nowhere.');
+        expect(title).toBe('The report is ready');
+        expect((action as { props: { href: string } }).props.href).toBe('#report');
+        expect(ends('analyze', null).action).toBeUndefined();
+        expect(ends('assist', null).action).toBeUndefined();
+    });
+});
+
 describe('what a run on someone’s own computer says it needs', () => {
     const says = (ownComputer: Told['ownComputer'], more: Partial<Told> = {}) => {
         const steps = stepsTo('agent', 'current');

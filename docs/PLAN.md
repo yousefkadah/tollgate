@@ -1133,6 +1133,27 @@ Acceptance tests:
 - [x] Only someone alone whose rules allow it can start it, and no API token (`tests/preparations.rs`)
 - [x] The form leads to what is prepared already, and doesn't guess where it can't know (`tests/preparations.rs`)
 
+### V48 Your own Claude Code can only look
+
+The owner wanted a report about a page before any change to it, with their own Claude Code, and Tollgate refused that (0131). On the way there they had to type a branch that Tollgate knew, and an open page hadn't noticed an update.
+
+- [x] Claude Code on the person's own computer takes runs in analyze mode: it can only read, and what it says last is the report
+- [x] The report stands high on the run's page, and the road leads to it
+- [x] **Start from** is filled in with the project's branch
+- [x] An open page loads itself again after an update, and asks first if something was typed there
+- [ ] Tried with the real Claude Code
+- [ ] A message when a report is ready
+- [ ] One press makes a task of something a report found
+- [ ] A release with V48
+
+Acceptance tests:
+
+- [x] It gets tools that read and nothing else, its last words are the report, and the page, a terminal and the messages say so (`tests/start_claude.rs`, `tests/own_computer.rs`, `resources/js/components/ownComputer/words.test.ts`)
+- [x] A report beside a change is refused, on the page and at the hand-over (`tests/start_claude.rs`, `tests/own_computer.rs`)
+- [x] The rules must allow it as for any run on one's own computer (`crates/tollgate-core/tests/own_computer.rs`, `tests/own_computer.rs`)
+- [x] The form names the branch of the project that is chosen (`resources/js/components/task/StartRun.test.tsx`)
+- [x] A page loads a new version once, never over what someone typed, and never without an end (`resources/js/components/newVersion.test.ts`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

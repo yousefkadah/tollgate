@@ -1,5 +1,6 @@
-//! `tollgate:claude` for a task that a team of agents shares: one command has Claude Code
-//! plan, asks about the plan, and then works on the parts of each step at the same time.
+//! `tollgate:claude` where nobody has to sit beside Claude Code. For a task that a team of agents
+//! shares, one command has it plan, asks about the plan, and then works on the parts of each step
+//! at the same time. For a run that only analyzes, it reads the code and hands its report in.
 
 use std::time::{Duration, Instant};
 
@@ -14,7 +15,7 @@ use crate::actions::claude_sessions::told;
 use crate::actions::own_computer::{self, Decided, Session, Turn};
 use crate::actions::unattended::{Agents, Board, Came, Ended, For, Next};
 use crate::actions::{runs, teams};
-use crate::models::{AgentRun, TeamPlan, User};
+use crate::models::{AgentRun, RunMode, TeamPlan, User};
 use crate::support::heap;
 
 /// How long to stay while Tollgate is busy and no agent has anything to do.
@@ -27,7 +28,7 @@ enum Retry {
     GiveUp,
 }
 
-/// Works on the run `id` with its team until its agents are done, or its person leaves it.
+/// Works on the run `id`, with its team if it has one, until all is done or its person leaves it.
 pub(super) async fn take_on(console: &mut Console, id: u64, version: &str) -> laravel::Result<u8> {
     let mut waited: Option<Instant> = None;
     let mut proof = Proving::default();
@@ -49,8 +50,12 @@ pub(super) async fn take_on(console: &mut Console, id: u64, version: &str) -> la
         let board = Board::default();
         let left = match turn {
             Turn::Lead => {
-                let planning = heap(|| plan(console, &run, version, &mut proof, &board));
+                let planning = heap(|| read(console, &run, For::Plan, version, &mut proof, &board));
                 told(id, &board, planning).await?
+            }
+            Turn::Work(_) if run.mode == RunMode::Analyze => {
+                let reading = heap(|| read(console, &run, For::Report, version, &mut proof, &board));
+                told(id, &board, reading).await?
             }
             Turn::Decide(team) => heap(|| decide(console, &run, *team)).await?,
             Turn::Work(parts) => {
@@ -87,10 +92,11 @@ async fn open(console: &mut Console, run: &AgentRun, version: &str) -> laravel::
     }
 }
 
-/// Has Claude Code read the code and split the task.
-async fn plan(
+/// Has Claude Code read the code, to split the task or to report what it found.
+async fn read(
     console: &mut Console,
     run: &AgentRun,
+    what: For,
     version: &str,
     proof: &mut Proving,
     board: &Board,
@@ -104,30 +110,46 @@ async fn plan(
         session.project.name,
         run.ticket.lines().next().unwrap_or_default()
     ));
-    console.info("Claude Code reads the code and plans who does what. It changes nothing. This takes a few minutes.");
+    let reports = what == For::Report;
+    console.info(match reports {
+        true => "Claude Code reads the code and reports what it finds. It changes nothing. This takes a few minutes.",
+        false => "Claude Code reads the code and plans who does what. It changes nothing. This takes a few minutes.",
+    });
     let mut agents = Agents::on(run, board.clone());
     let withheld = own_computer::withheld().await?;
-    agents.start(session, None, For::Plan, &withheld).await?;
-    let lead = loop {
+    agents.start(session, None, what, &withheld).await?;
+    let reader = loop {
         match agents.next().await? {
-            Next::Ended(lead) => break *lead,
+            Next::Ended(reader) => break *reader,
             Next::Still => {}
             Next::Over | Next::Nobody => return Ok(None),
         }
     };
-    match lead.came {
+    let missing = if reports {
+        "There is no report."
+    } else {
+        "There is no plan."
+    };
+    match reader.came {
+        Came::Done(_) if reports && reader.words.is_none() => {
+            console.error(format!("{missing} Claude Code ended without a word."));
+            retry(console, run).await
+        }
         // It could only read, so there is nothing the rules refuse.
         Came::Done(made) | Came::Refused(made) => {
-            let handed = lead
+            if reports {
+                quote(console, reader.words.as_deref());
+            }
+            let handed = reader
                 .session
-                .hand_over(made, Exit::Code(0), lead.worked, lead.words)
+                .hand_over(made, Exit::Code(0), reader.worked, reader.words)
                 .await?;
             handing_over::wait(console, handed, version, proof).await?;
             Ok(None)
         }
         Came::Stopped(why) => {
-            console.error(format!("There is no plan. {}", why.says()));
-            quote(console, lead.words.as_deref());
+            console.error(format!("{missing} {}", why.says()));
+            quote(console, reader.words.as_deref());
             retry(console, run).await
         }
     }

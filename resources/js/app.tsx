@@ -3,6 +3,7 @@ import { createInertiaApp, router } from '@inertiajs/react';
 
 import { begin, watchPresses } from './components/busy';
 import { introduce } from './components/integrations/known';
+import { watchForNewVersion } from './components/newVersion';
 
 void createInertiaApp({
     serverHead: true,
@@ -23,6 +24,7 @@ void createInertiaApp({
 if (typeof document !== 'undefined') {
     const working = new Map<string, () => void>();
     watchPresses();
+    watchForNewVersion(router);
     // It isn't there before someone signs in.
     router.on('beforeUpdate', ({ detail: { page } }) => introduce(page.props.own_system));
     router.on('start', ({ detail: { visit } }) => {

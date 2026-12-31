@@ -4,6 +4,11 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 ## Not released yet
 
+**Starting a run**
+
+- **Your own Claude Code can only look at something.** Choose **Analyze** with **Claude Code on your computer**. It reads the code by itself, can change nothing and run nothing, and its report comes to the run's page. Before, only an agent with an API key could do that. If any file changed all the same, Tollgate refuses the report.
+- **Start from is filled in.** It shows the project's own branch, such as `develop`, and follows when you choose another project.
+
 **Adding a project**
 
 - **You don't have to guess how a project is checked.** When you add one, press **Let Claude fill this in**. Your own Claude Code reads the code, its packages and its CI workflow, and writes down the checks, the image they run in and what no agent may touch. Tollgate then builds the image, runs the checks, and runs them again with the code broken. What fails goes back to Claude Code, up to three times. You see each step on the Projects page, can stop it, and nothing is added until you read it and say so. It works for a folder and for a repository on GitHub or another code host that you connected. It needs no terminal. [The guide](docs/GUIDE.md#let-your-claude-code-prepare-your-projects) has more.
@@ -25,6 +30,7 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 **Fixed**
 
+- **A page that was open during an update goes on.** It used to stand still after it, and showed what was true before without a word. Now it loads itself again. If you typed something there, it asks you first.
 - **One press on Connect starts one sign-in.** The button worked again before the service's page was there. A second press started another sign-in, and the service could then refuse the first.
 - **A connection isn't lost any more when you leave the page at the wrong moment.** Many services give Tollgate a new key every few hours and end the old one. If you closed the page or pressed something else right then, the new key could get lost, and you had to connect the service again. The same went for a ChatGPT sign-in.
 

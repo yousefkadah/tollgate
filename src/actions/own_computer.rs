@@ -5,7 +5,8 @@
 //! the run's page does the same without a terminal (`claude_sessions`). Tollgate never reads,
 //! keeps or passes on their sign-in, and their Claude Code gets none of Tollgate's own secrets.
 //! What comes back is worth no more than a worker's answer: the control plane rebuilds it on
-//! its own seal, checks its scope and verifies it.
+//! its own seal, checks its scope and verifies it. From a run that only analyzes comes what
+//! Claude Code said last, and no change.
 //!
 //! While it runs in a terminal, Claude Code's status line says how much of the person's five
 //! hours and week is used. Its hooks stop it once either reaches the share the person set. Both
@@ -42,8 +43,8 @@ use crate::actions::rules::Rules;
 use crate::actions::runs::{self, AgentRan, RunDirs};
 use crate::actions::{claude_sessions, guides, harness, journal, lessons, notifications, proofs, rules, teams};
 use crate::models::{
-    AgentRun, ByItself, ClaudeAccount, JobKind, JobStatus, ModelRoute, Project, RunStatus, Study, TeamPlan, User,
-    WorkerJob, resets_in,
+    AgentRun, ByItself, ClaudeAccount, JobKind, JobStatus, ModelRoute, Project, RunMode, RunStatus, Study, TeamPlan,
+    User, WorkerJob, resets_in,
 };
 use crate::support::artifacts::exit_code;
 use crate::support::{apart, program_here, programs};
@@ -413,7 +414,8 @@ async fn open_for(run_id: u64, claude_version: &str, alone: bool) -> laravel::Re
     let project = Project::find_or_fail(run.project_id).await?;
     let notes = claude_sessions::notes(&claude_sessions::whole(&run).await?).await?;
     let root = own_dir()?.join(folder_name(&run)?);
-    let unattended = alone || teams::unattended(&run).await?;
+    // Nobody has to sit beside one that only reads.
+    let unattended = alone || run.mode == RunMode::Analyze || teams::unattended(&run).await?;
     let instructions = match unattended {
         true => harness::handed(&run).await?,
         false => Handed::default(),
@@ -682,17 +684,31 @@ impl Session {
     /// starts without the settings, hooks and servers that are in the folder, is handed the
     /// project's instructions with its task, and prints what it does.
     pub fn working(&self, withheld: &BTreeSet<String>) -> laravel::Result<Command> {
-        // What stopped one in a terminal says nothing about this one, which prints what it uses.
-        for old in [TALKED, STOP_TOOL, STOP_PROMPT] {
-            put(&self.control.join(old), None)?;
-        }
-        put(&self.control.join(ALONE), Some(""))?;
+        self.begins_alone()?;
         let mut command = Command::new(runs::settings().claude);
         command
             .args(EDITS_ONLY)
             .arg("--settings")
             .arg(self.control.join("settings.json"));
         self.says_what_it_does(command, &self.control.join("task.md"), withheld)
+    }
+
+    /// Claude Code for a run that only reports, in the run's folder, where it can only read. It
+    /// answers with the report, and prints what it does.
+    pub fn reporting(&self, withheld: &BTreeSet<String>) -> laravel::Result<Command> {
+        self.begins_alone()?;
+        let mut command = Command::new(runs::settings().claude);
+        command.args(guides::READ_ONLY);
+        self.says_what_it_does(command, &self.control.join("task.md"), withheld)
+    }
+
+    /// Notes that one works here by itself from now on.
+    fn begins_alone(&self) -> laravel::Result<()> {
+        // What stopped one in a terminal says nothing about this one, which prints what it uses.
+        for old in [TALKED, STOP_TOOL, STOP_PROMPT] {
+            put(&self.control.join(old), None)?;
+        }
+        put(&self.control.join(ALONE), Some(""))
     }
 
     fn says_what_it_does(
@@ -1259,7 +1275,11 @@ fn named(paths: &[&str]) -> String {
 /// What Claude Code is told before the task. The task never starts with the ticket's own words,
 /// so a ticket can't pass for a command or an option.
 fn head(run: &AgentRun, project: &Project, read_only: &[String], unattended: bool) -> String {
+    let reports = run.mode == RunMode::Analyze;
     let then = match unattended {
+        _ if reports => {
+            "Nobody is here to answer, so decide what you must and go on until it is done. You can read files, and change and run nothing. Your last message is the report: whoever asked reads that and nothing you say before it, so put into it all you found, with the file and line of each point. Lay it out with titles and lists, not with tables."
+        }
         true => {
             "Nobody is here to answer, so decide what you must and go on until it is done. You can read and edit files and run nothing: Tollgate runs the checks."
         }
@@ -1269,7 +1289,7 @@ fn head(run: &AgentRun, project: &Project, read_only: &[String], unattended: boo
         "This is Tollgate run {} on {}. Do the task below in this folder, which holds a copy of the source without its Git history. {then}\n",
         run.id, project.name
     );
-    if !read_only.is_empty() {
+    if !read_only.is_empty() && !reports {
         let paths: Vec<&str> = read_only.iter().map(String::as_str).collect();
         // What is closed to one agent of several may be another's to change.
         let closed = match run.is_part() {

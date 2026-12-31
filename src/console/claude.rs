@@ -12,7 +12,7 @@ use super::{claude_start, claude_team, guide, handing_over, security, take_home}
 use crate::actions::claude_sessions::{self, Who};
 use crate::actions::own_computer::{self, Held, Made, Next, Session, ended};
 use crate::actions::runs;
-use crate::models::{AgentRun, ByItself, CodeHost, Project, RunStatus, User};
+use crate::models::{AgentRun, ByItself, CodeHost, Project, RunMode, RunStatus, User};
 use crate::support::heap;
 
 /// How often a session reads what Claude Code reported.
@@ -20,7 +20,8 @@ pub(super) const PULSE: Duration = Duration::from_millis(250);
 
 /// Run Claude Code on this computer, signed in as yourself, for a run that waits for you. If
 /// none does, it asks what to do and starts one. When you leave Claude Code, Tollgate takes
-/// the change and checks it like any other.
+/// the change and checks it like any other. For a run that only analyzes, Claude Code reads the
+/// code by itself and hands its report in.
 #[command("tollgate:claude")]
 pub async fn claude(
     /// The run's ID. Without one, the run that waits for you, or a choice if several do.
@@ -60,7 +61,9 @@ pub async fn claude(
     }
     loop {
         let code = match AgentRun::find(id).await? {
-            Some(run) if run.has_parts() => heap(|| claude_team::take_on(console, id, &version)).await?,
+            Some(run) if run.has_parts() || run.mode == RunMode::Analyze => {
+                heap(|| claude_team::take_on(console, id, &version)).await?
+            }
             _ => heap(|| take_on(console, id, &version)).await?,
         };
         let Some(next) = own_computer::next_attempt(id).await? else {
@@ -355,7 +358,10 @@ pub(super) fn report(console: &mut Console, run: &AgentRun) -> u8 {
             0
         }
         RunStatus::Completed => {
-            console.success(format!("The checks passed: {url}"));
+            console.success(match run.mode {
+                RunMode::Analyze => format!("The report is ready. Read all of it: {url}"),
+                RunMode::Assist | RunMode::Build => format!("The checks passed: {url}"),
+            });
             0
         }
         status if runs::is_finished(status) => {

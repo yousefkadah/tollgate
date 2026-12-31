@@ -51,7 +51,8 @@ export function OnTheirComputer({
 }) {
     const { claude, command } = standing;
     const state = stateOf(standing);
-    const { title, text } = heading(standing, requester, team?.led ?? false);
+    const reports = run.mode === 'analyze';
+    const { title, text } = heading(standing, requester, { team: team?.led ?? false, reports });
     const open = state === 'working' || state === 'terminal';
     const stopped = state === 'stopped' ? (claude?.stopped ?? null) : null;
     const since = claude?.at_work?.since;
@@ -103,7 +104,9 @@ export function OnTheirComputer({
                     {yours && state === 'new' && <WhyItIsHere run={run} />}
                     {stopped && <WhatItLeft stopped={stopped} />}
                     {here && ask}
-                    {yours && <InTerminal command={command} state={state} team={team} instead={here} />}
+                    {yours && (
+                        <InTerminal command={command} state={state} team={team} reports={reports} instead={here} />
+                    )}
                     {!here && ask && <Folded says="Let it work by itself instead">{ask}</Folded>}
                     {yours && claude?.why_not && !open && (
                         <p className="text-xs break-words text-muted">
@@ -234,13 +237,15 @@ function Ask({
     const [afresh, setAfresh] = useState(false);
     const { notes } = claude;
     const again = state !== 'new';
+    // It leaves nothing to go on from, so it starts from the task each time.
+    const reports = run.mode === 'analyze';
     const used = week?.used_percent ?? null;
     const limit = week?.limit_percent ?? null;
     return (
         <Form action={`/runs/${run.id}/claude`} method="post" options={{ preserveScroll: true }}>
             {({ errors, processing }) => (
                 <>
-                    {!again && <WhatItMayDo claude={claude} team={team} />}
+                    {!again && <WhatItMayDo claude={claude} team={team} reports={reports} />}
                     {notes.length > 0 && (
                         <div className="mb-4 text-sm">
                             <p className="font-medium">You told it already</p>
@@ -277,9 +282,15 @@ function Ask({
                     <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
                         <button type="submit" disabled={processing} className={`${primary} grow @md:grow-0`}>
                             <Icon name={afresh ? 'retry' : 'runs'} />
-                            {afresh ? 'Throw it away and start over' : again ? 'Go on' : 'Start Claude Code'}
+                            {afresh
+                                ? 'Throw it away and start over'
+                                : again && !reports
+                                  ? 'Go on'
+                                  : again
+                                    ? 'Start it again'
+                                    : 'Start Claude Code'}
                         </button>
-                        {again && (
+                        {again && !reports && (
                             <button
                                 type="button"
                                 disabled={processing}
@@ -308,21 +319,29 @@ function Ask({
 }
 
 /** What pressing the button lets happen, before anyone does. */
-function WhatItMayDo({ claude, team }: { claude: Claude; team: Team | null }) {
+function WhatItMayDo({ claude, team, reports }: { claude: Claude; team: Team | null; reports: boolean }) {
     const told = instructed(claude, team !== null);
-    const facts: { icon: IconName; says: string }[] = [
-        {
-            icon: 'edit',
-            says: !team
-                ? 'It reads and changes files, in its own copy of your project.'
-                : team.led
-                  ? `One agent plans who does what${team.see_first ? ', and you read the plan' : ''}. Then several work at the same time, each in its own copy.`
-                  : 'One agent writes the tests first. Then another writes the code. Each has its own copy of your project.',
-        },
-        ...(told ? [{ icon: 'megaphone' as const, says: told }] : []),
-        { icon: 'blocked', says: 'It can’t run commands. Tollgate runs your checks once it is done.' },
-        { icon: 'check', says: 'You see the change before it goes anywhere.' },
-    ];
+    const instructions = told ? [{ icon: 'megaphone' as const, says: told }] : [];
+    const facts: { icon: IconName; says: string }[] = reports
+        ? [
+              { icon: 'analyze', says: 'It reads files, in its own copy of your project.' },
+              ...instructions,
+              { icon: 'blocked', says: 'It can’t change files or run commands.' },
+              { icon: 'check', says: 'Its report comes to this page.' },
+          ]
+        : [
+              {
+                  icon: 'edit',
+                  says: !team
+                      ? 'It reads and changes files, in its own copy of your project.'
+                      : team.led
+                        ? `One agent plans who does what${team.see_first ? ', and you read the plan' : ''}. Then several work at the same time, each in its own copy.`
+                        : 'One agent writes the tests first. Then another writes the code. Each has its own copy of your project.',
+              },
+              ...instructions,
+              { icon: 'blocked', says: 'It can’t run commands. Tollgate runs your checks once it is done.' },
+              { icon: 'check', says: 'You see the change before it goes anywhere.' },
+          ];
     return (
         <ul className="mb-5 space-y-2 text-sm">
             {facts.map(({ icon, says }) => (
@@ -340,29 +359,38 @@ function InTerminal({
     command,
     state,
     team,
+    reports,
     instead,
 }: {
     command: string;
     state: State;
     team: Team | null;
+    reports: boolean;
     instead: boolean;
 }) {
     const shown = (
         <>
             <CommandBox command={command} />
             <p className="mt-2 text-xs text-muted">
-                {team && !team.led
-                    ? 'First Claude Code writes the tests by itself, where it can read and edit files in its own copy and can run nothing. Then it opens for you, and you write the code with it. It asks whether you trust the folder, which is a copy of your project outside Tollgate’s sandbox, so read what it asks to do before you allow it.'
-                    : team
-                      ? 'One command does it all: it plans, shows you the plan, and runs the agents at the same time. The agents can read and edit files in their own copy, and can run nothing. Stopped halfway? The same command goes on where it was.'
-                      : state === 'new'
-                        ? 'You talk with it while it works, and leave with /exit when it is done. Claude Code first asks whether you trust the folder, which is a copy of your project. It runs outside Tollgate’s sandbox, so read what it asks to do before you allow it.'
-                        : 'Closed the terminal? Your work is kept. The same command hands it over, or goes on where you were.'}
+                {reports
+                    ? 'Claude Code reads the code by itself there, and changes nothing. Its report comes to this page.'
+                    : team && !team.led
+                      ? 'First Claude Code writes the tests by itself, where it can read and edit files in its own copy and can run nothing. Then it opens for you, and you write the code with it. It asks whether you trust the folder, which is a copy of your project outside Tollgate’s sandbox, so read what it asks to do before you allow it.'
+                      : team
+                        ? 'One command does it all: it plans, shows you the plan, and runs the agents at the same time. The agents can read and edit files in their own copy, and can run nothing. Stopped halfway? The same command goes on where it was.'
+                        : state === 'new'
+                          ? 'You talk with it while it works, and leave with /exit when it is done. Claude Code first asks whether you trust the folder, which is a copy of your project. It runs outside Tollgate’s sandbox, so read what it asks to do before you allow it.'
+                          : 'Closed the terminal? Your work is kept. The same command hands it over, or goes on where you were.'}
             </p>
         </>
     );
     if (state === 'terminal') return <Folded says="Closed the terminal?">{shown}</Folded>;
-    return instead ? <Folded says="Work with it in a terminal instead">{shown}</Folded> : <div>{shown}</div>;
+    if (!instead) return <div>{shown}</div>;
+    return (
+        <Folded says={reports ? 'Start it in a terminal instead' : 'Work with it in a terminal instead'}>
+            {shown}
+        </Folded>
+    );
 }
 
 const Folded = ({ says, children }: { says: string; children: ReactNode }) => (

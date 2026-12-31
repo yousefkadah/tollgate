@@ -14,7 +14,7 @@ export function Said({ text }: { text: string }) {
                         <Text text={block.code} />
                     </pre>
                 ) : (
-                    <p key={index} className="whitespace-pre-wrap">
+                    <p key={index} dir="auto" className="whitespace-pre-wrap">
                         {block.pieces.map((piece, at) => (
                             <Part key={at} piece={piece} />
                         ))}

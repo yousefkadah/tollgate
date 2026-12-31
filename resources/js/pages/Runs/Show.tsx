@@ -230,6 +230,8 @@ export default function Show({
     const details = rest.join('\n').trim();
     const next = attempts.list.find((attempt) => attempt.number === run.attempt + 1);
     const live = groupOf[run.status] === 'in_progress';
+    // What a run that only analyzes is for.
+    const report = run.mode === 'analyze' && !study && !part ? run.findings : null;
     const beforeAndAfter = proof && <BeforeAndAfter proof={proof} live={live} />;
     const [stopping, setStopping] = useState(false);
     // The road shows the plan as this person changes it, until somebody starts one.
@@ -403,6 +405,16 @@ export default function Show({
                     };
                 })}
             />
+
+            {report && (
+                <Section title="The report" id="report">
+                    <div className="rounded-xl border border-rule bg-white p-4 shadow-sm sm:p-6">
+                        <div className="max-w-3xl leading-relaxed">
+                            <Said text={report} />
+                        </div>
+                    </div>
+                </Section>
+            )}
 
             {team && <TeamCard run={run} team={team} draft={changedPlan} onDraft={setDraft} />}
 
@@ -817,7 +829,7 @@ export default function Show({
             )}
 
             {study && run.findings && (
-                <Section title="Findings">
+                <Section title="Findings" id="report">
                     <p className="rounded-lg border border-rule bg-white p-4 text-sm">
                         This run studied how projects are built.{' '}
                         <Link href="/structure" className="text-sign hover:underline">
@@ -827,7 +839,7 @@ export default function Show({
                 </Section>
             )}
 
-            {!study && run.findings && (
+            {!study && !report && run.findings && (
                 <Section title={part ? 'What the agent said' : 'Findings'}>
                     <div className="rounded-lg border border-rule bg-white p-4 text-sm">
                         <Said text={run.findings} />
