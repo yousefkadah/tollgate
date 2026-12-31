@@ -32,11 +32,12 @@ const LOOKED_AT: u64 = 100;
 
 /// The systems work comes from: trackers, then production signals. Azure DevOps and
 /// Bitbucket only host code here.
-const SOURCES: [Provider; 7] = [
+const SOURCES: [Provider; 8] = [
     Provider::Github,
     Provider::Gitlab,
     Provider::Jira,
     Provider::Linear,
+    Provider::OwnSystem,
     Provider::Sentry,
     Provider::Pagerduty,
     Provider::Datadog,

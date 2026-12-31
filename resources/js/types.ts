@@ -209,6 +209,7 @@ export type Provider =
     | 'gitlab'
     | 'jira'
     | 'linear'
+    | 'own_system'
     | 'azure_devops'
     | 'bitbucket'
     | 'sentry'

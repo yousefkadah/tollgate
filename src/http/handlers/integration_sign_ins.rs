@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use crate::actions::connections::{App, Attempt, Finished, Next, Question};
 use crate::http::handlers::integrations;
 use crate::integrations::sign_in::{self, Service};
-use crate::integrations::{datadog, jira, sentry};
+use crate::integrations::{datadog, jira, own_system, sentry};
 use crate::models::{IntegrationPolicy, Organization, Provider, User};
 
 #[laravel::input]
@@ -16,8 +16,8 @@ pub struct StartSignIn {
     organization_id: u64,
     #[validate(required)]
     provider: Provider,
-    /// Azure DevOps' organization, Datadog's site, which Jira if they have several, or a server
-    /// of their own.
+    /// Azure DevOps' organization, Datadog's site, which Jira if they have several, where a
+    /// system of their own has its server for AI tools, or a server of their own.
     #[validate(max_length(2048))]
     url: Option<String>,
     /// The organization at Sentry or the workspace at Bitbucket they want, if they know it.
@@ -46,6 +46,13 @@ pub async fn store(
     let organization = Organization::find_or_fail(form.organization_id).await?;
     user.authorize(IntegrationPolicy::manage, &organization).await?;
     let url = form.url.as_deref().map(str::trim).filter(|url| !url.is_empty());
+    let system = url
+        .filter(|_| form.provider == Provider::OwnSystem)
+        .and_then(own_system::address);
+    if form.provider == Provider::OwnSystem && system.is_none() {
+        invalid!(url => integrations::SYSTEM_ADDRESS);
+    }
+    let url = system.as_deref().or(url);
     if form.provider != Provider::Jira && url.is_some_and(|url| !url.starts_with("https://")) {
         invalid!(url => "Use an https:// address.");
     }
@@ -146,13 +153,17 @@ pub async fn show(
     // It works once, whatever comes of it.
     Attempt::forget(&user).await?;
     let back = integrations::back_to(&organization);
-    let name = attempt.provider().label();
+    let provider = attempt.provider();
     let finished = match answer.code.filter(|code| !code.is_empty()) {
         Some(code) => attempt.exchange(&user, &organization, &code).await?,
         None if answer.error.as_deref() == Some("access_denied") => {
-            Err(format!("Nothing was connected, because it wasn't allowed at {name}."))
+            let there = provider.within();
+            Err(format!("Nothing was connected, because it wasn't allowed at {there}."))
         }
-        None => Err(format!("{name} didn't accept the sign-in. Connect it again.")),
+        None => Err(format!(
+            "{} didn't accept the sign-in. Connect it again.",
+            provider.label()
+        )),
     };
     Ok(match finished {
         Ok(Finished::Connected(said)) => back.with("status", said),

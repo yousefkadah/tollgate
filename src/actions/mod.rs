@@ -26,6 +26,7 @@ pub mod model_routes;
 pub mod notifications;
 pub mod outside_checks;
 pub mod own_computer;
+pub mod own_tasks;
 pub mod people;
 pub mod plans;
 pub mod policy_repository;

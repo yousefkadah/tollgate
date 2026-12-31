@@ -52,6 +52,8 @@
 //!   limits that stop it.
 //! - [`helper`]: what the setup helper, an AI model, may be told and may suggest.
 //! - [`connect`]: which answers connect a code host, and where its app counts.
+//! - [`tracker`]: which tools of a tracker that an organization built itself may be called, to
+//!   list its tasks and read one.
 //! - [`gateway`]: which model calls the gateway may forward: the run's model and
 //!   endpoints only, and no tool that runs at the provider.
 //! - [`model_key`]: which variable a route may read its key from, and the only servers that
@@ -111,6 +113,7 @@ pub mod structure;
 pub mod team;
 pub mod test_writer;
 pub mod ticket;
+pub mod tracker;
 pub mod tree;
 pub mod verify;
 

@@ -5,8 +5,8 @@
 //! person didn't mean.
 
 use tollgate_core::connect::{
-    ANSWER_SECONDS, Account, Answer, Attempt, Meant, Mismatch, Repository, accept, carries, counts, is_at, page_of,
-    place,
+    ANSWER_SECONDS, Account, Answer, Attempt, Meant, Mismatch, Repository, accept, carries, counts, is_at, is_on,
+    page_of, place,
 };
 
 const ATTEMPT: Attempt<'static> = Attempt {
@@ -249,4 +249,40 @@ fn a_place_in_use_is_kept_unless_someone_says_otherwise() {
     assert_eq!(place(&["globex"], Meant::InUse("acme")), None);
     // Who signs in again may want another one of several.
     assert_eq!(place(&["acme", "globex"], Meant::InUse("acme")), None);
+}
+
+#[test]
+fn a_system_is_believed_only_about_its_own_server() {
+    let own = "https://crm.example.com/mcp";
+    for there in [
+        "https://crm.example.com",
+        "https://crm.example.com/oauth/token",
+        "https://crm.example.com:443/oauth/token",
+        "https://crm.example.com?x=1",
+    ] {
+        assert!(is_on(there, own), "{there}");
+    }
+    for elsewhere in [
+        "http://crm.example.com/oauth/token",
+        "https://example.com/oauth/token",
+        "https://login.crm.example.com/oauth/token",
+        "https://crm.example.com.evil.test/oauth/token",
+        "https://crm.example.com:8443/oauth/token",
+        "https://crm.example.com@evil.test/oauth/token",
+        "https://evil.test\\@crm.example.com/oauth/token",
+        "https://crm.example.com\\.evil.test/oauth/token",
+        "https://crm.example.com/oauth token",
+        "https://crm.example.com/\u{202e}token",
+        "https://",
+        "",
+    ] {
+        assert!(!is_on(elsewhere, own), "{elsewhere}");
+    }
+    assert!(is_on(
+        "https://crm.example.com:8443/token",
+        "https://crm.example.com:8443/mcp"
+    ));
+    for nowhere in ["", "https://", "http://crm.example.com", "https://user@crm.example.com"] {
+        assert!(!is_on(nowhere, nowhere), "{nowhere}");
+    }
 }

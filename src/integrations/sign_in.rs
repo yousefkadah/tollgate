@@ -6,8 +6,9 @@
 //! device flow, for Sentry where it can't send people back). Bitbucket insists on a secret,
 //! which another server adds ([`super::secret_app`]).
 //!
-//! A service has to know an app before anyone can allow it. Jira and Datadog take Tollgate
-//! in by themselves, anew each time someone connects them. At the others a person told them
+//! A service has to know an app before anyone can allow it. Jira, Datadog and a system that an
+//! organization built itself take Tollgate in by themselves, anew each time someone connects
+//! them. At the others a person told them
 //! about Tollgate once: whoever makes it, whoever runs this server, or whoever connects.
 //!
 //! Each server sends people back to a page of its own ([`Service::comes_back_to`]), and an
@@ -30,7 +31,7 @@ use tollgate_core::connect;
 use tollgate_core::hash::sha256;
 
 use super::secret_app::{self, App};
-use super::{datadog, jira, no_redirects};
+use super::{datadog, jira, no_redirects, own_system};
 use crate::actions::restorations;
 use crate::config::tollgate::Tollgate;
 use crate::models::{Integration, Provider};
@@ -53,12 +54,13 @@ const BUILT_IN: [(Provider, Option<&str>); 5] = [
 ];
 
 /// The services a person can sign in to, in the order the page shows them.
-const SIGNS_IN: [Provider; 8] = [
+const SIGNS_IN: [Provider; 9] = [
     Provider::Gitlab,
     Provider::AzureDevops,
     Provider::Bitbucket,
     Provider::Jira,
     Provider::Linear,
+    Provider::OwnSystem,
     Provider::Sentry,
     Provider::Pagerduty,
     Provider::Datadog,
@@ -165,6 +167,16 @@ impl Service {
                 ..service
             }));
         }
+        if provider == Provider::OwnSystem {
+            let there = own_system::sign_in(service.resource.as_deref().unwrap_or_default()).await?;
+            return Ok(Some(Service {
+                authorize: there.authorize,
+                token: there.token,
+                register: Some(there.register),
+                scope: there.scope,
+                ..service
+            }));
+        }
         Ok(Some(service))
     }
 
@@ -238,6 +250,11 @@ impl Service {
                 resource: Some(jira::SERVER.to_string()),
                 ..service("", "", jira::SCOPES)
             },
+            // It says itself where its sign-in is, and what an app asks for there.
+            Provider::OwnSystem => Service {
+                resource: Some(url.clone()?),
+                ..service("", "", "")
+            },
             // Its app says how to get there, and Bitbucket keeps with that what it may do.
             Provider::Bitbucket => service("https://bitbucket.org", "", ""),
             Provider::Github => return None,
@@ -249,6 +266,14 @@ impl Service {
         let service = Service::of(provider, settings["url"].as_str())?;
         if provider == Provider::Jira {
             let token = settings["token_url"].as_str().filter(|url| jira::is_atlassians(url))?;
+            return Some(Service {
+                token: token.to_string(),
+                ..service
+            });
+        }
+        if provider == Provider::OwnSystem {
+            let own = service.url.as_deref()?;
+            let token = settings["token_url"].as_str().filter(|url| connect::is_on(url, own))?;
             return Some(Service {
                 token: token.to_string(),
                 ..service
@@ -273,7 +298,7 @@ impl Service {
     /// Where a sign-in of the app `client_id` is renewed, where that isn't always the same.
     pub fn renewed_at(&self, client_id: &str) -> Option<String> {
         match self.provider {
-            Provider::Jira => Some(self.token.clone()),
+            Provider::Jira | Provider::OwnSystem => Some(self.token.clone()),
             _ => Some(self.secret_app(client_id)?.renews_at().to_string()),
         }
     }
@@ -299,16 +324,29 @@ impl Service {
         let sent = request(self.register.as_deref().unwrap_or_default()).json(about).await;
         let response = sent.map_err(|_| self.unanswered())?;
         let body: Value = response.json().unwrap_or_default();
-        body["client_id"]
-            .as_str()
-            .filter(|id| response.successful() && is_client_id(id))
-            .map(String::from)
-            .ok_or_else(|| {
-                format!(
-                    "{} doesn't take Tollgate in just now. Try again in a moment, or connect it another way.",
-                    self.provider.label()
-                )
-            })
+        let known = body["client_id"].as_str().filter(|id| is_client_id(id));
+        if let Some(id) = known.filter(|_| response.successful()) {
+            return Ok(id.to_string());
+        }
+        Err(match self.system() {
+            Some(system) if body["error"] == "invalid_redirect_uri" => format!(
+                "{system} sends people back only to addresses it knows. Ask whoever runs it to allow {origin}, then \
+                 connect it again. Or use a key instead."
+            ),
+            Some(system) => {
+                format!("{system} doesn't take Tollgate in just now. Try again in a moment, or use a key instead.")
+            }
+            None => format!(
+                "{} doesn't take Tollgate in just now. Try again in a moment, or connect it another way.",
+                self.provider.label()
+            ),
+        })
+    }
+
+    /// What people call a system of the organization's own, if it is one.
+    fn system(&self) -> Option<&str> {
+        let url = self.url.as_deref().filter(|_| self.provider == Provider::OwnSystem)?;
+        Some(own_system::name(url))
     }
 
     /// The app to sign in with from the page at `origin`: the one `given`, or else the one
@@ -359,7 +397,7 @@ impl Service {
     /// with it.
     fn was_told_the_shared_page(&self, client_id: &str) -> bool {
         match self.provider {
-            Provider::Jira | Provider::Datadog | Provider::Bitbucket => false,
+            Provider::Jira | Provider::OwnSystem | Provider::Datadog | Provider::Bitbucket => false,
             _ => self.is_the_cloud() && built_in(self.provider) != Some(client_id),
         }
     }
@@ -385,12 +423,13 @@ impl Service {
             ("client_id", client_id),
             ("redirect_uri", redirect_uri),
             ("response_type", "code"),
-            ("scope", self.scope.as_str()),
             ("state", state),
             ("code_challenge", challenge.as_str()),
             ("code_challenge_method", "S256"),
         ]
         .into_iter()
+        // A system may not say what an app has to ask for.
+        .chain((!self.scope.is_empty()).then_some(("scope", self.scope.as_str())))
         .chain(self.resource())
         // Who allowed Tollgate before is sent straight back, and could never switch to another account.
         .chain((self.provider == Provider::Sentry).then_some(("prompt", "consent")));
@@ -483,7 +522,12 @@ impl Service {
         }
         let name = self.provider.label();
         match body["error"].as_str() {
-            Some("access_denied") => format!("Nothing was connected, because it wasn't allowed at {name}."),
+            Some("access_denied") => {
+                format!(
+                    "Nothing was connected, because it wasn't allowed at {}.",
+                    self.provider.within()
+                )
+            }
             Some("expired_token") => "That took too long. Connect it again.".to_string(),
             Some("invalid_client" | "unauthorized_client") => {
                 format!("{name} doesn't know this app. Check its ID, and that it needs no secret.")
@@ -511,7 +555,7 @@ pub fn one_press(origin: &str) -> BTreeMap<String, Way> {
     SIGNS_IN
         .into_iter()
         .filter_map(|provider| {
-            if matches!(provider, Provider::Jira | Provider::Datadog) {
+            if matches!(provider, Provider::Jira | Provider::OwnSystem | Provider::Datadog) {
                 return Some((name(provider), Way::Back));
             }
             let client_id = registered_as(provider, origin)?;

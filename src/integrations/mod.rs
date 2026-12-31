@@ -13,6 +13,7 @@ pub mod github_app;
 pub mod jira;
 pub mod marked;
 pub mod mcp;
+pub mod own_system;
 pub mod pagerduty;
 pub mod provider;
 pub mod reach;
@@ -66,6 +67,8 @@ pub struct Connection {
     pub as_app: bool,
     /// Whether a person allowed it at the service, rather than pasting a token.
     pub signed_in: bool,
+    /// The lists of tasks it reads in a system of the organization's own.
+    pub lists: Vec<own_system::List>,
 }
 
 impl Connection {
@@ -121,6 +124,8 @@ impl Connection {
             Provider::Gitlab => format!("{web_url}/api/v4"),
             Provider::Jira => format!("{web_url}/rest/api/2"),
             Provider::Linear => "https://api.linear.app/graphql".into(),
+            // A server for AI tools has one address for everything.
+            Provider::OwnSystem => web_url.clone(),
             // The organization's address, such as `https://dev.azure.com/contoso`.
             Provider::AzureDevops => web_url.clone(),
             // Bitbucket Cloud's; Bitbucket Data Center has another API.
@@ -138,7 +143,13 @@ impl Connection {
             organization: setting("organization"),
             as_app: false,
             signed_in: false,
+            lists: serde_json::from_value(settings["lists"].clone()).unwrap_or_default(),
         }
+    }
+
+    /// The token itself, for what isn't asked through [`Self::api`].
+    fn secret(&self) -> &str {
+        self.token.as_deref().unwrap_or_default()
     }
 
     /// A request template for the provider's API, authenticated.
@@ -160,7 +171,7 @@ impl Connection {
                 .header("accept", "application/vnd.github+json")
                 .header("x-github-api-version", "2022-11-28"),
             // An access token, or an API token, which Bitbucket also takes as a bearer token.
-            Provider::Gitlab | Provider::Bitbucket => request.token(token),
+            Provider::Gitlab | Provider::Bitbucket | Provider::OwnSystem => request.token(token),
             // An internal integration's or a user's auth token, read-only.
             Provider::Sentry => request.token(token),
             Provider::Pagerduty => {
@@ -223,11 +234,20 @@ impl Provider {
             Provider::Gitlab => "GitLab",
             Provider::Jira => "Jira",
             Provider::Linear => "Linear",
+            Provider::OwnSystem => "Your system",
             Provider::AzureDevops => "Azure DevOps",
             Provider::Bitbucket => "Bitbucket",
             Provider::Sentry => "Sentry",
             Provider::Pagerduty => "PagerDuty",
             Provider::Datadog => "Datadog",
+        }
+    }
+
+    /// [`Self::label`] in the middle of a sentence.
+    pub fn within(self) -> &'static str {
+        match self {
+            Provider::OwnSystem => "your system",
+            _ => self.label(),
         }
     }
 
@@ -245,6 +265,7 @@ impl Provider {
             Provider::Gitlab => "https://gitlab.com",
             Provider::Jira => "https://jira.invalid",
             Provider::Linear => "https://linear.app",
+            Provider::OwnSystem => "https://system.invalid",
             Provider::AzureDevops => "https://dev.azure.com",
             Provider::Bitbucket => "https://bitbucket.org",
             Provider::Sentry => "https://sentry.io",

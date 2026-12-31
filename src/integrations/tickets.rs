@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use tollgate_core::hash::FieldHasher;
 use tollgate_core::ticket;
 
-use super::{Connection, TicketSource, expect_success, jira};
+use super::{Connection, TicketSource, expect_success, jira, own_system};
 use crate::models::Provider;
 
 /// A ticket as the tracker returned it.
@@ -57,7 +57,7 @@ impl Ticket {
 }
 
 /// Fetches a ticket: `owner/repo#12` on GitHub, `group/project#12` on GitLab, `ABC-12`
-/// on Jira or Linear.
+/// on Jira or Linear, and `desk-tickets#12` in a system of the organization's own.
 pub async fn fetch(connection: &Connection, reference: &str) -> laravel::Result<Ticket> {
     let reference = reference.trim();
     match connection.provider {
@@ -139,6 +139,7 @@ pub async fn fetch(connection: &Connection, reference: &str) -> laravel::Result<
                 internal_id: issue["id"].as_str().map(String::from),
             })
         }
+        Provider::OwnSystem => own_system::task(connection, reference).await,
         Provider::AzureDevops | Provider::Bitbucket | Provider::Sentry | Provider::Pagerduty | Provider::Datadog => {
             Err(not_a_tracker(connection.provider))
         }
@@ -191,6 +192,8 @@ pub async fn comment(connection: &Connection, source: &TicketSource, message: &s
                 }))
                 .await?
         }
+        // Tollgate only reads there.
+        Provider::OwnSystem => return Err(laravel::abort_with(422, "Tollgate writes nothing to your system.")),
         Provider::AzureDevops | Provider::Bitbucket | Provider::Sentry | Provider::Pagerduty | Provider::Datadog => {
             return Err(not_a_tracker(connection.provider));
         }

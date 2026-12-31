@@ -23,6 +23,7 @@ const services: Record<string, string> = {
     bitbucket: 'Bitbucket',
     jira: 'Jira',
     linear: 'Linear',
+    own_system: 'Your own system',
     sentry: 'Sentry',
     pagerduty: 'PagerDuty',
     datadog: 'Datadog',

@@ -64,6 +64,7 @@ const services: Record<string, string> = {
     github: 'GitHub',
     gitlab: 'GitLab',
     linear: 'Linear',
+    own_system: 'their own system',
     azure_devops: 'Azure DevOps',
     jira: 'Jira',
     bitbucket: 'Bitbucket',

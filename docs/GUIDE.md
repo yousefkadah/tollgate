@@ -149,7 +149,7 @@ Either way:
 
 ### Start one
 
-Press **Start a run** on the Runs page. Describe the task, or name a ticket on GitHub, GitLab, Jira or Linear. Then choose what may come of it:
+Press **Start a run** on the Runs page. Describe the task, or name a ticket on GitHub, GitLab, Jira or Linear. If your company's [own system](#a-system-you-built-yourself) is connected, its open tickets and tasks are listed there: press the one you want. Then choose what may come of it:
 
 | Mode | What the agent does |
 | --- | --- |
@@ -375,6 +375,20 @@ Bitbucket lets only an app with a secret sign people in, and Tollgate has none, 
 Allow Tollgate at a service only when you have just pressed **Connect** here. Its name there is for every Tollgate, so a link or a code that somebody sends you could let theirs in.
 
 If your Tollgate runs on a server, [its guide](SERVER.md#connecting-your-services) says what Jira, Bitbucket and Slack need there once.
+
+### A system you built yourself
+
+Your tickets may live in a CRM or a tracker that your company built. Tollgate can start runs from them as it does from Jira's. Press **Connect** at **Your own system** and give the address of its server for AI tools. You allow Tollgate there and come back connected. Then everyone who may start runs sees the open tickets and tasks under **Start a run**, with who has them, when they are due and which already have a run.
+
+Your system needs three things. Show them to whoever runs it:
+
+- **A server for AI tools** ([MCP](https://modelcontextprotocol.io)) with an `https` address. If Claude or ChatGPT can already use your system, it has one.
+- **A tool that lists the tickets or tasks, and one that reads a single one with its text,** called like what they do, such as `list-tickets` and `get-ticket`. One tool may do both, with an `action`. They have to say that they only read (`readOnlyHint`). Tollgate calls no others, so it changes nothing in your system.
+- **A sign-in on that same server** that takes in new apps by itself (OAuth with dynamic client registration). If it sends people back only to addresses it knows, it has to allow your Tollgate's. The page shows which one that is, and has a button to copy it.
+
+Without such a sign-in, make a key there and press **Use a token instead**.
+
+**Tollgate sees what the person who connected it sees there,** and shows that to everyone here who may start runs. So let someone connect it who sees the team's tasks, and nothing that the team shouldn't see. An organization connects one such system. Starting marked tickets by themselves doesn't work with it yet.
 
 Each connection shows its account or its address, what it reaches and which projects use it, and Tollgate checks it daily. If one stops working, its card says why and connects it again, the same way or another. **Disconnect** first names what stops, and in which projects.
 

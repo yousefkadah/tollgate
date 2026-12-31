@@ -2,6 +2,18 @@ import { type IntegrationRow, type OnePress, services } from './services';
 
 type Settings = Partial<IntegrationRow['settings']>;
 
+/** `your system` at the start of a sentence. */
+export const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
+
+/**
+ * What a connection is called: its service, or the server of a system they built themselves. What such a system
+ * calls itself could be anything.
+ */
+export function calledBy({ provider, settings: { url } }: Pick<IntegrationRow, 'provider' | 'settings'>): string {
+    const server = provider === 'own_system' && url?.replace(/^https:\/\//, '').split('/')[0];
+    return server || services[provider].name;
+}
+
 /** Whether `url` is a server someone runs themselves, which knows only an app they made there. */
 export function isOwnServer(provider: string, url: string | null | undefined): boolean {
     const { address } = services[provider];

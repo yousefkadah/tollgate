@@ -10,14 +10,13 @@
 //! <https://github.com/atlassian/atlassian-mcp-server/issues> and to other apps whose code is
 //! public.
 
-use laravel::http::client;
 use laravel::prelude::*;
 use laravel::task;
 use serde_json::{Value, json};
 use tollgate_core::connect;
 
-use super::mcp::{Refusal, Server};
-use super::{Connection, expect_success, no_redirects, server_address, sign_in};
+use super::mcp::{self, Refusal, Server};
+use super::{Connection, expect_success, server_address, sign_in};
 use crate::models::Provider;
 use crate::support::heap;
 
@@ -44,50 +43,17 @@ const PAGE: usize = 100;
 /// refuses about one call in eight by mistake, and answers the same one a moment later.
 const TRIES: usize = 4;
 
-/// Where people sign in at Atlassian, and Tollgate introduces itself.
-pub struct SignIn {
-    pub authorize: String,
-    pub token: String,
-    pub register: String,
-}
-
 /// Whether `address` is one of Atlassian's own. People sign in there, and what keeps them
 /// signed in is sent there.
 pub fn is_atlassians(address: &str) -> bool {
     connect::is_at(address, "atlassian.com")
 }
 
-/// Asks the server where its sign-in is, as the protocol has every such server say it. `Err`
-/// says why nobody can sign in just now.
-pub async fn sign_in() -> Result<SignIn, String> {
-    let found = async {
-        let server = read("https://mcp.atlassian.com/.well-known/oauth-protected-resource/v2/mcp").await?;
-        let issuer = server["authorization_servers"][0]
-            .as_str()
-            .filter(|_| server["resource"] == SERVER)
-            .filter(|issuer| is_atlassians(issuer))?;
-        let (host, path) = issuer.strip_prefix("https://")?.split_once('/')?;
-        let about = read(&format!("https://{host}/.well-known/oauth-authorization-server/{path}")).await?;
-        let address = |name: &str| about[name].as_str().filter(|url| is_atlassians(url)).map(String::from);
-        Some(SignIn {
-            authorize: address("authorization_endpoint").filter(|_| about["issuer"] == *issuer)?,
-            token: address("token_endpoint")?,
-            register: address("registration_endpoint")?,
-        })
-    };
-    found
+/// Asks the server where its sign-in is. `Err` says why nobody can sign in just now.
+pub async fn sign_in() -> Result<mcp::SignIn, String> {
+    mcp::sign_in(SERVER, is_atlassians)
         .await
-        .ok_or_else(|| "Atlassian didn't answer. Try again in a moment, or connect it another way.".to_string())
-}
-
-async fn read(address: &str) -> Option<Value> {
-    let response = client::get(address)
-        .configure_transport(no_redirects)
-        .accept_json()
-        .timeout(30.seconds())
-        .await
-        .ok()?;
-    response.json().ok().filter(|_| response.successful())
+        .map_err(|_| "Atlassian didn't answer. Try again in a moment, or connect it another way.".to_string())
 }
 
 /// The site that `address` is on, which may be any page of it that someone copied, or only
@@ -236,8 +202,7 @@ async fn read_only(connection: &Connection, tool: &str, given: Value, what: &str
 /// Asks the server about the site the connection is for, which it takes by its address.
 async fn at_its_site(connection: &Connection, tool: &str, mut given: Value, tries: usize) -> Result<Value, Refusal> {
     given["cloudId"] = json!(connection.web_url);
-    let access = connection.token.as_deref().unwrap_or_default();
-    heap(|| ask(access, tool, given, tries)).await
+    heap(|| ask(connection.secret(), tool, given, tries)).await
 }
 
 async fn ask(access: &str, tool: &str, given: Value, tries: usize) -> Result<Value, Refusal> {

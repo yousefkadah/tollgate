@@ -11,12 +11,16 @@ import { Logo } from '../../components/logos';
 import { OWN_COMPUTER } from '../../components/rules/summary';
 import { SecurityPicker } from '../../components/security/Picker';
 import type { Topic } from '../../components/security/types';
+import TaskPicker from '../../components/task/TaskPicker';
+import type { System } from '../../components/task/tasks';
 import { Pair } from '../../components/teams/Pair';
 import { useChoice } from '../../components/projects/choice';
 import type { Project, Provider, RunMode, TicketSource } from '../../types';
 
 interface Props {
     projects: Project[];
+    /** The system its organization built itself, for each project that can get a task from one. */
+    systems: Record<number, System>;
     preview: {
         project_id: number | null;
         provider: Provider | null;
@@ -487,6 +491,7 @@ function IconTile({ name }: { name: IconName }) {
 
 export default function Create({
     projects,
+    systems,
     preview,
     ticket,
     agentText,
@@ -508,7 +513,13 @@ export default function Create({
         preview.project_id ?? projects.find((project) => project.id === chosen)?.id ?? projects[0]?.id,
     );
     const project = projects.find((candidate) => candidate.id === projectId);
-    const [provider, setProvider] = useState<Provider>(preview.provider ?? 'github');
+    const system = projectId === undefined ? undefined : systems[projectId];
+    const [picked, setPicked] = useState<Provider | null>(preview.provider);
+    // Whoever has a system of their own keeps their tasks there.
+    const provider: Provider =
+        picked && (picked !== 'own_system' || system) ? picked : system ? 'own_system' : 'github';
+    const trackers = [...(system ? [{ value: 'own_system' as const, name: system.name }] : []), ...providers];
+    const tracker = providers.find((one) => one.value === provider);
     const [reference, setReference] = useState(preview.reference ?? '');
     const fromTicket = ticket !== null;
     // It was written for one project, so it goes when another is picked.
@@ -524,11 +535,21 @@ export default function Create({
     const writer = projectId === undefined ? undefined : testWriters[projectId];
     const told = projectId === undefined ? [] : (lessons[projectId] ?? []);
 
-    const loadTicket = () =>
+    const loadTicket = (reference: string) =>
         router.get(
             '/runs/create',
             { project_id: projectId, provider, reference },
-            { preserveState: true, preserveScroll: true },
+            {
+                preserveState: true,
+                preserveScroll: true,
+                // A list of tasks can be long, and what one says stands under it.
+                onSuccess: () => {
+                    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                    document
+                        .getElementById('ticket-read')
+                        ?.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' });
+                },
+            },
         );
 
     if (projects.length === 0) {
@@ -580,11 +601,11 @@ export default function Create({
                                 Tracker
                             </p>
                             <div className="flex flex-wrap gap-2" role="group" aria-labelledby="tracker-label">
-                                {providers.map((p) => (
+                                {trackers.map((p) => (
                                     <button
                                         key={p.value}
                                         type="button"
-                                        onClick={() => setProvider(p.value)}
+                                        onClick={() => setPicked(p.value)}
                                         aria-pressed={provider === p.value}
                                         className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm ${
                                             provider === p.value
@@ -616,30 +637,43 @@ export default function Create({
                                     ))}
                                 </select>
                             </div>
-                            <div className="grow">
-                                <label htmlFor="reference" className="mb-1 block text-sm">
-                                    {providers.find((p) => p.value === provider)?.label}
-                                </label>
-                                <div className="flex items-center gap-2 rounded-lg border border-rule px-3 focus-within:border-sign">
-                                    <Icon name="ticket" className="size-4 text-muted" />
-                                    <input
-                                        id="reference"
-                                        value={reference}
-                                        onChange={(e) => setReference(e.target.value)}
-                                        placeholder={providers.find((p) => p.value === provider)?.example}
-                                        className="w-full py-2 font-mono outline-none"
-                                    />
-                                </div>
-                            </div>
-                            <button
-                                type="button"
-                                onClick={loadTicket}
-                                className="flex items-center gap-1.5 rounded-lg border border-rule px-4 py-2 hover:bg-paper"
-                            >
-                                Load ticket
-                                <Icon name="arrow" className="size-4" />
-                            </button>
+                            {tracker && (
+                                <>
+                                    <div className="grow">
+                                        <label htmlFor="reference" className="mb-1 block text-sm">
+                                            {tracker.label}
+                                        </label>
+                                        <div className="flex items-center gap-2 rounded-lg border border-rule px-3 focus-within:border-sign">
+                                            <Icon name="ticket" className="size-4 text-muted" />
+                                            <input
+                                                id="reference"
+                                                value={reference}
+                                                onChange={(e) => setReference(e.target.value)}
+                                                placeholder={tracker.example}
+                                                className="w-full py-2 font-mono outline-none"
+                                            />
+                                        </div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => loadTicket(reference)}
+                                        className="flex items-center gap-1.5 rounded-lg border border-rule px-4 py-2 hover:bg-paper"
+                                    >
+                                        Load ticket
+                                        <Icon name="arrow" className="size-4" />
+                                    </button>
+                                </>
+                            )}
                         </div>
+                        {provider === 'own_system' && system && projectId !== undefined && (
+                            <TaskPicker
+                                key={system.name}
+                                project={projectId}
+                                system={system}
+                                chosen={ticket?.provider === 'own_system' ? ticket.reference : null}
+                                pick={loadTicket}
+                            />
+                        )}
                     </div>
                     {previewError && <p className="mt-2 text-sm text-stop">{previewError}</p>}
                 </Section>
@@ -647,7 +681,7 @@ export default function Create({
 
             {ticket && (
                 <Section title="What the agent will read">
-                    <div className="rounded-xl border border-rule bg-white p-4 shadow-sm">
+                    <div id="ticket-read" className="scroll-mt-24 rounded-xl border border-rule bg-white p-4 shadow-sm">
                         <p className="mb-2 flex items-center gap-2 text-sm text-muted">
                             <Logo service={ticket.provider} name={ticket.provider} bare size="size-4" />
                             <a href={ticket.url} className="text-sign hover:underline" target="_blank" rel="noreferrer">

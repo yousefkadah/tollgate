@@ -78,6 +78,8 @@ export interface GithubSetup {
 
 export interface Service {
     name: string;
+    /** Its name in the middle of a sentence, if that differs. */
+    within?: string;
     /** What Tollgate uses it for. */
     purpose: string;
     /** Whether Tollgate only ever reads it. */
@@ -89,6 +91,7 @@ export interface Service {
         everyone?: boolean;
         /** Whether a sign-in finds it by itself, so only a token needs it. */
         found?: boolean;
+        hint?: string;
     };
     /** The service's own page for making the token, given the address as typed so far. */
     make: { label: string; at: (address: string) => string | null }[];
@@ -105,6 +108,8 @@ export interface Service {
         secret?: boolean;
         /** What someone needs there, where that page doesn't say it and leaves them stuck. */
         needs?: string;
+        /** With whose eyes Tollgate reads there, where that decides what a whole team can choose from. */
+        sees?: string;
         /** What one sign-in can reach several of, and how to reach another one there. Tollgate asks which it may use. */
         several?: { one: string; another: string };
         /** Its sites, each a world of its own. A person picks the one they use. */
@@ -256,6 +261,25 @@ export const services: Record<string, Service> = {
             },
         },
     },
+    own_system: {
+        name: 'Your own system',
+        within: 'your own system',
+        purpose: 'Tickets and tasks from a CRM or tracker you built',
+        readOnly: true,
+        address: {
+            label: 'The address of its server for AI tools',
+            placeholder: 'https://crm.example.com/mcp',
+            everyone: true,
+            hint: 'Whoever runs your system knows it. It often ends in /mcp.',
+        },
+        make: [],
+        how: 'In your system, make a key for AI tools. Tollgate sees what the key’s owner sees, so take someone who sees the team’s tasks.',
+        token: 'Key',
+        signIn: {
+            on: 'your system',
+            sees: 'Tollgate sees the tasks you see there, so let someone connect it who sees the team’s tasks.',
+        },
+    },
     sentry: {
         name: 'Sentry',
         purpose: 'Resolved errors propose regression tests',
@@ -346,7 +370,7 @@ export const families: { label: string; note: string; services: string[] }[] = [
         note: 'Where runs start from and approved changes are delivered',
         services: ['gitlab', 'azure_devops', 'bitbucket'],
     },
-    { label: 'Trackers', note: 'Tickets a run can start from', services: ['jira', 'linear'] },
+    { label: 'Trackers', note: 'Tickets a run can start from', services: ['jira', 'linear', 'own_system'] },
     {
         label: 'Production signals',
         note: 'Tollgate only reads these, to propose improvements',

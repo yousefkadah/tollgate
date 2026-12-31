@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::code_host::browse;
 use super::mcp::Refusal;
-use super::{Connection, jira};
+use super::{Connection, jira, own_system};
 use crate::models::Provider;
 
 /// What a connection that works reaches, in the words the page shows.
@@ -17,6 +17,8 @@ pub struct Reach {
     pub who: Option<String>,
     /// Such as `12 repositories`, if it may be asked.
     pub what: Option<String>,
+    /// The lists of tasks in a system of the organization's own, and how to read them.
+    pub lists: Vec<own_system::List>,
 }
 
 /// The field of the form a problem is about.
@@ -48,9 +50,12 @@ impl Problem {
 
     pub fn unanswered(provider: Provider) -> Problem {
         let address = match provider {
-            Provider::Gitlab | Provider::AzureDevops | Provider::Jira | Provider::Sentry | Provider::Datadog => {
-                "Check the address, or try again in a moment."
-            }
+            Provider::Gitlab
+            | Provider::AzureDevops
+            | Provider::Jira
+            | Provider::OwnSystem
+            | Provider::Sentry
+            | Provider::Datadog => "Check the address, or try again in a moment.",
             _ => "Try again in a moment.",
         };
         Problem {
@@ -86,6 +91,7 @@ pub async fn ask(connection: &Connection) -> Result<Reach, Problem> {
         Provider::Jira if connection.signed_in => jira_site(connection).await,
         Provider::Jira => jira(connection).await,
         Provider::Linear => linear(connection).await,
+        Provider::OwnSystem => own(connection).await,
         Provider::Sentry => sentry(connection).await,
         Provider::Pagerduty => pagerduty(connection).await,
         Provider::Datadog => datadog(connection).await,
@@ -128,6 +134,7 @@ async fn code_host(connection: &Connection) -> Result<Reach, Problem> {
             "repository",
             "repositories",
         )),
+        ..Reach::default()
     })
 }
 
@@ -149,13 +156,14 @@ async fn jira(connection: &Connection) -> Result<Reach, Problem> {
         what: projects
             .as_array()
             .map(|projects| counted(projects.len() as u64, false, "project", "projects")),
+        ..Reach::default()
     })
 }
 
 /// Jira as someone reaches it who signed in: one site, whose address says all there is to say.
 async fn jira_site(connection: &Connection) -> Result<Reach, Problem> {
     match jira::works(connection).await {
-        Ok(true) => Ok(Reach { who: None, what: None }),
+        Ok(true) => Ok(Reach::default()),
         Err(Refusal::Unanswered) => Err(Problem::unanswered(connection.provider)),
         Err(Refusal::NotAllowed | Refusal::Refused(Some(403))) => Err(not_accepted(connection.provider)),
         // It takes the sign-in, and not what Tollgate asks. Atlassian may have changed it.
@@ -186,6 +194,33 @@ async fn linear(connection: &Connection) -> Result<Reach, Problem> {
     Ok(Reach {
         who: Some(format!("{person} · {organization}")),
         what: Some(counted(teams, more, "team", "teams")),
+        ..Reach::default()
+    })
+}
+
+/// A system of the organization's own, which has to offer something Tollgate can read.
+async fn own(connection: &Connection) -> Result<Reach, Problem> {
+    let lists = own_system::lists(connection).await.map_err(|refusal| match refusal {
+        Refusal::Unanswered => Problem::unanswered(connection.provider),
+        Refusal::NotAllowed => not_accepted(connection.provider),
+        Refusal::Refused(_) => Problem::refused(
+            About::Address,
+            "What answers at that address is no server for AI tools. Check it with whoever runs the system."
+                .to_string(),
+        ),
+    })?;
+    if lists.is_empty() {
+        return Err(Problem::refused(
+            About::Address,
+            "Your system answers, but shows Tollgate no tasks. It has to offer a tool that lists them and one that \
+             reads a single one, and both have to say that they only read."
+                .to_string(),
+        ));
+    }
+    Ok(Reach {
+        who: None,
+        what: Some(own_system::named(&lists)),
+        lists,
     })
 }
 
@@ -214,6 +249,7 @@ async fn sentry(connection: &Connection) -> Result<Reach, Problem> {
             let count = projects.as_array()?.len() as u64;
             Some(counted(count, count == 100, "project", "projects"))
         }),
+        ..Reach::default()
     })
 }
 
@@ -238,6 +274,7 @@ async fn pagerduty(connection: &Connection) -> Result<Reach, Problem> {
             "service",
             "services",
         )),
+        ..Reach::default()
     })
 }
 
@@ -249,6 +286,7 @@ async fn datadog(connection: &Connection) -> Result<Reach, Problem> {
     Ok(Reach {
         who: None,
         what: Some(counted(count, false, "monitor", "monitors")),
+        ..Reach::default()
     })
 }
 
@@ -318,6 +356,7 @@ fn not_allowed(provider: Provider) -> Problem {
         Provider::Bitbucket => "Let it read and write repositories and pull requests.",
         Provider::Jira => "Its owner must be able to see the issues.",
         Provider::Linear => "Let the key read and write.",
+        Provider::OwnSystem => "It has to show its owner's tasks.",
         Provider::Sentry => "Set Project and Issue & Event to Read.",
         Provider::Pagerduty => "Make a REST API key.",
         // Datadog says the same to keys it doesn't know.

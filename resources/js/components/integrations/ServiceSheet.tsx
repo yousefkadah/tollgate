@@ -8,7 +8,7 @@ import { Logo } from '../logos';
 import { Field, Step } from './fields';
 import SignIn from './SignIn';
 import { type IntegrationRow, type OnePress, services } from './services';
-import { canSignIn } from './ways';
+import { calledBy, canSignIn } from './ways';
 
 interface Connecting {
     provider: string;
@@ -32,6 +32,7 @@ export default function ServiceSheet({
     const service = services[provider];
     const dialog = useRef<HTMLDialogElement>(null);
     const whose = row?.account && beside ? ` as ${row.account}` : '';
+    const name = row ? calledBy(row) : (service.within ?? service.name);
     const settings = { ...row?.settings, ...drafted };
     const signsIn = canSignIn(provider, onePress, settings);
     const [pasting, setPasting] = useState(
@@ -58,10 +59,10 @@ export default function ServiceSheet({
                     <div className="min-w-0 flex-1">
                         <h2 id="service-title" className="text-lg font-semibold">
                             {row
-                                ? `Connect ${service.name} again${whose}`
+                                ? `Connect ${name} again${whose}`
                                 : beside
                                   ? `Connect another ${service.name} account`
-                                  : `Connect ${service.name}`}
+                                  : `Connect ${name}`}
                         </h2>
                         <p className="text-sm text-muted">{service.purpose}</p>
                     </div>
@@ -126,7 +127,7 @@ function TokenForm({ provider, organization, row, drafted, close, children }: Co
             hint={
                 provider === 'datadog'
                     ? 'Such as https://app.datadoghq.eu or https://us3.datadoghq.com. Empty means the first US site.'
-                    : undefined
+                    : service.address.hint
             }
         />
     );
@@ -169,7 +170,11 @@ function TokenForm({ provider, organization, row, drafted, close, children }: Co
                             )}
                             <Step
                                 number={everyone ? 2 : 1}
-                                title={provider === 'datadog' ? 'Make two keys' : 'Make a token there'}
+                                title={
+                                    provider === 'datadog'
+                                        ? 'Make two keys'
+                                        : `Make a ${provider === 'own_system' ? 'key' : 'token'} there`
+                                }
                             >
                                 <p className="text-sm text-muted">{service.how}</p>
                                 <div className="flex flex-wrap gap-2">
@@ -311,7 +316,7 @@ function TokenForm({ provider, organization, row, drafted, close, children }: Co
                             disabled={processing}
                             className="rounded-lg bg-sign px-6 py-2.5 font-medium text-white hover:bg-sign-deep disabled:opacity-60"
                         >
-                            {processing ? `Asking ${service.name}…` : 'Connect'}
+                            {processing ? `Asking ${service.within ?? service.name}…` : 'Connect'}
                         </button>
                         <p className="flex min-w-0 flex-1 basis-48 items-center gap-2 text-xs text-muted">
                             <Icon name="lock" className="size-4 shrink-0" />
