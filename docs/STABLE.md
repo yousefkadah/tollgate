@@ -20,7 +20,7 @@ To start a run, send JSON:
 | --- | --- |
 | `project_id` | The project's number. Required |
 | `ticket` | The task in words, up to 20,000 characters |
-| `ticket_provider`, `ticket_reference` | Instead of `ticket`: `github`, `gitlab`, `jira` or `linear`, and the ticket there |
+| `ticket_provider`, `ticket_reference` | Instead of `ticket`: `github`, `gitlab`, `jira`, `linear` or `own_system`, and the ticket there |
 | `mode` | `analyze`, `assist` or `build`. Required |
 | `agent` | Such as `claude-code`, `codex` or `gemini`. Required |
 | `base_ref` | The branch to start from. The project's own unless you name one |

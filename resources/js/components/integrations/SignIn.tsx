@@ -331,6 +331,7 @@ function Steps({ provider, organization, renews, settings, onePress, comesBackTo
                             {capital(there)} asks you to log in and say yes. There is no token to copy, and you can take
                             it back there at any time.
                         </p>
+                        {how.sees && <p className="text-sm text-muted">{how.sees}</p>}
                         {onePress === 'relayed' && <Relayed service={there} />}
                         {error && (
                             <p role="alert" className="text-sm text-stop">

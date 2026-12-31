@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use app::actions::connections;
 use app::integrations::{Connection, tickets};
-use app::models::{AgentRun, Organization, Project, Provider, Role, User};
+use app::models::{AgentRun, Organization, Project, Provider, Role, Scope, User};
 use app::workflows::RunAgent;
 use laravel::http::client::{self, FakeResponse, HttpFake, Request};
 use laravel::testing::prelude::*;
@@ -516,6 +516,43 @@ async fn a_run_starts_from_a_task_and_the_list_says_so(app: Application) -> lara
     system
         .http
         .assert_not_sent(|request| form_of(request).contains("change-desk"));
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn a_program_starts_one_too_unless_it_hides_something(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let place = Place::new(&mut scratch).await?;
+    let system = System::new();
+    connect(&app, &place.organization, &place.chief).await?;
+    let _workflows = workflow::fake();
+    let (_, token) = app::actions::tokens::issue(&place.engineer, "ci", vec![Scope::SubmitRuns], 30).await?;
+    let submit = async || {
+        app.post("/api/runs")
+            .token(&token)
+            .json(json!({
+                "project_id": place.project.id,
+                "ticket_provider": "own_system",
+                "ticket_reference": "desk-tickets#43",
+                "mode": "build",
+                "agent": "command",
+            }))
+            .await
+    };
+
+    // Nobody is there to read what it hides.
+    submit().await.assert_unprocessable();
+    assert_eq!(AgentRun::query().count().await?, 0);
+
+    system.change(|answers| {
+        answers.instead = Some(json!({ "id": 43, "title": "The list jumps", "description": "At the end." }));
+    });
+    submit().await.assert_created();
+    common::launched().await?;
+    let run = AgentRun::first_where(AgentRun::project_id.eq(place.project.id))
+        .await?
+        .unwrap();
+    assert_eq!(run.ticket, "The list jumps\n\nAt the end.");
     Ok(())
 }
 

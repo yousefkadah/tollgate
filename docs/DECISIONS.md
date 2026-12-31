@@ -2143,3 +2143,43 @@ See THREAT-MODEL.md, T65.
 Everything else stays as it was, and a project's agent is the same as before. If Anthropic allows it one day, the logo is two drawings away.
 
 **Still open:** whether the other makers ask for the same. Their logos name the services Tollgate connects to, as 0048 says, and their terms haven't been read one by one.
+
+## 0127 A company's own system is a tracker, through its server for AI tools
+
+**Decided:** December 2026. Builds on 0116.
+
+The owner's team keeps its tickets and tasks in a CRM that it built itself, as many companies do. They asked for it to work like Jira does: connect it, see the tasks, start a run from one. Such a system is known to its makers alone, so Tollgate can't have code for each.
+
+**We ask it through its server for AI tools (MCP).** More and more companies give their own system one, so that Claude or ChatGPT can use it. It says what it offers, it has a sign-in where a person allows an app, and it takes new apps in by itself. So one kind of connection, "Your own system", serves all of them, and nothing here names any company.
+
+**No model is asked.** An agent would work out which tool to call from what the tools say about themselves. Tollgate doesn't: that text could tell it anything, and the access is a person's own, with which every tool could be called. Instead the trust core picks (`tracker::lists`):
+
+- a tool counts only if its server says that it only reads, and doesn't say that it destroys something;
+- its name has to end in what a task is called (ticket, task, issue, bug, story, todo), beside a word for listing or reading;
+- it has to list without anything Tollgate would have to guess, such as a project's ID;
+- there has to be a way to read a single one.
+
+What passes is asked for once when the system is connected, kept with the connection, and looked at again daily. A tool that refuses this person is left out.
+
+**The answers are looked through for what a task has anywhere:** an ID, a title, a text, a status, who has it and when it is due, under the names people commonly give them. What can't be read is said. A task that comes without its text starts no run, since an agent would work from a title and nobody would notice.
+
+**Open tasks only.** A status such as done, closed or cancelled takes a task off the list. If a list comes back full, it is asked again for each status that isn't done, because finished ones could have filled it. That is at most eight times.
+
+**The sign-in is believed only on the system's own server.** The system names its own sign-in page, and an address elsewhere could be another service's. The trust core compares the name and the port (`connect::is_on`), also at every renewal. A company whose sign-in is on another server uses a key.
+
+**Tollgate sees what the person who connected it sees.** That is how Jira works here too, but in a company's own system people often see only their own tasks, while someone who leads a team sees all of them. So the page says it beside the button. Everyone who may start runs in the organization chooses from that list.
+
+**A task is chosen from a list,** not by its number: people know a ticket by its title. Beside each stands the last run that started from it. A number can still be typed, also for a task that isn't on the list.
+
+We decided against:
+
+- **A setting for each system,** in which someone maps its fields. Nobody wants to fill that in, and a wrong one is hard to notice.
+- **Letting a model make sense of any system.** See above. It would also cost a model call to look at a list.
+- **Reading the company's database or an API of its own.** Each would need code of its own, and a database knows nothing about who may see what.
+- **Writing back,** such as a comment with the run's link. Tollgate calls only tools that read. Which tool may write what needs a decision of its own.
+
+One organization connects one such system. No dependency was added. The database got one rule: a second one can't be connected.
+
+**Trade-offs:** a system whose tools are called something else isn't understood, and the page then says what it needs. That a tool only reads is the system's own word. Tried with a made-up system on one computer, through its real sign-in and answers. No real one has been connected yet.
+
+See THREAT-MODEL.md, T69.

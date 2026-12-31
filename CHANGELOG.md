@@ -4,6 +4,13 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 ## Not released yet
 
+**Your own system as a tracker**
+
+- **Start a run from a ticket in the CRM or tracker that your company built.** Give the address of its server for AI tools (MCP), allow Tollgate there, and you come back connected. If Claude or ChatGPT can already use your system, it has such a server. The Integrations page says what else it needs, for you to show to whoever runs it. [The guide](docs/GUIDE.md#a-system-you-built-yourself) has it in full.
+- **Its open tickets and tasks are listed when you start a run,** with who has them, when they are due and which already have a run. Search, or type a number, and press the one you want.
+- **Tollgate only reads there.** It calls the tools that say they only read and whose names say that they list or show tickets, and no others. It sees what the person who connected it sees.
+- It was tried with a made-up system only. Nobody has connected a real one yet.
+
 **Fixed**
 
 - **A connection isn't lost any more when you leave the page at the wrong moment.** Many services give Tollgate a new key every few hours and end the old one. If you closed the page or pressed something else right then, the new key could get lost, and you had to connect the service again. The same went for a ChatGPT sign-in.

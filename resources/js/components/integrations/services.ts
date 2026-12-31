@@ -108,6 +108,8 @@ export interface Service {
         secret?: boolean;
         /** What someone needs there, where that page doesn't say it and leaves them stuck. */
         needs?: string;
+        /** With whose eyes Tollgate reads there, where that decides what a whole team can choose from. */
+        sees?: string;
         /** What one sign-in can reach several of, and how to reach another one there. Tollgate asks which it may use. */
         several?: { one: string; another: string };
         /** Its sites, each a world of its own. A person picks the one they use. */
@@ -273,7 +275,10 @@ export const services: Record<string, Service> = {
         make: [],
         how: 'In your system, make a key for AI tools. Tollgate sees what the key’s owner sees, so take someone who sees the team’s tasks.',
         token: 'Key',
-        signIn: { on: 'your system' },
+        signIn: {
+            on: 'your system',
+            sees: 'Tollgate sees the tasks you see there, so let someone connect it who sees the team’s tasks.',
+        },
     },
     sentry: {
         name: 'Sentry',

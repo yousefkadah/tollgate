@@ -1075,6 +1075,32 @@ Acceptance tests:
 - [x] A change to agents' instructions or setup is marked beside the approval, and another change isn't (`tests/harness.rs`)
 - [x] A file for agents is known in any folder and any letter case (`crates/tollgate-core/tests/harness.rs`)
 
+### V46 A company's own system as a tracker
+
+The owner's team of five developers and three designers keeps its tickets and tasks in a CRM that it built itself. It should work as Jira does (0127).
+
+- [x] A system with a server for AI tools connects by going there and allowing Tollgate, or with a key
+- [x] Its open tickets and tasks are listed under **Start a run**, with who has them, when they are due and the last run of each
+- [x] The page says what such a system needs, with the address it has to allow
+- [ ] Tried with the owner's real one
+- [ ] The run's link goes back to the task as a note
+- [ ] A marked ticket there starts by itself
+- [ ] Pictures in a ticket reach the agent
+- [ ] Search on the system's side, for more than the first hundred of each status
+- [ ] The same list for GitHub, GitLab, Jira and Linear
+- [ ] A sign-in that is on another server than the system
+- [ ] A release with V46, with the README and the website saying so
+
+Acceptance tests:
+
+- [x] Only tools that say they only read and whose names say what they list are picked, and nothing they say about themselves counts (`crates/tollgate-core/tests/tracker.rs`)
+- [x] A sign-in on another server isn't followed, and a system that doesn't know this Tollgate says what to allow (`crates/tollgate-core/tests/connect.rs`, `tests/own_system.rs`)
+- [x] A person connects it and comes back, and the sign-in is renewed as it runs out (`tests/own_system.rs`)
+- [x] Only what is still open is listed, also when finished tasks fill the list (`tests/own_system.rs`)
+- [x] Someone who may not start runs in the project doesn't see the list (`tests/own_system.rs`)
+- [x] A run starts from a task with its text and its checklist, and what it hides is shown and taken out (`tests/own_system.rs`)
+- [x] A task without its text, another task than asked for and a system that is down are said, and start nothing (`tests/own_system.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).
