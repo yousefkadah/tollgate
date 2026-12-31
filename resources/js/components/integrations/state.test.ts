@@ -71,4 +71,8 @@ test('names each thing that stops, with the projects it stops in', () => {
     expect(losses('Jira', { projects: [], rules: null }, true)).toEqual([
         { ids: [], says: 'No run can be given a ticket from Jira. None was in the last 90 days.' },
     ]);
+    // Tollgate only reads there, so it can't stop writing.
+    expect(losses('crm.example.com', given, true, true)).toEqual([
+        { ids: [3], says: 'No run can be given a ticket from crm.example.com.' },
+    ]);
 });

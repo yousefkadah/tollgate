@@ -2,13 +2,14 @@ import { router } from '@inertiajs/react';
 import { type FormEvent, useEffect, useState } from 'react';
 
 import { send, words } from '../api';
-import { copyText } from '../copy';
 import DraftNote from '../helper/DraftNote';
 import { draftSent } from '../helper/store';
 import { Icon } from '../icons';
+import { Copied } from './Copied';
 import { Field, Step } from './fields';
 import { type IntegrationRow, type OnePress, services } from './services';
-import { isOwnServer, pageOf, placeOf } from './ways';
+import SystemNeeds from './SystemNeeds';
+import { capital, isOwnServer, pageOf, placeOf } from './ways';
 
 interface Next {
     url: string;
@@ -37,30 +38,6 @@ export async function signIn(
     })) as unknown as Next;
     if (!next.code) window.location.assign(next.url);
     return next;
-}
-
-function Copied({ label, value }: { label: string; value: string }) {
-    const [copied, setCopied] = useState(false);
-    const copy = async () => {
-        setCopied(await copyText(value));
-        setTimeout(() => setCopied(false), 2000);
-    };
-    return (
-        <li className="flex items-center gap-3 px-3 py-2">
-            <span className="min-w-0 flex-1">
-                <span className="block text-xs text-muted">{label}</span>
-                <span className="block font-mono text-sm break-all">{value}</span>
-            </span>
-            <button
-                type="button"
-                onClick={() => void copy()}
-                className="shrink-0 rounded-md border border-rule px-2.5 py-1 text-xs hover:bg-paper"
-            >
-                {copied ? 'Copied' : 'Copy'}
-                <span className="sr-only"> {label}</span>
-            </button>
-        </li>
-    );
 }
 
 /** The code to allow there, watched until it is. */
@@ -276,6 +253,7 @@ function Steps({ provider, organization, renews, settings, onePress, comesBackTo
             inputMode="url"
             autoComplete="off"
             required={everyone}
+            hint={asks.hint}
         />
     );
     const first = everyone ? 2 : 1;
@@ -350,8 +328,8 @@ function Steps({ provider, organization, renews, settings, onePress, comesBackTo
                             </p>
                         )}
                         <p className="text-sm text-muted">
-                            {there} asks you to log in and say yes. There is no token to copy, and you can take it back
-                            there at any time.
+                            {capital(there)} asks you to log in and say yes. There is no token to copy, and you can take
+                            it back there at any time.
                         </p>
                         {onePress === 'relayed' && <Relayed service={there} />}
                         {error && (
@@ -367,6 +345,7 @@ function Steps({ provider, organization, renews, settings, onePress, comesBackTo
                         <div className="mt-4">{place}</div>
                     </details>
                 )}
+                {provider === 'own_system' && <SystemNeeds origin={new URL(comesBackTo).origin} />}
             </div>
             <footer className="sticky bottom-0 flex flex-wrap items-center gap-x-5 gap-y-3 border-t border-rule bg-white p-5">
                 <button

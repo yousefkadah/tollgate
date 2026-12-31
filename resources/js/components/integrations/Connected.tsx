@@ -8,9 +8,10 @@ import { ago } from '../progress';
 import Disconnect from './Disconnect';
 import { Connect } from './GitHubCard';
 import HeardBy from './HeardBy';
-import { type IntegrationRow, type OnePress, families, services } from './services';
+import { type IntegrationRow, type OnePress, families } from './services';
 import { problemOf, reached, isTracker } from './state';
 import { useConnect } from './useConnect';
+import { calledBy } from './ways';
 
 const NAMED = 6;
 
@@ -36,7 +37,7 @@ export default function Connected({
     open: (provider: string, row?: IntegrationRow) => void;
 }) {
     const { provider, settings, uses, organization_id: organization } = row;
-    const { name: service } = services[provider];
+    const service = calledBy(row);
     const named = beside && row.account !== null;
     const name = named ? `${service} as ${row.account}` : service;
     const problem = problemOf(row);

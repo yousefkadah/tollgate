@@ -1614,7 +1614,7 @@ async fn the_page_knows_what_one_press_connects(app: Application) -> laravel::Re
             "one_press",
             json!({
                 "gitlab": "back", "jira": "back", "linear": "back", "sentry": "back", "datadog": "back",
-                "bitbucket": "relayed",
+                "own_system": "back", "bitbucket": "relayed",
             }),
         )
         // What to give a service that has to be told about Tollgate once.
@@ -1627,7 +1627,7 @@ async fn the_page_knows_what_one_press_connects(app: Application) -> laravel::Re
         .await;
     page.assert_ok().assert_inertia().equals(
         "one_press",
-        json!({ "jira": "back", "sentry": "code", "datadog": "back" }),
+        json!({ "jira": "back", "own_system": "back", "sentry": "code", "datadog": "back" }),
     );
     Ok(())
 }

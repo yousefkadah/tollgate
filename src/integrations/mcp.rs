@@ -1,9 +1,11 @@
 //! A server for AI tools, asked over the Model Context Protocol. Atlassian lets apps that
-//! can't keep a secret into Jira only through one.
+//! can't keep a secret into Jira only through one, and a system that a company built itself
+//! ([`super::own_system`]) has one for the AI tools of the people who work with it.
 //!
-//! Tollgate asks for tools it knows, with inputs it knows, and no model is anywhere near. What
-//! a tool answers is data, read like any API's answer. What the server says about itself, its
-//! tools and its errors is never read: it is written for a model to follow.
+//! Tollgate asks for tools it knows, or that the trust core picked by their names and inputs, and
+//! no model is anywhere near. What a tool answers is data, read like any API's answer. What the
+//! server says about itself, its tools and its errors is never read: it is written for a model to
+//! follow.
 //!
 //! <https://modelcontextprotocol.io/specification/2025-06-18/basic/transports>
 
@@ -20,6 +22,93 @@ const VERSION: &str = "2025-06-18";
 
 /// How long one answer may take, however much the server says meanwhile.
 const PATIENCE_SECONDS: i64 = 60;
+
+/// How many pages of its tools a server is asked for.
+const PAGES: usize = 20;
+
+/// Where people sign in to a server, and Tollgate introduces itself.
+pub struct SignIn {
+    pub authorize: String,
+    pub token: String,
+    pub register: String,
+    /// What an app needs to ask for, where the server says that.
+    pub scope: String,
+}
+
+/// Why nobody can sign in to a server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoSignIn {
+    /// It doesn't say how, or didn't answer.
+    Unsaid,
+    /// It names an address that isn't its own.
+    Elsewhere,
+    /// It doesn't take programs in by itself.
+    Closed,
+}
+
+/// Asks the server at `address` where its sign-in is, as the protocol has every such server say
+/// it. It is believed only about addresses that are `its_own`: what lets a person in is sent
+/// there.
+pub async fn sign_in(address: &str, its_own: impl Fn(&str) -> bool) -> Result<SignIn, NoSignIn> {
+    let server = read(&well_known(address, "oauth-protected-resource")).await?;
+    let issuer = server["authorization_servers"][0]
+        .as_str()
+        .filter(|_| server["resource"] == address)
+        .ok_or(NoSignIn::Unsaid)?;
+    if !its_own(issuer) {
+        return Err(NoSignIn::Elsewhere);
+    }
+    let about = read(&well_known(issuer, "oauth-authorization-server")).await?;
+    if about["issuer"] != issuer {
+        return Err(NoSignIn::Elsewhere);
+    }
+    let at = |name: &str, missing: NoSignIn| match about[name].as_str() {
+        Some(url) if its_own(url) => Ok(url.to_string()),
+        Some(_) => Err(NoSignIn::Elsewhere),
+        None => Err(missing),
+    };
+    let scopes = server["scopes_supported"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let scopes: Vec<&str> = scopes
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|scope| is_scope(scope))
+        .collect();
+    Ok(SignIn {
+        authorize: at("authorization_endpoint", NoSignIn::Unsaid)?,
+        token: at("token_endpoint", NoSignIn::Unsaid)?,
+        register: at("registration_endpoint", NoSignIn::Closed)?,
+        scope: scopes.join(" "),
+    })
+}
+
+/// Where the server at `address` says `what` it knows about itself.
+fn well_known(address: &str, what: &str) -> String {
+    let rest = address.trim_start_matches("https://");
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    match path.trim_end_matches('/') {
+        "" => format!("https://{host}/.well-known/{what}"),
+        path => format!("https://{host}/.well-known/{what}/{path}"),
+    }
+}
+
+/// Whether `text` is one permission, as OAuth writes them.
+fn is_scope(text: &str) -> bool {
+    (1..=100).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_graphic() && b != b'"' && b != b'\\')
+}
+
+async fn read(address: &str) -> Result<Value, NoSignIn> {
+    let response = client::get(address)
+        .configure_transport(no_redirects)
+        .accept_json()
+        .timeout(30.seconds())
+        .await
+        .map_err(|_| NoSignIn::Unsaid)?;
+    let said = response.json().ok().filter(|_| response.successful());
+    said.ok_or(NoSignIn::Unsaid)
+}
 
 /// Why a server didn't do what it was asked, without its words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +152,21 @@ impl<'a> Server<'a> {
             .send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
             .await?;
         Ok(server)
+    }
+
+    /// The tools the server has, as it describes them.
+    pub async fn tools(&self) -> Result<Vec<Value>, Refusal> {
+        let mut tools = Vec::new();
+        let mut from = json!({});
+        for _ in 0..PAGES {
+            let (_, mut page) = self.ask(2, "tools/list", from).await?;
+            tools.append(page["tools"].as_array_mut().ok_or(Refusal::Unanswered)?);
+            match page["nextCursor"].take() {
+                Value::String(next) => from = json!({ "cursor": next }),
+                _ => break,
+            }
+        }
+        Ok(tools)
     }
 
     /// Has the server run `tool` with `given`. An answer that is no JSON is `Null`: some tools

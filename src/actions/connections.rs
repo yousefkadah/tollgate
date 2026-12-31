@@ -158,6 +158,9 @@ pub fn note(settings: &mut Value, reach: &Reach) {
         settings["who"] = json!(reach.who);
     }
     settings["reaches"] = json!(reach.what);
+    if !reach.lists.is_empty() {
+        settings["lists"] = json!(reach.lists);
+    }
     settings["checked_at"] = json!(laravel::now().timestamp());
     settings["problem"] = Value::Null;
 }
@@ -1014,6 +1017,7 @@ fn kept_out(provider: Provider) -> String {
              tools (Rovo MCP) in your company's Atlassian settings. Then use a token, under Another way."
         }
         Provider::Datadog => "Check that your account may see monitors.",
+        Provider::OwnSystem => "Check that your account there may see its tasks.",
         _ => "Check that your account may, and that the app was given the permissions.",
     };
     format!(

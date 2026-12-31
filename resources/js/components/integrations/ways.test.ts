@@ -1,7 +1,7 @@
 import { expect, test } from 'vite-plus/test';
 
 import type { IntegrationRow } from './services';
-import { canSignIn, goesStraight, pageOf } from './ways';
+import { calledBy, canSignIn, goesStraight, pageOf } from './ways';
 
 const row = (provider: string, settings: IntegrationRow['settings']): IntegrationRow => ({
     id: 1,
@@ -86,4 +86,11 @@ test('each server sends people back to a page of its own', () => {
     ]) {
         expect(pageOf(address), address).toBe(page);
     }
+});
+
+test('a system of their own is called by its server, whatever it says about itself', () => {
+    const called = (provider: string, url: string | null) => calledBy({ provider, settings: { url } });
+    expect(called('own_system', 'https://crm.example.com/mcp/desk')).toBe('crm.example.com');
+    expect(called('own_system', null)).toBe('Your own system');
+    expect(called('gitlab', 'https://git.example.com')).toBe('GitLab');
 });

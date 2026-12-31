@@ -29,13 +29,18 @@ export function inOrder(rows: IntegrationRow[], order: string[]): IntegrationRow
 }
 
 /** Whether tickets are what it is connected for. A code host has them besides. */
-export const isTracker = (provider: string) => provider === 'jira' || provider === 'linear';
+export const isTracker = (provider: string) => ['jira', 'linear', 'own_system'].includes(provider);
 
 /**
  * What no longer works without `service`, and in which projects. Nobody can give a run a ticket of
- * a `tracker` any more, also if no project lately did.
+ * a `tracker` any more, also if no project lately did. Tollgate writes nothing to one it only reads.
  */
-export function losses(service: string, uses: Uses, tracker = false): { ids: number[]; says: string }[] {
+export function losses(
+    service: string,
+    uses: Uses,
+    tracker = false,
+    readOnly = false,
+): { ids: number[]; says: string }[] {
     const using = (purpose: Uses['projects'][number]['for'][number]) =>
         uses.projects.filter((project) => project.for.includes(purpose)).map((project) => project.id);
     const said = [
@@ -46,7 +51,9 @@ export function losses(service: string, uses: Uses, tracker = false): { ids: num
         { ids: using('tickets'), says: `Marked tickets on ${service} start no runs.` },
         {
             ids: using('given'),
-            says: `No run can be given a ticket from ${service}, and Tollgate writes nothing under the ones it was given.`,
+            says: readOnly
+                ? `No run can be given a ticket from ${service}.`
+                : `No run can be given a ticket from ${service}, and Tollgate writes nothing under the ones it was given.`,
         },
         { ids: using('signals'), says: `${service} leads to no new proposals.` },
     ].filter(({ ids }) => ids.length > 0);

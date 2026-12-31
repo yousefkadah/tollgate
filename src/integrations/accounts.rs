@@ -124,6 +124,7 @@ pub fn meant<'a>(
 ) -> Result<&'a Integration, String> {
     let there = candidates(connected, provider, repo);
     match there.as_slice() {
+        [] if provider == Provider::OwnSystem => Err("Connect your system on the Integrations page first.".to_string()),
         [] => Err(format!("Set up the {} integration first.", provider.label())),
         [only] => Ok(only),
         [_, others @ ..] => {

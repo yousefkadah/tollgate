@@ -66,3 +66,13 @@ test('a connection that stopped says where it goes on, and one that works promis
     expect(panel({ settings: { url: site, problem } })).toContain('>acme.atlassian.net<');
     expect(panel({ settings: { url: site } })).not.toContain('acme.atlassian.net');
 });
+
+test('a system of their own is told apart by its address, and says what it needs', () => {
+    const own = panel({ provider: 'own_system' });
+    expect(own).toMatch(/Where is it\?.*name="url".*Allow Tollgate on your system, and come back/);
+    expect(own).toContain('Your system asks you to log in and say yes.');
+    expect(own).toContain('Continue on your system');
+    // Whoever runs it may have to allow this Tollgate first.
+    expect(own).toMatch(/What your system needs.*Your Tollgate<\/span><span[^>]*>http:\/\/localhost:8000</);
+    expect(panel({})).not.toContain('What your system needs');
+});

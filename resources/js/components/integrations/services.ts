@@ -78,6 +78,8 @@ export interface GithubSetup {
 
 export interface Service {
     name: string;
+    /** Its name in the middle of a sentence, if that differs. */
+    within?: string;
     /** What Tollgate uses it for. */
     purpose: string;
     /** Whether Tollgate only ever reads it. */
@@ -89,6 +91,7 @@ export interface Service {
         everyone?: boolean;
         /** Whether a sign-in finds it by itself, so only a token needs it. */
         found?: boolean;
+        hint?: string;
     };
     /** The service's own page for making the token, given the address as typed so far. */
     make: { label: string; at: (address: string) => string | null }[];
@@ -256,6 +259,22 @@ export const services: Record<string, Service> = {
             },
         },
     },
+    own_system: {
+        name: 'Your own system',
+        within: 'your own system',
+        purpose: 'Tickets and tasks from a CRM or tracker you built',
+        readOnly: true,
+        address: {
+            label: 'The address of its server for AI tools',
+            placeholder: 'https://crm.example.com/mcp',
+            everyone: true,
+            hint: 'Whoever runs your system knows it. It often ends in /mcp.',
+        },
+        make: [],
+        how: 'In your system, make a key for AI tools. Tollgate sees what the key’s owner sees, so take someone who sees the team’s tasks.',
+        token: 'Key',
+        signIn: { on: 'your system' },
+    },
     sentry: {
         name: 'Sentry',
         purpose: 'Resolved errors propose regression tests',
@@ -346,7 +365,7 @@ export const families: { label: string; note: string; services: string[] }[] = [
         note: 'Where runs start from and approved changes are delivered',
         services: ['gitlab', 'azure_devops', 'bitbucket'],
     },
-    { label: 'Trackers', note: 'Tickets a run can start from', services: ['jira', 'linear'] },
+    { label: 'Trackers', note: 'Tickets a run can start from', services: ['jira', 'linear', 'own_system'] },
     {
         label: 'Production signals',
         note: 'Tollgate only reads these, to propose improvements',

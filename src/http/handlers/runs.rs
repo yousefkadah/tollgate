@@ -12,8 +12,8 @@ use crate::actions::live_map::LoopRules;
 use crate::actions::project_choice::Choice;
 use crate::actions::runs::{self as stages, NewRun};
 use crate::actions::{
-    change_sets, checking, claude_sessions, guides, harness, lessons, own_computer, plans, progress, project_uses,
-    proofs, rules, security, studies, take_home, teams,
+    change_sets, checking, claude_sessions, guides, harness, lessons, own_computer, own_tasks, plans, progress,
+    project_uses, proofs, rules, security, studies, take_home, teams,
 };
 use crate::integrations::{Connection, TicketSource, tickets};
 use crate::models::{
@@ -304,11 +304,13 @@ pub async fn create(
         );
     }
 
+    let systems = own_tasks::systems(&projects).await?;
     let lists: Vec<StoredTopic> = tollgate_core::security::lists().iter().map(StoredTopic::from).collect();
     Ok(inertia::render(
         "Runs/Create",
         props! {
             projects,
+            systems,
             preview,
             ticket,
             agentText => agent_text,

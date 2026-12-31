@@ -294,6 +294,16 @@ const logos: Record<string, () => ReactNode> = {
             />
         </svg>
     ),
+    // A window with tasks: there is no logo for a system that everyone builds differently.
+    own_system: () => (
+        <svg viewBox="0 0 24 24" className="size-full" aria-hidden="true">
+            <rect x="1.5" y="2.5" width="21" height="19" rx="4.5" fill="#0E7C66" />
+            <circle cx="7" cy="9" r="2" fill="#F2B705" />
+            <circle cx="7" cy="15.2" r="2" fill="#fff" opacity="0.6" />
+            <rect x="10.8" y="7.8" width="8.2" height="2.4" rx="1.2" fill="#fff" />
+            <rect x="10.8" y="14" width="5.6" height="2.4" rx="1.2" fill="#fff" />
+        </svg>
+    ),
     sentry: () => (
         <svg viewBox="0 0 24 24" className="size-full" aria-hidden="true">
             <path

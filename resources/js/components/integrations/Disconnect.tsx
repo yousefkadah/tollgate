@@ -6,6 +6,7 @@ import { Logo, TollgateLogo } from '../logos';
 import { ProjectName } from '../projects/Mark';
 import { type IntegrationRow, services } from './services';
 import { isTracker, losses } from './state';
+import { calledBy } from './ways';
 
 /** Forgets a connection, once the person saw what stops without it. */
 export default function Disconnect({ row, beside }: { row: IntegrationRow; beside: boolean }) {
@@ -28,14 +29,14 @@ export default function Disconnect({ row, beside }: { row: IntegrationRow; besid
 }
 
 /** The service, and whose account it is where others are connected `beside` it. */
-const nameOf = ({ provider, account }: IntegrationRow, beside: boolean) =>
-    beside && account ? `${account} on ${services[provider].name}` : services[provider].name;
+const nameOf = (row: IntegrationRow, beside: boolean) =>
+    beside && row.account ? `${row.account} on ${calledBy(row)}` : calledBy(row);
 
 function Sure({ row, beside, close }: { row: IntegrationRow; beside: boolean; close: () => void }) {
-    const service = services[row.provider].name;
+    const service = calledBy(row);
     const name = nameOf(row, beside);
     const dialog = useRef<HTMLDialogElement>(null);
-    const stops = losses(service, row.uses, isTracker(row.provider));
+    const stops = losses(service, row.uses, isTracker(row.provider), services[row.provider].readOnly);
     useEffect(() => {
         const shown = dialog.current;
         shown?.showModal();

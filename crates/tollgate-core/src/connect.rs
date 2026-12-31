@@ -16,7 +16,9 @@
 //!   own ([`carries`]). Otherwise a company's code could travel with a personal account.
 //!
 //! Some services say themselves where their sign-in is. They are believed only about their
-//! own servers ([`is_at`]).
+//! own servers ([`is_at`]), and a system an organization runs itself only about the very one it
+//! is on ([`is_on`]). Otherwise it could name another service's sign-in as its own, and would be
+//! handed what lets a person in there.
 //!
 //! A sign-in can reach several places at once, such as a person's own organization and their
 //! company's. It is used for the one that is meant, and never for a guess ([`place`]).
@@ -100,6 +102,24 @@ pub fn is_at(address: &str, domain: &str) -> bool {
         && (host == domain || below)
         && host.split('.').all(|part| !part.is_empty() && part.bytes().all(plain))
         && rest.bytes().all(|b| b.is_ascii_graphic() && b != b'\\')
+}
+
+/// Whether `address` is on the server that `own` is on, by the same name and port, over HTTPS.
+/// What two programs could read differently is on none, as for [`is_at`].
+pub fn is_on(address: &str, own: &str) -> bool {
+    server(address).is_some_and(|there| server(own) == Some(there))
+}
+
+/// The name of the server that `address` is on, with its port if that isn't the usual one.
+fn server(address: &str) -> Option<&str> {
+    let rest = address.strip_prefix("https://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let (host, port) = authority.split_once(':').unwrap_or((authority, "443"));
+    let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+    let named = host.split('.').all(|part| !part.is_empty() && part.bytes().all(plain));
+    let readable = rest.bytes().all(|b| b.is_ascii_graphic() && b != b'\\');
+    let known = (1..=5).contains(&port.len()) && port.bytes().all(|b| b.is_ascii_digit());
+    (named && readable && known).then_some(if port == "443" { host } else { authority })
 }
 
 /// What is known of the place that a sign-in is meant for.

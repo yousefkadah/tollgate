@@ -41,6 +41,8 @@ pub enum Provider {
     Gitlab,
     Jira,
     Linear,
+    /// The tasks in a system the organization built itself, such as its own CRM.
+    OwnSystem,
     AzureDevops,
     Bitbucket,
     /// Errors seen in production, read to propose improvements.

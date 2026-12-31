@@ -6,7 +6,7 @@ use tollgate_core::solo::Source;
 use crate::actions::connections::{self, Answered, NotKept, Place, Question};
 use crate::actions::github_connection;
 use crate::integrations::reach::{self, About};
-use crate::integrations::{accounts, datadog, sentry, sign_in};
+use crate::integrations::{accounts, datadog, own_system, sentry, sign_in};
 use crate::models::{
     Integration, IntegrationPolicy, Membership, Organization, OrganizationPolicy, Project, Provider, User,
 };
@@ -49,6 +49,8 @@ pub struct SaveIntegration {
 pub const AZURE_DEVOPS_ADDRESS: &str = "Give your organization's address, such as https://dev.azure.com/contoso.";
 pub const SENTRY_ORGANIZATION: &str = "Give your Sentry organization's slug, such as acme.";
 pub const BITBUCKET_CLOUD: &str = "Tollgate supports Bitbucket Cloud only: leave the address empty.";
+pub const SYSTEM_ADDRESS: &str =
+    "Give the address of your system's server for AI tools, such as https://crm.example.com/mcp.";
 pub const BITBUCKET_WORKSPACE: &str = "Give your workspace's short name, such as acme.";
 
 /// Whether an Azure DevOps address says whose it is.
@@ -160,16 +162,23 @@ pub async fn store(
     let organization = Organization::find_or_fail(form.organization_id).await?;
     user.authorize(IntegrationPolicy::manage, &organization).await?;
 
-    for value in [&form.url, &form.api_url].into_iter().flatten() {
+    let mut typed = form.url.clone();
+    if form.provider == Provider::OwnSystem {
+        typed = typed.as_deref().and_then(own_system::address);
+        if typed.is_none() {
+            laravel::validation::invalid!(url => SYSTEM_ADDRESS);
+        }
+    }
+    for value in [&typed, &form.api_url].into_iter().flatten() {
         if !value.trim().is_empty() && !value.trim().starts_with("https://") {
             laravel::validation::invalid!(url => "Use an https:// address.");
         }
     }
     // Azure DevOps has no default address: every organization has its own.
-    if form.provider == Provider::AzureDevops && !form.url.as_deref().is_some_and(names_an_organization) {
+    if form.provider == Provider::AzureDevops && !typed.as_deref().is_some_and(names_an_organization) {
         laravel::validation::invalid!(url => AZURE_DEVOPS_ADDRESS);
     }
-    let url = form.url.as_deref().filter(|url| !url.trim().is_empty());
+    let url = typed.as_deref().filter(|url| !url.trim().is_empty());
     if form.provider == Provider::Bitbucket && !url.is_none_or(is_bitbucket_cloud) {
         laravel::validation::invalid!(url => BITBUCKET_CLOUD);
     }
@@ -225,7 +234,7 @@ pub async fn store(
         None => None,
     };
     let mut settings = json!({
-        "url": form.url,
+        "url": typed,
         "api_url": form.api_url,
         "email": form.email,
         "app_id": form.app_id,
