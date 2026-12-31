@@ -80,9 +80,14 @@ impl Terminal {
             .current_dir(&place.work)
             .env_clear()
             .envs(
-                ["PATH", "HOME", "TMPDIR"]
+                ["HOME", "TMPDIR"]
                     .into_iter()
                     .filter_map(|name| Some((name, std::env::var(name).ok()?))),
+            )
+            // A stand-in for a program is found before the real one.
+            .env(
+                "PATH",
+                format!("{}:{}", bin(place).display(), std::env::var("PATH").unwrap()),
             )
             .envs([("APP_ENV", "local"), ("LOG_CHANNEL", "stderr")])
             .envs(shared(place))
@@ -163,6 +168,28 @@ pub fn beside(place: &Place) -> Application {
     settings
         .fold(start, |app, (name, value)| app.with_env(name, value))
         .create()
+}
+
+/// The stand-ins for programs that the Tollgate at `place` finds by their name.
+fn bin(place: &Place) -> PathBuf {
+    place.work.join("bin")
+}
+
+/// Has the Tollgate at `place` wait for the code of a run until `held` is let go, as for a project
+/// that takes long to fetch.
+pub fn slow_code(place: &Place, held: &Held) {
+    fs::create_dir_all(bin(place)).unwrap();
+    let git = bin(place).join("git");
+    let goes_on = "PATH=\"${PATH#*:}\"; export PATH; exec git \"$@\"";
+    fs::write(
+        &git,
+        format!(
+            "#!/bin/sh\ncase \" $* \" in *' ls-tree -r '*) {};; esac\n{goes_on}\n",
+            held.script("true")
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 /// Puts a stand-in for Claude Code at `place`. It does `work` in the folder it is started in.

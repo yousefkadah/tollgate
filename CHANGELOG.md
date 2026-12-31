@@ -8,6 +8,7 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 - **Your own Claude Code can only look at something.** Choose **Analyze** with **Claude Code on your computer**. It reads the code by itself, can change nothing and run nothing, and its report comes to the run's page. Before, only an agent with an API key could do that. If any file changed all the same, Tollgate refuses the report.
 - **Start from is filled in.** It shows the project's own branch, such as `develop`, and follows when you choose another project.
+- **Start run no longer stands still for big projects.** The run's page opens after a few seconds, and Claude Code begins by itself once Tollgate has the code. It used to take up to half a minute.
 
 **Adding a project**
 

@@ -1825,6 +1825,48 @@ async fn the_button_starts_it_apart_from_the_page() -> laravel::Result<()> {
     .await
 }
 
+// Acceptance (V49): nobody waits at the button until the code of a big project is there. Claude Code
+// begins by itself once it is, and the page says so.
+#[laravel::test]
+async fn the_button_waits_for_no_code() -> laravel::Result<()> {
+    on_its_own(async |place, app, scratch| {
+        let here = here(scratch, rules()).await?;
+        let code = Held::new(scratch);
+        terminal::slow_code(place, &code);
+        claude(place, &format!("{FIX}\nends done"));
+        let mut server = Server::of(place, &here.person).await;
+        let started = server.browser.send(
+            "POST",
+            "/runs",
+            &json!({
+                "project_id": here.project.id,
+                "mode": "assist",
+                "agent": "claude-code-local",
+                "ticket": "Fix add",
+                "alone": true,
+            }),
+        );
+        let run = AgentRun::query().latest(AgentRun::id).first().await?.expect("a run");
+        assert!(started.contains(&format!("/runs/{}", run.id)), "{started}");
+        assert!(code.began(), "nothing held the code back");
+        assert_eq!(run.seal_hash, None, "the page waited for the code");
+        let session = &sessions().await?[0];
+        assert!(session.began_at.is_none() && session.ended_at.is_none());
+        let shown = app.get(format!("/runs/{}", run.id)).acting_as(&here.person).await;
+        shown.assert_ok();
+
+        code.let_go();
+        until("Claude Code never came to the code", async || {
+            reloaded(&run).await.unwrap().status == RunStatus::Completed
+        })
+        .await;
+        assert_eq!(sessions().await?.len(), 1);
+        server.ends();
+        Ok(())
+    })
+    .await
+}
+
 // Acceptance (V43): a team is started from its page, twice: the lead that plans, and the plan. The
 // agents go on with it as the lead was started, and nobody is asked a third time.
 #[laravel::test]

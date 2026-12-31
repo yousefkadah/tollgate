@@ -466,10 +466,13 @@ pub async fn store(
     // The run is there either way, and its page has the button.
     let status = match form.alone && run.on_own_computer() {
         true => {
-            let run = run.clone();
+            let (id, run) = (run.id, run.clone());
             let start = async move { claude_sessions::start(&run, &user, Asked::default()).await };
             match stages::carry_out(start).await? {
-                Ok(()) => "Run started. Claude Code is at work, and you can close this page.".to_string(),
+                Ok(()) => format!(
+                    "Run started. {} You can close this page.",
+                    claude_sessions::begun(id).await?
+                ),
                 Err(why) => format!("The run started, but Claude Code didn’t: {why}"),
             }
         }
