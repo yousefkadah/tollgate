@@ -388,6 +388,16 @@ Your system needs three things. Show them to whoever runs it:
 
 Without such a sign-in, make a key there and press **Use a token instead**.
 
+**Give it its name and its logo.** Whoever runs Tollgate can say once what your system is called, in `.env`:
+
+```sh
+TOLLGATE_SYSTEM_NAME="Acme CRM"
+TOLLGATE_SYSTEM_URL=https://crm.example.com/mcp
+TOLLGATE_SYSTEM_LOGO=storage/app/crm.svg
+```
+
+After a restart it stands among the trackers under its own name, like Jira does. **Connect** goes straight there, and nobody types an address. The logo is an SVG, PNG, JPEG or WebP file, best a square one, and can be left out.
+
 **Tollgate sees what the person who connected it sees there,** and shows that to everyone here who may start runs. So let someone connect it who sees the team's tasks, and nothing that the team shouldn't see. An organization connects one such system. Starting marked tickets by themselves doesn't work with it yet.
 
 Each connection shows its account or its address, what it reaches and which projects use it, and Tollgate checks it daily. If one stops working, its card says why and connects it again, the same way or another. **Disconnect** first names what stops, and in which projects.

@@ -164,7 +164,7 @@ pub async fn store(
 
     let mut typed = form.url.clone();
     if form.provider == Provider::OwnSystem {
-        typed = typed.as_deref().and_then(own_system::address);
+        typed = own_system::meant(typed.as_deref());
         if typed.is_none() {
             laravel::validation::invalid!(url => SYSTEM_ADDRESS);
         }

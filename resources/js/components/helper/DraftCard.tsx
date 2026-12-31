@@ -1,5 +1,6 @@
 import { eventShort } from '../events';
 import { Icon, type IconName } from '../icons';
+import { systemName } from '../integrations/known';
 import { Logo } from '../logos';
 import { ChangeList, changes } from '../rules/summary';
 import { type Draft, type DraftForm, openDraft } from './store';
@@ -102,12 +103,14 @@ function values(draft: Draft): [string, string | undefined][] {
     }
 }
 
+const called = (service: string) => (service === 'own_system' && systemName()) || (services[service] ?? service);
+
 /** What a form is for, once its values say so. */
 function title(draft: Draft): { text: string; logo?: string } {
     switch (draft.form) {
         case 'integration':
             return {
-                text: `Connect ${services[draft.fields.provider] ?? draft.fields.provider}`,
+                text: `Connect ${called(draft.fields.provider)}`,
                 logo: draft.fields.provider,
             };
         case 'route':

@@ -135,6 +135,16 @@ pub struct Tollgate {
     #[env("TOLLGATE_SIGN_IN_SERVER")]
     pub sign_in_server: Option<String>,
 
+    /// The system the company built itself, whose tasks runs start from: what people call it,
+    /// the address of its server for AI tools, and a picture of its logo. With the first two it
+    /// stands on the Integrations page like any service.
+    #[env("TOLLGATE_SYSTEM_NAME")]
+    pub system_name: Option<String>,
+    #[env("TOLLGATE_SYSTEM_URL")]
+    pub system_url: Option<String>,
+    #[env("TOLLGATE_SYSTEM_LOGO")]
+    pub system_logo: Option<String>,
+
     /// The proxies in front of Tollgate, as IP addresses or networks separated by commas, or
     /// `*` for whichever calls it. Only they are believed about who is asking and whether
     /// it came over HTTPS. Empty where nothing stands in front.

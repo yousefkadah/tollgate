@@ -6,6 +6,7 @@ use crate::actions::claude_code;
 use crate::actions::guide::{self, Guide};
 use crate::actions::project_choice::{self, Choice};
 use crate::http::middleware::holds;
+use crate::integrations::own_system;
 use crate::models::User;
 
 pub struct HandleInertiaRequests;
@@ -22,6 +23,8 @@ impl inertia::Middleware for HandleInertiaRequests {
         // deliver a change, and that comes close to the end of a thread's stack.
         let (steps, helper) = Box::pin(help_for(user.as_ref())).await?;
         let choice = Box::pin(choice_of(request, user.as_ref())).await?;
+        // What the system the company built is called, if whoever runs this Tollgate says so.
+        let system = user.as_ref().and_then(|_| own_system::known());
         let said = |key: &str| request.session().ok().and_then(|session| session.get::<String>(key));
 
         Ok(props! {
@@ -29,6 +32,11 @@ impl inertia::Middleware for HandleInertiaRequests {
             auth => json!({ "user": user.as_ref().map(|u| json!({ "id": u.id, "name": u.name, "email": u.email })) }),
             guide => steps,
             helper,
+            own_system => system.map(|known| json!({
+                "name": known.name,
+                "address": known.address,
+                "logo": known.logo.map(|_| "/integrations/system-logo"),
+            })),
             // What they narrowed the pages to, and the projects to choose from.
             choice => inertia::lazy(async move || switcher(choice, user).await),
             status => said("status"),

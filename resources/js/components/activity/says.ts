@@ -1,4 +1,5 @@
 import type { IconName } from '../icons';
+import { systemName } from '../integrations/known';
 import { type Role, aRole, roleNames } from '../people/roles';
 import { NOT_CHECKED } from '../security/types';
 
@@ -72,7 +73,7 @@ const services: Record<string, string> = {
     pagerduty: 'PagerDuty',
     datadog: 'Datadog',
 };
-const service = (key: string) => services[key] ?? key;
+const service = (key: string) => (key === 'own_system' && systemName()) || (services[key] ?? key);
 
 /** What changed in a project's settings, in a few words. */
 const parts: Record<string, string> = {

@@ -2183,3 +2183,31 @@ One organization connects one such system. No dependency was added. The database
 **Trade-offs:** a system whose tools are called something else isn't understood, and the page then says what it needs. That a tool only reads is the system's own word. Tried with a made-up system on one computer, through its real sign-in and answers. No real one has been connected yet.
 
 See THREAT-MODEL.md, T69.
+
+## 0128 A company's own system has its own name and logo
+
+**Decided:** December 2026. Builds on 0127.
+
+The first thing the owner said about "Your own system" was that it should be clear: their CRM should stand there as an application of its own, like Jira and the others. They were right. Nobody on a team looks for "Your own system", and the address of a server for AI tools is nothing people know.
+
+**The settings of a Tollgate name it:** what people call it, where it is, and a file with its logo (`TOLLGATE_SYSTEM_NAME`, `TOLLGATE_SYSTEM_URL`, `TOLLGATE_SYSTEM_LOGO`). Then its tile has that name and logo, one press goes straight there, and every page and message calls it by its name. Whoever runs Tollgate does this once, as they set an app's ID.
+
+**So no company is named in Tollgate's own code.** A list of systems that we know would need a release for each, and most of them are used by one company alone.
+
+**Its name comes from the settings, never from the system.** One could call itself Jira.
+
+**Named, it is connected at that address alone.** A request that gives another one is led to the same place. A connection to another system from before goes on, and its card shows that server's name.
+
+**A ticket's fingerprint doesn't depend on it.** The record of a run stays as it was when someone changes the name.
+
+**The logo is a file, not an address elsewhere:** nobody's browser asks another server for it. Only a file that is a picture by its name is sent, and only to people who are signed in. A drawing can hold a script, so it is sent with a rule that runs nothing.
+
+We decided against:
+
+- **A form on the Integrations page** for the name and the logo, for now. Most people meet the system when it is connected already, and before that somebody who runs Tollgate has to talk to whoever runs the system anyway. It stays in the plan.
+
+No dependency was added, and the database is unchanged.
+
+**Trade-offs:** one name for the whole Tollgate, also where several organizations share it. It takes a restart.
+
+See THREAT-MODEL.md, T69.

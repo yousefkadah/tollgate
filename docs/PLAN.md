@@ -1082,6 +1082,8 @@ The owner's team of five developers and three designers keeps its tickets and ta
 - [x] A system with a server for AI tools connects by going there and allowing Tollgate, or with a key
 - [x] Its open tickets and tasks are listed under **Start a run**, with who has them, when they are due and the last run of each
 - [x] The page says what such a system needs, with the address it has to allow
+- [x] With a name, an address and a logo in the settings, it stands there under its own name, and one press connects it (0128)
+- [ ] The name and the logo are given on a page, not in a file
 - [ ] Tried with the owner's real one
 - [ ] The run's link goes back to the task as a note
 - [ ] A marked ticket there starts by itself
@@ -1099,6 +1101,8 @@ Acceptance tests:
 - [x] Only what is still open is listed, also when finished tasks fill the list (`tests/own_system.rs`)
 - [x] Someone who may not start runs in the project doesn't see the list (`tests/own_system.rs`)
 - [x] A run starts from a task with its text and its checklist, and what it hides is shown and taken out (`tests/own_system.rs`)
+- [x] A system with a name connects with one press, at its own address alone, and every message calls it by that name (`tests/own_system.rs`, `resources/js/components/integrations/known.test.tsx`)
+- [x] Its logo is sent only to people who are signed in, and runs nothing (`tests/own_system.rs`)
 - [x] A task without its text, another task than asked for and a system that is down are said, and start nothing (`tests/own_system.rs`)
 
 ## Open questions

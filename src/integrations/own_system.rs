@@ -7,6 +7,9 @@
 //! it is done. What isn't there is said, and never taken for an empty task: what a task hides, or
 //! that it is another one, must not get lost.
 
+use std::borrow::Cow;
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tollgate_core::connect;
@@ -16,6 +19,7 @@ use tollgate_core::tracker::{self, Input, Tool};
 use super::mcp::{self, NoSignIn, Refusal, Server};
 use super::tickets::Ticket;
 use super::{Connection, accounts, server_address, sign_in};
+use crate::config::tollgate::Tollgate;
 use crate::models::Provider;
 use crate::support::heap;
 
@@ -64,6 +68,41 @@ pub struct Task {
     pub due: Option<String>,
 }
 
+/// The system as whoever runs this Tollgate introduced it, so that people connect it like any
+/// service and nobody types an address.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Known {
+    /// What people call it.
+    pub name: String,
+    pub address: String,
+    /// The file with its logo.
+    pub logo: Option<String>,
+}
+
+/// The kinds of pictures a logo may be. Another file isn't sent to anyone.
+const PICTURES: [&str; 5] = ["svg", "png", "jpg", "jpeg", "webp"];
+
+/// The system this Tollgate's settings name, if they say what it is called and where it is.
+pub fn known() -> Option<Known> {
+    let config = laravel::config();
+    let settings = config.section::<Tollgate>();
+    let is_picture = |path: &&String| {
+        let kind = Path::new(path).extension().and_then(|kind| kind.to_str());
+        kind.is_some_and(|kind| PICTURES.contains(&kind.to_ascii_lowercase().as_str()))
+    };
+    Some(Known {
+        name: ticket::headline(settings.system_name.as_deref()?, 40)?,
+        address: address(settings.system_url.as_deref()?)?,
+        logo: settings.system_logo.as_ref().filter(is_picture).cloned(),
+    })
+}
+
+/// Where the system is that someone wants to connect: the one that is known, or else what they
+/// `typed`.
+pub fn meant(typed: Option<&str>) -> Option<String> {
+    known().map(|known| known.address).or_else(|| address(typed?))
+}
+
 /// The address `typed` names, in one spelling: a server, and perhaps a path on it.
 pub fn address(typed: &str) -> Option<String> {
     let typed = typed.trim();
@@ -82,8 +121,15 @@ pub fn address(typed: &str) -> Option<String> {
     })
 }
 
-/// The name people know the system by: its server's.
-pub fn name(address: &str) -> &str {
+/// The name people know the system at `address` by: the one it was given, or its server's.
+pub fn name(address: &str) -> String {
+    match known().filter(|known| known.address == address) {
+        Some(known) => known.name,
+        None => host(address).to_string(),
+    }
+}
+
+fn host(address: &str) -> &str {
     let rest = address.trim_start_matches("https://");
     rest.split('/').next().unwrap_or(rest)
 }
@@ -212,10 +258,10 @@ pub async fn open(connection: &Connection, name: &str) -> laravel::Result<(Vec<T
         .lists
         .iter()
         .find(|list| list.name == name)
-        .ok_or_else(|| laravel::abort_with(404, "Your system has no such list."))?;
+        .ok_or_else(|| laravel::abort_with(404, format!("{} has no such list.", called())))?;
     let (listed, more) = heap(async || list.everything_open(connection).await)
         .await
-        .map_err(|refusal| said_no(refusal, "Your system doesn't show that list."))?
+        .map_err(|refusal| said_no(refusal, &format!("{} doesn't show that list.", called())))?
         .ok_or_else(unreadable)?;
     let open = listed.into_iter().filter(|(_, done)| !done);
     Ok((open.map(|(task, _)| task).collect(), more))
@@ -236,7 +282,8 @@ pub async fn task(connection: &Connection, reference: &str) -> laravel::Result<T
         return Err(laravel::abort_with(
             422,
             format!(
-                "`{reference}` is none of your system's tasks. Pick one from the list, or write it like {example}#12."
+                "`{reference}` isn't a task in {}. Pick one from the list, or write it like {example}#12.",
+                Provider::OwnSystem.within()
             ),
         ));
     };
@@ -246,9 +293,12 @@ pub async fn task(connection: &Connection, reference: &str) -> laravel::Result<T
         let server = Server::open(&connection.web_url, connection.secret()).await?;
         server.run(&list.one.tool, Value::Object(given)).await
     };
-    let said = heap(asked)
-        .await
-        .map_err(|refusal| said_no(refusal, &format!("Your system has no {reference}, or doesn't show it.")))?;
+    let said = heap(asked).await.map_err(|refusal| {
+        said_no(
+            refusal,
+            &format!("{} has no {reference}, or doesn't show it.", called()),
+        )
+    })?;
     let task = list.find(&said, DEPTH).ok_or_else(unreadable)?;
     // Another one than was asked for is no answer.
     if list.id_of(task).is_some_and(|there| there != id) {
@@ -259,8 +309,9 @@ pub async fn task(connection: &Connection, reference: &str) -> laravel::Result<T
         laravel::abort_with(
             422,
             format!(
-                "Your system left out the text of {reference}, so an agent would get only its title. Open it there, \
-                 and describe the task yourself."
+                "{} left out the text of {reference}, so an agent would get only its title. Open it there, and \
+                 describe the task yourself.",
+                called()
             ),
         )
     })?;
@@ -278,7 +329,7 @@ pub async fn task(connection: &Connection, reference: &str) -> laravel::Result<T
     Ok(Ticket {
         provider: Provider::OwnSystem,
         reference: reference.to_string(),
-        url: address_of(task).unwrap_or_else(|| format!("https://{}", name(&connection.web_url))),
+        url: address_of(task).unwrap_or_else(|| format!("https://{}", host(&connection.web_url))),
         title: title.to_string(),
         body,
         author: AUTHOR.iter().find_map(|key| shown(&task[key])),
@@ -290,15 +341,23 @@ fn said_no(refusal: Refusal, refused: &str) -> laravel::Error {
     match refusal {
         Refusal::NotAllowed => laravel::abort_with(422, sign_in::ended(Provider::OwnSystem)),
         Refusal::Refused(_) => laravel::abort_with(422, refused.to_string()),
-        Refusal::Unanswered => laravel::abort_with(503, "Your system didn't answer. Try again in a moment."),
+        Refusal::Unanswered => laravel::abort_with(503, format!("{} didn't answer. Try again in a moment.", called())),
     }
 }
 
 fn unreadable() -> laravel::Error {
     laravel::abort_with(
         422,
-        "Tollgate can't read what your system answers. Connect it again on the Integrations page.",
+        format!(
+            "Tollgate can't read what {} answers. Connect it again on the Integrations page.",
+            Provider::OwnSystem.within()
+        ),
     )
+}
+
+/// What the system is called at the start of a sentence.
+fn called() -> Cow<'static, str> {
+    Provider::OwnSystem.label()
 }
 
 const TITLE: [&str; 4] = ["title", "name", "summary", "subject"];
@@ -600,7 +659,7 @@ mod tests {
         ] {
             assert_eq!(address(wrong), None, "{wrong}");
         }
-        assert_eq!(name("https://crm.example.com:8443/mcp"), "crm.example.com:8443");
+        assert_eq!(host("https://crm.example.com:8443/mcp"), "crm.example.com:8443");
     }
 
     #[test]

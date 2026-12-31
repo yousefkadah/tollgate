@@ -212,9 +212,11 @@ async fn own(connection: &Connection) -> Result<Reach, Problem> {
     if lists.is_empty() {
         return Err(Problem::refused(
             About::Address,
-            "Your system answers, but shows Tollgate no tasks. It has to offer a tool that lists them and one that \
-             reads a single one, and both have to say that they only read."
-                .to_string(),
+            format!(
+                "{} answers, but shows Tollgate no tasks. It has to offer a tool that lists them and one that reads a \
+                 single one, and both have to say that they only read.",
+                connection.provider.label()
+            ),
         ));
     }
     Ok(Reach {

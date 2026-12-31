@@ -344,7 +344,7 @@ impl Service {
     }
 
     /// What people call a system of the organization's own, if it is one.
-    fn system(&self) -> Option<&str> {
+    fn system(&self) -> Option<String> {
         let url = self.url.as_deref().filter(|_| self.provider == Provider::OwnSystem)?;
         Some(own_system::name(url))
     }

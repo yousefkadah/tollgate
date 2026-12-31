@@ -86,6 +86,7 @@ pub mod slack_sign_ins;
 pub mod studies;
 pub mod suggested_projects;
 pub mod suggestion_dismissals;
+pub mod system_logos;
 pub mod ticket_watch_checks;
 pub mod ticket_watches;
 pub mod worker_claims;

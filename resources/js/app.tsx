@@ -2,12 +2,17 @@ import '../css/app.css';
 import { createInertiaApp, router } from '@inertiajs/react';
 
 import { begin, watchPresses } from './components/busy';
+import { introduce } from './components/integrations/known';
 
 void createInertiaApp({
     serverHead: true,
     title: (title) => (title ? `${title} · Tollgate` : 'Tollgate'),
     progress: {
         color: '#7692FF',
+    },
+    withApp: (app, { page }) => {
+        introduce(page.props.own_system);
+        return app;
     },
     defaults: {
         // A form that wasn't accepted stays where it is, so what was wrong with it is in sight.
@@ -18,6 +23,8 @@ void createInertiaApp({
 if (typeof document !== 'undefined') {
     const working = new Map<string, () => void>();
     watchPresses();
+    // It isn't there before someone signs in.
+    router.on('beforeUpdate', ({ detail: { page } }) => introduce(page.props.own_system));
     router.on('start', ({ detail: { visit } }) => {
         if (!visit.prefetch) working.set(visit.id, begin());
     });

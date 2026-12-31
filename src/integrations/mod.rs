@@ -24,6 +24,8 @@ pub mod sign_in;
 pub mod signals;
 pub mod tickets;
 
+use std::borrow::Cow;
+
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use laravel::http::client::{self, PendingRequest, Response};
@@ -228,7 +230,8 @@ impl Connection {
 }
 
 impl Provider {
-    pub fn label(self) -> &'static str {
+    /// What the service is called in every Tollgate, for what has to stay the same.
+    pub fn service(self) -> &'static str {
         match self {
             Provider::Github => "GitHub",
             Provider::Gitlab => "GitLab",
@@ -243,10 +246,18 @@ impl Provider {
         }
     }
 
-    /// [`Self::label`] in the middle of a sentence.
-    pub fn within(self) -> &'static str {
+    /// What people call it here.
+    pub fn label(self) -> Cow<'static, str> {
         match self {
-            Provider::OwnSystem => "your system",
+            Provider::OwnSystem => own_system::known().map_or(self.service().into(), |known| known.name.into()),
+            _ => self.service().into(),
+        }
+    }
+
+    /// [`Self::label`] in the middle of a sentence.
+    pub fn within(self) -> Cow<'static, str> {
+        match self {
+            Provider::OwnSystem if own_system::known().is_none() => "your system".into(),
             _ => self.label(),
         }
     }

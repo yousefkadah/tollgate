@@ -42,5 +42,5 @@ test('what isn’t shown can be loaded by its number', () => {
     expect(page({}, 'nothing like it')).toContain('Try other words, or type a number.');
     expect(page({ tasks: [] })).toContain('Nothing is open here.');
     expect(page({})).not.toContain('There are more');
-    expect(page({ more: true })).toContain('There are more than your system lists at once.');
+    expect(page({ more: true })).toContain('Not all of them are listed here.');
 });

@@ -286,7 +286,7 @@ pub async fn keep(
             {
                 let stops = stopped_by(old, &new).await?;
                 if !stops.is_empty() {
-                    let account = account_in(&new.settings).unwrap_or(new.provider.label()).to_string();
+                    let account = account_in(&new.settings).map_or_else(|| new.provider.label().into(), str::to_string);
                     return Ok(Err(NotKept::Narrower { account, stops }));
                 }
             }

@@ -1,10 +1,10 @@
 import { Copied } from './Copied';
 
 /** What an organization's own system has to have, for whoever runs it. */
-export default function SystemNeeds({ origin }: { origin: string }) {
+export default function SystemNeeds({ name, origin }: { name: string; origin: string }) {
     return (
         <details className="rounded-xl border border-rule bg-white p-4 text-sm">
-            <summary className="cursor-pointer font-medium">What your system needs</summary>
+            <summary className="cursor-pointer font-medium">What {name} needs</summary>
             <div className="mt-3 space-y-3 text-muted">
                 <p>Show this to whoever runs it:</p>
                 <ul className="list-disc space-y-2 pl-5">

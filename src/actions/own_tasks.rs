@@ -55,7 +55,7 @@ pub async fn systems(projects: &[Project]) -> laravel::Result<BTreeMap<u64, Syst
         .map(|own| {
             let connection = Connection::new(own.provider, &own.settings, None);
             let system = System {
-                name: own_system::name(&connection.web_url).to_string(),
+                name: own_system::name(&connection.web_url),
                 lists: connection.lists.into_iter().map(|list| list.name).collect(),
             };
             (own.organization_id, system)

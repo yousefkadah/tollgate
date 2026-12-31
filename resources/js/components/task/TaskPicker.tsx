@@ -171,7 +171,7 @@ export function Tasks({
             )}
             {more && (
                 <p className="border-t border-rule bg-paper px-4 py-2.5 text-xs text-muted">
-                    There are more than your system lists at once. To load another one, type its number.
+                    Not all of them are listed here. To load another one, type its number.
                 </p>
             )}
         </>
