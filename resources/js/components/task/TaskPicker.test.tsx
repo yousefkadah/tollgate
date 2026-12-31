@@ -10,6 +10,7 @@ const task: OpenTask = {
     status: 'in progress',
     priority: null,
     assignee: null,
+    taken: false,
     project: 'Billing',
     due: '2020-01-31',
     run: { id: 12, status: 'awaiting_approval' },
@@ -35,6 +36,13 @@ test('a task says how far it is, and which run already works on it', () => {
     expect(shown).toMatch(/href="\/runs\/12".*Run 12.*Waiting for a person/);
     expect(shown).toContain('aria-pressed="false"');
     expect(page({}, '', task.reference)).toContain('aria-pressed="true"');
+});
+
+test('a task counts as free only if its system says so', () => {
+    const having = (more: Partial<OpenTask>) => page({ tasks: [{ ...task, ...more }] });
+    expect(having({ assignee: 'Ada', taken: true })).toContain('>Ada<');
+    expect(having({ taken: true })).toContain('Somebody has it');
+    expect(having({ taken: null })).not.toMatch(/Nobody yet|Somebody has it/);
 });
 
 test('what isn’t shown can be loaded by its number', () => {

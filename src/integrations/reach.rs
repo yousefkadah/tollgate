@@ -203,20 +203,26 @@ async fn own(connection: &Connection) -> Result<Reach, Problem> {
     let lists = own_system::lists(connection).await.map_err(|refusal| match refusal {
         Refusal::Unanswered => Problem::unanswered(connection.provider),
         Refusal::NotAllowed => not_accepted(connection.provider),
+        // The access is good, so it isn't about the token.
+        Refusal::Refused(Some(403)) => Problem::refused(
+            About::Address,
+            format!(
+                "{} keeps its tasks from Tollgate. Its API may be switched off there, or whoever allowed Tollgate may \
+                 not see the tasks.",
+                connection.provider.label()
+            ),
+        ),
         Refusal::Refused(_) => Problem::refused(
             About::Address,
-            "What answers at that address is no server for AI tools. Check it with whoever runs the system."
+            "What answers at that address is neither a server for AI tools nor the description of an API. Check it \
+             with whoever runs the system."
                 .to_string(),
         ),
     })?;
     if lists.is_empty() {
         return Err(Problem::refused(
             About::Address,
-            format!(
-                "{} answers, but shows Tollgate no tasks. It has to offer a tool that lists them and one that reads a \
-                 single one, and both have to say that they only read.",
-                connection.provider.label()
-            ),
+            own_system::no_tasks(&connection.provider.label()),
         ));
     }
     Ok(Reach {

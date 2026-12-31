@@ -378,13 +378,13 @@ If your Tollgate runs on a server, [its guide](SERVER.md#connecting-your-service
 
 ### A system you built yourself
 
-Your tickets may live in a CRM or a tracker that your company built. Tollgate can start runs from them as it does from Jira's. Press **Connect** at **Your own system** and give the address of its server for AI tools. You allow Tollgate there and come back connected. Then everyone who may start runs sees the open tickets and tasks under **Start a run**, with who has them, when they are due and which already have a run.
+Your tickets may live in a CRM or a tracker that your company built. Tollgate can start runs from them as it does from Jira's. Press **Connect** at **Your own system** and give the address where it describes its API, or of its server for AI tools. You allow Tollgate there and come back connected. Then everyone who may start runs sees the open tickets and tasks under **Start a run**, with who has them, when they are due and which already have a run.
 
 Your system needs three things. Show them to whoever runs it:
 
-- **A server for AI tools** ([MCP](https://modelcontextprotocol.io)) with an `https` address. If Claude or ChatGPT can already use your system, it has one.
-- **A tool that lists the tickets or tasks, and one that reads a single one with its text,** called like what they do, such as `list-tickets` and `get-ticket`. One tool may do both, with an `action`. They have to say that they only read (`readOnlyHint`). Tollgate calls no others, so it changes nothing in your system.
-- **A sign-in on that same server** that takes in new apps by itself (OAuth with dynamic client registration). If it sends people back only to addresses it knows, it has to allow your Tollgate's. The page shows which one that is, and has a button to copy it.
+- **An API or a server for AI tools,** with an `https` address. An API needs a file that describes it ([OpenAPI](https://www.openapis.org) 3) and that anyone may read. Its address often ends in `openapi.json`. A server for AI tools speaks [MCP](https://modelcontextprotocol.io), and if Claude or ChatGPT can already use your system, it has one.
+- **A list of the tickets or tasks, and a way to read a single one with its text.** In an API these are two `GET` requests, such as `/tasks` and `/tasks/{id}`. Tools are called like what they do, such as `list-tickets` and `get-ticket`, and say that they only read (`readOnlyHint`). One tool may do both, with an `action`. Tollgate uses nothing else, so it changes nothing in your system.
+- **A sign-in on that same server** that takes in new apps by itself (OAuth with dynamic client registration). An API takes them in at `oauth/register`, beside its other requests, and Tollgate asks there only for the permissions to list and read tasks. If it sends people back only to addresses it knows, it has to allow your Tollgate's. The page shows which one that is, and has a button to copy it.
 
 Without such a sign-in, make a key there and press **Use a token instead**.
 
@@ -392,11 +392,15 @@ Without such a sign-in, make a key there and press **Use a token instead**.
 
 ```sh
 TOLLGATE_SYSTEM_NAME="Acme CRM"
-TOLLGATE_SYSTEM_URL=https://crm.example.com/mcp
+TOLLGATE_SYSTEM_URL=https://crm.example.com/openapi.json
 TOLLGATE_SYSTEM_LOGO=storage/app/crm.svg
 ```
 
 After a restart it stands among the trackers under its own name, like Jira does. **Connect** goes straight there, and nobody types an address. The logo is an SVG, PNG, JPEG or WebP file, best a square one, and can be left out.
+
+The address may also be the one of its server for AI tools, such as `https://crm.example.com/mcp`.
+
+If the page says that your system keeps its tasks from Tollgate, its API may be switched off there, or whoever allowed Tollgate may not see the tasks. Once that is right, press **Check now**.
 
 **Tollgate sees what the person who connected it sees there,** and shows that to everyone here who may start runs. So let someone connect it who sees the team's tasks, and nothing that the team shouldn't see. An organization connects one such system. Starting marked tickets by themselves doesn't work with it yet.
 

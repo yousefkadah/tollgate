@@ -1083,6 +1083,7 @@ The owner's team of five developers and three designers keeps its tickets and ta
 - [x] Its open tickets and tasks are listed under **Start a run**, with who has them, when they are due and the last run of each
 - [x] The page says what such a system needs, with the address it has to allow
 - [x] With a name, an address and a logo in the settings, it stands there under its own name, and one press connects it (0128)
+- [x] A system with an API that describes itself (OpenAPI) connects the same way, and is asked only for the permissions to list and read tasks (0129)
 - [ ] The name and the logo are given on a page, not in a file
 - [ ] Tried with the owner's real one
 - [ ] The run's link goes back to the task as a note
@@ -1104,6 +1105,10 @@ Acceptance tests:
 - [x] A system with a name connects with one press, at its own address alone, and every message calls it by that name (`tests/own_system.rs`, `resources/js/components/integrations/known.test.tsx`)
 - [x] Its logo is sent only to people who are signed in, and runs nothing (`tests/own_system.rs`)
 - [x] A task without its text, another task than asked for and a system that is down are said, and start nothing (`tests/own_system.rs`)
+- [x] A company connects its API by allowing Tollgate there, and only requests that fetch something are sent, on that server alone (`tests/open_api.rs`)
+- [x] What changed last is listed first, also when thousands of old tasks come before it (`tests/open_api.rs`)
+- [x] A task's ID can't lead a request to another place (`crates/tollgate-core/tests/tracker.rs`, `tests/open_api.rs`)
+- [x] An API that is switched off, or keeps its tasks back, is told apart from one that has none (`tests/open_api.rs`)
 
 ## Open questions
 

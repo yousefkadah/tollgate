@@ -1,15 +1,20 @@
 //! A tracker that an organization built itself, such as the tickets in its own CRM: which of the
-//! tools that system offers to AI tools Tollgate may call, and with what.
+//! tools that system offers to AI tools, or of the requests its API takes, Tollgate may use, and
+//! with what. Here both are called tools.
 //!
 //! Tollgate signs in there as a person, so every tool could do what that person can. And no
 //! model is asked, so nothing makes sense of a tool that isn't plain. [`lists`] picks what is
 //! left:
 //!
-//! - a tool counts only if its server says that it only reads;
+//! - a tool counts only if its server says that it only reads, as an API does with the kind of
+//!   request it takes;
 //! - its name has to say that it is about tasks. What it says about itself beyond that is
 //!   written for a model to follow, and isn't looked at;
 //! - a list has to come without anything Tollgate would have to guess, such as a project's ID,
 //!   and with a way to read one task in full.
+//!
+//! An API has each task at an address of its own. [`place`] sees to it that a task's ID leads to
+//! a task, and nowhere else.
 
 /// A tool, as its server lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,6 +56,10 @@ pub struct List<'a> {
     pub all: Call<'a>,
     /// The input that says how many at most, if there is one.
     pub at_most: Option<&'a str>,
+    /// The input that says which page, counted from one, where a list comes in pages.
+    pub page: Option<&'a str>,
+    /// The input that leaves out what hasn't changed since a moment.
+    pub since: Option<&'a str>,
     /// The input that narrows the list to one status, and the statuses it takes.
     pub status: Option<(&'a str, Vec<&'a str>)>,
     /// Reads one of them.
@@ -80,6 +89,15 @@ const ACTIONS: [&str; 4] = ["action", "operation", "method", "command"];
 
 const AT_MOST: [&str; 6] = ["limit", "per_page", "page_size", "max_results", "first", "count"];
 
+const SINCE: [&str; 6] = [
+    "changed_since",
+    "updated_since",
+    "modified_since",
+    "changed_after",
+    "updated_after",
+    "modified_after",
+];
+
 /// Words at the end of a tool's name that say nothing about what it reads.
 const FILLING: [&str; 3] = ["tool", "by", "id"];
 
@@ -106,10 +124,9 @@ pub fn lists<'a>(tools: &[Tool<'a>]) -> Vec<List<'a>> {
             found.push(List {
                 name: what.name.clone(),
                 all,
-                at_most: AT_MOST
-                    .iter()
-                    .find_map(|name| input(tool, name))
-                    .map(|input| input.name),
+                at_most: first(tool, &AT_MOST),
+                page: first(tool, &["page"]),
+                since: first(tool, &SINCE),
                 status: status(tool),
                 one,
                 id,
@@ -189,6 +206,11 @@ fn input<'t, 'a>(tool: &'t Tool<'a>, name: &str) -> Option<&'t Input<'a>> {
     tool.inputs.iter().find(|input| words(input.name).join("_") == name)
 }
 
+/// What `tool` calls the first of `names` that it takes.
+fn first<'a>(tool: &Tool<'a>, names: &[&str]) -> Option<&'a str> {
+    names.iter().find_map(|name| input(tool, name)).map(|input| input.name)
+}
+
 /// The input that says what a tool does, for one that does several things.
 fn action<'t, 'a>(tool: &'t Tool<'a>) -> Option<&'t Input<'a>> {
     ACTIONS.iter().find_map(|name| input(tool, name))
@@ -259,4 +281,14 @@ fn reading<'a>(about: &About, tool: &Tool<'a>) -> Option<(Call<'a>, &'a str)> {
 fn needs_only(tool: &Tool<'_>, call: &Call<'_>, id: Option<&str>) -> bool {
     let known = |name: &str| call.action.is_some_and(|(action, _)| action == name) || id == Some(name);
     tool.inputs.iter().all(|input| !input.required || known(input.name))
+}
+
+/// Where an API has the task `id`: `place`, such as `https://crm.example.com/tasks/{id}`, with
+/// that in it for the `input` named there. `None` if it takes something else too, or if the ID
+/// could be read as a way to another place, such as `..`.
+pub fn place(place: &str, input: &str, id: &str) -> Option<String> {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"-_.:~".contains(&b);
+    let is_one_step = id.bytes().all(plain) && id.bytes().any(|b| b != b'.');
+    let there = place.replace(&format!("{{{input}}}"), id);
+    (is_one_step && there != place && !there.contains(['{', '}'])).then_some(there)
 }

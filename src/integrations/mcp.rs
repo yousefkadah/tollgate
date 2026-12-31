@@ -33,6 +33,8 @@ pub struct SignIn {
     pub register: String,
     /// What an app needs to ask for, where the server says that.
     pub scope: String,
+    /// The server the sign-in is for, where several could be behind it.
+    pub resource: Option<String>,
 }
 
 /// Why nobody can sign in to a server.
@@ -81,6 +83,7 @@ pub async fn sign_in(address: &str, its_own: impl Fn(&str) -> bool) -> Result<Si
         token: at("token_endpoint", NoSignIn::Unsaid)?,
         register: at("registration_endpoint", NoSignIn::Closed)?,
         scope: scopes.join(" "),
+        resource: Some(address.to_string()),
     })
 }
 

@@ -15,6 +15,8 @@ export interface OpenTask {
     status: string | null;
     priority: string | null;
     assignee: string | null;
+    /** Whether anybody has it, which some systems say without a name, and some not at all. */
+    taken: boolean | null;
     project: string | null;
     due: string | null;
     /** The last run that started from it. */

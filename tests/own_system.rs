@@ -387,6 +387,7 @@ async fn whoever_starts_a_run_picks_one_of_the_open_tasks(app: Application) -> l
                     "status": "new",
                     "priority": "high",
                     "assignee": "Ada",
+                    "taken": true,
                     "project": null,
                     "due": null,
                     "run": null,
@@ -397,6 +398,7 @@ async fn whoever_starts_a_run_picks_one_of_the_open_tasks(app: Application) -> l
                     "status": "in progress",
                     "priority": "high",
                     "assignee": "Ada",
+                    "taken": true,
                     "project": null,
                     "due": null,
                     "run": null,
@@ -727,8 +729,8 @@ async fn a_key_does_the_same_where_nobody_can_sign_in(app: Application) -> larav
 #[laravel::test(app = common::app)]
 async fn a_system_without_tasks_that_can_be_read_isnt_connected(app: Application) -> laravel::Result<()> {
     let (organization, person) = alone().await?;
-    let nothing = "Your system answers, but shows Tollgate no tasks. It has to offer a tool that lists them and one \
-                   that reads a single one, and both have to say that they only read.";
+    let nothing = "Your system answers, but shows Tollgate no tasks. It has to offer a list of them and a way to read \
+                   a single one, and both have to say that they only read.";
     for change in [
         // Only tools that could change something.
         (|answers: &mut Answers| {

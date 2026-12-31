@@ -8,6 +8,7 @@ const task = (id: string, more: Partial<OpenTask> = {}): OpenTask => ({
     status: 'new',
     priority: 'high',
     assignee: 'Ada Lovelace',
+    taken: true,
     project: null,
     due: null,
     run: null,

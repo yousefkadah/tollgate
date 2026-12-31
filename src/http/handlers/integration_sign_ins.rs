@@ -17,7 +17,7 @@ pub struct StartSignIn {
     #[validate(required)]
     provider: Provider,
     /// Azure DevOps' organization, Datadog's site, which Jira if they have several, where a
-    /// system of their own has its server for AI tools, or a server of their own.
+    /// system of their own describes itself, or a server of their own.
     #[validate(max_length(2048))]
     url: Option<String>,
     /// The organization at Sentry or the workspace at Bitbucket they want, if they know it.
