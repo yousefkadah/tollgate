@@ -168,12 +168,13 @@ impl Service {
             }));
         }
         if provider == Provider::OwnSystem {
-            let there = own_system::sign_in(service.resource.as_deref().unwrap_or_default()).await?;
+            let there = own_system::sign_in(service.url.as_deref().unwrap_or_default()).await?;
             return Ok(Some(Service {
                 authorize: there.authorize,
                 token: there.token,
                 register: Some(there.register),
                 scope: there.scope,
+                resource: there.resource,
                 ..service
             }));
         }
@@ -276,6 +277,7 @@ impl Service {
             let token = settings["token_url"].as_str().filter(|url| connect::is_on(url, own))?;
             return Some(Service {
                 token: token.to_string(),
+                resource: service.resource.filter(|_| !own_system::has_an_api(settings)),
                 ..service
             });
         }

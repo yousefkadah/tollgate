@@ -14,12 +14,14 @@ export function stateOf(row: IntegrationRow | undefined): State {
 }
 
 /** Whose connection it is, unless that is `said` already, and what it reaches, in one line. */
-export function reached({ settings }: IntegrationRow, said = false): string {
+export function reached({ provider, settings }: IntegrationRow, said = false): string {
     const chosen =
         settings.repositories && (settings.repositories === 'all' ? 'all repositories' : 'the repositories you chose');
     // GitHub's own count says more than how they were picked.
     const whose = said ? null : (settings.account ?? settings.who);
-    return [whose, settings.reaches ?? chosen, settings.url].filter(Boolean).join(' · ') || 'With a token';
+    // Where a system of one's own describes itself is nothing people know.
+    const at = provider === 'own_system' && settings.url ? new URL(settings.url).host : settings.url;
+    return [whose, settings.reaches ?? chosen, at].filter(Boolean).join(' · ') || 'With a token';
 }
 
 /** The connected ones, with those that stopped first, since they need someone. */

@@ -49,8 +49,8 @@ pub struct SaveIntegration {
 pub const AZURE_DEVOPS_ADDRESS: &str = "Give your organization's address, such as https://dev.azure.com/contoso.";
 pub const SENTRY_ORGANIZATION: &str = "Give your Sentry organization's slug, such as acme.";
 pub const BITBUCKET_CLOUD: &str = "Tollgate supports Bitbucket Cloud only: leave the address empty.";
-pub const SYSTEM_ADDRESS: &str =
-    "Give the address of your system's server for AI tools, such as https://crm.example.com/mcp.";
+pub const SYSTEM_ADDRESS: &str = "Give the address where your system describes its API, such as https://crm.example.com/openapi.json, or of its \
+     server for AI tools.";
 pub const BITBUCKET_WORKSPACE: &str = "Give your workspace's short name, such as acme.";
 
 /// Whether an Azure DevOps address says whose it is.

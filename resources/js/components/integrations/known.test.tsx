@@ -17,7 +17,7 @@ test('a system with a name is a service like any other: one press goes there', (
     introduce(crm);
     expect(goesStraight('own_system', 'back')).toBe(true);
     expect(services.own_system.name).toBe('Acme CRM');
-    expect(services.own_system.signIn?.needs).toContain('Tollgate sees the tasks you see there');
+    expect(services.own_system.signIn?.needs).toContain('Tollgate shows your team the tasks you may see there');
     expect(connected(crm.address)).toBe('Acme CRM');
     // Connected before it had a name, and somewhere else.
     expect(connected('https://tasks.example.com/mcp')).toBe('tasks.example.com');

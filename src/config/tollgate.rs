@@ -136,8 +136,8 @@ pub struct Tollgate {
     pub sign_in_server: Option<String>,
 
     /// The system the company built itself, whose tasks runs start from: what people call it,
-    /// the address of its server for AI tools, and a picture of its logo. With the first two it
-    /// stands on the Integrations page like any service.
+    /// where it describes its API or has its server for AI tools, and a picture of its logo.
+    /// With the first two it stands on the Integrations page like any service.
     #[env("TOLLGATE_SYSTEM_NAME")]
     pub system_name: Option<String>,
     #[env("TOLLGATE_SYSTEM_URL")]

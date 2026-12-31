@@ -1,7 +1,7 @@
 //! Acceptance: in a tracker that an organization built itself, Tollgate calls only tools that say
 //! they only read, that are about tasks, and that need nothing it would have to guess.
 
-use tollgate_core::tracker::{Call, Input, List, Tool, lists};
+use tollgate_core::tracker::{Call, Input, List, Tool, lists, place};
 
 /// A tool with its inputs: `action=list|read` takes fixed values, and `id!` is required.
 fn tool<'a>(name: &'a str, inputs: &[&'a str]) -> Tool<'a> {
@@ -46,6 +46,8 @@ fn one_tool_can_list_the_tasks_and_read_one() {
                 action: Some(("action", "list")),
             },
             at_most: Some("limit"),
+            page: None,
+            since: None,
             status: Some(("ticket_status", vec!["new", "done"])),
             one: Call {
                 tool: "read-desk-tickets",
@@ -147,4 +149,72 @@ fn a_list_goes_with_the_tool_that_reads_the_same() {
         pairs,
         [("list_client_tasks", "get_client_task"), ("list_tasks", "get_task")]
     );
+}
+
+/// What an API can do is named by its description, or by the kind of request and its address.
+#[test]
+fn an_api_lists_its_tasks_in_the_same_way() {
+    let listing = || {
+        tool(
+            "listTasks",
+            &["page", "per_page", "created_since", "changed_since", "status=new|done"],
+        )
+    };
+    let operations = [
+        listing(),
+        changing(tool("createTask", &[])),
+        // What is gone since then: a list of its own, which nobody asked for.
+        tool("listDeletedTasks", &["since!", "page", "per_page"]),
+        tool("getTask", &["id!"]),
+        changing(tool("updateTask", &["id!"])),
+        tool("listClients", &["page"]),
+        tool("getClient", &["id!"]),
+    ];
+    let found = lists(&operations);
+    assert_eq!(found.len(), 1);
+    let list = &found[0];
+    assert_eq!(
+        (list.name.as_str(), list.all.tool, list.one.tool),
+        ("tasks", "listTasks", "getTask")
+    );
+    assert_eq!(list.at_most, Some("per_page"));
+    assert_eq!(list.page, Some("page"));
+    assert_eq!(list.since, Some("changed_since"));
+
+    // When a task was made says nothing about what is new on it, and a bare `since` doesn't say
+    // what it means.
+    let others = tool("listTasks", &["created_since", "since", "page_token"]);
+    let found = lists(&[others, tool("getTask", &["id!"])]);
+    assert_eq!((found[0].page, found[0].since), (None, None));
+}
+
+#[test]
+fn a_task_is_read_at_its_own_place_and_no_other() {
+    let tasks = "https://crm.example.com/api/tasks/{id}";
+    for id in ["12", "CRM-12", "0b1c.2", "a_b~c:d"] {
+        assert_eq!(
+            place(tasks, "id", id),
+            Some(format!("https://crm.example.com/api/tasks/{id}"))
+        );
+    }
+    for elsewhere in [
+        "",
+        ".",
+        "..",
+        "...",
+        "12/notes",
+        "../clients",
+        "%2e%2e",
+        "12?all=1",
+        "12#",
+        "1 2",
+        "{id}",
+        "é",
+    ] {
+        assert_eq!(place(tasks, "id", elsewhere), None, "{elsewhere}");
+    }
+    // It takes something else too, or not this.
+    assert_eq!(place("https://crm.example.com/{board}/tasks/{id}", "id", "12"), None);
+    assert_eq!(place("https://crm.example.com/tasks", "id", "12"), None);
+    assert_eq!(place(tasks, "task_id", "12"), None);
 }

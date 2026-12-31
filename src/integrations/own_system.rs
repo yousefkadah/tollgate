@@ -1,15 +1,16 @@
 //! A tracker that an organization built itself, such as the tickets in its own CRM, asked through
-//! the server that system keeps for AI tools.
+//! the server that system keeps for AI tools ([`mcp`]) or through its API ([`open_api`]).
 //!
-//! No two such systems call things the same. Which tools may be called, the trust core decides by
-//! their names and inputs ([`tracker::lists`]): some that only read, and nothing else. Their
-//! answers are looked through for what a task has anywhere: an ID, a title, a text, and whether
-//! it is done. What isn't there is said, and never taken for an empty task: what a task hides, or
-//! that it is another one, must not get lost.
+//! No two such systems call things the same. Which tools may be called, or what may be asked of
+//! the API, the trust core decides by names and inputs ([`tracker::lists`]): some that only read,
+//! and nothing else. Their answers are looked through for what a task has anywhere: an ID, a
+//! title, a text, and whether it is done. What isn't there is said, and never taken for an empty
+//! task: what a task hides, or that it is another one, must not get lost.
 
 use std::borrow::Cow;
 use std::path::Path;
 
+use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tollgate_core::connect;
@@ -18,7 +19,7 @@ use tollgate_core::tracker::{self, Input, Tool};
 
 use super::mcp::{self, NoSignIn, Refusal, Server};
 use super::tickets::Ticket;
-use super::{Connection, accounts, server_address, sign_in};
+use super::{Connection, accounts, open_api, server_address, sign_in};
 use crate::config::tollgate::Tollgate;
 use crate::models::Provider;
 use crate::support::heap;
@@ -28,6 +29,12 @@ const PAGE: u64 = 100;
 
 /// The most statuses a long list is asked for.
 const STATUSES: usize = 8;
+
+/// How many pages of one list are read.
+const PAGES: u64 = 5;
+
+/// How far back whatever changed is still looked for in a list that is longer than that.
+const NEW_DAYS: i64 = 30;
 
 /// How deep in an answer the tasks may be packed.
 const DEPTH: usize = 3;
@@ -40,6 +47,10 @@ pub struct List {
     all: Call,
     /// How many it gives at most.
     most: u64,
+    /// The input that says which page, if it comes in pages.
+    page: Option<String>,
+    /// The input that leaves out what hasn't changed since a moment.
+    since: Option<String>,
     /// The input that narrows it to one status, and those of tasks that aren't done.
     open: Option<(String, Vec<String>)>,
     one: Call,
@@ -51,8 +62,64 @@ pub struct List {
 /// A tool and what it is always given.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Call {
+    /// Its name, or where it is in an API.
     tool: String,
     given: Map<String, Value>,
+}
+
+/// Something a system offers: a tool of its server for AI tools, or a request its API takes.
+pub struct Offer {
+    /// What it is called, which says what it is about.
+    pub name: String,
+    pub only_reads: bool,
+    /// What it takes, and what the system says about each.
+    pub takes: Map<String, Value>,
+    /// What of that it does nothing without.
+    pub needs: Vec<String>,
+    /// What it is asked by: a tool's name, or an address.
+    pub at: String,
+    /// What a person has to allow for it, where that is known.
+    pub permissions: Vec<String>,
+}
+
+impl Offer {
+    fn of(tool: &Value) -> Option<Offer> {
+        let name = tool["name"].as_str()?.to_string();
+        let (says, inputs) = (&tool["annotations"], &tool["inputSchema"]);
+        Some(Offer {
+            only_reads: says["readOnlyHint"] == true && says["destructiveHint"] != true,
+            takes: inputs["properties"].as_object().cloned().unwrap_or_default(),
+            needs: texts(&inputs["required"]).into_iter().map(String::from).collect(),
+            at: name.clone(),
+            permissions: Vec::new(),
+            name,
+        })
+    }
+}
+
+/// How a system is asked by someone who signed in there.
+enum Door<'a> {
+    Tools(Server<'a>),
+    Api { own: &'a str, token: &'a str },
+}
+
+impl<'a> Door<'a> {
+    async fn open(connection: &'a Connection, api: bool) -> Result<Door<'a>, Refusal> {
+        let (own, token) = (connection.web_url.as_str(), connection.secret());
+        Ok(match api {
+            true => Door::Api { own, token },
+            false => Door::Tools(Server::open(own, token).await?),
+        })
+    }
+
+    async fn ask(&self, call: &Call, more: &Map<String, Value>) -> Result<Value, Refusal> {
+        let mut given = call.given.clone();
+        given.extend(more.clone());
+        match self {
+            Door::Tools(server) => server.run(&call.tool, Value::Object(given)).await,
+            Door::Api { own, token } => open_api::read(own, token, &call.tool, given).await,
+        }
+    }
 }
 
 /// A task as a list shows it.
@@ -64,8 +131,13 @@ pub struct Task {
     pub status: Option<String>,
     pub priority: Option<String>,
     pub assignee: Option<String>,
+    /// Whether anybody has it, if the system says so. It may give no name.
+    pub taken: Option<bool>,
     pub project: Option<String>,
     pub due: Option<String>,
+    /// When it was last changed, for putting them in order.
+    #[serde(skip)]
+    changed: Option<String>,
 }
 
 /// The system as whoever runs this Tollgate introduced it, so that people connect it like any
@@ -136,8 +208,24 @@ fn host(address: &str) -> &str {
 
 /// Asks the system at `address` where people sign in. `Err` says why nobody can.
 pub async fn sign_in(address: &str) -> Result<mcp::SignIn, String> {
-    let its_own = |there: &str| connect::is_on(there, address);
-    mcp::sign_in(address, its_own).await.map_err(|why| match why {
+    let found = match open_api::at(address).await {
+        Ok(Some(api)) => match api.sign_in() {
+            Ok(there) => {
+                let offers = api.offers();
+                let lists = offered(&offers);
+                if lists.is_empty() {
+                    return Err(no_tasks(&name(address)));
+                }
+                Ok(mcp::SignIn {
+                    scope: permissions(&offers, &lists),
+                    ..there
+                })
+            }
+            Err(why) => Err(why),
+        },
+        _ => mcp::sign_in(address, |there: &str| connect::is_on(there, address)).await,
+    };
+    found.map_err(|why| match why {
         NoSignIn::Unsaid => "Nothing at that address says how to sign in. Check it with whoever runs the system, or \
                              use a key instead."
             .to_string(),
@@ -152,19 +240,59 @@ pub async fn sign_in(address: &str) -> Result<mcp::SignIn, String> {
     })
 }
 
+/// What a person has to allow so that `lists` can be read, and nothing beyond that.
+fn permissions(offers: &[Offer], lists: &[List]) -> String {
+    let used = |offer: &&Offer| {
+        lists
+            .iter()
+            .any(|list| [&list.all, &list.one].iter().any(|call| call.tool == offer.at))
+    };
+    let mut names: Vec<&str> = Vec::new();
+    for name in offers.iter().filter(used).flat_map(|offer| &offer.permissions) {
+        if !names.contains(&name.as_str()) {
+            names.push(name);
+        }
+    }
+    names.join(" ")
+}
+
+/// Why the system `called` that isn't connected, although it answers.
+pub fn no_tasks(called: &str) -> String {
+    format!(
+        "{called} answers, but shows Tollgate no tasks. It has to offer a list of them and a way to read a single \
+         one, and both have to say that they only read."
+    )
+}
+
+/// Whether the connection with these `settings` asks an API, and no server for AI tools.
+pub fn has_an_api(settings: &Value) -> bool {
+    let lists: Vec<List> = serde_json::from_value(settings["lists"].clone()).unwrap_or_default();
+    lists.first().is_some_and(List::is_in_an_api)
+}
+
 /// The lists of tasks the person who connected the system can read there. Each is asked for once:
 /// a tool that is offered may still refuse this person, or answer what nobody can read.
 pub async fn lists(connection: &Connection) -> Result<Vec<List>, Refusal> {
-    let server = Server::open(&connection.web_url, connection.secret()).await?;
-    let mut works = Vec::new();
-    for list in offered(&server.tools().await?) {
-        match server.run(&list.all.tool, json!(list.all.given)).await {
+    let api = open_api::at(&connection.web_url).await?;
+    let door = Door::open(connection, api.is_some()).await?;
+    let offers = match (&api, &door) {
+        (Some(api), _) => api.offers(),
+        (None, Door::Tools(server)) => server.tools().await?.iter().filter_map(Offer::of).collect(),
+        (None, Door::Api { .. }) => Vec::new(),
+    };
+    let (mut works, mut said_no) = (Vec::new(), None);
+    for list in offered(&offers) {
+        match door.ask(&list.all, &Map::new()).await {
             Ok(said) if list.read(&said).is_some() => works.push(list),
-            Ok(_) | Err(Refusal::NotAllowed | Refusal::Refused(_)) => {}
+            Err(no @ (Refusal::NotAllowed | Refusal::Refused(Some(403)))) => said_no = Some(no),
+            Ok(_) | Err(Refusal::Refused(_)) => {}
             Err(Refusal::Unanswered) => return Err(Refusal::Unanswered),
         }
     }
-    Ok(works)
+    match said_no {
+        Some(no) if works.is_empty() => Err(no),
+        _ => Ok(works),
+    }
 }
 
 /// What `lists` hold, for people: `desk tickets and desk tasks`.
@@ -173,41 +301,34 @@ pub fn named(lists: &[List]) -> String {
     accounts::together(&names)
 }
 
-/// The lists the trust core finds among a server's `tools`.
-fn offered(tools: &[Value]) -> Vec<List> {
-    let inputs = |tool: &'_ Value| {
-        tool["inputSchema"]["properties"]
-            .as_object()
+/// The lists the trust core finds among what a system `offers`.
+fn offered(offers: &[Offer]) -> Vec<List> {
+    let described: Vec<Tool> = offers
+        .iter()
+        .map(|offer| Tool {
+            name: &offer.name,
+            only_reads: offer.only_reads,
+            inputs: offer
+                .takes
+                .iter()
+                .map(|(name, takes)| Input {
+                    name,
+                    required: offer.needs.contains(name),
+                    choices: texts(&takes["enum"]),
+                })
+                .collect(),
+        })
+        .collect();
+    let named = |name: &str| offers.iter().find(|offer| offer.only_reads && offer.name == name);
+    let takes = |tool: &str, input: &str| {
+        let offer = named(tool);
+        offer
+            .and_then(|offer| offer.takes.get(input))
             .cloned()
             .unwrap_or_default()
     };
-    let schemas: Vec<Map<String, Value>> = tools.iter().map(inputs).collect();
-    let described: Vec<Tool> = tools
-        .iter()
-        .zip(&schemas)
-        .filter_map(|(tool, inputs)| {
-            let required = tool["inputSchema"]["required"].as_array();
-            let says = &tool["annotations"];
-            Some(Tool {
-                name: tool["name"].as_str()?,
-                only_reads: says["readOnlyHint"] == true && says["destructiveHint"] != true,
-                inputs: inputs
-                    .iter()
-                    .map(|(name, takes)| Input {
-                        name,
-                        required: required.is_some_and(|names| names.iter().any(|one| one == name.as_str())),
-                        choices: texts(&takes["enum"]),
-                    })
-                    .collect(),
-            })
-        })
-        .collect();
-    let takes = |tool: &str, input: &str| {
-        let at = tools.iter().position(|one| one["name"] == tool);
-        at.and_then(|at| schemas[at].get(input)).cloned().unwrap_or_default()
-    };
     let call = |call: &tracker::Call| Call {
-        tool: call.tool.to_string(),
+        tool: named(call.tool).map_or(call.tool, |offer| &offer.at).to_string(),
         given: call
             .action
             .map(|(input, does)| (input.to_string(), json!(does)))
@@ -236,6 +357,8 @@ fn offered(tools: &[Value]) -> Vec<List> {
                 name: list.name,
                 all,
                 most,
+                page: list.page.map(String::from),
+                since: list.since.map(String::from),
                 open,
                 one: call(&list.one),
                 id: list.id.to_string(),
@@ -264,7 +387,12 @@ pub async fn open(connection: &Connection, name: &str) -> laravel::Result<(Vec<T
         .map_err(|refusal| said_no(refusal, &format!("{} doesn't show that list.", called())))?
         .ok_or_else(unreadable)?;
     let open = listed.into_iter().filter(|(_, done)| !done);
-    Ok((open.map(|(task, _)| task).collect(), more))
+    let mut open: Vec<Task> = open.map(|(task, _)| task).collect();
+    // An API lists for programs, often the oldest change first. People look for what is new.
+    if list.is_in_an_api() {
+        open.sort_by(|a, b| b.changed.cmp(&a.changed));
+    }
+    Ok((open, more))
 }
 
 /// The task `reference` names, such as `desk-tickets#12`.
@@ -287,11 +415,10 @@ pub async fn task(connection: &Connection, reference: &str) -> laravel::Result<T
             ),
         ));
     };
-    let mut given = list.one.given.clone();
-    given.insert(list.id.clone(), id_given);
+    let which = Map::from_iter([(list.id.clone(), id_given)]);
     let asked = async || {
-        let server = Server::open(&connection.web_url, connection.secret()).await?;
-        server.run(&list.one.tool, Value::Object(given)).await
+        let door = Door::open(connection, list.is_in_an_api()).await?;
+        door.ask(&list.one, &which).await
     };
     let said = heap(asked).await.map_err(|refusal| {
         said_no(
@@ -411,48 +538,90 @@ const DONE_WORDS: [&str; 14] = [
     "wont fix",
 ];
 
+/// Tasks as a list has them, and whether each is done.
+type Listed = Vec<(Task, bool)>;
+
 impl List {
+    fn is_in_an_api(&self) -> bool {
+        self.all.tool.starts_with("https://")
+    }
+
     /// The tasks on the list, whether each is done, and whether there may be more. Those that
     /// are done could fill a long list, so then it is asked for the others one status at a time.
     /// `None` if the answer holds something else.
-    async fn everything_open(&self, connection: &Connection) -> Result<Option<(Vec<(Task, bool)>, bool)>, Refusal> {
-        let server = Server::open(&connection.web_url, connection.secret()).await?;
-        let full = |listed: &[(Task, bool)]| listed.len() as u64 >= self.most;
-        let said = server.run(&self.all.tool, json!(self.all.given)).await?;
-        let Some(listed) = self.read(&said) else {
+    async fn everything_open(&self, connection: &Connection) -> Result<Option<(Listed, bool)>, Refusal> {
+        let door = Door::open(connection, self.is_in_an_api()).await?;
+        let Some((listed, more)) = self.read(&door.ask(&self.all, &Map::new()).await?) else {
             return Ok(None);
         };
-        let Some((input, statuses)) = self.open.as_ref().filter(|_| full(&listed)) else {
-            let more = full(&listed);
+        if !more || (self.open.is_none() && self.page.is_none()) {
             return Ok(Some((listed, more)));
+        }
+        let narrowed: Vec<Map<String, Value>> = match &self.open {
+            Some((input, statuses)) => {
+                let only = |status| Map::from_iter([(input.clone(), json!(status))]);
+                statuses.iter().map(only).collect()
+            }
+            None => vec![Map::new()],
         };
         let (mut open, mut more) = (Vec::new(), false);
-        for status in statuses {
-            let mut given = self.all.given.clone();
-            given.insert(input.clone(), json!(status));
-            let said = server.run(&self.all.tool, Value::Object(given)).await?;
-            let Some(listed) = self.read(&said) else {
+        for mut given in narrowed {
+            let Some(left) = self.pages(&door, &given, &mut open).await? else {
                 return Ok(None);
             };
-            more |= full(&listed);
-            // One could have moved on in between.
-            for (task, done) in listed {
-                if !open
-                    .iter()
-                    .any(|(other, _): &(Task, bool)| other.reference == task.reference)
-                {
-                    open.push((task, done));
+            // It may begin with what nobody touched for years, so what is new is asked for too.
+            if let Some(since) = self.since.as_ref().filter(|_| left) {
+                let then = laravel::now() - (NEW_DAYS * 24).hours();
+                given.insert(since.clone(), json!(then.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()));
+                if self.pages(&door, &given, &mut open).await?.is_none() {
+                    return Ok(None);
                 }
             }
+            more |= left;
         }
         Ok(Some((open, more)))
     }
 
-    /// The tasks in an answer, and whether each is done. `None` if it holds something else.
-    fn read(&self, said: &Value) -> Option<Vec<(Task, bool)>> {
+    /// Adds the first pages of what the list has for `given` to `open`, and says whether there
+    /// may be more.
+    async fn pages(
+        &self,
+        door: &Door<'_>,
+        given: &Map<String, Value>,
+        open: &mut Listed,
+    ) -> Result<Option<bool>, Refusal> {
+        for page in 1..=PAGES {
+            let mut given = given.clone();
+            if let Some(input) = self.page.as_ref().filter(|_| page > 1) {
+                given.insert(input.clone(), json!(page));
+            }
+            let Some((listed, more)) = self.read(&door.ask(&self.all, &given).await?) else {
+                return Ok(None);
+            };
+            // One could have moved on in between.
+            let known = open.len();
+            for (task, done) in listed {
+                if !open.iter().any(|(other, _)| other.reference == task.reference) {
+                    open.push((task, done));
+                }
+            }
+            if !more {
+                return Ok(Some(false));
+            }
+            // There are no pages, or it gives the same one again.
+            if self.page.is_none() || open.len() == known {
+                break;
+            }
+        }
+        Ok(Some(true))
+    }
+
+    /// The tasks in an answer, and whether it is so long that there may be more. `None` if it
+    /// holds something else.
+    fn read(&self, said: &Value) -> Option<(Listed, bool)> {
         let listed = self.listed(said, DEPTH)?;
-        let tasks: Vec<(Task, bool)> = listed.iter().filter_map(|task| self.task(task)).collect();
-        (listed.is_empty() || !tasks.is_empty()).then_some(tasks)
+        let tasks: Listed = listed.iter().filter_map(|task| self.task(task)).collect();
+        (listed.is_empty() || !tasks.is_empty()).then_some((tasks, listed.len() as u64 >= self.most))
     }
 
     fn task(&self, task: &Value) -> Option<(Task, bool)> {
@@ -472,9 +641,13 @@ impl List {
             status,
             priority: shown(&task["priority"]),
             assignee: ASSIGNEE.iter().find_map(|key| shown(&task[key])),
+            taken: taken(task),
             project,
             // The day is enough.
             due: due.map(|due| due.chars().take(10).collect()),
+            changed: ["updated_at", "updatedAt", "modified_at", "changed_at"]
+                .iter()
+                .find_map(|key| shown(&task[key])),
         };
         Some((task, done))
     }
@@ -539,7 +712,8 @@ impl List {
 
 /// Whether `text` could be a task's ID. A reference with anything else could be read two ways.
 fn is_id(text: &str) -> bool {
-    (1..=100).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"-_.:".contains(&b);
+    (1..=100).contains(&text.len()) && text.bytes().all(plain) && text.bytes().any(|b| b != b'.')
 }
 
 fn text<'a>(task: &'a Value, keys: &[&str]) -> Option<&'a str> {
@@ -560,6 +734,25 @@ fn shown(value: &Value) -> Option<String> {
     ];
     let said = value.as_str().or_else(|| text(value, &names))?;
     ticket::headline(said, 80)
+}
+
+/// Whether anybody has the task, if it says anything about that. An ID says it without a name.
+fn taken(task: &Value) -> Option<bool> {
+    let mut said = task.as_object()?.iter().filter(|(key, _)| {
+        let key = key.replace('_', "").to_ascii_lowercase();
+        ["assignee", "assignedto", "assignto"]
+            .iter()
+            .any(|about| key.starts_with(about))
+    });
+    let nobody = |value: &Value| match value {
+        Value::Null | Value::Bool(false) => true,
+        Value::Number(count) => count.as_u64() == Some(0),
+        Value::String(who) => who.trim().is_empty(),
+        Value::Array(all) => all.is_empty(),
+        _ => false,
+    };
+    let (_, first) = said.next()?;
+    Some(!nobody(first) || said.any(|(_, value)| !nobody(value)))
 }
 
 /// How far a task is, in words.
@@ -628,6 +821,8 @@ mod tests {
             name: "stories".to_string(),
             all: call("list_stories"),
             most: PAGE,
+            page: None,
+            since: None,
             open: None,
             one: call("get_story"),
             id: id.to_string(),
@@ -671,14 +866,34 @@ mod tests {
             json!({ "data": { "data": [story], "total": 1 } }),
             json!({ "result": 1, "items": [story, { "note": "no task" }] }),
         ] {
-            let read = list("story_id").read(&said).unwrap();
+            let (read, more) = list("story_id").read(&said).unwrap();
             assert_eq!(read.len(), 1, "{said}");
             assert_eq!(read[0].0.reference, "stories#a-1");
+            assert!(!more);
         }
         for other in [json!({ "message": "no" }), json!("none"), json!([{ "id": 1 }])] {
             assert_eq!(list("id").read(&other), None, "{other}");
         }
-        assert_eq!(list("id").read(&json!({ "data": [] })), Some(Vec::new()));
+        assert_eq!(list("id").read(&json!({ "data": [] })), Some((Vec::new(), false)));
+    }
+
+    /// What was kept of a connection before there were pages still leads to its tasks.
+    #[test]
+    fn a_list_kept_by_an_earlier_tollgate_is_still_one() {
+        let kept = json!({ "lists": [{
+            "name": "stories",
+            "all": { "tool": "list_stories", "given": {} },
+            "most": PAGE,
+            "open": null,
+            "one": { "tool": "get_story", "given": {} },
+            "id": "id",
+            "numbered": false,
+        }] });
+        assert_eq!(
+            serde_json::from_value::<Vec<List>>(kept["lists"].clone()).unwrap(),
+            [list("id")]
+        );
+        assert!(!has_an_api(&kept));
     }
 
     #[test]
@@ -692,7 +907,7 @@ mod tests {
         ] {
             assert_eq!(list(input).id_of(&issue).as_deref(), Some(id), "{input}");
         }
-        for unclear in ["a#1", "a b", "", "\u{202e}1"] {
+        for unclear in ["a#1", "a b", "", "..", "\u{202e}1"] {
             assert_eq!(list("id").id_of(&json!({ "id": unclear })), None, "{unclear}");
         }
     }
@@ -720,6 +935,21 @@ mod tests {
             json!({ "status": 3 }),
         ] {
             assert!(!done(open.clone()), "{open}");
+        }
+    }
+
+    #[test]
+    fn a_task_somebody_has_is_not_free_just_because_no_name_is_given() {
+        for (said, expected) in [
+            (json!({}), None),
+            (json!({ "assigned_by": "Ada", "owner_id": 3 }), None),
+            (json!({ "assignee": null }), Some(false)),
+            (json!({ "assignee_user_ids": [] }), Some(false)),
+            (json!({ "assignee_user_ids": ["12"] }), Some(true)),
+            (json!({ "assignedTo": { "id": 12 } }), Some(true)),
+            (json!({ "assignee_id": 12, "assignee_name": null }), Some(true)),
+        ] {
+            assert_eq!(taken(&said), expected, "{said}");
         }
     }
 

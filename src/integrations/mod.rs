@@ -13,6 +13,7 @@ pub mod github_app;
 pub mod jira;
 pub mod marked;
 pub mod mcp;
+pub mod open_api;
 pub mod own_system;
 pub mod pagerduty;
 pub mod provider;
@@ -126,7 +127,7 @@ impl Connection {
             Provider::Gitlab => format!("{web_url}/api/v4"),
             Provider::Jira => format!("{web_url}/rest/api/2"),
             Provider::Linear => "https://api.linear.app/graphql".into(),
-            // A server for AI tools has one address for everything.
+            // It says itself where the rest is.
             Provider::OwnSystem => web_url.clone(),
             // The organization's address, such as `https://dev.azure.com/contoso`.
             Provider::AzureDevops => web_url.clone(),

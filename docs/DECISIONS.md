@@ -2211,3 +2211,38 @@ No dependency was added, and the database is unchanged.
 **Trade-offs:** one name for the whole Tollgate, also where several organizations share it. It takes a restart.
 
 See THREAT-MODEL.md, T69.
+
+## 0129 A company's own system is a tracker through its API too
+
+**Decided:** December 2026. Extends 0127, which asked such a system only through its server for AI tools, and takes back one thing it decided against.
+
+The owner's CRM lets AI tools in only from a few addresses it knows, and a Tollgate on somebody's own computer isn't one of them. It has an open API as well, which is there for apps of others: any app may sign itself up, a person allows it, and it gets no more than they allowed. Many companies have that and no server for AI tools at all.
+
+0127 decided against an API of a company's own, because each would need code of its own. That is true only of one that nobody described. An API with an OpenAPI description says by itself which requests there are, what they take and where people sign in. So the same kind of connection reads that file, and still nothing here names any company.
+
+**The address decides.** What answers there with an OpenAPI 3 description is an API. Anything else is asked as a server for AI tools, as before. Nobody has to choose.
+
+**The trust core picks as it does for tools (`tracker::lists`).** It gets the requests that only fetch something (`GET`), with the names they have in the description or, without one, by their addresses. No request of another kind is offered to it, and none is ever sent.
+
+**Requests go only to the server that the description is on.** It could name any other, and the person's access would go there. So the first server it names has to be the same one, by the core's own comparison (`connect::is_on`), and so do the pages for the sign-in. A task's ID is put into an address by the core too (`tracker::place`), and one that would lead elsewhere is refused.
+
+**It asks for the permissions to list and read tasks, and no others.** The description says which one each request needs. The person sees exactly those on the system's page.
+
+**A new app signs up at `oauth/register`, beside the other requests.** OpenAPI has no place that says where. This is what most systems call it, and one that has no such place says so before anyone is sent there. Then a key does it.
+
+**What is new comes first.** An API may give its tasks in an order that begins with what nobody touched for years, a page at a time. Tollgate takes up to five pages for each status that isn't done. If there are more, it also asks for what changed in the last 30 days, where the API can say that. The page says when these aren't all.
+
+**What isn't known isn't claimed.** Many APIs give the number of the person who has a task, and not the name. Then the list says that somebody has it. It says that nobody does only if the system says so.
+
+We decided against:
+
+- **Asking for a name to each number.** It needs another permission, to read people.
+- **Sending anything but `GET`.** A search sent as `POST` can't be told from something that changes a task.
+- **Following a description to another server.** A company whose API is on another server than its description can put the file on that one too.
+- **Keeping the description.** It is read again at every check, so a list that comes later, such as one of tickets, shows up by itself.
+
+No dependency was added, and the database is unchanged. What was connected before goes on.
+
+**Trade-offs:** that a `GET` only reads is the custom of the web and the system's own doing. An API that isn't described, or whose description can be read only by people who are signed in, can't be connected. Tried with a made-up system on one computer, with 2,500 tasks, through its real sign-in and answers. No real one has been connected yet.
+
+See THREAT-MODEL.md, T69.

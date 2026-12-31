@@ -4,7 +4,7 @@ import { type Service, services } from './services';
 /** A system the company built itself, as whoever runs this Tollgate introduced it. */
 export interface KnownSystem {
     name: string;
-    /** Where its server for AI tools is. */
+    /** Where it describes its API, or its server for AI tools. */
     address: string;
     /** Where its logo is, if they gave one. */
     logo: string | null;
@@ -26,7 +26,7 @@ const named = (name: string): Service => ({
     purpose: 'Tickets and tasks a run can start from',
     // Nobody has to type it.
     address: undefined,
-    how: `In ${name}, make a key for AI tools. Tollgate sees what the key’s owner sees, so take someone who sees the team’s tasks.`,
+    how: `In ${name}, make a key for its API or for AI tools. Tollgate sees what the key’s owner sees, so take someone who sees the team’s tasks.`,
     // One press goes there, so its tile says whose tasks Tollgate will see.
     signIn: { needs: unnamed.signIn?.sees, sees: unnamed.signIn?.sees },
 });

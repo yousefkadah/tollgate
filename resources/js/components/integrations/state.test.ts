@@ -42,6 +42,10 @@ test('says whose it is and what it reaches', () => {
     expect(reached(row('gitlab', { who: 'dev', url: 'https://git.example.com' }))).toBe(
         'dev · https://git.example.com',
     );
+    // Where it describes itself says nothing to a person.
+    expect(reached(row('own_system', { reaches: 'tasks', url: 'https://crm.example.com/openapi.json' }))).toBe(
+        'tasks · crm.example.com',
+    );
     expect(reached(row('datadog'))).toBe('With a token');
 });
 

@@ -267,17 +267,17 @@ export const services: Record<string, Service> = {
         purpose: 'Tickets and tasks from a CRM or tracker you built',
         readOnly: true,
         address: {
-            label: 'The address of its server for AI tools',
-            placeholder: 'https://crm.example.com/mcp',
+            label: 'Where it describes its API, or its server for AI tools',
+            placeholder: 'https://crm.example.com/openapi.json',
             everyone: true,
-            hint: 'Whoever runs your system knows it. It often ends in /mcp.',
+            hint: 'Whoever runs your system knows it. It often ends in openapi.json or /mcp.',
         },
         make: [],
-        how: 'In your system, make a key for AI tools. Tollgate sees what the key’s owner sees, so take someone who sees the team’s tasks.',
+        how: 'In your system, make a key for its API or for AI tools. Tollgate sees what the key’s owner sees, so take someone who sees the team’s tasks.',
         token: 'Key',
         signIn: {
             on: 'your system',
-            sees: 'Tollgate sees the tasks you see there, so let someone connect it who sees the team’s tasks.',
+            sees: 'Tollgate shows your team the tasks you may see there, so let someone connect it who sees them all.',
         },
     },
     sentry: {

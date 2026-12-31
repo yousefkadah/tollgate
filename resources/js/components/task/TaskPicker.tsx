@@ -179,7 +179,8 @@ export function Tasks({
 }
 
 function Row({ task, chosen, pick }: { task: OpenTask; chosen: boolean; pick: (reference: string) => void }) {
-    const { reference, title, status, priority, assignee, project, due, run } = task;
+    const { reference, title, status, priority, assignee, taken, project, due, run } = task;
+    const who = assignee ?? (taken ? 'Somebody has it' : taken === false && 'Nobody yet');
     const group = run && groups.find(({ key }) => key === groupOf[run.status]);
     const late = isOver(due, new Date());
     return (
@@ -205,7 +206,7 @@ function Row({ task, chosen, pick }: { task: OpenTask; chosen: boolean; pick: (r
                             </span>
                         )}
                         {priority && <span>Priority {priority}</span>}
-                        <span>{assignee ?? 'Nobody yet'}</span>
+                        {who && <span>{who}</span>}
                         {project && <span className="break-words">{project}</span>}
                         {due && (
                             <span className={late ? 'font-medium text-stop' : undefined}>
