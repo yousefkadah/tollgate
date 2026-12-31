@@ -49,7 +49,7 @@ pub use integration::{Integration, IntegrationPolicy, Provider};
 pub use invitation::{Invitation, InvitationPolicy, InvitationState};
 pub use lesson::{Lesson, LessonDoubt, LessonPolicy, LessonState, ToldLesson};
 pub use marked_ticket::{MarkedTicket, MarkedTicketState, TicketWatch, TicketWatchPolicy};
-pub use microsoft_sign_in::MicrosoftSignIn;
+pub use microsoft_sign_in::{MicrosoftSignIn, MicrosoftSignInPolicy};
 pub use model_route::{ModelProvider, ModelRoute, ModelRoutePolicy, NoKey, RouteConsidered, key_in, model_keys};
 pub use notification::{
     ChannelKind, Choices, NotificationChannel, NotificationChannelPolicy, NotificationEvent, NotificationSetting,

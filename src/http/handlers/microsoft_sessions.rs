@@ -8,7 +8,7 @@ use crate::actions::microsoft::{self, Proven, Start};
 use crate::http::handlers::{dashboard, entrances, microsoft_sign_ins, sessions, you};
 use crate::http::middleware::holds;
 use crate::integrations::microsoft as service;
-use crate::models::{Membership, MicrosoftSignIn, OrganizationPolicy, User};
+use crate::models::{Membership, MicrosoftSignIn, Organization, OrganizationPolicy, User};
 
 /// The longest answer read. Microsoft's own are a few thousand characters.
 const LONGEST_ANSWER: usize = 20_000;
@@ -26,10 +26,26 @@ pub struct Posted {
     error_description: Option<String>,
 }
 
+#[laravel::query]
+pub struct Whose {
+    /// Whether someone else sits there than whoever came last.
+    #[serde(default)]
+    other: bool,
+}
+
 /// Sends whoever pressed the button on the login page to Microsoft.
-pub async fn create(session: Session) -> laravel::Result<Redirect> {
+pub async fn create(session: Session, Query(query): Query<Whose>) -> laravel::Result<Redirect> {
     let setup = microsoft::on().await?.or_abort(404)?;
-    Ok(Redirect::to(microsoft::begin(&session, &setup, Start::Login, None)))
+    if query.other {
+        arrivals::forget(&session);
+    }
+    Ok(Redirect::to(microsoft::begin(
+        &session,
+        &setup,
+        Start::Login,
+        None,
+        query.other,
+    )?))
 }
 
 /// Takes Microsoft's answer. It comes from another site, so this request has no session and says
@@ -75,8 +91,7 @@ pub async fn show(auth: Auth<User>, session: Session, Params(key): Params<String
     };
     if attempt.start == Start::Login {
         return match came {
-            Ok(who) if setup.works_since.is_some() => let_in(&auth, &session, &setup, &who).await,
-            Ok(_) => Ok(redirect!(sessions::create).with("problem", "Signing in with Microsoft is off now.")),
+            Ok(who) => let_in(&auth, &session, &setup, &who).await,
             Err(problem) => Ok(redirect!(sessions::create).with("problem", problem)),
         };
     }
@@ -95,13 +110,17 @@ pub async fn show(auth: Auth<User>, session: Session, Params(key): Params<String
         Ok(who) => who,
         Err(problem) => return Ok(page.with("problem", problem)),
     };
-    microsoft::remember(&session, &who);
     if attempt.start == Start::Setup {
-        let organization = crate::models::Organization::find_or_fail(setup.organization_id).await?;
+        let organization = Organization::find_or_fail(setup.organization_id).await?;
         user.authorize(OrganizationPolicy::manage_people, &organization).await?;
-        microsoft::works(setup, &user).await?;
-        return Ok(page.with("status", format!("It works. Microsoft says you are {}.", who.email)));
+        let works = format!("It works. Microsoft says you are {}.", who.email);
+        if !microsoft::works(&setup, &who.app, &user).await? {
+            return Ok(page.with("status", format!("{works} Now a second person has to agree.")));
+        }
+        microsoft::remember(&session, &who);
+        return Ok(page.with("status", works));
     }
+    microsoft::remember(&session, &who);
     Ok(page)
 }
 
@@ -116,11 +135,11 @@ async fn let_in(
     if let Some(user) = &known
         && Membership::role_of(setup.organization_id, user.id).await?.is_some()
     {
-        microsoft::sign_in(auth, session, user, who.at).await?;
+        microsoft::sign_in(auth, session, user, who).await?;
         return Ok(Redirect::intended(dashboard::index, ()));
     }
     // Their address alone never opens an account: Microsoft says itself that it may change hands.
-    if known.is_none() && User::query().filter(User::email.eq(&who.email)).exists().await? {
+    if known.is_none() && arrivals::at_address(&who.email).await?.is_some() {
         return Ok(redirect!(sessions::create).with(
             "problem",
             format!(

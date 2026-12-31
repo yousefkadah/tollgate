@@ -6,7 +6,9 @@ import Layout from '../../components/Layout';
 import { Icon, type IconName } from '../../components/icons';
 import { Logo } from '../../components/logos';
 import Arrivals, { type Arrival } from '../../components/people/Arrivals';
+import AskedApp, { type AskedFor } from '../../components/people/AskedApp';
 import { CodeCard, Halves, type NewCode, type YourRole, YourNewRole } from '../../components/people/Codes';
+import { type MicrosoftState, microsoftAction } from '../../components/people/OwnMicrosoft';
 import { PersonMark } from '../../components/people/Person';
 import { Doors, RolePicker, WayIn } from '../../components/people/RoleCards';
 import { type May, type Role, aRole, roleNames, roleNotes } from '../../components/people/roles';
@@ -73,8 +75,10 @@ interface Organization {
     /** Which roles take a second person's word: for someone new, and for someone who has each role. */
     second_person: { new: Role[]; members: Record<Role, Role[]> };
     invitations: Waiting[];
-    /** The company's Microsoft: on, set up but not tried, or off. Nothing where it can't be set up. */
-    microsoft: 'on' | 'untried' | 'off' | null;
+    /** The company's Microsoft. Nothing where it can't be set up. */
+    microsoft: MicrosoftState | null;
+    /** The app at Microsoft that waits for a second person, for whoever could be that. */
+    asked_app: AskedFor | null;
     /** Whether someone new can come in by a link. */
     invites: boolean;
     arrivals: Arrival[];
@@ -220,8 +224,13 @@ function Group({ organization, roles, named }: { organization: Organization; rol
 
             <Arrivals arrivals={organization.arrivals} roles={roles} second={organization.second_person.new} />
 
-            {asks.length > 0 && (
+            {(asks.length > 0 || organization.asked_app) && (
                 <Waits title="Wait for a second person">
+                    {organization.asked_app && (
+                        <li>
+                            <AskedApp asked={organization.asked_app} />
+                        </li>
+                    )}
                     {asks.map((one) => (
                         <Asked key={one.id} asked={one} may={roles.find((may) => may.role === one.role)!} />
                     ))}
@@ -254,7 +263,7 @@ function Note({ icon, children }: { icon: 'key' | 'people'; children: ReactNode 
 }
 
 /** The way in with a work account, and what is left to do for it. */
-function WithMicrosoft({ state, invites }: { state: 'on' | 'untried' | 'off'; invites: boolean }) {
+function WithMicrosoft({ state, invites }: { state: MicrosoftState; invites: boolean }) {
     return (
         <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-rule bg-white px-4 py-3 text-sm">
             <Logo service="microsoft" name="" size="size-5" bare />
@@ -262,13 +271,15 @@ function WithMicrosoft({ state, invites }: { state: 'on' | 'untried' | 'off'; in
                 {state === 'on'
                     ? invites
                         ? 'People can sign in with their work account at Microsoft. Whoever is new shows up here.'
-                        : 'People sign in with their work account at Microsoft. Whoever is new shows up here, and passwords are off.'
-                    : state === 'untried'
-                      ? 'Microsoft is set up. Try it once, and everyone can use it.'
-                      : 'Does your team use Microsoft 365? Then they can come in with their work email, without a password here.'}
+                        : 'People sign in with their work account at Microsoft. Whoever is new shows up here, and gets no password.'
+                    : state === 'waits'
+                      ? 'Signing in with Microsoft works. Everyone can use it once a second person agrees.'
+                      : state === 'untried'
+                        ? 'Microsoft is set up. Try it once with your own account.'
+                        : 'Does your team use Microsoft 365? Then they can come in with their work email, without a password here.'}
             </p>
             <Link href="/people/microsoft" className="font-medium text-sign hover:underline">
-                {state === 'on' ? 'Settings' : state === 'untried' ? 'Try it' : 'Set it up'}
+                {microsoftAction[state]}
             </Link>
         </div>
     );

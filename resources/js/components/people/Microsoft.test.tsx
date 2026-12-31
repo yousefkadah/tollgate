@@ -5,12 +5,27 @@ import Setup from '../../pages/People/Microsoft';
 import Login from '../../pages/auth/Login';
 import Welcome from '../../pages/auth/Welcome';
 import { onPage } from '../onPage';
+import AskedApp, { type AskedFor } from './AskedApp';
 import Arrivals, { type Arrival } from './Arrivals';
 import OwnMicrosoft from './OwnMicrosoft';
 import type { May, Role } from './roles';
 
 const address = 'http://localhost:8000/auth/microsoft/callback';
-const found = { id: 1, domain: 'acme.com', company: 'c', app_id: 'a-1', works: false };
+const asked: AskedFor = {
+    id: 1,
+    domain: 'acme.com',
+    company: 'c',
+    app_id: 'a-1',
+    instead_of: null,
+    tried: false,
+    asked_by: 'Ada',
+    yours: true,
+    may_approve: false,
+    stamp: 'c/a-1',
+};
+const found = { id: 1, domain: 'acme.com', company: 'c', app_id: null, asked };
+const on = { ...found, app_id: 'a-1', asked: null };
+const nobody = { back_to_password: [], out: [] };
 const setup = (props: Partial<ComponentProps<typeof Setup>> = {}) =>
     onPage(
         <Setup
@@ -25,6 +40,7 @@ const setup = (props: Partial<ComponentProps<typeof Setup>> = {}) =>
             connected={false}
             cannot_connect={null}
             comes_in={null}
+            second_person={false}
             {...props}
         />,
         { url: '/people/microsoft', auth: { user: null }, helper: null, guide: null },
@@ -40,6 +56,27 @@ test('the way there shows what to copy, and the try only once there is something
     expect(ready).toContain('href="/you/microsoft?from=setup"');
     expect(ready).toContain('acme.com, a-1');
     expect(ready).not.toContain('Single tenant only');
+    expect(ready).not.toContain('A second person agrees');
+});
+
+test('where several people work, someone else reads which app it is before they agree', () => {
+    expect(setup({ setup: found, second_person: true })).toContain('A second person agrees');
+    const mine = setup({ setup: { ...found, asked: { ...asked, tried: true } }, second_person: true });
+    expect(mine).not.toContain('from=setup');
+    expect(mine).toContain('Someone else who approves rules has to agree');
+    expect(mine).toContain('Take it back');
+
+    const theirs = onPage(<AskedApp asked={{ ...asked, tried: true, yours: false, may_approve: true }} />);
+    expect(theirs).toContain('a-1');
+    expect(theirs).toContain('Open Owners');
+    expect(theirs).toContain('Turn it down');
+});
+
+test('another app is tried while the one before stays in use', () => {
+    const page = setup({ setup: { ...on, asked: { ...asked, app_id: 'a-2' } }, comes_in: nobody });
+    expect(page).toContain('It is on');
+    expect(page).toContain('a-2');
+    expect(page).toContain('from=setup');
 });
 
 test('an address Microsoft doesn’t take is said before anyone registers it', () => {
@@ -55,7 +92,7 @@ test('where another way in is on, there is nothing to set up', () => {
 });
 
 test('once it is on, whoever set it up can make it their own way in', () => {
-    const works = { setup: { ...found, works: true }, comes_in: { back_to_password: [], out: [] } };
+    const works = { setup: on, comes_in: nobody };
     expect(setup(works)).toContain('Connect my Microsoft account');
     expect(setup(works)).toContain('works only on your own computer');
     const shown = setup({ ...works, proven: { name: 'Ada', email: 'ada@acme.com' } });
@@ -120,4 +157,5 @@ test('the page where someone waits says what they wait for', () => {
     );
     expect(welcome({ state: 'in' })).toContain('Open Tollgate');
     expect(welcome({ state: 'turned_away' })).not.toContain('<form');
+    expect(welcome({})).toContain('href="/auth/microsoft/redirect?other=true"');
 });

@@ -110,6 +110,15 @@ export default function Welcome({ state, organization, person, in_charge: inChar
                         )}
                     </Form>
                 )}
+                <p className="border-t border-rule pt-4 text-sm text-muted">
+                    Not you?{' '}
+                    <a
+                        href="/auth/microsoft/redirect?other=true"
+                        className="font-medium text-sign underline-offset-4 hover:underline"
+                    >
+                        Use another account
+                    </a>
+                </p>
             </div>
         </Entrance>
     );

@@ -1,7 +1,8 @@
 //! Signing in with a work account at Microsoft. One company's Microsoft can be connected to
-//! one organization, and whoever is in charge tries it before anyone else sees it. Which
-//! answers count and what they may open are the trust core's decisions
-//! (`tollgate_core::microsoft`); this module keeps the books.
+//! one organization. Whoever is in charge names the app it goes through and tries it, and a
+//! second person agrees where several work; until then the one before keeps letting people in.
+//! Which answers count, whose word an app takes and what an account may open are the trust
+//! core's decisions (`tollgate_core::microsoft`); this module keeps the books.
 //!
 //! Microsoft posts its answer from its own page, and a browser sends no cookie of ours along
 //! with that. So the answer is read where it arrives, put away for a moment, and the browser is
@@ -9,14 +10,15 @@
 
 use laravel::model::{create, update};
 use laravel::prelude::*;
+use laravel::time::Timestamp;
 use laravel::{cache, str};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tollgate_core::microsoft::{self, Account, NoCompany};
-use tollgate_core::people as rules;
+use tollgate_core::people::{self as rules, Need, Refusal};
 
 use crate::actions::notifications::app_url;
-use crate::actions::people::{named, one_at_a_time};
+use crate::actions::people::{alone_with, named, one_at_a_time};
 use crate::actions::{journal, people};
 use crate::config::sso::Sso;
 use crate::http::handlers::single_sign_on::VOUCHED_AT;
@@ -42,9 +44,9 @@ pub async fn setup() -> laravel::Result<Option<MicrosoftSignIn>> {
     MicrosoftSignIn::query().first().await
 }
 
-/// The same, once someone in charge has come back from it.
+/// The same, once it lets people in.
 pub async fn on() -> laravel::Result<Option<MicrosoftSignIn>> {
-    Ok(setup().await?.filter(|setup| setup.works_since.is_some()))
+    Ok(setup().await?.filter(|setup| setup.client_id.is_some()))
 }
 
 /// The address the company names in its Microsoft.
@@ -64,10 +66,18 @@ pub enum Start {
     You,
 }
 
+/// The app at Microsoft a sign-in goes through. Only a try takes one that was asked for.
+fn app_for(setup: &MicrosoftSignIn, start: Start) -> Option<&str> {
+    let asked = setup.asked_client_id.as_deref().filter(|_| start == Start::Setup);
+    asked.or(setup.client_id.as_deref())
+}
+
 /// A sign-in under way, kept in the person's session.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Attempt {
     pub start: Start,
+    /// The app at Microsoft it goes through.
+    app: String,
     /// Who was signed in when it began.
     pub user_id: Option<u64>,
     state: String,
@@ -80,6 +90,8 @@ pub struct Attempt {
 pub struct Proven {
     /// Whose session it is kept in, if they were signed in.
     user_id: Option<u64>,
+    /// The app at Microsoft that said so.
+    pub app: String,
     pub identity: String,
     pub name: String,
     pub email: String,
@@ -87,17 +99,40 @@ pub struct Proven {
     pub at: i64,
 }
 
-/// Starts a sign-in for this session, and says where the person goes for it.
-pub fn begin(session: &Session, setup: &MicrosoftSignIn, start: Start, user: Option<&User>) -> String {
+impl Proven {
+    /// Whether `setup` still lets people in through the app that said who this is.
+    pub fn counts_for(&self, setup: &MicrosoftSignIn) -> bool {
+        setup.client_id.as_deref() == Some(&self.app) && microsoft::speaks_for(&setup.tenant_id, &self.identity)
+    }
+}
+
+/// Starts a sign-in for this session, and says where the person goes for it. `choose` lets
+/// them pick another account than the one their browser is signed in with.
+pub fn begin(
+    session: &Session,
+    setup: &MicrosoftSignIn,
+    start: Start,
+    user: Option<&User>,
+    choose: bool,
+) -> laravel::Result<String> {
+    let app = app_for(setup, start).or_abort(404)?;
     let attempt = Attempt {
         start,
+        app: app.to_string(),
         user_id: user.map(|user| user.id),
         state: str::random(43),
         nonce: str::random(43),
         began: now(),
     };
     session.put(ATTEMPT, &attempt);
-    service::authorize_url(setup, &return_address(), &attempt.state, &attempt.nonce, user.is_some())
+    Ok(service::authorize_url(
+        &setup.tenant_id,
+        app,
+        &return_address(),
+        &attempt.state,
+        &attempt.nonce,
+        choose,
+    ))
 }
 
 /// What came back from Microsoft, between the request that brought it and the page after it.
@@ -139,12 +174,15 @@ pub fn accept(setup: &MicrosoftSignIn, attempt: &Attempt, answered: Answered) ->
     if answered.state != attempt.state {
         return Err("Microsoft answered another attempt. Start again.".to_string());
     }
+    if app_for(setup, attempt.start) != Some(&attempt.app) {
+        return Err("Someone changed how Tollgate signs in there meanwhile. Start again.".to_string());
+    }
     let said = answered.said?;
     let identity = microsoft::accept(
         &said.answer(),
         &microsoft::Attempt {
             company: &setup.tenant_id,
-            app: &setup.client_id,
+            app: &attempt.app,
             nonce: &attempt.nonce,
             now: u64::try_from(now()).unwrap_or(u64::MAX),
         },
@@ -155,6 +193,7 @@ pub fn accept(setup: &MicrosoftSignIn, attempt: &Attempt, answered: Answered) ->
     };
     Ok(Proven {
         user_id: attempt.user_id,
+        app: attempt.app.clone(),
         identity,
         name: said.name,
         email,
@@ -181,8 +220,8 @@ pub enum NotSetUp {
     App(String),
 }
 
-/// Connects `organization` to the company at `address`, a domain or someone's address there.
-/// Nobody sees it before it was tried.
+/// Asks that people of the company at `address`, a domain or someone's address there, come into
+/// `organization` through `app`. It changes nothing before it was tried.
 pub async fn set_up(
     organization: &Organization,
     address: &str,
@@ -219,15 +258,25 @@ pub async fn set_up(
             Some(there) if there.organization_id != organization.id => {
                 return company("Another organization in this Tollgate has its Microsoft connected. Only one can.");
             }
-            Some(there) if there.tenant_id != tenant => {
+            Some(there) if there.tenant_id != tenant && there.client_id.is_some() => {
                 return company("Another company is connected. Turn it off first.");
             }
+            // It is the one people come in through already.
+            Some(there) if there.client_id.as_ref() == Some(&app) => {
+                let mut there = take_back(there, by).await?;
+                update!(there { domain: &domain }).await?;
+                return Ok(Ok(()));
+            }
+            Some(there) if there.asked_client_id.as_ref() == Some(&app) && there.tenant_id == tenant => {
+                return Ok(Ok(()));
+            }
             Some(mut there) => {
-                let works_since = there.works_since.filter(|_| there.client_id == app);
                 update!(there {
+                    tenant_id: &tenant,
                     domain: &domain,
-                    client_id: &app,
-                    works_since
+                    asked_client_id: Some(app.as_str()),
+                    asked_by_id: Some(by.id),
+                    tried_at: None::<Timestamp>,
                 })
                 .await?;
             }
@@ -236,7 +285,8 @@ pub async fn set_up(
                     organization_id: organization.id,
                     tenant_id: &tenant,
                     domain: &domain,
-                    client_id: &app,
+                    asked_client_id: Some(app.as_str()),
+                    asked_by_id: Some(by.id),
                 })
                 .await?;
             }
@@ -267,18 +317,135 @@ fn domain_of(text: &str) -> Option<String> {
     shaped.then(|| domain.to_string())
 }
 
-/// Someone in charge came back from it, so the login page may offer it.
-pub async fn works(mut setup: MicrosoftSignIn, by: &User) -> laravel::Result<()> {
-    if setup.works_since.is_some() {
-        return Ok(());
-    }
-    let organization_id = setup.organization_id;
+/// Someone in charge came back from Microsoft through `app`. Returns whether it lets people in
+/// from now on, or waits for a second person.
+pub async fn works(setup: &MicrosoftSignIn, app: &str, by: &User) -> laravel::Result<bool> {
+    one_at_a_time(setup.organization_id, async || {
+        let Some(mut setup) = MicrosoftSignIn::find(setup.id).await? else {
+            return Ok(false);
+        };
+        if setup.asked_client_id.as_deref() != Some(app) {
+            return Ok(setup.client_id.as_deref() == Some(app));
+        }
+        let people = Organization::people_of(setup.organization_id).await?;
+        if microsoft::need_for_app(setup.client_id.as_deref(), app, people) == Need::OnePerson {
+            put_in_force(setup, by, None).await?;
+            return Ok(true);
+        }
+        if setup.tried_at.is_none() {
+            update!(setup {
+                tried_at: Some(laravel::now().timestamp()),
+            })
+            .await?;
+            journal::record_organization(
+                setup.organization_id,
+                "microsoft.tried",
+                json!({ "app": app, "by": named(by) }),
+            )
+            .await?;
+        }
+        Ok(false)
+    })
+    .await
+}
+
+/// From now on people come in through the app that was asked for.
+async fn put_in_force(mut setup: MicrosoftSignIn, asker: &User, approver: Option<&User>) -> laravel::Result<()> {
+    let app = setup.asked_client_id.clone();
     update!(setup {
-        works_since: Some(laravel::now().timestamp()),
+        client_id: app.clone(),
+        asked_client_id: None::<String>,
+        asked_by_id: None::<u64>,
+        tried_at: None::<Timestamp>,
     })
     .await?;
-    journal::record_organization(organization_id, "microsoft.works", json!({ "by": named(by) })).await?;
+    journal::record_organization(
+        setup.organization_id,
+        "microsoft.works",
+        json!({
+            "domain": setup.domain,
+            "app": app,
+            "by": named(asker),
+            "approved_by": approver.map(named),
+        }),
+    )
+    .await?;
     Ok(())
+}
+
+const CHANGED: &str = "Another app was asked for meanwhile. Read it here before you agree.";
+const GONE: &str = "Nothing waits here anymore. Someone decided about it already.";
+const UNTRIED: &str = "Nobody has tried it yet, so it may not work. Whoever asked for it signs in with it once first.";
+
+/// `by` agrees to the app someone else asked for. `stamp` says which one they read about.
+pub async fn agree(setup: &MicrosoftSignIn, stamp: &str, by: &User) -> laravel::Result<Result<(), String>> {
+    one_at_a_time(setup.organization_id, async || {
+        let Some(setup) = MicrosoftSignIn::find(setup.id).await? else {
+            return Ok(Err(GONE.to_string()));
+        };
+        let Some(asked) = setup.stamp() else {
+            return Ok(Err(GONE.to_string()));
+        };
+        if let Err(refusal) = may_agree(&setup, by).await? {
+            return Ok(Err(refusal.to_string()));
+        }
+        if asked != stamp {
+            return Ok(Err(CHANGED.to_string()));
+        }
+        if setup.tried_at.is_none() {
+            return Ok(Err(UNTRIED.to_string()));
+        }
+        let asker = User::find_or_fail(setup.asked_by_id.or_abort(409)?).await?;
+        put_in_force(setup, &asker, Some(by)).await?;
+        Ok(Ok(()))
+    })
+    .await
+}
+
+/// Whether `user` can be the second person for the app that was asked for, or why not. Callers
+/// check their role.
+pub async fn may_agree(setup: &MicrosoftSignIn, user: &User) -> laravel::Result<Result<(), Refusal>> {
+    let Some(asker) = setup.asked_by_id else {
+        // Whoever asked has no account anymore, so nobody can tell whether this is a second
+        // person. It has to be asked for again.
+        return Ok(Err(Refusal::Nameless));
+    };
+    let people = Organization::people_of(setup.organization_id).await?;
+    Ok(rules::approve(&format!("user:{asker}"), &format!("user:{}", user.id), people).map(|_| ()))
+}
+
+/// Turns down the app that was asked for, or takes it back. The one in force stays.
+pub async fn decline(setup: &MicrosoftSignIn, by: &User) -> laravel::Result<()> {
+    one_at_a_time(setup.organization_id, async || {
+        let Some(setup) = MicrosoftSignIn::find(setup.id).await? else {
+            return Ok(());
+        };
+        let setup = take_back(setup, by).await?;
+        if setup.client_id.is_none() {
+            setup.delete().await?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+async fn take_back(mut setup: MicrosoftSignIn, by: &User) -> laravel::Result<MicrosoftSignIn> {
+    let Some(app) = setup.asked_client_id.clone() else {
+        return Ok(setup);
+    };
+    update!(setup {
+        asked_client_id: None::<String>,
+        asked_by_id: None::<u64>,
+        tried_at: None::<Timestamp>,
+    })
+    .await?;
+    journal::record_organization(
+        setup.organization_id,
+        "microsoft.declined",
+        json!({ "app": app, "by": named(by) }),
+    )
+    .await?;
+    Ok(setup)
 }
 
 /// The account `identity` opens.
@@ -310,6 +477,8 @@ pub async fn may_connect(
     }))
 }
 
+const SHOW_IT: &str = "Show which account is yours first. Sign in at Microsoft.";
+
 /// Makes the account at Microsoft that `user` just showed their way in, or says why not.
 pub async fn connect(
     session: &Session,
@@ -317,33 +486,39 @@ pub async fn connect(
     user: &User,
 ) -> laravel::Result<Result<Proven, String>> {
     let Some(proven) = proven(session, user) else {
-        return Ok(Err(
-            "Show which account is yours first. Sign in at Microsoft.".to_string()
-        ));
+        return Ok(Err(SHOW_IT.to_string()));
     };
-    let connected = one_at_a_time(setup.organization_id, async || {
-        let mut user = User::find_or_fail(user.id).await?;
-        if let Err(refused) = may_connect(setup, &user, Some(&proven.identity)).await? {
-            return Ok(Err(refused.to_string()));
-        }
-        update!(user {
-            provider: Some(PROVIDER),
-            provider_id: Some(proven.identity.as_str()),
-            signed_in_at: Some(laravel::now().timestamp()),
-        })
-        .await?;
-        // They may have pressed the button on the login page before.
-        Arrival::query()
-            .filter(Arrival::identity.eq(&proven.identity))
-            .delete()
+    let vouched = vouched_at(&proven)?;
+    let connected = alone_with(user.id, async || {
+        one_at_a_time(setup.organization_id, async || {
+            // It may be off by now, or go through another app.
+            let Some(setup) = on().await?.filter(|setup| proven.counts_for(setup)) else {
+                return Ok(Err(SHOW_IT.to_string()));
+            };
+            let mut user = User::find_or_fail(user.id).await?;
+            if let Err(refused) = may_connect(&setup, &user, Some(&proven.identity)).await? {
+                return Ok(Err(refused.to_string()));
+            }
+            update!(user {
+                provider: Some(PROVIDER),
+                provider_id: Some(proven.identity.as_str()),
+                signed_in_at: Some(vouched),
+            })
             .await?;
-        journal::record_organization(
-            setup.organization_id,
-            "person.connected",
-            json!({ "person": named(&user), "as": proven.email, "how": PROVIDER, "by": named(&user) }),
-        )
-        .await?;
-        Ok(Ok(()))
+            // They may have pressed the button on the login page before.
+            Arrival::query()
+                .filter(Arrival::identity.eq(&proven.identity))
+                .delete()
+                .await?;
+            journal::record_organization(
+                setup.organization_id,
+                "person.connected",
+                json!({ "person": named(&user), "as": proven.email, "how": PROVIDER, "by": named(&user) }),
+            )
+            .await?;
+            Ok(Ok(()))
+        })
+        .await
     })
     .await?;
     if let Err(refused) = connected {
@@ -440,14 +615,40 @@ pub async fn unlink(users: &[u64]) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Whether a password opens `user`'s account, or anybody's where there is none. Whoever runs
-/// Tollgate can turn passwords off. Beside Microsoft that holds only once someone in charge
-/// comes in that way, or they would lock themselves out.
-pub async fn password_opens(user: Option<&User>) -> laravel::Result<bool> {
+/// Whether a password opens `user`'s account. Beside Microsoft it does until they are connected
+/// there, whatever the settings say about passwords: it is the only way in they have.
+pub fn password_opens(user: &User) -> bool {
     let sso = laravel::config().section::<Sso>().clone();
-    let linked = user.is_some_and(User::vouched_for);
-    let elsewhere = sso.enabled() || linked || (!sso.passwords && brings_someone_in_charge().await?);
-    Ok(rules::password_opens(linked, elsewhere, sso.passwords))
+    let linked = user.vouched_for();
+    rules::password_opens(linked, sso.enabled() || linked, sso.passwords)
+}
+
+/// Whether someone new may get an account with a password. Whoever runs Tollgate can say no,
+/// and beside Microsoft that counts once someone in charge comes in without one.
+pub async fn gives_passwords() -> laravel::Result<bool> {
+    let sso = laravel::config().section::<Sso>().clone();
+    if sso.enabled() {
+        return Ok(rules::password_opens(false, true, sso.passwords));
+    }
+    Ok(microsoft::gives_passwords(
+        sso.passwords,
+        brings_someone_in_charge().await?,
+    ))
+}
+
+/// Whether the login page asks for a password: as long as somebody may need theirs.
+pub async fn asks_for_passwords() -> laravel::Result<bool> {
+    if gives_passwords().await? {
+        return Ok(true);
+    }
+    if laravel::config().section::<Sso>().enabled() {
+        return Ok(false);
+    }
+    let members = Membership::query().pluck(Membership::user_id).await?;
+    User::query()
+        .filter(User::id.is_in(members) & User::provider.is_null() & User::password.is_not_null())
+        .exists()
+        .await
 }
 
 async fn brings_someone_in_charge() -> laravel::Result<bool> {
@@ -464,11 +665,20 @@ async fn brings_someone_in_charge() -> laravel::Result<bool> {
         .await
 }
 
-/// Signs `user` in, for as long as Microsoft's word from `at` holds.
-pub async fn sign_in(auth: &laravel::auth::Auth<User>, session: &Session, user: &User, at: i64) -> laravel::Result<()> {
+/// Signs `user` in, for as long as Microsoft's word that they are `who` holds.
+pub async fn sign_in(
+    auth: &laravel::auth::Auth<User>,
+    session: &Session,
+    user: &User,
+    who: &Proven,
+) -> laravel::Result<()> {
     auth.login(user).await?;
-    session.put(VOUCHED_AT, at);
-    people::signed_in(user, PROVIDER).await
+    session.put(VOUCHED_AT, who.at);
+    people::signed_in(user, PROVIDER, vouched_at(who)?).await
+}
+
+fn vouched_at(who: &Proven) -> laravel::Result<Timestamp> {
+    Ok(Timestamp::from_second(who.at)?)
 }
 
 fn now() -> i64 {

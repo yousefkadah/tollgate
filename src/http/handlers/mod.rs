@@ -39,6 +39,7 @@ pub mod memberships;
 pub mod metrics;
 pub mod microsoft_accounts;
 pub mod microsoft_sessions;
+pub mod microsoft_sign_in_approvals;
 pub mod microsoft_sign_ins;
 pub mod model_route_approvals;
 pub mod model_routes;

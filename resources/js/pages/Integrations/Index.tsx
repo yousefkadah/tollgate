@@ -26,6 +26,7 @@ import { canSignIn } from '../../components/integrations/ways';
 import Which from '../../components/integrations/Which';
 import WithoutAccount from '../../components/integrations/WithoutAccount';
 import { Logo } from '../../components/logos';
+import { type MicrosoftState, microsoftAction } from '../../components/people/OwnMicrosoft';
 
 /** A service that isn't connected, and the way to connect it. */
 function Tile({
@@ -115,7 +116,7 @@ function Tile({
 
 interface SignIn {
     organization_id: number;
-    state: 'on' | 'untried' | 'off';
+    state: MicrosoftState;
 }
 
 /** The company's Microsoft, which lets people in rather than work. */
@@ -130,16 +131,18 @@ function PeopleSignIn({ state }: { state: SignIn['state'] }) {
                     <p className="mt-0.5 text-sm text-muted">
                         {state === 'on'
                             ? 'Your team can sign in with their work email.'
-                            : state === 'untried'
-                              ? 'It is set up. Try it once, and your team can use it.'
-                              : 'Your team signs in with their work email, and needs no password here.'}
+                            : state === 'waits'
+                              ? 'It works. Your team can use it once a second person agrees.'
+                              : state === 'untried'
+                                ? 'It is set up. Try it once with your own account.'
+                                : 'Your team signs in with their work email, and needs no password here.'}
                     </p>
                 </div>
                 <Link
                     href="/people/microsoft"
                     className="inline-flex items-center gap-1.5 rounded-lg border border-sign bg-white px-4 py-1.5 text-sm font-medium text-sign hover:bg-sign hover:text-white"
                 >
-                    {state === 'on' ? 'Settings' : state === 'untried' ? 'Try it' : 'Set it up'}
+                    {microsoftAction[state]}
                     <Icon name="arrow" className="size-3.5" />
                 </Link>
             </div>

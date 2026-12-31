@@ -2378,19 +2378,23 @@ Many companies already have an account for each person: the one for Outlook and 
 
 **Nobody sees the button before it worked once.** Whoever set it up signs in there first and comes back to the page.
 
+**Two people choose the app, once several work here.** Whoever owns an app at Microsoft can get answers for it about anyone who uses it. A chief engineer who named an app of their own could so come in as the second person everything else waits for. So a second person who approves rules agrees to the app, and reads first where to look up its owners. One person alone names it alone, as with rules.
+
+**Another app changes nothing until it holds.** The one before lets people in until somebody tried the new one and, where it takes two, a second person agreed. A mistyped ID would otherwise lock out everyone at once.
+
 **Microsoft says who someone is, and a person says what they may do.** Someone new sees only a page that tells them who can give them a role. That person sees them on the dashboard and under **People**. The rule about two people stays: once several work here, a role with a say needs a second person, who tells the newcomer a code. Someone from another company, whom the company's Microsoft knows as a guest, is marked as one to both.
 
-**A person is known by the ID that Microsoft gave them in the company, never by an address.** Microsoft says itself that an address may change hands. So an account with the same address isn't opened. Its owner logs in with the password and connects Microsoft from inside, with that password once more. From then on the password opens nothing.
+**A person is known by the ID that Microsoft gave them in the company, never by an address.** Microsoft says itself that an address may change hands. So an account with the same address isn't opened. Its owner logs in with the password and connects Microsoft from inside, with that password once more. From then on the password opens nothing. If the company gives the address of someone who left to someone new, they get an account of their own.
 
 **Microsoft vouches for 12 hours** (`TOLLGATE_SSO_HOURS`, as for other providers). Then it is asked again, which most people don't notice. Whoever's account was closed there is out by then, and their tokens end 30 days after they last signed in.
 
 **The answer is read in two steps.** It comes from another site, so the browser sends no cookie with it, and Tollgate can't know whose browser it is. It checks the signature, puts the answer away for two minutes under a random key, and sends the browser to a page of Tollgate's own. That one has the cookie, and takes the answer only for the attempt that this browser began.
 
-**It speaks for one organization.** Whoever looks after a company's Microsoft could come in as anyone connected. So nobody connects who belongs to another organization as well, and nobody who comes in that way joins another one.
+**It speaks for one organization.** Whoever looks after a company's Microsoft could come in as anyone connected. So nobody connects who belongs to another organization as well, nobody who comes in that way joins another one, and nobody gets a role here with an account that is in another one by now.
 
 **Turning it off locks nobody in charge out.** The page says before who goes back to their password and who is out. A password returns only to those Microsoft vouched for within the hours, so a closed account doesn't come back that way. If no chief engineer had a password, it stays on.
 
-`TOLLGATE_PASSWORD_SIGN_IN=false` counts beside Microsoft too, once a chief engineer is connected. If Microsoft is down, whoever runs Tollgate gives somebody a password with `./tollgate tollgate:reset-password <email> --without-microsoft`. An identity provider in the settings comes first, and works as before.
+With `TOLLGATE_PASSWORD_SIGN_IN=false`, nobody new gets a password once a chief engineer is connected. Whoever has one and isn't connected yet keeps it, because it is their only way in. The login page stops asking for passwords when nobody needs theirs any more. If Microsoft is down, whoever runs Tollgate gives somebody a password with `./tollgate tollgate:reset-password <email> --without-microsoft`. An identity provider in the settings comes first, and works as before.
 
 We decided against:
 

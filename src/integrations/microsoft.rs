@@ -44,12 +44,12 @@ pub async fn company(domain: &str) -> Result<String, NotFound> {
     company_of(said["issuer"].as_str().unwrap_or_default()).map_err(NotFound::No)
 }
 
-/// Where someone signs in. `choose` lets them pick one of several accounts, rather than taking
-/// the one their browser is signed in with.
-pub fn authorize_url(setup: &MicrosoftSignIn, back: &str, state: &str, nonce: &str, choose: bool) -> String {
-    let page = format!("{SIGN_IN}/{}/oauth2/v2.0/authorize", setup.tenant_id);
+/// Where someone in `company` signs in to `app`. `choose` lets them pick one of several
+/// accounts, rather than taking the one their browser is signed in with.
+pub fn authorize_url(company: &str, app: &str, back: &str, state: &str, nonce: &str, choose: bool) -> String {
+    let page = format!("{SIGN_IN}/{company}/oauth2/v2.0/authorize");
     let mut query = vec![
-        ("client_id", setup.client_id.as_str()),
+        ("client_id", app),
         ("response_type", "id_token"),
         ("response_mode", "form_post"),
         ("redirect_uri", back),

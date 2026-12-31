@@ -191,7 +191,9 @@ On a computer of one's own, Bitbucket and Slack are connected through [Tollgate'
 
 If your company has Microsoft 365, a chief engineer sets this up under **People**. [The guide](GUIDE.md#sign-in-with-microsoft) says how. Microsoft sends people back to `https://tollgate.example.com/auth/microsoft/callback`, so `APP_URL` has to be the address your team opens. If you tried it on your own computer first, add the server's address to the same app at Microsoft.
 
-A sign-in holds for `TOLLGATE_SSO_HOURS`, 12 by default. With `TOLLGATE_PASSWORD_SIGN_IN=false`, passwords stop working once a chief engineer has connected their Microsoft account.
+A sign-in holds for `TOLLGATE_SSO_HOURS`, 12 by default. With `TOLLGATE_PASSWORD_SIGN_IN=false`, nobody new gets a password once a chief engineer has connected their Microsoft account. Whoever has a password keeps it until they connect theirs.
+
+The app at Microsoft decides who may sign in as whom. Let someone own it who looks after your Microsoft and approves nothing in Tollgate. If Microsoft doesn't let anyone in any more, `tollgate:reset-password <email> --without-microsoft` gives someone a password.
 
 ## What is open, and to whom
 

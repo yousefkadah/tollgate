@@ -13,8 +13,14 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
                 .cascade_on_delete();
             table.string("tenant_id").length(36);
             table.string("domain");
-            table.string("client_id").length(36);
-            table.timestamp("works_since").nullable();
+            table.string("client_id").length(36).nullable();
+            table.string("asked_client_id").length(36).nullable();
+            table
+                .foreign_id("asked_by_id")
+                .nullable()
+                .references("users")
+                .null_on_delete();
+            table.timestamp("tried_at").nullable();
             table.timestamps();
         })
         .await?;

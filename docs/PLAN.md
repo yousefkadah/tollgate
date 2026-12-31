@@ -1191,7 +1191,7 @@ Acceptance tests:
 
 The owner of the first company here has Microsoft 365, and wants the team to come in with their work email. It is the first step to one Tollgate that a whole team shares (0134).
 
-- [x] A chief engineer sets it up on a page and tries it before anyone sees the button
+- [x] A chief engineer sets it up on a page and tries it before anyone sees the button, and a second person agrees once several work here
 - [x] Someone new waits until a person gives them a role, and whoever decides sees them on the dashboard and under People
 - [x] A member connects their own account, and their password opens nothing from then on
 - [x] It can be turned off without locking anyone in charge out
@@ -1208,8 +1208,11 @@ Acceptance tests:
 - [x] An answer works once, and only in the browser that asked for it (`tests/microsoft.rs`)
 - [x] An address never opens somebody's account (`tests/microsoft.rs`)
 - [x] A say takes two, also for someone who came from Microsoft, and a guest is shown as one to both (`tests/microsoft.rs`)
+- [x] Nobody among several chooses alone which app at Microsoft lets people in, and the one before stays in use until the next one holds (`crates/tollgate-core/tests/microsoft.rs`, `tests/microsoft.rs`)
 - [x] An account that was closed there is out within half a day, and an old password doesn't bring it back (`tests/microsoft.rs`)
-- [x] Whoever Microsoft vouches for joins no other organization (`tests/microsoft.rs`)
+- [x] Whoever Microsoft vouches for joins no other organization, and brings no account of another one in (`tests/microsoft.rs`)
+- [x] An address that changed hands gets an account of its own (`tests/microsoft.rs`)
+- [x] Turning passwords off shuts nobody out who has no other way in (`tests/microsoft.rs`)
 - [x] An identity provider in the settings comes first (`tests/microsoft.rs`)
 
 ## Open questions

@@ -5,12 +5,13 @@
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde_json::{Value, json};
+use tollgate_core::microsoft::may_come_in;
 use tollgate_core::people::{self as rules, INVITATION_DAYS, Need, Say};
 
 use crate::actions::journal;
 use crate::actions::microsoft::{self, PROVIDER, Proven};
 use crate::actions::people::{self, Asked, Entered, check_code, named, one_at_a_time, record, replace};
-use crate::models::{Arrival, Invitation, InvitationState, Membership, Organization, Role, User};
+use crate::models::{Arrival, Invitation, InvitationState, Membership, MicrosoftSignIn, Organization, Role, User};
 
 /// How long someone who doesn't come back is kept.
 const KEPT_DAYS: i64 = 30;
@@ -32,12 +33,16 @@ pub enum Standing {
 }
 
 /// Notes that someone came who has no role in `organization`, and keeps who they are for the
-/// page where they wait.
+/// page where they wait. Whoever was turned away stays known, or they could ask again.
 pub async fn arrive(session: &Session, organization_id: u64, who: &Proven) -> laravel::Result<()> {
     one_at_a_time(organization_id, async || {
         let long_ago = (laravel::now() - KEPT_DAYS.days()).timestamp();
         Arrival::query()
-            .filter(Arrival::organization_id.eq(organization_id) & Arrival::seen_at.lt(long_ago))
+            .filter(
+                Arrival::organization_id.eq(organization_id)
+                    & Arrival::seen_at.lt(long_ago)
+                    & Arrival::turned_away_at.is_null(),
+            )
             .delete()
             .await?;
         let seen_at = laravel::now().timestamp();
@@ -74,13 +79,16 @@ pub async fn arrive(session: &Session, organization_id: u64, who: &Proven) -> la
         Ok(())
     })
     .await?;
+    // From here on the session says who someone is, as after logging in.
+    session.regenerate()?;
     session.put(ARRIVED, who);
     Ok(())
 }
 
-/// Who arrived in this session, while Microsoft's word for them holds.
-pub fn arrived(session: &Session) -> Option<Proven> {
-    let who = session.get::<Proven>(ARRIVED)?;
+/// Who arrived in this session, while Microsoft's word for them holds and `setup` still goes by
+/// it.
+pub fn arrived(session: &Session, setup: &MicrosoftSignIn) -> Option<Proven> {
+    let who = session.get::<Proven>(ARRIVED).filter(|who| who.counts_for(setup))?;
     let seconds = |at: i64| u64::try_from(at).ok();
     let now = laravel::now().timestamp().as_second();
     let hours = laravel::config().section::<crate::config::sso::Sso>().holds_for();
@@ -155,12 +163,13 @@ pub async fn give_role(arrival: &Arrival, role: Role, by: &User) -> laravel::Res
             Ok(need) => need,
             Err(refusal) => return Ok(Err(refusal.to_string())),
         };
-        if let Some(taken) = address_taken(&arrival).await? {
-            return Ok(Err(taken));
-        }
+        let account = match account_for(&arrival).await? {
+            Ok(account) => account,
+            Err(problem) => return Ok(Err(problem)),
+        };
         replace(organization.id, Invitation::arrival_id.eq(arrival.id)).await?;
         if need == Need::OnePerson {
-            admit(&organization, arrival, role, named(by), Value::Null).await?;
+            admit(&organization, arrival, account, role, named(by), Value::Null).await?;
             return Ok(Ok(Asked::Done));
         }
         update!(arrival { turned_away_at: None }).await?;
@@ -193,9 +202,10 @@ pub async fn enter(organization_id: u64, who: &Proven, code: &str) -> laravel::R
         if let Err(wrong) = check_code(&mut invitation, code).await? {
             return Ok(Entered::WrongCode(wrong));
         }
-        if let Some(taken) = address_taken(&arrival).await? {
-            return Ok(Entered::WrongCode(taken));
-        }
+        let account = match account_for(&arrival).await? {
+            Ok(account) => account,
+            Err(problem) => return Ok(Entered::WrongCode(problem)),
+        };
         let organization = Organization::find_or_fail(organization_id).await?;
         let asked_by = named(&User::find_or_fail(invitation.asked_by_id).await?);
         let approved_by = match invitation.approved_by_id {
@@ -205,6 +215,7 @@ pub async fn enter(organization_id: u64, who: &Proven, code: &str) -> laravel::R
         let user = admit(
             &organization,
             arrival,
+            account,
             invitation.role,
             asked_by,
             approved_by.unwrap_or_default(),
@@ -240,31 +251,64 @@ pub async fn turn_away(arrival: &Arrival, by: &User) -> laravel::Result<()> {
     .await
 }
 
-/// Why `arrival` can't get an account: someone else has one with their address.
-async fn address_taken(arrival: &Arrival) -> laravel::Result<Option<String>> {
-    if microsoft::account_of(&arrival.identity).await?.is_some() {
+/// Whoever has the account with this address, unless they left. Then the address is free for
+/// whoever the company gives it to next.
+pub async fn at_address(email: &str) -> laravel::Result<Option<User>> {
+    let Some(user) = User::first_where(User::email.eq(email)).await? else {
         return Ok(None);
-    }
-    let taken = User::query().filter(User::email.eq(&arrival.email)).exists().await?;
-    Ok(taken.then(|| {
-        format!(
-            "{} has an account here already. They log in with its password and connect Microsoft on their own page.",
-            arrival.email
-        )
-    }))
+    };
+    Ok((!Membership::of(&user).await?.is_empty()).then_some(user))
 }
 
-/// Makes the person of `arrival` a member: with the account they had, or a new one that only
+/// The account `arrival` had here, if any, or why they can't get a role.
+async fn account_for(arrival: &Arrival) -> laravel::Result<Result<Option<User>, String>> {
+    let account = microsoft::account_of(&arrival.identity).await?;
+    if let Some(account) = &account {
+        let belongs = Membership::of(account).await?;
+        let elsewhere = belongs.iter().any(|one| one.organization_id != arrival.organization_id);
+        if let Err(refused) = may_come_in(elsewhere) {
+            return Ok(Err(refused.to_string()));
+        }
+    }
+    let there = at_address(&arrival.email).await?;
+    if there.is_some_and(|there| account.as_ref().is_none_or(|account| account.id != there.id)) {
+        return Ok(Err(format!(
+            "{} has an account here already. They log in with its password and connect Microsoft on their own page.",
+            arrival.email
+        )));
+    }
+    Ok(Ok(account))
+}
+
+/// Takes the address of `arrival` from the account of someone who left. What they did keeps
+/// their name.
+async fn free_address(arrival: &Arrival, account: Option<&User>) -> laravel::Result<()> {
+    let Some(mut left) = User::first_where(User::email.eq(&arrival.email)).await? else {
+        return Ok(());
+    };
+    if account.is_none_or(|account| account.id != left.id) {
+        let email = format!("left-{}@people.invalid", left.id);
+        update!(left { email }).await?;
+    }
+    Ok(())
+}
+
+/// Makes the person of `arrival` a member: with the `account` they had, or a new one that only
 /// Microsoft opens.
 async fn admit(
     organization: &Organization,
     arrival: Arrival,
+    account: Option<User>,
     role: Role,
     by: Value,
     approved_by: Value,
 ) -> laravel::Result<User> {
-    let user = match microsoft::account_of(&arrival.identity).await? {
-        Some(user) => user,
+    free_address(&arrival, account.as_ref()).await?;
+    let user = match account {
+        Some(mut user) => {
+            update!(user { email: &arrival.email }).await?;
+            user
+        }
         None => {
             create!(User {
                 name: &arrival.name,

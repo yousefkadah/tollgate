@@ -223,11 +223,24 @@ export function says(entry: Entry): Said {
                 text: `set up signing in with Microsoft for ${word(detail, 'domain')}`,
                 href: '/people/microsoft',
             };
+        case 'microsoft.tried':
+            return {
+                icon: 'key',
+                text: 'tried signing in with Microsoft. It waits for a second person',
+                href: '/people',
+            };
         case 'microsoft.works':
             return {
                 icon: 'check',
-                text: 'tried signing in with Microsoft, and turned it on',
+                text: `turned on signing in with Microsoft for ${word(detail, 'domain')}`,
                 tone: 'yes',
+                href: '/people/microsoft',
+            };
+        case 'microsoft.declined':
+            return {
+                icon: 'blocked',
+                text: 'turned down an app for signing in with Microsoft',
+                tone: 'no',
                 href: '/people/microsoft',
             };
         case 'microsoft.turned_off':

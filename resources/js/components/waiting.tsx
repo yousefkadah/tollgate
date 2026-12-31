@@ -42,6 +42,7 @@ export const kinds: Record<
     person: { icon: 'people', says: 'Someone to let in or give a role', action: 'Decide', href: () => '/people' },
     link: { icon: 'chain', says: 'Agreed to: send them their link', action: 'Make it', href: () => '/people' },
     code: { icon: 'key', says: 'Your new role: enter the code', action: 'Enter it', href: () => '/people' },
+    sign_in: { icon: 'key', says: 'How people sign in', action: 'Decide', href: () => '/people' },
     route: { icon: 'models', says: 'A model’s new address or key', action: 'Decide', href: () => '/routes' },
     backup: { icon: 'warning', says: 'Backups have stopped', action: 'Look', href: () => '/exports' },
 };

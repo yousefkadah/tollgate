@@ -7,6 +7,7 @@ import { copyText } from '../../components/copy';
 import { Icon } from '../../components/icons';
 import { Copied } from '../../components/integrations/Copied';
 import { Logo } from '../../components/logos';
+import AskedApp, { APPS, type AskedFor, TakeBack } from '../../components/people/AskedApp';
 import OwnMicrosoft, { MicrosoftButton } from '../../components/people/OwnMicrosoft';
 import WorkRoad from '../../components/people/WorkRoad';
 
@@ -15,9 +16,10 @@ interface Setup {
     domain: string;
     /** The company's own ID at Microsoft, which Tollgate found by the domain. */
     company: string;
-    app_id: string;
-    /** Whether someone in charge has come back from it. */
-    works: boolean;
+    /** The app that lets people in, once one does. */
+    app_id: string | null;
+    /** The one that is to take its place, once it was tried and agreed to. */
+    asked: AskedFor | null;
 }
 
 interface Props {
@@ -38,10 +40,9 @@ interface Props {
     cannot_connect: string | null;
     /** Who signs in this way, by what turning it off means for them. */
     comes_in: { back_to_password: string[]; out: string[] } | null;
+    /** Whether a second person has to agree to an app. */
+    second_person: boolean;
 }
-
-/** Microsoft's own list of a company's apps, by the short address its guides use. */
-const APPS = 'https://go.microsoft.com/fwlink/?linkid=2083908';
 
 export default function Microsoft(props: Props) {
     const { organization, setup, in_settings: inSettings, elsewhere } = props;
@@ -71,10 +72,10 @@ export default function Microsoft(props: Props) {
                         </Told>
                     ) : elsewhere ? (
                         <Told>Another organization in this Tollgate has its Microsoft connected. Only one can.</Told>
-                    ) : setup?.works ? (
+                    ) : setup?.app_id ? (
                         <Works {...props} setup={setup} />
                     ) : (
-                        <Steps key={`${organization.id}-${setup?.app_id}`} {...props} />
+                        <Steps key={`${organization.id}-${setup?.asked?.app_id}`} {...props} />
                     )}
                 </div>
             </div>
@@ -91,10 +92,12 @@ function Told({ children }: { children: ReactNode }) {
     );
 }
 
-/** The way there: register Tollgate, say which app it is, try it. */
-function Steps({ organization, setup, address, reachable }: Props) {
+/** The way there: register Tollgate, say which app it is, try it, and have it agreed to. */
+function Steps({ organization, setup, address, reachable, second_person: second }: Props) {
     const [again, setAgain] = useState(false);
-    const done = setup !== null && !again;
+    const asked = setup?.asked ?? null;
+    const done = asked !== null && !again;
+    const tried = done && asked.tried;
     return (
         <>
             {!reachable && (
@@ -124,19 +127,32 @@ function Steps({ organization, setup, address, reachable }: Props) {
                             </button>
                         )
                     }
-                    says={done ? `${setup.domain}, ${setup.app_id}` : undefined}
+                    says={done ? `${asked.domain}, ${asked.app_id}` : undefined}
                 >
                     <Which organization={organization.id} setup={setup} onSaved={() => setAgain(false)} />
                 </Step>
-                <Step number={3} title="Try it with your own account" later={!done}>
+                <Step number={3} title="Try it with your own account" later={!done} done={tried} says="It works.">
                     <p className="mb-4 text-sm text-muted">
                         You come straight back here. How you sign in stays as it is, and nobody else sees the button
                         before this worked.
                     </p>
-                    <MicrosoftButton href="/you/microsoft?from=setup">Sign in with Microsoft</MicrosoftButton>
-                    <Trouble />
+                    <TryIt />
                 </Step>
+                {second && (
+                    <Step number={4} title="A second person agrees" later={!tried}>
+                        {asked && <AskedApp asked={asked} />}
+                    </Step>
+                )}
             </ol>
+        </>
+    );
+}
+
+function TryIt() {
+    return (
+        <>
+            <MicrosoftButton href="/you/microsoft?from=setup">Sign in with Microsoft</MicrosoftButton>
+            <Trouble />
         </>
     );
 }
@@ -307,7 +323,7 @@ function Which({ organization, setup, onSaved }: { organization: number; setup: 
                     <TextField
                         name="app_id"
                         label="Application (client) ID"
-                        defaultValue={setup?.app_id}
+                        defaultValue={(setup?.asked?.app_id ?? setup?.app_id) || undefined}
                         placeholder="1b2c3d4e-0000-0000-0000-000000000000"
                         autoComplete="off"
                         autoCapitalize="none"
@@ -360,6 +376,7 @@ function Works({
     connected,
     cannot_connect,
     comes_in,
+    second_person: second,
 }: Props & { setup: Setup }) {
     const origin = new URL(address).origin;
     const here = origin.startsWith('http://localhost');
@@ -387,20 +404,41 @@ function Works({
                 <OwnMicrosoft account={{ yours: connected, proven, refused: cannot_connect }} />
             </Card>
             <Card icon="edit" title="The app at Microsoft">
-                <details className="text-sm">
+                <details key={setup.asked?.app_id} className="text-sm">
                     <summary className="cursor-pointer break-all">
                         <span className="text-muted">ID</span> {setup.app_id}
                         <span className="ml-3 font-medium text-sign">Change it</span>
                     </summary>
                     <p className="my-4 text-muted">
-                        With another ID nobody signs in with Microsoft until you tried it again. People who are in stay
-                        in for now.
+                        This one stays in use until you tried the other one
+                        {second && ' and a second person agreed to it'}.
                     </p>
                     <Which organization={organization.id} setup={setup} />
                 </details>
+                {setup.asked && (
+                    <div className="mt-4">
+                        {setup.asked.tried ? <AskedApp asked={setup.asked} /> : <NotTried asked={setup.asked} />}
+                    </div>
+                )}
             </Card>
             <TurnOff id={setup.id} comesIn={comes_in!} />
         </>
+    );
+}
+
+/** Another app someone asked for, which changes nothing before it was tried. */
+function NotTried({ asked }: { asked: AskedFor }) {
+    return (
+        <div className="rounded-xl border border-amber bg-amber/10 p-4 text-sm">
+            <p className="mb-3">
+                Try <span className="font-mono text-xs break-all">{asked.app_id}</span> with your own account. Until it
+                works, everything stays as it is.
+            </p>
+            <TryIt />
+            <div className="mt-3">
+                <TakeBack asked={asked} />
+            </div>
+        </div>
     );
 }
 

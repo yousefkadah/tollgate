@@ -89,7 +89,7 @@ pub async fn store(
     };
     if user.is_none() {
         auth.login(&joined).await?;
-        people::signed_in(&joined, "password").await?;
+        people::signed_in(&joined, "password", laravel::now().timestamp()).await?;
     }
     Ok(redirect!(dashboard::index).with("status", format!("Welcome to {}.", organization.name)))
 }

@@ -5,6 +5,7 @@ use serde_json::json;
 
 use crate::actions::microsoft::{self, NotSetUp};
 use crate::config::sso::Sso;
+use crate::http::handlers::people;
 use crate::models::{Membership, MicrosoftSignIn, Organization, OrganizationPolicy, User};
 
 #[laravel::input]
@@ -38,6 +39,10 @@ pub async fn edit(Authenticated(user): Authenticated<User>, session: Session) ->
         Some(setup) => microsoft::may_connect(setup, &user, None).await?.err(),
         None => None,
     };
+    let asked = match &setup {
+        Some(setup) => people::asked_app(setup, &user).await?,
+        None => None,
+    };
     let config = laravel::config().section::<Sso>().clone();
     Ok(inertia::render(
         "People/Microsoft",
@@ -47,9 +52,11 @@ pub async fn edit(Authenticated(user): Authenticated<User>, session: Session) ->
                 "id": setup.id,
                 "domain": setup.domain,
                 "company": setup.tenant_id,
+                // What lets people in now, and what is to take its place.
                 "app_id": setup.client_id,
-                "works": setup.works_since.is_some(),
+                "asked": asked,
             })),
+            second_person => !organization.people().await?.alone(),
             // Microsoft sends people only to an encrypted address, or to their own computer.
             reachable => address.starts_with("https://") || address.starts_with("http://localhost"),
             address,

@@ -65,6 +65,6 @@ pub async fn store(auth: Auth<User>, session: Session, Valid(form): Valid<GiveCo
     rate_limit::clear(&tries).await?;
     session.forget(OWES);
     auth.login(&user).await?;
-    people::signed_in(&user, "password_and_code").await?;
+    people::signed_in(&user, "password_and_code", laravel::now().timestamp()).await?;
     Ok(Redirect::intended(dashboard::index, ()))
 }

@@ -6,10 +6,15 @@
 //!
 //! A person is known by the ID Microsoft gave them in the company, never by an address: Microsoft
 //! says itself that an address may change hands, and a guest brings theirs from outside.
+//!
+//! Whoever looks after an app at Microsoft can get answers meant for it about anyone who uses
+//! it. So where several people work, one of them alone doesn't choose the app
+//! ([`need_for_app`]): they could sign in as the second person everything else waits for.
 
 use std::fmt;
 
-use crate::people::session_holds;
+use crate::people::{Need, session_holds};
+use crate::solo::People;
 
 /// Where Microsoft signs people in.
 pub const SIGN_IN: &str = "https://login.microsoftonline.com";
@@ -135,6 +140,24 @@ pub fn accept(answer: &Answer, attempt: &Attempt<'_>) -> Result<String, AnswerRe
     Ok(format!("{company}/{person}"))
 }
 
+/// Whether `identity`, as [`accept`] returns it, is a person in `company`.
+pub fn speaks_for(company: &str, identity: &str) -> bool {
+    !company.is_empty()
+        && identity
+            .strip_prefix(company)
+            .is_some_and(|person| person.starts_with('/'))
+}
+
+/// Whose word it takes that the app `asked` lets people in, where `in_force` did until now, in
+/// an organization of these `people`.
+pub fn need_for_app(in_force: Option<&str>, asked: &str, people: People) -> Need {
+    if people.alone() || in_force == Some(asked) {
+        Need::OnePerson
+    } else {
+        Need::SecondPerson
+    }
+}
+
 /// The account of someone who is signed in, and wants to come in through Microsoft from now on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Account {
@@ -192,6 +215,33 @@ pub fn may_connect(account: Account) -> Result<(), ConnectRefused> {
         return Err(ConnectRefused::Taken);
     }
     Ok(())
+}
+
+/// The account someone at Microsoft opens is in another organization by now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InAnother;
+
+impl fmt::Display for InAnother {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(
+            "Their account here is in another organization, and your company's Microsoft doesn't speak for that one.",
+        )
+    }
+}
+
+impl std::error::Error for InAnother {}
+
+/// Whether someone who came from Microsoft may get a role with the account they have here.
+/// `elsewhere` is whether it belongs to another organization.
+pub fn may_come_in(elsewhere: bool) -> Result<(), InAnother> {
+    if elsewhere { Err(InAnother) } else { Ok(()) }
+}
+
+/// Whether someone new may get an account with a password. `allowed` is what whoever runs
+/// Tollgate says about passwords. It counts once someone in charge comes in without one, and
+/// never closes a password somebody still needs.
+pub fn gives_passwords(allowed: bool, in_charge_without: bool) -> bool {
+    allowed || !in_charge_without
 }
 
 /// Turning it off would leave nobody in charge with a way in.

@@ -4,6 +4,17 @@ import { TextField } from '../auth/Entrance';
 import { Icon } from '../icons';
 import { Logo } from '../logos';
 
+/** How far the company's Microsoft is: on, tried and waiting for a second person, set up, or off. */
+export type MicrosoftState = 'on' | 'waits' | 'untried' | 'off';
+
+/** What the link to its page says. */
+export const microsoftAction: Record<MicrosoftState, string> = {
+    on: 'Settings',
+    waits: 'Look at it',
+    untried: 'Try it',
+    off: 'Set it up',
+};
+
 export interface OwnAccount {
     /** Whether they sign in with Microsoft already. */
     yours: boolean;

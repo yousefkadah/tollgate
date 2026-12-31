@@ -8,11 +8,12 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use crate::actions::{arrivals, backups, lessons, own_computer, runs};
+use crate::actions::{arrivals, backups, lessons, microsoft, own_computer, runs};
 use crate::models::{
     AgentRun, AgentRunPolicy, Improvement, ImprovementPolicy, ImprovementState, Invitation, InvitationPolicy,
-    InvitationState, Lesson, LessonPolicy, MarkedTicket, MarkedTicketState, Membership, ModelRoute, ModelRoutePolicy,
-    Project, ProjectPolicy, Role, RuleLevel, RuleSet, RuleStatus, RuleVersion, RuleVersionPolicy, RunStatus, User,
+    InvitationState, Lesson, LessonPolicy, MarkedTicket, MarkedTicketState, Membership, MicrosoftSignInPolicy,
+    ModelRoute, ModelRoutePolicy, Project, ProjectPolicy, Role, RuleLevel, RuleSet, RuleStatus, RuleVersion,
+    RuleVersionPolicy, RunStatus, User,
 };
 
 /// About how many entries of each kind are looked at. What a person has to do is a short
@@ -63,6 +64,8 @@ pub enum Kind {
     Link,
     /// Their own new role, which holds once they enter the code of whoever agreed.
     Code,
+    /// The app at Microsoft that lets people in, once a second person agrees.
+    SignIn,
     /// Where a model route sends code, once a second person agrees.
     Route,
     /// An improvement to start or dismiss.
@@ -232,6 +235,21 @@ pub async fn of(user: &User, projects: &[Project], organizations: &BTreeMap<u64,
                 });
             }
         }
+    }
+
+    if let Some(setup) = microsoft::setup().await?.filter(|setup| setup.tried_at.is_some())
+        && let Some(name) = organizations.get(&setup.organization_id)
+        && user.can(MicrosoftSignInPolicy::approve, &setup).await?
+    {
+        for_you.push(Item {
+            kind: Kind::SignIn,
+            id: setup.id,
+            title: "Sign in with Microsoft".to_string(),
+            place: name.clone(),
+            project: None,
+            tier: None,
+            since: setup.updated_at,
+        });
     }
 
     let routes = ModelRoute::query()

@@ -33,7 +33,13 @@ pub async fn create(
             .await?
             .or_abort(404)?;
     }
-    Ok(Redirect::to(microsoft::begin(&session, &setup, start, Some(&user))))
+    Ok(Redirect::to(microsoft::begin(
+        &session,
+        &setup,
+        start,
+        Some(&user),
+        true,
+    )?))
 }
 
 /// Makes the account they just showed their way in from now on. It asks for the password, so

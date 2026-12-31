@@ -28,7 +28,7 @@ pub struct Login {
 pub async fn create() -> laravel::Result<Page> {
     let sso = laravel::config().section::<Sso>().enabled();
     let microsoft = microsoft::on().await?.is_some();
-    let passwords = microsoft::password_opens(None).await?;
+    let passwords = microsoft::asks_for_passwords().await?;
     let fresh = setup::fresh().await?;
     // Anyone can see this page, so it never says where Tollgate is installed.
     Ok(inertia::render(
@@ -54,7 +54,7 @@ pub async fn store(auth: Auth<User>, session: Session, form: ValidRequest<Login>
     let Some(user) = auth.validate(&form.email, &form.password).await? else {
         invalid!(email => "These credentials do not match our records.");
     };
-    if !microsoft::password_opens(Some(&user)).await? {
+    if !microsoft::password_opens(&user) {
         invalid!(email => if laravel::config().section::<Sso>().enabled() {
             "Log in with single sign-on. Your password isn't used while it is on."
         } else if microsoft::on().await?.is_some() {
@@ -69,7 +69,7 @@ pub async fn store(auth: Auth<User>, session: Session, form: ValidRequest<Login>
         return Ok(redirect!(session_codes::create));
     }
     auth.login(&user).await?;
-    people::signed_in(&user, "password").await?;
+    people::signed_in(&user, "password", laravel::now().timestamp()).await?;
 
     Ok(Redirect::intended(dashboard::index, ()))
 }

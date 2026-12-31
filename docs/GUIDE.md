@@ -560,13 +560,16 @@ If your company has Microsoft 365, people can come in with the account they use 
 
 1. **Register Tollgate at Microsoft.** The page opens the right place and gives you the name and the address to copy.
 2. **Say which company and which app.** Enter your work email and the ID that Microsoft shows for the app.
-3. **Try it with your own account.** You come straight back. Only then does the button appear on the login page.
+3. **Try it with your own account.** You come straight back. If you work here alone, the button is on the login page now.
+4. **A second person agrees,** if several people work here. It waits on the dashboard of everyone who approves rules. They look up at Microsoft who owns the app, because its owner could sign in as anyone who uses it.
+
+If you name another app later, the one before stays in use until all of this is done for the new one.
 
 Then the page asks whether that account is your own way in from now on. Your password stops working if you say so.
 
 **Someone new** presses the button on the login page and waits. You see them on your dashboard and under **People**, and give them a role or turn them away. For a role with a say in a team, a second person agrees and tells them a code. **From another company** beside a name means that they are a guest in your company's Microsoft.
 
-**Someone who has an account with a password** logs in with it, opens **Your sign-in** and connects Microsoft there. An account is never opened by its email address alone.
+**Someone who has an account with a password** logs in with it, opens **Your sign-in** and connects Microsoft there. An account is never opened by its email address alone. If the address belonged to someone who left, whoever has it now gets an account of their own.
 
 **Someone who left** is out within 12 hours of their account being closed at Microsoft. If it can't wait, remove them under **People** too.
 

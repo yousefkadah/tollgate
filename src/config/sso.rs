@@ -30,7 +30,8 @@ pub struct Sso {
     #[env("TOLLGATE_SSO_HOURS", default = 12)]
     pub hours: u64,
     /// Whether accounts that never came through the identity provider may still sign in with
-    /// their password while single sign-on is on.
+    /// their password while single sign-on is on. Beside Microsoft, whether someone new may
+    /// still get one.
     #[env("TOLLGATE_PASSWORD_SIGN_IN", default = true)]
     pub passwords: bool,
 }

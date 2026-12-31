@@ -73,13 +73,16 @@ pub async fn store(auth: Auth<User>, session: Session, Valid(form): Valid<Enter>
         _ => return Ok(redirect!(show)),
     };
     arrivals::forget(&session);
-    microsoft::sign_in(&auth, &session, &user, who.at).await?;
+    microsoft::sign_in(&auth, &session, &user, &who).await?;
     let organization = Organization::find_or_fail(setup.organization_id).await?;
     Ok(redirect!(dashboard::index).with("status", format!("Welcome to {}.", organization.name)))
 }
 
 async fn here(session: &Session) -> laravel::Result<Option<(MicrosoftSignIn, Proven)>> {
-    Ok(microsoft::on().await?.zip(arrivals::arrived(session)))
+    let Some(setup) = microsoft::on().await? else {
+        return Ok(None);
+    };
+    Ok(arrivals::arrived(session, &setup).map(|who| (setup, who)))
 }
 
 async fn in_charge(organization_id: u64) -> laravel::Result<Vec<String>> {

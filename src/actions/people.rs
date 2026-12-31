@@ -8,7 +8,7 @@
 
 use laravel::hash::Password;
 use laravel::model::{create, update};
-use laravel::time::ToSpan;
+use laravel::time::{Timestamp, ToSpan};
 use laravel::{cache, db, str};
 use serde_json::{Value, json};
 use tollgate_core::hash::{Digest, sha256};
@@ -298,6 +298,14 @@ pub enum Joins<'a> {
 /// The link is gone if it ended, isn't for this person, or its address got an account
 /// meanwhile.
 pub async fn join(secret: &str, who: Joins<'_>, code: &str) -> laravel::Result<Entered<(User, Organization)>> {
+    match who {
+        // Connecting their account to Microsoft meanwhile would bring it into this organization.
+        Joins::Has(user) => alone_with(user.id, async || let_join(secret, who, code).await).await,
+        Joins::New { .. } => let_join(secret, who, code).await,
+    }
+}
+
+async fn let_join(secret: &str, who: Joins<'_>, code: &str) -> laravel::Result<Entered<(User, Organization)>> {
     let Some(invitation) = invited(secret).await? else {
         return Ok(Entered::Gone);
     };
@@ -308,14 +316,15 @@ pub async fn join(secret: &str, who: Joins<'_>, code: &str) -> laravel::Result<E
         let organization = Organization::find_or_fail(invitation.organization_id).await?;
         // Switched on since: people come in there now.
         let account = matches!(who, Joins::New { .. });
-        if organization.people().await?.single_sign_on || (account && !microsoft::password_opens(None).await?) {
+        if organization.people().await?.single_sign_on || (account && !microsoft::gives_passwords().await?) {
             return Ok(Entered::Gone);
         }
         let known = User::first_where(User::email.eq(&invitation.email)).await?;
         let theirs = match (&who, &known) {
             // An identity provider speaks for one organization. Whoever it signs in would
             // bring it into this one as well.
-            (Joins::Has(user), _) => user.email == invitation.email && !user.vouched_for(),
+            (Joins::Has(user), Some(known)) => user.id == known.id && !known.vouched_for(),
+            (Joins::Has(_), None) => false,
             (Joins::New { .. }, known) => known.is_none(),
         };
         if !theirs {
@@ -634,12 +643,10 @@ pub(super) async fn replace(organization_id: u64, which: db::Condition) -> larav
     Ok(())
 }
 
-/// Notes that `user` signed in, and how. Where several people work, the journal says so too.
-pub async fn signed_in(user: &User, how: &str) -> laravel::Result<()> {
-    update!(User::query().filter(User::id.eq(user.id)) {
-        signed_in_at: Some(laravel::now().timestamp()),
-    })
-    .await?;
+/// Notes that `user` signed in, how, and since when somebody vouches for them. Where several
+/// people work, the journal says so too.
+pub async fn signed_in(user: &User, how: &str, at: Timestamp) -> laravel::Result<()> {
+    update!(User::query().filter(User::id.eq(user.id)) { signed_in_at: Some(at) }).await?;
     for membership in Membership::of(user).await? {
         if !Organization::people_of(membership.organization_id).await?.alone() {
             journal::record_organization(
@@ -667,6 +674,19 @@ async fn remember_others(organization_id: u64) -> laravel::Result<()> {
         .await?;
     }
     Ok(())
+}
+
+/// How someone signs in and where they belong decide about each other, in whichever
+/// organization that happens. So these go one after the other for each person, around
+/// [`one_at_a_time`].
+pub(super) async fn alone_with<T: Send>(
+    user_id: u64,
+    work: impl AsyncFnOnce() -> laravel::Result<T> + Send,
+) -> laravel::Result<T> {
+    cache::lock(&format!("person:{user_id}"), 1.minutes())?
+        .block(10.seconds())
+        .get(async || work().await)
+        .await
 }
 
 /// Two people changing who belongs at the same moment could leave nobody in charge, so

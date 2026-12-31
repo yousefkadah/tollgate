@@ -30,8 +30,8 @@ pub async fn store(
     {
         invalid!(email => format!("{} belongs to {} already.", known.name, organization.name));
     }
-    if !microsoft::password_opens(None).await? {
-        invalid!(email => "Passwords are off here. Ask them to sign in with Microsoft, then give them a role.");
+    if !microsoft::gives_passwords().await? {
+        invalid!(email => "Nobody new gets a password here. Ask them to sign in with Microsoft, then give them a role.");
     }
     Ok(
         match people::invite(&organization, &form.email, form.role, Who::Person(&user)).await? {
