@@ -13,6 +13,7 @@ pub mod github_app;
 pub mod jira;
 pub mod marked;
 pub mod mcp;
+pub mod microsoft;
 pub mod open_api;
 pub mod own_system;
 pub mod pagerduty;
@@ -23,6 +24,7 @@ pub mod secret_app;
 pub mod sentry;
 pub mod sign_in;
 pub mod signals;
+pub mod signed;
 pub mod tickets;
 
 use std::borrow::Cow;

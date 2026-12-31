@@ -395,7 +395,7 @@ async fn a_folder_becomes_a_project_with_its_own_rules(app: Application) -> lara
         .await
         .assert_redirect_to("/projects");
     drop(docker);
-    let project = Project::query().first().await?.unwrap();
+    let project = Project::query().order_by(Project::id.asc()).first().await?.unwrap();
     response.assert_redirect_to(format!("/runs/create?project_id={}", project.id));
     assert_eq!(project.repo, folder);
     assert_eq!(project.code_host, CodeHost::Local);
@@ -633,7 +633,7 @@ async fn one_person_goes_from_nothing_to_a_delivered_change(app: Application) ->
         .await
         .assert_redirect();
 
-    let project = Project::query().first().await?.unwrap();
+    let project = Project::query().order_by(Project::id.asc()).first().await?.unwrap();
     app.post("/runs")
         .acting_as(&person)
         .form([

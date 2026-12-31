@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import Layout from '../../components/Layout';
 import { NewPassword, TextField } from '../../components/auth/Entrance';
 import { Icon, type IconName } from '../../components/icons';
+import OwnMicrosoft, { type OwnAccount } from '../../components/people/OwnMicrosoft';
 import { PersonMark } from '../../components/people/Person';
 import { type Role, roleNames } from '../../components/people/roles';
 import Tokens, { type NewToken, type Token } from '../../components/you/Tokens';
@@ -20,13 +21,15 @@ interface Props {
     twoSteps: On | null;
     /** Whether an identity provider signs them in. */
     signsInElsewhere: boolean;
+    /** Their account at the company's Microsoft, where that is on. */
+    microsoft: OwnAccount | null;
     hasPassword: boolean;
     usualDays: number;
     longestDays: number;
 }
 
 export default function Index(props: Props) {
-    const { belongs, signsInElsewhere, hasPassword, twoSteps } = props;
+    const { belongs, signsInElsewhere, microsoft, hasPassword, twoSteps } = props;
     const { auth } = usePage<SharedProps>().props;
     const user = auth.user!;
     const own = hasPassword && !signsInElsewhere;
@@ -44,7 +47,15 @@ export default function Index(props: Props) {
             </div>
 
             <div className="max-w-3xl space-y-6">
-                <Way elsewhere={signsInElsewhere} second={twoSteps !== null} />
+                <Way
+                    elsewhere={microsoft?.yours ? 'Microsoft' : signsInElsewhere ? 'Your identity provider' : null}
+                    second={twoSteps !== null}
+                />
+                {microsoft && (
+                    <Card icon="people" title="Sign in with Microsoft">
+                        <OwnMicrosoft account={microsoft} />
+                    </Card>
+                )}
                 {own ? (
                     <>
                         <Card icon="lock" title="A second step">
@@ -54,7 +65,7 @@ export default function Index(props: Props) {
                             <ChangePassword />
                         </Card>
                     </>
-                ) : (
+                ) : microsoft?.yours ? null : (
                     <Card icon="key" title="Your password">
                         <p className="text-sm text-muted">
                             Your identity provider signs you in, so your password and its second step are kept there.
@@ -96,9 +107,9 @@ function Card({ icon, title, children }: { icon: IconName; title: string; childr
 }
 
 /** What stands between somebody and the approve button, as gates on a road. */
-function Way({ elsewhere, second }: { elsewhere: boolean; second: boolean }) {
+function Way({ elsewhere, second }: { elsewhere: string | null; second: boolean }) {
     const gates: { icon: IconName; title: string; closed: boolean }[] = elsewhere
-        ? [{ icon: 'key', title: 'Your identity provider', closed: true }]
+        ? [{ icon: 'key', title: elsewhere, closed: true }]
         : [
               { icon: 'edit', title: 'Your password', closed: true },
               { icon: 'lock', title: second ? 'A code from your phone' : 'No second step', closed: second },
@@ -114,7 +125,7 @@ function Way({ elsewhere, second }: { elsewhere: boolean; second: boolean }) {
             </ol>
             <figcaption className="mt-4 text-center text-sm text-muted">
                 {elsewhere
-                    ? 'Whoever your provider lets in is asked again after a while, so a removed account stops here too.'
+                    ? `${elsewhere === 'Microsoft' ? 'Microsoft' : 'Your provider'} is asked again after a while, so a removed account stops here too.`
                     : second
                       ? 'Somebody who learns your password still stands in front of a closed gate.'
                       : 'Whoever learns your password gets through. A second step closes the gate that is open.'}

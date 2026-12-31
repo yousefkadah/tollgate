@@ -8,11 +8,12 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use crate::actions::{backups, lessons, own_computer, runs};
+use crate::actions::{arrivals, backups, lessons, microsoft, own_computer, runs};
 use crate::models::{
     AgentRun, AgentRunPolicy, Improvement, ImprovementPolicy, ImprovementState, Invitation, InvitationPolicy,
-    InvitationState, Lesson, LessonPolicy, MarkedTicket, MarkedTicketState, Membership, ModelRoute, ModelRoutePolicy,
-    Project, ProjectPolicy, Role, RuleLevel, RuleSet, RuleStatus, RuleVersion, RuleVersionPolicy, RunStatus, User,
+    InvitationState, Lesson, LessonPolicy, MarkedTicket, MarkedTicketState, Membership, MicrosoftSignInPolicy,
+    ModelRoute, ModelRoutePolicy, Project, ProjectPolicy, Role, RuleLevel, RuleSet, RuleStatus, RuleVersion,
+    RuleVersionPolicy, RunStatus, User,
 };
 
 /// About how many entries of each kind are looked at. What a person has to do is a short
@@ -32,7 +33,7 @@ pub struct Waiting {
 #[derive(Debug, Serialize)]
 pub struct Item {
     pub kind: Kind,
-    /// The run, rule version, invitation, model route or proposal.
+    /// The run, rule version, invitation, arrival, model route or proposal.
     pub id: u64,
     pub title: String,
     /// The project it is about, or the rules' organization.
@@ -55,12 +56,16 @@ pub enum Kind {
     OwnComputer,
     /// A rule version another admin proposed.
     Rules,
+    /// Someone who came from Microsoft and has no role yet.
+    Arrival,
     /// Someone who joins, or gets a role with more of a say, once a second person agrees.
     Person,
     /// Someone new a second person agreed to, whose link nobody made yet.
     Link,
     /// Their own new role, which holds once they enter the code of whoever agreed.
     Code,
+    /// The app at Microsoft that lets people in, once a second person agrees.
+    SignIn,
     /// Where a model route sends code, once a second person agrees.
     Route,
     /// An improvement to start or dismiss.
@@ -208,6 +213,43 @@ pub async fn of(user: &User, projects: &[Project], organizations: &BTreeMap<u64,
                 since: invitation.updated_at,
             });
         }
+    }
+
+    for (id, name) in organizations {
+        if !Membership::role_of(*id, user.id)
+            .await?
+            .is_some_and(Role::manages_people)
+        {
+            continue;
+        }
+        for arrival in arrivals::of(*id).await? {
+            if arrival.turned_away_at.is_none() {
+                for_you.push(Item {
+                    kind: Kind::Arrival,
+                    id: arrival.id,
+                    title: arrival.name,
+                    place: name.clone(),
+                    project: None,
+                    tier: None,
+                    since: arrival.created_at,
+                });
+            }
+        }
+    }
+
+    if let Some(setup) = microsoft::setup().await?.filter(|setup| setup.tried_at.is_some())
+        && let Some(name) = organizations.get(&setup.organization_id)
+        && user.can(MicrosoftSignInPolicy::approve, &setup).await?
+    {
+        for_you.push(Item {
+            kind: Kind::SignIn,
+            id: setup.id,
+            title: "Sign in with Microsoft".to_string(),
+            place: name.clone(),
+            project: None,
+            tier: None,
+            since: setup.updated_at,
+        });
     }
 
     let routes = ModelRoute::query()

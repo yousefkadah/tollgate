@@ -74,9 +74,11 @@ export interface WaitingRef {
         | 'proposal'
         | 'ticket'
         | 'lessons'
+        | 'arrival'
         | 'person'
         | 'link'
         | 'code'
+        | 'sign_in'
         | 'route'
         | 'backup';
     id: number;

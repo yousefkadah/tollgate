@@ -14,10 +14,10 @@ pub struct HandleInertiaRequests;
 impl inertia::Middleware for HandleInertiaRequests {
     async fn share(&self, request: &Request) -> laravel::Result<Props> {
         // Pages a guest may open share these too, and nothing there ends a session that no
-        // longer holds. Whoever has one is a guest here.
-        let user: Option<User> = match (request.user().await?, request.session()) {
-            (Some(user), Ok(session)) => Some(user).filter(|user| holds(user, session)),
-            (user, _) => user,
+        // longer holds. Whoever has one is a guest here, and so is a request without any.
+        let user: Option<User> = match request.session() {
+            Ok(session) => request.user().await?.filter(|user| holds(user, session)),
+            Err(_) => None,
         };
         // On the heap: this future is part of every request, also of one that goes on to
         // deliver a change, and that comes close to the end of a thread's stack.

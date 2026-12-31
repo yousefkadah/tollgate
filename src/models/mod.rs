@@ -1,5 +1,6 @@
 mod agent_run;
 mod api_token;
+mod arrival;
 mod budget;
 mod chatgpt_account;
 mod claude_account;
@@ -12,6 +13,7 @@ mod integration;
 mod invitation;
 mod lesson;
 mod marked_ticket;
+mod microsoft_sign_in;
 mod model_route;
 mod notification;
 pub(crate) mod organization;
@@ -34,6 +36,7 @@ pub use agent_run::{
     OutsideChecks, RequestAnswers, RequestComment, RunEvent, RunMode, RunStatus,
 };
 pub use api_token::{ApiToken, ApiTokenPolicy, Scope, TokenScopes};
+pub use arrival::{Arrival, ArrivalPolicy};
 pub use budget::{Budget, GatewayRequest};
 pub use chatgpt_account::ChatgptAccount;
 pub use claude_account::{ClaudeAccount, Reached, resets_in};
@@ -46,6 +49,7 @@ pub use integration::{Integration, IntegrationPolicy, Provider};
 pub use invitation::{Invitation, InvitationPolicy, InvitationState};
 pub use lesson::{Lesson, LessonDoubt, LessonPolicy, LessonState, ToldLesson};
 pub use marked_ticket::{MarkedTicket, MarkedTicketState, TicketWatch, TicketWatchPolicy};
+pub use microsoft_sign_in::{MicrosoftSignIn, MicrosoftSignInPolicy};
 pub use model_route::{ModelProvider, ModelRoute, ModelRoutePolicy, NoKey, RouteConsidered, key_in, model_keys};
 pub use notification::{
     ChannelKind, Choices, NotificationChannel, NotificationChannelPolicy, NotificationEvent, NotificationSetting,

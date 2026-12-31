@@ -10,6 +10,8 @@ export interface NewCode {
     email: string;
     /** A member who gets another role, rather than someone new. */
     member: string | null;
+    /** Whether `member` signed in with Microsoft and gets a first role. */
+    arrived: boolean;
     code: string;
 }
 
@@ -86,7 +88,9 @@ export function CodeCard({ code }: { code: NewCode }) {
                     <p className="text-sm text-muted">
                         It is shown only now. Call or meet them, and don&apos;t pass it on through whoever asked: that
                         you reached them shows they are who they should be.{' '}
-                        {code.member && 'They enter it on this page, and have the new role from then on.'}
+                        {code.arrived
+                            ? 'They enter it on the page where they wait, and are in.'
+                            : code.member && 'They enter it on this page, and have the new role from then on.'}
                     </p>
                 </div>
             </div>

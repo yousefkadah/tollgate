@@ -1,8 +1,8 @@
 use laravel::config::Section;
 
-/// Single sign-on through an OpenID Connect identity provider (Okta, Entra ID, Keycloak,
-/// Auth0, Google Workspace and the like). Off until the three endpoints and the
-/// `SSO_CLIENT_ID` and `SSO_CLIENT_SECRET` variables are set.
+/// Single sign-on through an OpenID Connect identity provider that sends each person's groups
+/// (Okta, Keycloak, Auth0 and the like). Off until the three endpoints and the `SSO_CLIENT_ID`
+/// and `SSO_CLIENT_SECRET` variables are set. Microsoft is set up on the People page instead.
 #[derive(Debug, Clone, Section)]
 pub struct Sso {
     #[env("TOLLGATE_SSO_AUTHORIZE_URL")]
@@ -30,7 +30,8 @@ pub struct Sso {
     #[env("TOLLGATE_SSO_HOURS", default = 12)]
     pub hours: u64,
     /// Whether accounts that never came through the identity provider may still sign in with
-    /// their password while single sign-on is on.
+    /// their password while single sign-on is on. Beside Microsoft, whether someone new may
+    /// still get one.
     #[env("TOLLGATE_PASSWORD_SIGN_IN", default = true)]
     pub passwords: bool,
 }

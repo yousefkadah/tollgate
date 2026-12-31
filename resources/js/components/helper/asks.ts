@@ -90,6 +90,10 @@ const pages: Record<string, (props: Record<string, unknown>) => Ask[]> = {
         { says: 'Which role should someone get?', typed: 'Which role should I give someone who joins?' },
         { says: 'When does it take two people?', typed: 'What takes a second person’s word here, and why?' },
     ],
+    'People/Microsoft': () => [
+        { says: 'What do I need at Microsoft?', typed: 'What do I need at Microsoft to let people sign in here?' },
+        { says: 'What if someone leaves?', typed: 'What happens here when someone’s Microsoft account is closed?' },
+    ],
     'You/Index': () => [
         { says: 'What is a second step?', typed: 'What does a second step protect me from?' },
         { says: 'What may an API token do?' },

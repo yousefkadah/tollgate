@@ -6,10 +6,11 @@ use serde_json::{Value, json};
 use tollgate_core::people::{Need, Say, need_for};
 use tollgate_core::solo::People;
 
-use crate::actions::second_step;
+use crate::actions::{arrivals, microsoft, second_step};
+use crate::config::sso::Sso;
 use crate::models::{
-    ApiToken, Invitation, InvitationPolicy, InvitationState, Membership, Organization, OrganizationPolicy, Project,
-    ProjectPerson, Role, User,
+    ApiToken, Arrival, Invitation, InvitationPolicy, InvitationState, Membership, MicrosoftSignIn,
+    MicrosoftSignInPolicy, Organization, OrganizationPolicy, Project, ProjectPerson, Role, User,
 };
 
 /// Everyone in the person's organizations, what each may do, and who was asked in. Someone in
@@ -27,7 +28,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
     let code: Option<Value> = session.get("invitation_code");
     Ok(inertia::render(
         "People/Index",
-        props! { organizations, roles, link, code },
+        props! { organizations, roles, link, code, hours => laravel::config().section::<Sso>().holds_for() },
     ))
 }
 
@@ -85,6 +86,7 @@ async fn shown(organization: &Organization, user: &User) -> laravel::Result<Valu
                 "joined": membership.created_at,
                 "signed_in": may_manage.then_some(person.signed_in_at).flatten(),
                 "single_sign_on": person.vouched_for(),
+                "microsoft": person.by_microsoft(),
                 // Whose account is easier to get into is nobody else's business.
                 "two_steps": (may_manage || person.id == user.id).then(|| second_step::on(person)),
                 "tokens": tokens.get(&person.id).cloned().unwrap_or_default(),
@@ -109,9 +111,84 @@ async fn shown(organization: &Organization, user: &User) -> laravel::Result<Valu
         "members": members,
         "limited": if sees_every { limited.len() } else { 0 },
         "second_person": second_person(people),
+        // Whether the company's Microsoft is on here, off, or can't be.
+        "microsoft": if may_manage { microsoft_of(organization).await? } else { None },
+        "invites": !people.single_sign_on && microsoft::gives_passwords().await?,
+        // The app at Microsoft that waits for a second person.
+        "asked_app": waiting_app(organization, user).await?,
+        "arrivals": if may_manage { arrived(organization).await? } else { Vec::new() },
         "invitations": invitations(organization, user).await?,
         "your_role": your_role(organization, user).await?,
     }))
+}
+
+/// The app at Microsoft that is to let people in once someone agrees, for whoever could say yes
+/// or no to it.
+async fn waiting_app(organization: &Organization, user: &User) -> laravel::Result<Option<Value>> {
+    let theirs = microsoft::setup()
+        .await?
+        .filter(|setup| setup.organization_id == organization.id && setup.tried_at.is_some());
+    Ok(match theirs {
+        Some(setup) if user.can(MicrosoftSignInPolicy::decline, &setup).await? => asked_app(&setup, user).await?,
+        _ => None,
+    })
+}
+
+/// The app at Microsoft someone asked for, as `user` sees it.
+pub async fn asked_app(setup: &MicrosoftSignIn, user: &User) -> laravel::Result<Option<Value>> {
+    let Some(app) = &setup.asked_client_id else {
+        return Ok(None);
+    };
+    let asker = match setup.asked_by_id {
+        Some(id) => User::find(id).await?.map(|asker| asker.name),
+        None => None,
+    };
+    let tried = setup.tried_at.is_some();
+    Ok(Some(json!({
+        "id": setup.id,
+        "domain": setup.domain,
+        "company": setup.tenant_id,
+        "app_id": app,
+        "instead_of": setup.client_id,
+        "tried": tried,
+        "asked_by": asker,
+        "yours": setup.asked_by_id == Some(user.id),
+        "may_approve": tried && user.can(MicrosoftSignInPolicy::approve, setup).await?,
+        "stamp": setup.stamp(),
+    })))
+}
+
+/// Whether the company's Microsoft is on, waits for a second person, waits to be tried, or is
+/// off. Nothing where it can't be set up.
+pub async fn microsoft_of(organization: &Organization) -> laravel::Result<Option<&'static str>> {
+    if laravel::config().section::<Sso>().enabled() {
+        return Ok(None);
+    }
+    Ok(match microsoft::setup().await? {
+        Some(setup) if setup.organization_id != organization.id => None,
+        Some(setup) if setup.client_id.is_some() => Some("on"),
+        Some(setup) if setup.tried_at.is_some() => Some("waits"),
+        Some(_) => Some("untried"),
+        None => Some("off"),
+    })
+}
+
+/// Who came from Microsoft and has no role, and who was turned away.
+async fn arrived(organization: &Organization) -> laravel::Result<Vec<Value>> {
+    Ok(arrivals::of(organization.id)
+        .await?
+        .into_iter()
+        .map(|arrival| {
+            json!({
+                "id": arrival.id,
+                "name": arrival.name,
+                "email": arrival.email,
+                "guest": arrival.guest,
+                "seen": arrival.seen_at,
+                "turned_away": arrival.turned_away_at.is_some(),
+            })
+        })
+        .collect())
 }
 
 /// The roles that take a second person's word, for someone new and for someone who has each
@@ -152,6 +229,12 @@ async fn invitations(organization: &Organization, user: &User) -> laravel::Resul
             Some(id) => User::find(id).await?.map(|person| person.name),
             None => None,
         };
+        let arrived = match invitation.arrival_id {
+            Some(id) => Arrival::find(id)
+                .await?
+                .map(|person| json!({ "name": person.name, "guest": person.guest })),
+            None => None,
+        };
         let from = match invitation.user_id {
             Some(id) => Membership::role_of(organization.id, id).await?,
             None => None,
@@ -161,6 +244,8 @@ async fn invitations(organization: &Organization, user: &User) -> laravel::Resul
             "email": invitation.email,
             // A member who gets another role, rather than someone new.
             "member": member,
+            // Someone who came from Microsoft, who needs no link.
+            "arrived": arrived,
             "from": from,
             "role": invitation.role,
             "state": invitation.state,
@@ -177,7 +262,7 @@ async fn invitations(organization: &Organization, user: &User) -> laravel::Resul
             "yours": invitation.asked_by_id == user.id,
             "may_approve": asked && !invitation.expired() && user.can(InvitationPolicy::approve, &invitation).await?,
             "may_share": !asked
-                && invitation.user_id.is_none()
+                && invitation.takes_link()
                 && user.can(InvitationPolicy::share, &invitation).await?,
         }));
     }

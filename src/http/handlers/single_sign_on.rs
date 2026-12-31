@@ -88,7 +88,7 @@ pub async fn callback(auth: Auth<User>, session: Session) -> laravel::Result<Red
 
     auth.login(&user).await?;
     session.put(VOUCHED_AT, laravel::now().timestamp().as_second());
-    people::signed_in(&user, "single_sign_on").await?;
+    people::signed_in(&user, "single_sign_on", laravel::now().timestamp()).await?;
     Ok(Redirect::intended(dashboard::index, ()))
 }
 

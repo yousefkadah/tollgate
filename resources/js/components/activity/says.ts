@@ -90,6 +90,7 @@ const ways: Record<string, string> = {
     password: 'with a password',
     password_and_code: 'with a password and a code',
     single_sign_on: 'through the identity provider',
+    microsoft: 'with Microsoft',
 };
 
 /** Which open security points somebody approved a change with. */
@@ -205,6 +206,50 @@ export function says(entry: Entry): Said {
             return { icon: 'key', text: `made a new code for ${person}`, ...people };
         case 'person.link_made':
             return { icon: 'chain', text: `made a link for ${person}`, ...people };
+        case 'person.arrived':
+            return {
+                icon: 'people',
+                text: `${person} signed in with Microsoft and waits for a role`,
+                more: detail.guest === true ? 'Their account belongs to another company' : undefined,
+                ...people,
+            };
+        case 'person.turned_away':
+            return { icon: 'blocked', text: `turned ${person} away`, tone: 'no', ...people };
+        case 'person.connected':
+            return { icon: 'key', text: `signs in with Microsoft from now on, as ${word(detail, 'as')}`, ...people };
+        case 'microsoft.set_up':
+            return {
+                icon: 'key',
+                text: `set up signing in with Microsoft for ${word(detail, 'domain')}`,
+                href: '/people/microsoft',
+            };
+        case 'microsoft.tried':
+            return {
+                icon: 'key',
+                text: 'tried signing in with Microsoft. It waits for a second person',
+                href: '/people',
+            };
+        case 'microsoft.works':
+            return {
+                icon: 'check',
+                text: `turned on signing in with Microsoft for ${word(detail, 'domain')}`,
+                tone: 'yes',
+                href: '/people/microsoft',
+            };
+        case 'microsoft.declined':
+            return {
+                icon: 'blocked',
+                text: 'turned down an app for signing in with Microsoft',
+                tone: 'no',
+                href: '/people/microsoft',
+            };
+        case 'microsoft.turned_off':
+            return {
+                icon: 'unplug',
+                text: 'turned off signing in with Microsoft',
+                tone: 'no',
+                href: '/people/microsoft',
+            };
         case 'person.joined':
             return themselves
                 ? { icon: 'connected', text: `joined${as}`, ...people }

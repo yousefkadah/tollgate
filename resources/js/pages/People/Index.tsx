@@ -4,7 +4,11 @@ import { type ReactNode, useState } from 'react';
 import CommandBox from '../../components/CommandBox';
 import Layout from '../../components/Layout';
 import { Icon, type IconName } from '../../components/icons';
+import { Logo } from '../../components/logos';
+import Arrivals, { type Arrival } from '../../components/people/Arrivals';
+import AskedApp, { type AskedFor } from '../../components/people/AskedApp';
 import { CodeCard, Halves, type NewCode, type YourRole, YourNewRole } from '../../components/people/Codes';
+import { type MicrosoftState, microsoftAction } from '../../components/people/OwnMicrosoft';
 import { PersonMark } from '../../components/people/Person';
 import { Doors, RolePicker, WayIn } from '../../components/people/RoleCards';
 import { type May, type Role, aRole, roleNames, roleNotes } from '../../components/people/roles';
@@ -27,6 +31,8 @@ interface Member {
     joined: string;
     signed_in: string | null;
     single_sign_on: boolean;
+    /** Whether that is the company's Microsoft. */
+    microsoft: boolean;
     /** Only for whoever is in charge, and one's own. */
     two_steps: boolean | null;
     tokens: Token[];
@@ -39,6 +45,8 @@ interface Waiting {
     email: string;
     /** A member who gets another role, rather than someone new. */
     member: string | null;
+    /** Someone who signed in with Microsoft and gets a first role. */
+    arrived: { name: string; guest: boolean } | null;
     from: Role | null;
     role: Role;
     state: 'asked' | 'open';
@@ -67,6 +75,13 @@ interface Organization {
     /** Which roles take a second person's word: for someone new, and for someone who has each role. */
     second_person: { new: Role[]; members: Record<Role, Role[]> };
     invitations: Waiting[];
+    /** The company's Microsoft. Nothing where it can't be set up. */
+    microsoft: MicrosoftState | null;
+    /** The app at Microsoft that waits for a second person, for whoever could be that. */
+    asked_app: AskedFor | null;
+    /** Whether someone new can come in by a link. */
+    invites: boolean;
+    arrivals: Arrival[];
     your_role: YourRole | null;
 }
 
@@ -169,7 +184,7 @@ function Group({ organization, roles, named }: { organization: Organization; rol
                 <h2 className="text-lg font-semibold">
                     {named ? organization.name : members.length === 1 ? '1 person' : `${members.length} people`}
                 </h2>
-                {manages && !organization.single_sign_on && !inviting && (
+                {manages && organization.invites && !inviting && (
                     <button
                         type="button"
                         onClick={() => setInviting(true)}
@@ -194,6 +209,10 @@ function Group({ organization, roles, named }: { organization: Organization; rol
                 </Note>
             )}
 
+            {manages && organization.microsoft && (
+                <WithMicrosoft state={organization.microsoft} invites={organization.invites} />
+            )}
+
             {organization.your_role && (
                 <YourNewRole
                     offered={organization.your_role}
@@ -203,8 +222,15 @@ function Group({ organization, roles, named }: { organization: Organization; rol
 
             {inviting && <Invite organization={organization} roles={roles} close={() => setInviting(false)} />}
 
-            {asks.length > 0 && (
+            <Arrivals arrivals={organization.arrivals} roles={roles} second={organization.second_person.new} />
+
+            {(asks.length > 0 || organization.asked_app) && (
                 <Waits title="Wait for a second person">
+                    {organization.asked_app && (
+                        <li>
+                            <AskedApp asked={organization.asked_app} />
+                        </li>
+                    )}
                     {asks.map((one) => (
                         <Asked key={one.id} asked={one} may={roles.find((may) => may.role === one.role)!} />
                     ))}
@@ -218,7 +244,7 @@ function Group({ organization, roles, named }: { organization: Organization; rol
                 </Waits>
             )}
 
-            <ul className="grid gap-3 lg:grid-cols-2">
+            <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2">
                 {members.map((member) => (
                     <MemberCard key={member.id} member={member} organization={organization} roles={roles} />
                 ))}
@@ -233,6 +259,29 @@ function Note({ icon, children }: { icon: 'key' | 'people'; children: ReactNode 
             <Icon name={icon} className="mt-0.5 size-4 shrink-0 text-sign" />
             <span>{children}</span>
         </p>
+    );
+}
+
+/** The way in with a work account, and what is left to do for it. */
+function WithMicrosoft({ state, invites }: { state: MicrosoftState; invites: boolean }) {
+    return (
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-rule bg-white px-4 py-3 text-sm">
+            <Logo service="microsoft" name="" size="size-5" bare />
+            <p className="min-w-0 flex-1 basis-64">
+                {state === 'on'
+                    ? invites
+                        ? 'People can sign in with their work account at Microsoft. Whoever is new shows up here.'
+                        : 'People sign in with their work account at Microsoft. Whoever is new shows up here, and gets no password.'
+                    : state === 'waits'
+                      ? 'Signing in with Microsoft works. Everyone can use it once a second person agrees.'
+                      : state === 'untried'
+                        ? 'Microsoft is set up. Try it once with your own account.'
+                        : 'Does your team use Microsoft 365? Then they can come in with their work email, without a password here.'}
+            </p>
+            <Link href="/people/microsoft" className="font-medium text-sign hover:underline">
+                {microsoftAction[state]}
+            </Link>
+        </div>
     );
 }
 
@@ -303,7 +352,7 @@ function Invite({ organization, roles, close }: { organization: Organization; ro
 
 /** What someone asked for a person, for whoever may agree to it. */
 function Asked({ asked, may }: { asked: Waiting; may: May }) {
-    const who = asked.member ?? asked.email;
+    const who = asked.arrived?.name ?? asked.member ?? asked.email;
     return (
         <li
             className={`rounded-xl border bg-white p-4 shadow-sm ${asked.may_approve ? 'border-amber' : 'border-rule'}`}
@@ -318,6 +367,14 @@ function Asked({ asked, may }: { asked: Waiting; may: May }) {
                             ? `${who}: from ${roleNames[asked.from].toLowerCase()} to ${roleNames[asked.role].toLowerCase()}`
                             : `${who} as ${aRole(asked.role)}`}
                     </p>
+                    {asked.arrived && (
+                        <p className="text-muted">
+                            {asked.arrived.guest && (
+                                <span className="font-medium text-ink">From another company. </span>
+                            )}
+                            Signed in with Microsoft as <span className="break-all">{asked.email}</span>.
+                        </p>
+                    )}
                     <p className="text-muted">
                         {asked.expired
                             ? 'Nobody agreed in time. Ask again if it still holds.'
@@ -363,21 +420,23 @@ function OpenOne({ open }: { open: Waiting }) {
             </span>
             <div className="min-w-0 flex-1 basis-56">
                 <p className="font-medium break-words">
-                    {open.member ?? open.email} as {aRole(open.role)}
+                    {open.arrived?.name ?? open.member ?? open.email} as {aRole(open.role)}
                 </p>
                 <p className="text-muted">
                     {open.expired
                         ? 'It has ended.'
-                        : open.member
-                          ? 'Agreed to. They have the role once they enter the code.'
-                          : open.wants_link
-                            ? 'Agreed to. Nobody made the link yet.'
-                            : `The link works until ${day(open.until)}.`}{' '}
+                        : open.arrived
+                          ? 'Agreed to. They are in once they enter the code on the page where they wait.'
+                          : open.member
+                            ? 'Agreed to. They have the role once they enter the code.'
+                            : open.wants_link
+                              ? 'Agreed to. Nobody made the link yet.'
+                              : `The link works until ${day(open.until)}.`}{' '}
                     Asked for by {open.yours ? 'you' : open.asked_by}.
                 </p>
                 {open.agreed_by && !open.expired && (
                     <ul className="mt-2 flex flex-wrap gap-1.5 text-xs">
-                        {!open.member && (
+                        {!open.member && !open.arrived && (
                             <Chip icon="chain" on={!open.wants_link}>
                                 {open.wants_link ? 'The link isn’t made yet' : 'Link sent by whoever is in charge'}
                             </Chip>
@@ -509,7 +568,9 @@ function MemberCard({ member, organization, roles }: { member: Member; organizat
                 {(member.single_sign_on || member.two_steps !== null) && (
                     <Chip icon="lock" on={member.two_steps || member.single_sign_on}>
                         {member.single_sign_on
-                            ? 'Signs in at your provider'
+                            ? member.microsoft
+                                ? 'Signs in with Microsoft'
+                                : 'Signs in at your provider'
                             : member.two_steps
                               ? 'Two-step sign-in'
                               : 'Password only'}

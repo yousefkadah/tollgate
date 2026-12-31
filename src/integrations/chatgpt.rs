@@ -9,7 +9,6 @@
 //!
 //! Nothing here implements `Debug` over a token, and no error quotes a response body.
 
-use aws_lc_rs::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use laravel::http::client;
@@ -18,6 +17,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tollgate_core::hash::sha256;
 use tollgate_core::plan::{self, ISSUER, Identity, USE_SCOPE};
+
+use crate::integrations::signed;
 
 /// The client ID that asks OpenAI to register Tollgate for a new person.
 const NEW_REGISTRATION: &str = "dynamic_agent_client";
@@ -182,7 +183,7 @@ pub async fn identity(id_token: &str) -> laravel::Result<Option<(Identity, Optio
     if !keys.successful() {
         return Err(laravel::Error::msg("OpenAI's signing keys could not be read"));
     }
-    Ok(signed_claims(id_token, &keys.json()?).map(|claims| read_claims(&claims)))
+    Ok(signed::claims(id_token, &keys.json()?).map(|claims| read_claims(&claims)))
 }
 
 /// A model a person's plan offers.
@@ -252,37 +253,6 @@ fn tokens(body: &Value) -> Option<Tokens> {
 /// API's `{"error": {"code": "code"}}`.
 fn error_code(body: &Value) -> Option<&str> {
     body["error"].as_str().or_else(|| body["error"]["code"].as_str())
-}
-
-/// A token's claims, if the key it names among `keys` signed it with RS256. Any other
-/// algorithm is refused, whatever the token's header asks for.
-fn signed_claims(token: &str, keys: &Value) -> Option<Value> {
-    let mut parts = token.split('.');
-    let (header, claims, signature) = (parts.next()?, parts.next()?, parts.next()?);
-    if parts.next().is_some() {
-        return None;
-    }
-    let decode = |part: &str| URL_SAFE_NO_PAD.decode(part).ok();
-    let read: Value = serde_json::from_slice(&decode(header)?).ok()?;
-    if read["alg"] != "RS256" {
-        return None;
-    }
-    let id = read["kid"].as_str()?;
-    let key = keys["keys"]
-        .as_array()?
-        .iter()
-        .find(|key| key["kid"] == id && key["kty"] == "RSA")?;
-    let key = RsaPublicKeyComponents {
-        n: decode(key["n"].as_str()?)?,
-        e: decode(key["e"].as_str()?)?,
-    };
-    key.verify(
-        &RSA_PKCS1_2048_8192_SHA256,
-        format!("{header}.{claims}").as_bytes(),
-        &decode(signature)?,
-    )
-    .ok()?;
-    serde_json::from_slice(&decode(claims)?).ok()
 }
 
 fn read_claims(claims: &Value) -> (Identity, Option<String>) {

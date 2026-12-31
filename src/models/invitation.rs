@@ -16,6 +16,8 @@ pub struct Invitation {
     pub organization_id: u64,
     /// Whoever already belongs and gets another role. None for someone new.
     pub user_id: Option<u64>,
+    /// Whoever came from Microsoft and gets their first role. They need no link.
+    pub arrival_id: Option<u64>,
     pub email: String,
     pub role: Role,
     pub state: InvitationState,
@@ -45,9 +47,14 @@ impl Invitation {
         self.expires_at <= laravel::now().timestamp()
     }
 
+    /// Whether it is for an address, and so opens with a link, rather than for someone known.
+    pub fn takes_link(&self) -> bool {
+        self.user_id.is_none() && self.arrival_id.is_none()
+    }
+
     /// Whether someone new may come in and nobody made their link yet.
     pub fn wants_link(&self) -> bool {
-        self.state == InvitationState::Open && self.user_id.is_none() && self.link_hash.is_none() && !self.expired()
+        self.state == InvitationState::Open && self.takes_link() && self.link_hash.is_none() && !self.expired()
     }
 
     /// Whether a member's new role waits only for the code they enter.
@@ -100,6 +107,9 @@ impl InvitationPolicy {
     /// Whoever is in charge makes the link of someone new, unless they have the code.
     pub async fn share(user: &User, invitation: &Invitation) -> laravel::Result<Access> {
         let role = access(user, invitation.organization_id, Role::manages_people).await?;
+        if role.allowed() && !invitation.takes_link() {
+            return Ok(Access::deny("There is no link to make: they are known here already."));
+        }
         let approver = invitation.approved_by_id.map(|id| format!("user:{id}"));
         Ok(
             match people::may_share_link(approver.as_deref(), &format!("user:{}", user.id)) {

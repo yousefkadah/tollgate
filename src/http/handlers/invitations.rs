@@ -2,9 +2,10 @@ use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde_json::json;
 
+use crate::actions::microsoft;
 use crate::actions::people::{self, Asked, Who};
 use crate::http::handlers::people as page;
-use crate::models::{Invitation, InvitationPolicy, Membership, Organization, OrganizationPolicy, Role, User};
+use crate::models::{Arrival, Invitation, InvitationPolicy, Membership, Organization, OrganizationPolicy, Role, User};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -28,6 +29,9 @@ pub async fn store(
         && Membership::role_of(organization.id, known.id).await?.is_some()
     {
         invalid!(email => format!("{} belongs to {} already.", known.name, organization.name));
+    }
+    if !microsoft::gives_passwords().await? {
+        invalid!(email => "Nobody new gets a password here. Ask them to sign in with Microsoft, then give them a role.");
     }
     Ok(
         match people::invite(&organization, &form.email, form.role, Who::Person(&user)).await? {
@@ -65,12 +69,19 @@ pub fn with_link(redirect: Redirect, invitation: &Invitation, link: &str) -> Red
 
 /// Shows the code of whoever agreed once, on the page after this request.
 pub async fn with_code(redirect: Redirect, invitation: &Invitation, code: &str) -> laravel::Result<Redirect> {
-    let member = match invitation.user_id {
-        Some(id) => User::find(id).await?.map(|person| person.name),
-        None => None,
+    let member = match (invitation.user_id, invitation.arrival_id) {
+        (Some(id), _) => User::find(id).await?.map(|person| person.name),
+        (None, Some(id)) => Arrival::find(id).await?.map(|person| person.name),
+        (None, None) => None,
     };
     Ok(redirect.with(
         "invitation_code",
-        json!({ "id": invitation.id, "email": invitation.email, "member": member, "code": code }),
+        json!({
+            "id": invitation.id,
+            "email": invitation.email,
+            "member": member,
+            "arrived": invitation.arrival_id.is_some(),
+            "code": code,
+        }),
     ))
 }
