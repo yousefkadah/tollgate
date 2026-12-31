@@ -1111,6 +1111,28 @@ Acceptance tests:
 - [x] A task's ID can't lead a request to another place (`crates/tollgate-core/tests/tracker.rs`, `tests/open_api.rs`)
 - [x] An API that is switched off, or keeps its tasks back, is told apart from one that has none (`tests/open_api.rs`)
 
+### V47 One press works out how a project is checked
+
+The owner couldn't guess what to fill in when adding a project, and asked for an agent that reads the repository and its CI (0130).
+
+- [x] **Let Claude fill this in** on the page that adds a project, for a folder and for a repository on a code host
+- [x] What doesn't pass goes back to Claude Code, three answers in all, and one press goes on from there
+- [x] The page shows what it reads and which step Tollgate is at, and stops it
+- [x] The page about models says that a Claude plan needs nothing there
+- [x] The skill knows how a Flutter app is checked, and packages in the project's own folders
+- [ ] Tried with the real Claude Code
+- [ ] For a team on a server, and with other agents than Claude Code
+- [ ] A release with V47
+
+Acceptance tests:
+
+- [x] Claude Code reads a copy of a repository on a code host and can only read, Tollgate tries its answer, and a person adds the result (`tests/preparations.rs`)
+- [x] An answer that can't be read and a check that fails go back to it, with what was printed (`tests/preparations.rs`)
+- [x] It gives up after three answers, says why, and one press sends it on (`tests/preparations.rs`)
+- [x] Its person stops it, nothing of the copy stays, and a second one waits for the first (`tests/preparations.rs`)
+- [x] Only someone alone whose rules allow it can start it, and no API token (`tests/preparations.rs`)
+- [x] The form leads to what is prepared already, and doesn't guess where it can't know (`tests/preparations.rs`)
+
 ## Open questions
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).

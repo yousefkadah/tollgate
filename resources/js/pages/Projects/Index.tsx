@@ -9,6 +9,7 @@ import { hostNames } from '../../components/map/LoopScene';
 import BringBack from '../../components/projects/BringBack';
 import { type Look, Picture } from '../../components/projects/Picture';
 import { Prepare, type Skill } from '../../components/projects/Prepare';
+import { type Preparation, Preparing } from '../../components/projects/Preparing';
 import { type Suggestion, Suggestions } from '../../components/projects/Suggested';
 import type { ProjectUse } from '../../components/projects/columns';
 import { ProjectMark } from '../../components/projects/Mark';
@@ -27,6 +28,10 @@ interface Owned {
     may_add: boolean;
     /** Projects their own Claude Code prepared, waiting to be read. */
     suggestions: Suggestion[];
+    /** Those it works out now, and those it gave up on. */
+    preparations: Preparation[];
+    /** Whether one press sends it off. */
+    claude: boolean;
 }
 
 const REFRESH_MS = 5000;
@@ -40,6 +45,7 @@ export default function Index({ organizations, skill }: { organizations: Owned[]
         return stop;
     }, [skill, start, stop]);
     const empty = organizations.every(({ projects, suggestions }) => projects.length + suggestions.length === 0);
+    const onePress = organizations.some(({ claude }) => claude);
     return (
         <Layout title="Projects">
             <h1 className="text-2xl font-semibold">Projects</h1>
@@ -47,16 +53,31 @@ export default function Index({ organizations, skill }: { organizations: Owned[]
                 The repositories agents may work on, and what they use from each other. A change to one then shows which
                 others it may touch, and starts the run that follows there with one click.
             </p>
-            {skill && <Prepare skill={skill} open={empty || skill === 'different'} />}
+            {skill && !onePress && <Prepare skill={skill} open={empty || skill === 'different'} onePress={false} />}
             {organizations.map((organization) => (
-                <Organization key={organization.id} organization={organization} named={organizations.length > 1} />
+                <Organization
+                    key={organization.id}
+                    organization={organization}
+                    named={organizations.length > 1}
+                    skilled={skill === 'ready' || skill === 'different'}
+                />
             ))}
+            {skill && onePress && <Prepare skill={skill} open={skill === 'different'} onePress />}
         </Layout>
     );
 }
 
-function Organization({ organization, named }: { organization: Owned; named: boolean }) {
-    const { id, name, projects, removed, accounts, uses, suggestions } = organization;
+function Organization({
+    organization,
+    named,
+    skilled,
+}: {
+    organization: Owned;
+    named: boolean;
+    /** Whether their Claude Code knows the words that prepare projects. */
+    skilled: boolean;
+}) {
+    const { id, name, projects, removed, accounts, uses, suggestions, preparations, claude } = organization;
     const { may_link: mayLink, may_add: mayAdd } = organization;
     const [chosen, setChosen] = useState<number | null>(null);
     const linked = new Set(uses.flatMap((use) => [use.project_id, use.used_project_id]));
@@ -64,7 +85,10 @@ function Organization({ organization, named }: { organization: Owned; named: boo
     const choose = (project: number) => setChosen(project === chosen ? null : project);
     return (
         <section className="mb-10" aria-label={name}>
-            {suggestions.length > 0 && <Suggestions suggestions={suggestions} />}
+            {preparations.length > 0 && <Preparing organization={id} preparations={preparations} />}
+            {suggestions.length > 0 && (
+                <Suggestions organization={id} suggestions={suggestions} claude={claude} skilled={skilled} />
+            )}
             <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-lg font-medium">{named ? name : 'Your projects'}</h2>
                 {mayAdd && (
@@ -98,6 +122,7 @@ function Organization({ organization, named }: { organization: Owned; named: boo
             {projects.length === 0 && (
                 <p className="rounded-xl border border-dashed border-rule bg-white p-8 text-center text-muted">
                     No projects yet.
+                    {claude && ' Press Add a project and say where one is. Your Claude Code can fill in the rest.'}
                 </p>
             )}
             {projects.length === 1 && (

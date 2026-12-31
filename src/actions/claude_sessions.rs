@@ -206,7 +206,7 @@ pub async fn why_not(theirs: bool, user: &User) -> laravel::Result<Option<String
     own_computer::stopped(user.id).await
 }
 
-fn not_here() -> String {
+pub(crate) fn not_here() -> String {
     format!(
         "Tollgate finds no `{}` on this computer. Install Claude Code from https://claude.com/claude-code and sign in to it, or set TOLLGATE_CLAUDE to where it is.",
         runs::settings().claude
@@ -442,12 +442,7 @@ pub async fn start(run: &AgentRun, user: &User, asked: Asked) -> laravel::Result
         }
     };
     let begun = has_begun(&mut program, session.id).await;
-    // Nobody else asks after it, and one that ended stays in the system's list until someone does.
-    task::spawn(async move {
-        while let Ok(None) = program.try_wait() {
-            task::sleep(Duration::from_secs(1)).await;
-        }
-    });
+    apart::look_after(program);
     begun
 }
 

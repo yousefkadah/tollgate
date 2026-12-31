@@ -8,8 +8,17 @@ import { Logo } from '../logos';
 /** Whether the person's Claude Code has the skill that prepares projects. */
 export type Skill = 'missing' | 'different' | 'ready';
 
-/** How to have Claude Code read the projects, as two steps. */
-export function Prepare({ skill, open }: { skill: Skill; open: boolean }) {
+/** How to have Claude Code read many projects from a terminal, as two steps. */
+export function Prepare({
+    skill,
+    open,
+    onePress,
+}: {
+    skill: Skill;
+    open: boolean;
+    /** Whether the page that adds one project sends Claude Code off by itself. */
+    onePress: boolean;
+}) {
     const ready = skill === 'ready';
     return (
         <details
@@ -20,10 +29,15 @@ export function Prepare({ skill, open }: { skill: Skill; open: boolean }) {
             <summary className="flex cursor-pointer list-none items-center gap-3">
                 <Logo service="claude" name="Claude Code" bare size="size-6" />
                 <span className="min-w-0 flex-1">
-                    <span className="block font-medium">Let your Claude Code prepare your projects</span>
+                    <span className="block font-medium">
+                        {onePress
+                            ? 'Have several projects? Prepare them all at once'
+                            : 'Let your Claude Code prepare your projects'}
+                    </span>
                     <span className="block text-sm text-muted">
-                        It reads them, finds the right checks and tries them in the sandbox. You read the result here
-                        and add it.
+                        {onePress
+                            ? 'Your Claude Code reads them together in your terminal, and finds out how they use each other. For one project, press Add a project instead.'
+                            : 'It reads them, finds the right checks and tries them in the sandbox. You read the result here and add it.'}
                     </span>
                 </span>
                 <Icon name="arrow" className="size-5 shrink-0 text-sign transition-transform group-open:rotate-90" />

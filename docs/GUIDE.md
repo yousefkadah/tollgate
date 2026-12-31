@@ -23,7 +23,7 @@ On the **Projects** page, name a folder on your computer. Tollgate reads what is
 
 For a repository on GitHub, GitLab, Azure DevOps or Bitbucket, connect it on the **Integrations** page first. Then pick it from the list, and Tollgate reads it the same way.
 
-The dashboard shows how far you are and has one button for the next step, until you approve your first change. If you aren't sure what to fill in, [let your own Claude Code do it](#let-your-claude-code-prepare-your-projects).
+The dashboard shows how far you are and has one button for the next step, until you approve your first change. If you have Claude Code on your computer, you don't have to know what to fill in: [press **Let Claude fill this in**](#let-your-claude-code-prepare-your-projects).
 
 ### Checks run without internet
 
@@ -42,15 +42,21 @@ Then name `my-app-checks` as the image. Tollgate copies your source to `/work`, 
 
 ### Let your Claude Code prepare your projects
 
-This is for someone who works alone, on the computer Tollgate runs on. On the **Projects** page, press **Add the skills**. Then open Claude Code in the folder that holds your projects, one or many, and type:
+This is for someone who works alone, on the computer Tollgate runs on, with [Claude Code allowed in the rules](#work-with-your-claude-plan).
+
+**One project.** Press **Add a project**, say where it is, and press **Look inside**. Then press **Let Claude fill this in**. Your own Claude Code reads a copy of what is committed and answers, and Tollgate tries the answer. If something fails, Claude Code gets back what was printed, and answers up to three times. The **Projects** page shows it live, with **Stop** beside it, and you can close the page meanwhile. It takes from a few minutes to an hour, depending on how long your checks take.
+
+**Several at once.** On the **Projects** page, press **Add the skills**. Then open Claude Code in the folder that holds your projects, and type the line below. There it also finds out how the projects use each other, and asks you at most three questions.
 
 ```text
 /add-to-tollgate
 ```
 
-- **It reads** each project and its CI: which branch changes go to, which checks are quick and catch mistakes, which packages and services those need, what a merge sets off, and which project to start with. It changes nothing in your projects, never opens secrets, and asks you at most three questions.
+Either way:
+
+- **It reads** the project and its CI: which branch changes go to, which checks are quick and catch mistakes, which packages and services those need, and what a merge sets off. It changes nothing in your projects and never opens secrets.
 - **Tollgate tries it.** It builds the images and runs the checks in its sandbox, so you learn now, and not on the first run, whether they work. It also breaks every file an agent may change and runs the checks again. If none of them notices, the project can't be added yet.
-- **You see what would happen.** Each project waits on the page with its commands, its paths, its image and what to watch out for. Press **See what would happen** to watch, on a small map, what Tollgate would do with a good change, a broken one, or one to a protected file. Under **Ask your Claude Code** are ready words to have it fix a failing check or change something.
+- **You see what would happen.** Each project waits on the page with its commands, its paths, its image and what to watch out for. Press **See what would happen** to watch, on a small map, what Tollgate would do with a good change, a broken one, or one to a protected file. If a check fails, **Let Claude fix it** sends Claude Code back to it. Under **Ask your Claude Code** are ready words for your terminal, to have it explain or change something.
 - **You add it.** Nothing is added before you press **Add this project**.
 
 If your clone comes from a code host you connected, approved changes arrive there as pull or merge requests. Otherwise they stay on your computer.
@@ -89,7 +95,7 @@ Good to know:
 - **Your Mac stays awake** while an agent or checks are at work, as long as its lid is open. `TOLLGATE_STAY_AWAKE=false` turns this off. On battery you are told to plug it in.
 - **You set the limit.** On **Your accounts**, say how much of your plan it may reach in each 5 hours and in each week, such as 80%. Claude Code reports both as it works, and stops there. You alone are told when a limit is reached and when it has reset.
 
-Tollgate never reads your sign-in, and starts Claude Code only on a run you told it to. A marked ticket waits until you have read it. This agent runs outside Tollgate's sandbox. So in a terminal, read what Claude Code asks before you allow it, and use an agent in a sandbox for tickets from people you don't trust.
+Tollgate never reads your sign-in, and starts Claude Code only when you told it to. A marked ticket waits until you have read it. This agent runs outside Tollgate's sandbox. So in a terminal, read what Claude Code asks before you allow it, and use an agent in a sandbox for tickets from people you don't trust.
 
 ### Work with your ChatGPT plan
 

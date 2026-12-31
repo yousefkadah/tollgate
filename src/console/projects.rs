@@ -8,11 +8,8 @@ use tollgate_core::solo::Source;
 
 use crate::actions::notifications::app_url;
 use crate::actions::{claude_code, project_suggestions};
-use crate::models::{CameTo, Organization, Trial, TrialStep};
+use crate::models::{Organization, TrialStep};
 use crate::support::docker;
-
-/// The most links to other repositories named for one project.
-const SUBMODULES_SHOWN: usize = 20;
 
 /// Try the projects your own Claude Code prepared with the add-to-tollgate skill, and keep
 /// them on the Projects page. Nothing is added until you read it there and add it.
@@ -74,7 +71,8 @@ pub async fn suggest_projects(
             continue;
         }
         let name = project.name.clone();
-        match project_suggestions::keep(&organization, ordered.then_some(index + 1), project).await? {
+        let place = project.place();
+        match project_suggestions::keep(&organization, place, ordered.then_some(index + 1), project).await? {
             Ok(suggestion) => kept.push(suggestion),
             Err(problem) => {
                 wrong = true;
@@ -118,7 +116,7 @@ pub async fn suggest_projects(
             return Ok(130);
         };
         wrong |= !trial.passed();
-        for line in told(&trial) {
+        for line in project_suggestions::told(&trial) {
             console.line(line);
         }
     }
@@ -152,7 +150,7 @@ async fn shown(organization: &Organization, only: Option<&str>, console: &mut Co
         console.line(format!("\n{}:", suggestion.name));
         match &suggestion.trial {
             Some(trial) => {
-                for line in told(trial) {
+                for line in project_suggestions::told(trial) {
                     console.line(line);
                 }
             }
@@ -168,52 +166,4 @@ pub async fn named_or_only(slug: Option<&str>) -> laravel::Result<Option<Organiz
     }
     let mut all = Organization::query().limit(2).get().await?;
     Ok(if all.len() == 1 { all.pop() } else { None })
-}
-
-/// What came of a trial, line by line.
-fn told(trial: &Trial) -> Vec<String> {
-    let mut lines = Vec::new();
-    if let Some(problem) = &trial.problem {
-        lines.push(format!("  ✗ {problem}"));
-        lines.extend(trial.printed.iter().map(|printed| indented(printed)));
-    }
-    for check in &trial.checks {
-        let name = &check.name;
-        let time = match check.seconds {
-            0 => "under a second".to_string(),
-            seconds => format!("{seconds}s"),
-        };
-        lines.push(match check.came_to {
-            CameTo::Passed => format!("  ✓ {name} passed in {time}"),
-            CameTo::Failed => format!("  ✗ {name} failed after {time}"),
-            CameTo::TimedOut => format!("  ✗ {name} was still going after {time}, and was stopped"),
-            CameTo::ProvesNothing => {
-                format!("  ! {name} passes even with every file an agent may change broken, so it proves nothing")
-            }
-        });
-        if !check.printed.is_empty() {
-            lines.push(indented(&check.printed));
-        }
-    }
-    if !trial.submodules.is_empty() {
-        lines.push("  Links to other repositories, left out of every copy and closed to agents:".to_string());
-        let paths = trial.submodules.iter().take(SUBMODULES_SHOWN);
-        lines.extend(paths.map(|path| format!("    {}", path.escape_debug())));
-        if let more @ 1.. = trial.submodules.len().saturating_sub(SUBMODULES_SHOWN) {
-            lines.push(format!("    and {more} more"));
-        }
-        if trial.stray_submodules {
-            lines.push(
-                "  No .gitmodules says where they lead, so they were probably committed by accident.".to_string(),
-            );
-        }
-    }
-    lines
-}
-
-fn indented(text: &str) -> String {
-    text.lines()
-        .map(|line| format!("    {line}"))
-        .collect::<Vec<_>>()
-        .join("\n")
 }

@@ -8,6 +8,7 @@ import { draftSent, useDraft } from '../../components/helper/store';
 import { Icon } from '../../components/icons';
 import { Logo } from '../../components/logos';
 import { Asked, type AskedValues } from '../../components/routes/Asked';
+import { ClaudePlan, type OwnClaude } from '../../components/routes/ClaudePlan';
 import { OWN_PLAN, tokens } from '../../components/tokens';
 import type { ModelRoute } from '../../types';
 
@@ -32,6 +33,8 @@ interface Props {
     routes: Listed[];
     budgets: Budget[];
     keys: Key[];
+    /** Their own Claude Code, for whoever has this Tollgate to themselves. */
+    claude: OwnClaude | null;
 }
 
 interface Listed {
@@ -357,7 +360,7 @@ function Upstream({
     );
 }
 
-export default function Index({ organizations, routes, budgets, keys }: Props) {
+export default function Index({ organizations, routes, budgets, keys, claude }: Props) {
     const draft = useDraft('route');
     if (organizations.length === 0) {
         return (
@@ -378,6 +381,7 @@ export default function Index({ organizations, routes, budgets, keys }: Props) {
                 the server and are never stored in the database. The gateway refuses tools that run at the provider,
                 such as web search, fetching a URL or a remote MCP server, because they would reach past the sandbox.
             </p>
+            {claude && <ClaudePlan {...claude} />}
 
             {organizations.map((organization) => {
                 const budget = budgets.find((b) => b.organization_id === organization.id);

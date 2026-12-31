@@ -5,9 +5,10 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tollgate_core::solo::Source;
 
+use crate::actions::project_suggestions::{self, Place as Repo};
 use crate::actions::projects::{self, Found, NewProject, Refused, Settings};
 use crate::actions::proposal_rules::Outlook;
-use crate::actions::{claude_code, improvements, project_suggestions};
+use crate::actions::{claude_code, improvements, preparations};
 use crate::integrations::code_host::browse::{self, Repository};
 use crate::integrations::signals::{self, Place, SOURCES};
 use crate::integrations::{Connection, accounts};
@@ -91,6 +92,10 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         let may_add = user.can(OrganizationPolicy::add_projects, &organization).await?;
         let folders = may_add && organization.may_add_project(Source::Folder).await?.is_ok();
         prepares |= folders;
+        let (preparing, busy) = match folders {
+            true => preparations::shown(&organization).await?,
+            false => Default::default(),
+        };
         organizations.push(json!({
             "id": organization.id,
             "name": organization.name,
@@ -100,7 +105,10 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             "uses": uses,
             "may_link": user.can(OrganizationPolicy::propose_rules, &organization).await?,
             "may_add": may_add,
-            "suggestions": if folders { suggestions(&organization).await? } else { Vec::new() },
+            "preparations": preparing,
+            "suggestions": if folders { suggestions(&organization, &busy).await? } else { Vec::new() },
+            // Whether their Claude Code can go on with one by itself.
+            "claude": folders && preparations::why_not(&organization, &user).await?.is_none(),
         }));
     }
     // Whether their Claude Code has the skill that prepares projects, for whoever may add them.
@@ -108,18 +116,25 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     Ok(inertia::render("Projects/Index", props! { organizations, skill }))
 }
 
-/// The projects someone's own Claude Code prepared, with everything adding one would do.
-async fn suggestions(organization: &Organization) -> laravel::Result<Vec<Value>> {
+/// The projects someone's own Claude Code prepared, with everything adding one would do, but for
+/// those it is `busy` with.
+async fn suggestions(organization: &Organization, busy: &[u64]) -> laravel::Result<Vec<Value>> {
     let connected = accounts::of_organization(organization.id).await?;
     let mut shown = Vec::new();
     for suggestion in project_suggestions::open(organization).await? {
+        if busy.contains(&suggestion.id) {
+            continue;
+        }
         let document = &suggestion.document;
         let on_host = suggestion
             .code_host
             .zip(suggestion.host_repo.as_deref())
             .map(|(host, repo)| places(&connected, host, repo))
             .unwrap_or_default();
-        let here = json!({ "host": CodeHost::Local, "repo": suggestion.folder, "connected": true });
+        let here = suggestion
+            .folder
+            .as_ref()
+            .map(|folder| json!({ "host": CodeHost::Local, "repo": folder, "connected": true }));
         shown.push(json!({
             "id": suggestion.id,
             "folder": suggestion.folder,
@@ -146,7 +161,7 @@ async fn suggestions(organization: &Organization) -> laravel::Result<Vec<Value>>
             "doing": suggestion.under_way(),
             "proven": suggestion.proven(),
             "seen": suggestion.fingerprint()?,
-            "places": on_host.into_iter().chain([here]).collect::<Vec<_>>(),
+            "places": on_host.into_iter().chain(here).collect::<Vec<_>>(),
         }));
     }
     Ok(shown)
@@ -214,6 +229,11 @@ pub async fn create(
         .iter()
         .find(|one| Some(one.provider) == host.provider() && account.is_none_or(|id| id == one.id))
         .cloned();
+    let prepared = match &found {
+        Some(found) => prepared(&organization, host, look.folder.is_some(), &found.repo).await?,
+        None => None,
+    };
+    let why_not = preparations::why_not(&organization, &user).await?;
     Ok(inertia::render(
         "Projects/Create",
         props! {
@@ -224,12 +244,39 @@ pub async fn create(
             host,
             integration_id => account,
             found,
+            prepared,
+            // Whether their own Claude Code can fill the form in.
+            claude => json!({
+                "may": why_not.is_none(),
+                "why_not": why_not,
+                "allowed": preparations::allowed(&organization).await?,
+            }),
             // Said beside the field, unlike the `problem` every page shares.
             unread => problem,
             accounts => of_code_hosts(&connected),
             offered => inertia::optional(async move || offered(host, from).await),
         },
     ))
+}
+
+/// What Claude Code prepared for the repository someone is about to fill the form in for.
+async fn prepared(
+    organization: &Organization,
+    host: CodeHost,
+    in_folder: bool,
+    repo: &str,
+) -> laravel::Result<Option<Value>> {
+    let place = match in_folder {
+        true => Repo::Folder(repo.to_string()),
+        // Which account it is read through makes no difference to what it is.
+        false => Repo::Hosted {
+            host,
+            repo: repo.to_string(),
+            account: 0,
+        },
+    };
+    let prepared = project_suggestions::prepared(organization, &place.known_as().await?).await?;
+    Ok(prepared.map(|suggestion| json!({ "name": suggestion.name, "ready": suggestion.proven() })))
 }
 
 pub async fn store(

@@ -2246,3 +2246,37 @@ No dependency was added, and the database is unchanged. What was connected befor
 **Trade-offs:** that a `GET` only reads is the custom of the web and the system's own doing. An API that isn't described, or whose description can be read only by people who are signed in, can't be connected. Tried with a made-up system on one computer, with 2,500 tasks, through its real sign-in and answers. No real one has been connected yet.
 
 See THREAT-MODEL.md, T69.
+
+## 0130 One press has Claude Code work out how a project is checked
+
+**Decided:** December 2026. Extends 0085. Takes back one sentence of 0086, that Tollgate never starts Claude Code, which 0115 had already done for runs.
+
+The page that adds a project asks for the command that checks a change and for the image it runs in. The owner of this Tollgate pasted that form and asked why they have to guess, when an agent could read the repository and its CI. The skill of 0085 does that, but in a terminal, and only for a folder on the computer. The form itself had guessed `npm test` for a Flutter app, because there was a `package.json` beside it.
+
+**One press, for a repository on a code host too.** Once the page has found the repository, **Let Claude fill this in** is the first choice, and the form is the second. It works for a folder and for a repository on a code host that is connected, which needs no clone.
+
+**Claude Code only reads.** Tollgate lays out a copy of what is committed on the branch, without `.git`, and starts the person's own Claude Code in it with `Read`, `Grep` and `Glob` and nothing else, as a guide does (0072). What it has to find out is the same text as in the skill, cut out of that file, so the two can't drift apart.
+
+**It answers, and Tollgate does the rest.** The answer is the file of the skill with one project in it, read as strictly. Tollgate builds the image, runs the checks and breaks the code, all as before. If something doesn't pass, what was printed goes back to Claude Code. It has three answers in all. The skill allows five, but there a person watches.
+
+**What comes of it is a suggestion.** It waits on the Projects page to be read, and only a person adds it. One that still fails after three answers waits there as well, with what failed and a button to go on.
+
+**It outlives the page.** A program of its own does the work, as for the button that starts a run (0115). The Projects page shows what Claude Code reads, which step Tollgate is at and which answer this is. **Stop** ends it.
+
+**One at a time.** Two sets of checks at once slow each other down until both run out of time.
+
+**A wrong guess is worse than none.** Tollgate now knows a Flutter app by its `pubspec.yaml`, and says that it has no guess for it.
+
+**The page about models says that a Claude plan needs nothing there.** People looked for their own Claude Code among the API keys.
+
+We decided against:
+
+- **Filling in the form with the answer.** A form has one check and no room for services, for what to watch out for, or for how the try went. The suggestion's card has all that.
+- **Letting Claude Code try the checks itself.** It would need to run commands outside the sandbox with nobody beside it.
+- **Asking Claude Code for each project of a folder at once.** How projects fit together, and which comes first, is a talk with the owner. The skill in the terminal stays for that.
+
+It follows the rule for adding projects (0060): someone alone, on a Tollgate where nobody else has an account, whose rules allow Claude Code on their computer. No dependency was added.
+
+**Trade-offs:** a team on a server still fills in the form, and other agents than Claude Code can't do this yet. Reading and trying takes from minutes to an hour, on the person's plan. It was tried with a stand-in for Claude Code.
+
+See THREAT-MODEL.md, T70.

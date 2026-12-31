@@ -6,9 +6,11 @@ use serde_json::json;
 use tollgate_core::model_key::Refusal;
 use tollgate_core::plan;
 use tollgate_core::rules::DataClass;
+use tollgate_core::solo::Source;
 
 use crate::actions::budgets::current_month;
 use crate::actions::model_routes::{self, RouteValues};
+use crate::actions::{own_computer, preparations};
 use crate::models::{
     Budget, Membership, ModelProvider, ModelRoute, ModelRoutePolicy, Organization, User, key_in, model_keys,
 };
@@ -43,6 +45,8 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     let mut organizations = Vec::new();
     let mut routes = Vec::new();
     let mut budgets = Vec::new();
+    // Whoever has Tollgate to themselves looks here for their own Claude Code, which needs no route.
+    let mut claude = None;
     let month = current_month();
     for membership in Membership::of(&user).await? {
         let organization = Organization::find_or_fail(membership.organization_id).await?;
@@ -90,6 +94,12 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             "spent_cents": budget.as_ref().map_or(0, |b| b.spent_cents),
         }));
         let alone = organization.people().await?.alone();
+        if claude.is_none() && organization.may_add_project(Source::Folder).await?.is_ok() {
+            claude = Some(json!({
+                "here": own_computer::is_here(),
+                "allowed": preparations::allowed(&organization).await?,
+            }));
+        }
         organizations.push(
             json!({ "id": organization.id, "name": organization.name, "may_manage": may_manage, "alone": alone }),
         );
@@ -97,7 +107,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     let keys = if organizations.is_empty() { Vec::new() } else { keys() };
     Ok(inertia::render(
         "Routes/Index",
-        props! { organizations, routes, budgets, keys },
+        props! { organizations, routes, budgets, keys, claude },
     ))
 }
 

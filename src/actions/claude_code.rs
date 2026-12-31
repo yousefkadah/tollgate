@@ -23,6 +23,12 @@ const SKILLS: [(&str, &str); 2] = [
     ("tollgate", include_str!("../../skills/tollgate/SKILL.md")),
 ];
 
+/// What the skill named `name` says, but for this Tollgate's own command.
+pub fn text_of(name: &str) -> &'static str {
+    let skill = SKILLS.iter().find(|(skill, _)| *skill == name);
+    skill.map_or("", |(_, text)| text)
+}
+
 /// Whoever runs Tollgate alone on this computer, and what they run it for. In a team, a
 /// command here could be anyone's, so nobody's Claude Code helps this way.
 pub async fn owner() -> laravel::Result<Option<(Organization, User)>> {

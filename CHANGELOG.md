@@ -4,6 +4,13 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 ## Not released yet
 
+**Adding a project**
+
+- **You don't have to guess how a project is checked.** When you add one, press **Let Claude fill this in**. Your own Claude Code reads the code, its packages and its CI workflow, and writes down the checks, the image they run in and what no agent may touch. Tollgate then builds the image, runs the checks, and runs them again with the code broken. What fails goes back to Claude Code, up to three times. You see each step on the Projects page, can stop it, and nothing is added until you read it and say so. It works for a folder and for a repository on GitHub or another code host that you connected. It needs no terminal. [The guide](docs/GUIDE.md#let-your-claude-code-prepare-your-projects) has more.
+- **A prepared project whose checks fail has a button to fix it,** also one that you prepared in a terminal.
+- **Tollgate knows a Flutter app now,** and says that it has no guess for its checks. It used to suggest `npm test` if there was a `package.json` as well.
+- **The Models page says that your Claude plan needs nothing there.** You choose Claude Code when you start a run.
+
 **Your own system as a tracker**
 
 - **Start a run from a ticket in the CRM or tracker that your company built.** Give the address where it describes its API (OpenAPI), or of its server for AI tools (MCP), allow Tollgate there, and you come back connected. If Claude or ChatGPT can already use your system, it has such a server. The Integrations page says what else it needs, for you to show to whoever runs it. [The guide](docs/GUIDE.md#a-system-you-built-yourself) has it in full.

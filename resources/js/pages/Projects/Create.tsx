@@ -7,6 +7,7 @@ import { useDraft } from '../../components/helper/store';
 import { Icon, type IconName } from '../../components/icons';
 import { type Account, called } from '../../components/integrations/accounts';
 import { Logo } from '../../components/logos';
+import { FillsItIn } from '../../components/projects/LetClaude';
 import { type Build, Field, ImageField, input } from '../../components/projects/fields';
 import type { Organization } from '../../types';
 
@@ -42,6 +43,10 @@ interface Props {
     found: Found | null;
     /** Why it couldn't be read. */
     unread: string | null;
+    /** What Claude Code prepared for it already, and whether that is ready to add. */
+    prepared: { name: string; ready: boolean } | null;
+    /** Whether the person's own Claude Code can fill the form in, and why not. */
+    claude: { may: boolean; why_not: string | null; allowed: boolean };
     /** The accounts connected on the Integrations page. */
     accounts: Account[];
     /** The repositories Tollgate may use on an account, read once it is picked. */
@@ -64,6 +69,7 @@ const stackNames: Record<string, string> = {
     python: 'Python',
     node: 'Node.js',
     make: 'Make',
+    flutter: 'Flutter',
 };
 
 /** One numbered part of the form, joined to the next by a line. */
@@ -124,6 +130,8 @@ export default function Create({
     repository,
     found: read,
     unread,
+    prepared,
+    claude,
     accounts,
     host: about,
     integration_id: answeredBy,
@@ -166,10 +174,14 @@ export default function Create({
     const drafted = draft?.host === host ? draft : undefined;
     // What the helper asks for comes on top of the paths Tollgate found worth protecting.
     const guarded = [...new Set([...(found?.protected ?? []), ...(drafted?.protected?.split('\n') ?? [])])];
+    // Whoever chose to fill the form in did so for this repository, not for the next one.
+    const place = `${host}:${through}:${found?.repo}`;
+    const [byHand, setByHand] = useState<string>();
+    const form = byHand === place || !!drafted || (!claude.may && !prepared);
 
     const look = (what: { folder: string } | { repository: string }) =>
         router.get(`${base}/create`, 'folder' in what ? what : { host, integration_id: through, ...what }, {
-            only: ['folder', 'repository', 'host', 'integration_id', 'found', 'unread'],
+            only: ['folder', 'repository', 'host', 'integration_id', 'found', 'unread', 'prepared', 'claude'],
             preserveScroll: true,
             preserveState: true,
             onStart: () => setLooking(true),
@@ -201,9 +213,9 @@ export default function Create({
                 {folders && (
                     <>
                         {' '}
-                        Have several, or not sure what to fill in?{' '}
-                        <Link href="/projects" className="text-sign hover:underline">
-                            Let your Claude Code prepare them
+                        Have several?{' '}
+                        <Link href="/projects#prepare" className="text-sign hover:underline">
+                            Let your Claude Code prepare them all at once
                         </Link>
                         .
                     </>
@@ -339,10 +351,67 @@ export default function Create({
                 )}
             </Step>
 
-            {ready && host && (
+            {found && host && prepared && !form && (
+                <Step
+                    number={2}
+                    title={`${prepared.name} is prepared already`}
+                    note={
+                        prepared.ready
+                            ? 'Your Claude Code worked out its checks, and Tollgate tried them. Read them and add it.'
+                            : 'Your Claude Code worked out its checks, but not all is well yet. The Projects page says what is missing.'
+                    }
+                    last
+                >
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+                        <Link
+                            href="/projects"
+                            className="flex min-h-10 items-center gap-1.5 rounded-lg bg-sign px-4 text-sm font-medium text-white hover:bg-sign-deep"
+                        >
+                            <Icon name="arrow" />
+                            {prepared.ready ? 'Read it and add it' : 'See what is missing'}
+                        </Link>
+                        <button
+                            type="button"
+                            onClick={() => setByHand(place)}
+                            className="min-h-10 rounded-lg px-3 text-sm font-medium text-sign hover:bg-paper"
+                        >
+                            Fill it in yourself
+                        </button>
+                    </div>
+                </Step>
+            )}
+            {found && host && !prepared && !form && (
+                <Step
+                    number={2}
+                    title="How is a change to it checked?"
+                    note="Your own Claude Code can find out. Tollgate then tries what it found, and you read it before anything is added."
+                    last
+                >
+                    <FillsItIn
+                        organization={organization.id}
+                        sent={{ host, repo: found.repo, integration_id: through }}
+                        known={found.check !== null}
+                        self={() => setByHand(place)}
+                    />
+                </Step>
+            )}
+            {found && form && folders && !claude.may && claude.why_not && (
+                <p className="mb-6 flex items-start gap-2 rounded-xl border border-rule bg-tint/60 p-4 text-sm sm:ml-14">
+                    <Logo service="claude" name="Claude Code" bare size="size-5" />
+                    <span className="min-w-0">
+                        Your own Claude Code could fill this in for you. {claude.why_not}{' '}
+                        {!claude.allowed && (
+                            <Link href="/accounts" className="font-medium text-sign hover:underline">
+                                Allow it
+                            </Link>
+                        )}
+                    </span>
+                </p>
+            )}
+            {found && host && form && (
                 // Another folder or host starts the form over with what was found there.
                 <Form
-                    key={`${host}:${through}:${found?.repo}:${drafted ? 'drafted' : ''}`}
+                    key={`${place}:${drafted ? 'drafted' : ''}`}
                     action={base}
                     method="post"
                     options={{ preserveScroll: 'errors' }}
@@ -351,11 +420,15 @@ export default function Create({
                         <>
                             <input type="hidden" name="host" value={host} />
                             {through !== undefined && <input type="hidden" name="integration_id" value={through} />}
-                            <input type="hidden" name="repo" value={found?.repo ?? ''} />
+                            <input type="hidden" name="repo" value={found.repo} />
                             <Step
                                 number={2}
                                 title="What must every change pass?"
-                                note="Tollgate runs this itself on each change, in a fresh sandbox with no internet."
+                                note={
+                                    found.check
+                                        ? 'Tollgate runs this itself on each change, in a fresh sandbox with no internet.'
+                                        : 'Tollgate has no guess for this one. It runs the command itself on each change, in a fresh sandbox with no internet.'
+                                }
                             >
                                 <div className="space-y-4">
                                     <div className="grid gap-4 sm:grid-cols-2">

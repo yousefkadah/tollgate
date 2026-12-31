@@ -50,6 +50,7 @@ pub mod people;
 pub mod policy_repository_checks;
 pub mod project_accounts;
 pub mod project_people;
+pub mod project_preparations;
 pub mod project_restorations;
 pub mod project_signal_checks;
 pub mod project_signals;

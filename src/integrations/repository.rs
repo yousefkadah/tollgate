@@ -99,6 +99,24 @@ pub fn fetch_objects(
     fetch_into(dest, remote, &missing, authorization, protocols, OBJECTS)
 }
 
+/// The names of the branches at `remote`, in the order its server gives them.
+pub fn branches(remote: &str, authorization: Option<&str>, protocols: &str) -> laravel::Result<Vec<String>> {
+    if remote.starts_with('-') {
+        return Err(laravel::Error::msg("the remote URL is not valid"));
+    }
+    let mut listing = git(Path::new("/"), protocols);
+    signed_in(&mut listing, authorization);
+    listing
+        .args(["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=30"])
+        .args(["ls-remote", "--heads", "--"])
+        .arg(remote);
+    let listed = output_of(&mut listing, "list the branches")?;
+    Ok(String::from_utf8_lossy(&listed)
+        .lines()
+        .filter_map(|line| Some(line.split_once("\trefs/heads/")?.1.to_string()))
+        .collect())
+}
+
 /// The tip of `branch`, fetched the way `how` says.
 fn fetch_tip(
     dest: &Path,
@@ -173,12 +191,7 @@ fn fetch_into(
         // Otherwise the host is told that the commit is here, and leaves out its missing files.
         fetch.args(["-c", "fetch.negotiationAlgorithm=noop"]);
     }
-    if let Some(header) = authorization {
-        fetch
-            .env("GIT_CONFIG_COUNT", "1")
-            .env("GIT_CONFIG_KEY_0", "http.extraHeader")
-            .env("GIT_CONFIG_VALUE_0", format!("Authorization: {header}"));
-    }
+    signed_in(&mut fetch, authorization);
     fetch
         .args(["fetch", "--quiet", "--no-tags", "--no-recurse-submodules"])
         .args(how)
@@ -186,6 +199,15 @@ fn fetch_into(
         .arg(remote)
         .args(refspecs);
     run(&mut fetch, "fetch from the code host")
+}
+
+/// Has `git` say who asks, where a command line would show it to everyone here.
+fn signed_in(git: &mut Command, authorization: Option<&str>) {
+    if let Some(header) = authorization {
+        git.env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "http.extraHeader")
+            .env("GIT_CONFIG_VALUE_0", format!("Authorization: {header}"));
+    }
 }
 
 fn git(dir: &Path, protocols: &str) -> Command {
@@ -215,9 +237,14 @@ fn git(dir: &Path, protocols: &str) -> Command {
 }
 
 fn run(command: &mut Command, what: &str) -> laravel::Result<()> {
+    output_of(command, what).map(drop)
+}
+
+/// What `command` printed, or why Git could not do `what`.
+fn output_of(command: &mut Command, what: &str) -> laravel::Result<Vec<u8>> {
     let output = command.output()?;
     if output.status.success() {
-        return Ok(());
+        return Ok(output.stdout);
     }
     // Git's own message, which never contains the header: Git does not echo extraHeader.
     let stderr = String::from_utf8_lossy(&output.stderr);
