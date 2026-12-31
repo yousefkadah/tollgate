@@ -18,6 +18,7 @@ use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 use laravel::workflow;
 use serde_json::Value;
+use tollgate_core::hash::FieldHasher;
 
 use common::sign_in::{
     HOST, SECRET, allow, alone, come_back, encoded, form_of, ok, page_of, press, query, refuse, stored, there, tokens,
@@ -236,6 +237,23 @@ fn answer(answers: &Answers, request: &Request) -> FakeResponse {
         }
         other => panic!("Tollgate has no use for {other}"),
     }
+}
+
+/// A Tollgate whose settings say what the system is called.
+fn named() -> Application {
+    app::testing::configure()
+        .with_env("TOLLGATE_SYSTEM_NAME", "Acme CRM")
+        .with_env("TOLLGATE_SYSTEM_URL", "crm.example.com/mcp/desk")
+        .with_env("TOLLGATE_SYSTEM_LOGO", "public/favicon.svg")
+        .create()
+}
+
+/// One whose settings leave out where the system is, and name a file that is no picture.
+fn half_named() -> Application {
+    app::testing::configure()
+        .with_env("TOLLGATE_SYSTEM_NAME", "Acme CRM")
+        .with_env("TOLLGATE_SYSTEM_LOGO", "Cargo.toml")
+        .create()
 }
 
 async fn connect(app: &Application, organization: &Organization, person: &User) -> laravel::Result<()> {
@@ -768,11 +786,11 @@ async fn what_cant_be_read_is_said_and_never_taken_for_an_empty_task(app: Applic
         ),
         (
             "clients#1",
-            "`clients#1` is none of your system's tasks. Pick one from the list, or write it like desk-tickets#12.",
+            "`clients#1` isn't a task in your system. Pick one from the list, or write it like desk-tickets#12.",
         ),
         (
             "desk-tickets#one",
-            "`desk-tickets#one` is none of your system's tasks. Pick one from the list, or write it like \
+            "`desk-tickets#one` isn't a task in your system. Pick one from the list, or write it like \
              desk-tickets#12.",
         ),
     ] {
@@ -805,4 +823,125 @@ async fn what_cant_be_read_is_said_and_never_taken_for_an_empty_task(app: Applic
         "Your system didn't answer. Try again in a moment."
     );
     Ok(())
+}
+
+#[laravel::test(app = named)]
+async fn a_system_with_a_name_connects_with_one_press_like_any_other(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let place = Place::new(&mut scratch).await?;
+    let system = System::new();
+    let known = json!({
+        "name": "Acme CRM",
+        "address": SERVER,
+        "logo": "/integrations/system-logo",
+    });
+    app.get("/integrations")
+        .acting_as(&place.chief)
+        .await
+        .assert_inertia()
+        .equals("own_system", known);
+    // Who isn't signed in learns nothing about it.
+    app.get("/login")
+        .await
+        .assert_inertia()
+        .equals("own_system", Value::Null);
+
+    // Nobody types an address, and nobody is led to another one.
+    let elsewhere = json!({ "provider": "own_system", "url": "https://crm.example.net/mcp" });
+    for given in [json!({ "provider": "own_system" }), elsewhere] {
+        let started = press(&app, &place.organization, &place.chief, given).await;
+        assert_eq!(query(&there(&started), "resource"), encoded(SERVER));
+    }
+    system.change(|answers| {
+        answers.registered = (400, json!({ "error": "invalid_redirect_uri" }));
+    });
+    assert_eq!(
+        turned_away(&app, &place.organization, &place.chief).await,
+        "Acme CRM sends people back only to addresses it knows. Ask whoever runs it to allow http://localhost:8000, \
+         then connect it again. Or use a key instead."
+    );
+    system.change(|answers| {
+        answers.registered = (201, json!({ "client_id": "tollgate-at-the-crm" }));
+    });
+    let (_, back) = allow(
+        &app,
+        &place.organization,
+        &place.chief,
+        json!({ "provider": "own_system" }),
+    )
+    .await;
+    back.assert_session_has("status", "Acme CRM is connected.");
+
+    app.get("/runs/create")
+        .acting_as(&place.engineer)
+        .await
+        .assert_inertia()
+        .equals(&format!("systems.{}.name", place.project.id), "Acme CRM");
+    system.change(|answers| answers.down = true);
+    let refused = app
+        .get(place.tasks("desk-tickets"))
+        .header("accept", "application/json")
+        .acting_as(&place.engineer)
+        .await;
+    assert_eq!(
+        refused.json()["message"],
+        "Acme CRM didn't answer. Try again in a moment."
+    );
+    Ok(())
+}
+
+#[laravel::test(app = named)]
+async fn a_tickets_fingerprint_does_not_depend_on_the_name() {
+    let ticket = tickets::Ticket {
+        provider: Provider::OwnSystem,
+        reference: "desk-tickets#41".into(),
+        url: "https://crm.example.com/tickets/41".into(),
+        title: "The total is wrong".into(),
+        body: String::new(),
+        author: None,
+        internal_id: None,
+    };
+    let mut without_a_name = FieldHasher::new("tollgate.ticket.v1");
+    without_a_name
+        .text("Your system")
+        .text(&ticket.reference)
+        .text(&ticket.title)
+        .text(&ticket.body);
+    assert_eq!(Provider::OwnSystem.label(), "Acme CRM");
+    assert_eq!(ticket.digest(), without_a_name.finish().to_hex());
+}
+
+#[laravel::test(app = named)]
+async fn its_logo_is_a_picture_and_nothing_more(app: Application) -> laravel::Result<()> {
+    let (_, person) = alone().await?;
+    let logo = app.get("/integrations/system-logo").acting_as(&person).await;
+    // Opened by itself, a drawing could run a script as Tollgate.
+    logo.assert_ok()
+        .assert_header("content-type", "image/svg+xml")
+        .assert_header(
+            "content-security-policy",
+            "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        )
+        .assert_header("x-content-type-options", "nosniff");
+    app.get("/integrations/system-logo").await.assert_redirect_to("/login");
+    Ok(())
+}
+
+#[laravel::test(app = half_named)]
+async fn a_name_without_an_address_changes_nothing(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let _system = System::new();
+    app.get("/integrations")
+        .acting_as(&person)
+        .await
+        .assert_inertia()
+        .equals("own_system", Value::Null);
+    app.get("/integrations/system-logo")
+        .acting_as(&person)
+        .await
+        .assert_not_found();
+    press(&app, &organization, &person, json!({ "provider": "own_system" }))
+        .await
+        .assert_invalid(&["url"]);
+    connect(&app, &organization, &person).await
 }

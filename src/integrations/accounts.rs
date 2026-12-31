@@ -64,7 +64,7 @@ impl Integration {
 
     /// Whether the trust core lets it carry the code of `repo` on `host` for an organization.
     pub fn carries(&self, organization_id: u64, host: CodeHost, repo: &str) -> Result<(), Mismatch> {
-        let service = |provider: Option<Provider>| provider.map_or("", Provider::label);
+        let service = |provider: Option<Provider>| provider.map_or("", Provider::service);
         connect::carries(
             &Account {
                 organization: self.organization_id,
@@ -124,7 +124,9 @@ pub fn meant<'a>(
 ) -> Result<&'a Integration, String> {
     let there = candidates(connected, provider, repo);
     match there.as_slice() {
-        [] if provider == Provider::OwnSystem => Err("Connect your system on the Integrations page first.".to_string()),
+        [] if provider == Provider::OwnSystem => {
+            Err(format!("Connect {} on the Integrations page first.", provider.within()))
+        }
         [] => Err(format!("Set up the {} integration first.", provider.label())),
         [only] => Ok(only),
         [_, others @ ..] => {

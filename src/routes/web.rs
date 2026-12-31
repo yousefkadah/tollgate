@@ -16,7 +16,7 @@ use crate::http::handlers::{
     rule_version_files, rule_version_replays, rule_versions, run_approvals, run_claude_sessions, run_declines,
     run_evidence, run_follows, run_send_backs, run_stops, run_teams, runs, second_steps, security, security_checkups,
     security_topics, session_codes, sessions, setups, single_sign_on, slack_sign_ins, studies, suggested_projects,
-    suggestion_dismissals, ticket_watch_checks, ticket_watches, you,
+    suggestion_dismissals, system_logos, ticket_watch_checks, ticket_watches, you,
 };
 use crate::http::middleware::{require_browser_session, still_vouched_for};
 
@@ -161,6 +161,7 @@ pub fn routes(route: &mut Router) {
             route.put("/accounts/claude", claude_accounts::update);
 
             route.get("/integrations", integrations::index);
+            route.get("/integrations/system-logo", system_logos::show);
             route.post("/integrations", integrations::store);
             route.delete("/integrations/{integration}", integrations::destroy);
             route.post("/integrations/sign-in", integration_sign_ins::store);

@@ -44,7 +44,7 @@ impl Ticket {
     pub fn digest(&self) -> String {
         let mut hasher = FieldHasher::new("tollgate.ticket.v1");
         hasher
-            .text(self.provider.label())
+            .text(self.provider.service())
             .text(&self.reference)
             .text(&self.title)
             .text(&self.body);
@@ -193,7 +193,12 @@ pub async fn comment(connection: &Connection, source: &TicketSource, message: &s
                 .await?
         }
         // Tollgate only reads there.
-        Provider::OwnSystem => return Err(laravel::abort_with(422, "Tollgate writes nothing to your system.")),
+        Provider::OwnSystem => {
+            return Err(laravel::abort_with(
+                422,
+                format!("Tollgate writes nothing to {}.", Provider::OwnSystem.within()),
+            ));
+        }
         Provider::AzureDevops | Provider::Bitbucket | Provider::Sentry | Provider::Pagerduty | Provider::Datadog => {
             return Err(not_a_tracker(connection.provider));
         }

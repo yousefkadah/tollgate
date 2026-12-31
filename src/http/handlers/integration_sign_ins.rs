@@ -46,9 +46,10 @@ pub async fn store(
     let organization = Organization::find_or_fail(form.organization_id).await?;
     user.authorize(IntegrationPolicy::manage, &organization).await?;
     let url = form.url.as_deref().map(str::trim).filter(|url| !url.is_empty());
-    let system = url
-        .filter(|_| form.provider == Provider::OwnSystem)
-        .and_then(own_system::address);
+    let system = match form.provider {
+        Provider::OwnSystem => own_system::meant(url),
+        _ => None,
+    };
     if form.provider == Provider::OwnSystem && system.is_none() {
         invalid!(url => integrations::SYSTEM_ADDRESS);
     }

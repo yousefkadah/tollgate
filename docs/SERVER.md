@@ -181,7 +181,7 @@ A chief engineer connects services on the Integrations page, as on a computer of
   - **Bitbucket:** open your workspace's settings, then **OAuth clients** and **Create OAuth client**. Choose **Authorization code**. The callback URL is `https://tollgate.example.com/integrations/callback/bitbucket.org`. Under **Scopes**, tick **Account: Read**, **Repositories: Write** and **Pull requests: Write**. Its client ID is `TOLLGATE_BITBUCKET_APP_ID`, and its secret `TOLLGATE_BITBUCKET_APP_SECRET`.
   - **Slack:** [create an app](https://api.slack.com/apps?new_app=1). Under **OAuth & Permissions**, add the redirect URL `https://tollgate.example.com/notifications/slack` and the bot scope `incoming-webhook`. Its client ID is `TOLLGATE_SLACK_APP_ID`, and its client secret `TOLLGATE_SLACK_APP_SECRET`. Slack sends people back only over `https`.
 
-[A system you built yourself](GUIDE.md#a-system-you-built-yourself) may send people back only to addresses it knows too. Then whoever runs it allows your server's, which the page shows.
+[A system you built yourself](GUIDE.md#a-system-you-built-yourself) may send people back only to addresses it knows too. Then whoever runs it allows your server's, which the page shows. In `.env` you can give it [its name and its logo](GUIDE.md#a-system-you-built-yourself), so that everyone finds it under that name and connects it with one press.
 
 GitHub, Datadog and Sentry need neither. Sentry can't send people back to your server, so there they allow a short code that is already filled in, and the page goes on by itself. Tell them to allow only a code that your Tollgate shows, never one that somebody sent them. If you set `TOLLGATE_SENTRY_APP_ID`, your own app is used as before.
 

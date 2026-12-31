@@ -346,7 +346,7 @@ function Steps({ provider, organization, renews, settings, onePress, comesBackTo
                         <div className="mt-4">{place}</div>
                     </details>
                 )}
-                {provider === 'own_system' && <SystemNeeds origin={new URL(comesBackTo).origin} />}
+                {provider === 'own_system' && <SystemNeeds name={there} origin={new URL(comesBackTo).origin} />}
             </div>
             <footer className="sticky bottom-0 flex flex-wrap items-center gap-x-5 gap-y-3 border-t border-rule bg-white p-5">
                 <button
