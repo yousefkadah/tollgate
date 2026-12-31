@@ -74,7 +74,7 @@ With a Claude plan and Tollgate on your own computer, your own Claude Code does 
 3. When it is done, Tollgate holds the change to the rules and runs the checks in the sandbox. Where your rules retry failed checks, it goes on by itself, told what failed.
 4. You read the change, with Claude Code's closing words above it. Then you approve it, or send it back with notes, and it goes on with those.
 
-**Only to look at something**. Choose the mode **Analyze**, and Claude Code reads the code by itself and changes nothing. It gets tools to read and search, and none to change a file or run a command. What it says last is the report, and it comes to the run's page. There is nothing to approve. It reads code only: it doesn't open your website or use your app.
+**Only to look at something**. Choose the mode **Analyze**, and Claude Code reads the code by itself and changes nothing. It gets tools to read and search, and none to change a file or run a command. What it says last is the report, and it comes to the run's page. There is nothing to approve. It reads code only: it doesn't open your website or use your app. From the report you [start the run that fixes what it found](#start-one-from-a-report).
 
 Nobody sits beside it to allow anything, so it can read and edit files in its copy and can run no command at all. If it stops before it is done, the page says why, such as a question it has, a plan with nothing left, or a file your rules keep from it. Answer it there, or give it a hint, and let it go on. This button is there when you are the only one with an account on your Tollgate.
 
@@ -165,7 +165,19 @@ Press **Start a run** on the Runs page. Describe the task, or name a ticket on G
 | Assist | It makes a change, which is checked and delivered nowhere |
 | Build | It makes a change, which is checked, approved and delivered |
 
-From a terminal, or with the API through `POST /api/runs` ([STABLE.md](STABLE.md#the-api)):
+#### Start one from a report
+
+A run in **Analyze** mode ends in a report. On its page:
+
+1. **Tick the points** you want fixed. Each has a place for your note to the agent, and one below is for all of them.
+2. Press **Fix these points**. The form of a new run opens with the task written: what you ticked, word for word, and your notes. Nothing has started yet, so read it and write into it what else the agent should know.
+3. Press **Start run**. It is a run like any other: checked, and delivered after your approval.
+
+The numbers above the report show which points have a run and whether it is at work, waits for you, is done or was stopped. The agent looks each point up in the code first, and leaves alone what turns out not to be true. If something in the report was hidden from readers, the form shows it and the agent doesn't get it.
+
+#### Start one without the page
+
+With a command, or with the API through `POST /api/runs` ([STABLE.md](STABLE.md#the-api)):
 
 ```sh
 ./tollgate tollgate:run 1 --ticket 'Fix the rounding' --as you@example.com --agent claude-code

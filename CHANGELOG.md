@@ -7,6 +7,7 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 **Starting a run**
 
 - **Your own Claude Code can only look at something.** Choose **Analyze** with **Claude Code on your computer**. It reads the code by itself, can change nothing and run nothing, and its report comes to the run's page. Before, only an agent with an API key could do that. If any file changed all the same, Tollgate refuses the report.
+- **Start a run from a report.** Tick the points you want fixed, add a note to each if you like, and press **Fix these points**. The form opens with the task written from them, and nothing starts before you read it. The report then shows which points have a run and how it stands.
 - **Start from is filled in.** It shows the project's own branch, such as `develop`, and follows when you choose another project.
 - **Start run no longer stands still for big projects.** The run's page opens after a few seconds, and Claude Code begins by itself once Tollgate has the code. It used to take up to half a minute.
 
@@ -31,6 +32,7 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 **Fixed**
 
+- **Nobody is asked to approve a report any more.** After a run that only analyzed, the setup list said "Approve your first change", though there was none. It now leads to the report, and from there to the first change.
 - **A page that was open during an update goes on.** It used to stand still after it, and showed what was true before without a word. Now it loads itself again. If you typed something there, it asks you first.
 - **One press on Connect starts one sign-in.** The button worked again before the service's page was there. A second press started another sign-in, and the service could then refuse the first.
 - **A connection isn't lost any more when you leave the page at the wrong moment.** Many services give Tollgate a new key every few hours and end the old one. If you closed the page or pressed something else right then, the new key could get lost, and you had to connect the service again. The same went for a ChatGPT sign-in.

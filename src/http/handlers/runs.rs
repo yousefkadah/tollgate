@@ -13,7 +13,7 @@ use crate::actions::project_choice::Choice;
 use crate::actions::runs::{self as stages, NewRun};
 use crate::actions::{
     change_sets, checking, claude_sessions, guides, harness, lessons, own_computer, own_tasks, plans, progress,
-    project_uses, proofs, rules, security, studies, take_home, teams,
+    project_uses, proofs, reports, rules, security, studies, take_home, teams,
 };
 use crate::integrations::{Connection, TicketSource, tickets};
 use crate::models::{
@@ -40,6 +40,11 @@ pub struct TicketPreview {
     suggestion: Option<u64>,
     /// The run that was turned back and whose task is tried again.
     again: Option<u64>,
+    /// The run whose report the new one does something about.
+    report: Option<u64>,
+    /// Which points of it, by number and with commas between them. The whole report without.
+    #[validate(max_length(255))]
+    points: Option<String>,
 }
 
 #[laravel::input]
@@ -68,6 +73,10 @@ pub struct StartRun {
     suggestion: Option<u64>,
     /// The run that was turned back and whose task it tries again.
     again: Option<u64>,
+    /// The run whose report it does something about, and which points of it.
+    report: Option<u64>,
+    #[validate(max_length(255))]
+    points: Option<String>,
     /// Whether a team of agents shares the task.
     #[serde(default)]
     team: bool,
@@ -262,6 +271,15 @@ pub async fn create(
         again = Some(json!({ "run": run.id, "task": run.ticket, "why": run.failure, "mode": run.mode }));
     }
 
+    // What a run that only analyzed found, as far as the person picked it.
+    let mut report = None;
+    if let (Some(id), Some(project_id)) = (preview.report, preview.project_id)
+        && projects.iter().any(|project| project.id == project_id)
+        && let Some(picked) = reports::picked(id, preview.points.as_deref(), project_id, &user).await?
+    {
+        report = Some(picked.told());
+    }
+
     let mut own_computer = Vec::new();
     // How many agents may share a task in each project.
     let mut team_sizes = BTreeMap::new();
@@ -318,6 +336,7 @@ pub async fn create(
             suggested,
             suggestedLists => suggested_lists,
             again,
+            report,
             securityLists => lists,
             previewError => preview_error,
             ownComputer => own_computer,
@@ -424,6 +443,11 @@ pub async fn store(
         None => None,
     };
 
+    let report = match form.report {
+        Some(id) => reports::picked(id, form.points.as_deref(), project.id, &user).await?,
+        None => None,
+    };
+
     let submitted = stages::submit_beside(
         &project,
         &user,
@@ -458,6 +482,10 @@ pub async fn store(
             tries_again_run_id: Some(again.id)
         })
         .await?;
+        reports::carried_over(&again, &mut run).await?;
+    }
+    if let Some(report) = report {
+        report.started(&mut run).await?;
     }
 
     if run.on_own_computer() && !form.alone {
@@ -666,6 +694,9 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             lessons => lessons::of_run(&agent_run, &project, &user).await?,
             // Whether its findings are a study, which has a page of its own.
             study => studies::done_by(&agent_run).await?.is_some(),
+            // Not `report`: that is what the run's own checks say.
+            analysis => reports::shown(&agent_run, &user).await?,
+            fromReport => reports::source_of(&agent_run).await?,
             loopRules => in_force.as_ref().map(LoopRules::of),
             week,
         },

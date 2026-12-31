@@ -131,11 +131,18 @@ const pages: Record<string, (props: Record<string, unknown>) => Ask[]> = {
         { says: 'What should an agent do next?', reads: true },
     ],
     'Runs/Show': ({ run, proof }) => {
-        const { id, status, team_run_id, tests_first } = run as AgentRun;
+        const { id, status, mode, team_run_id, tests_first } = run as AgentRun;
         if (status === 'completed' && team_run_id) {
             return [
                 { says: 'What did this agent change?', typed: `Explain what run ${id} changed`, reads: true },
                 { says: 'How do the parts fit together?', typed: `Explain what run ${team_run_id} does`, reads: true },
+            ];
+        }
+        if (status === 'completed' && mode === 'analyze') {
+            const first = `Which points of the report of run ${id} should I fix first, and which fit in one run?`;
+            return [
+                { says: 'What should I fix first?', typed: first, reads: true },
+                { says: 'Explain this report', typed: `Explain the report of run ${id} in plain words`, reads: true },
             ];
         }
         if (status === 'awaiting_approval' && tests_first) {

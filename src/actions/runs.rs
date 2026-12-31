@@ -389,6 +389,8 @@ async fn record(
         base_commit: attempt.as_ref().map(|next| next.base_commit.clone()),
         updates_run_id: attempt.as_ref().and_then(|next| next.updates),
         follows_run_id: follows,
+        report_run_id: previous.as_ref().and_then(|run| run.report_run_id),
+        report_points: previous.as_ref().and_then(|run| run.report_points.clone()),
         team: new.team.is_some(),
         tests_first,
         carries_on: attempt.as_ref().is_some_and(|next| next.carries_on),

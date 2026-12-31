@@ -6,8 +6,10 @@ use serde::Serialize;
 use tollgate_core::plan::Standing;
 use tollgate_core::solo::Source;
 
-use crate::actions::{model_routes, plans, rules};
-use crate::models::{AgentRun, Approval, Integration, Membership, ModelRoute, Organization, Project, RunStatus, User};
+use crate::actions::{model_routes, plans, reports, rules};
+use crate::models::{
+    AgentRun, Approval, Integration, Membership, ModelRoute, Organization, Project, RunMode, RunStatus, User,
+};
 
 /// Where a step stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -103,12 +105,9 @@ pub async fn of(organization: &Organization, user: &User) -> laravel::Result<Gui
             state: waiting_unless(started),
             optional: false,
             action: "Start a run",
-            href: Some(match projects.first() {
-                Some(id) => format!("/runs/create?project_id={id}"),
-                None => "/runs/create".into(),
-            }),
+            href: Some(start_a_run(projects.first().copied())),
         },
-        approval(runs, approved(organization).await?).await?,
+        approval(runs, approved(organization).await?, projects.first().copied()).await?,
     ];
 
     if let Some(next) = steps
@@ -123,6 +122,13 @@ pub async fn of(organization: &Organization, user: &User) -> laravel::Result<Gui
         of: counted.count(),
         steps,
     })
+}
+
+fn start_a_run(project: Option<u64>) -> String {
+    match project {
+        Some(id) => format!("/runs/create?project_id={id}"),
+        None => "/runs/create".into(),
+    }
 }
 
 fn waiting_unless(done: bool) -> State {
@@ -197,16 +203,43 @@ async fn project(organization: &Organization, added: bool) -> laravel::Result<St
     })
 }
 
-/// The first change a person approved. Until then, the run that waits for one.
-async fn approval(runs: Builder<AgentRun>, approved: bool) -> laravel::Result<Step> {
-    let waiting = runs
-        .filter(AgentRun::status.eq(RunStatus::AwaitingApproval))
-        .latest(AgentRun::id)
-        .first()
-        .await?;
-    let note = match waiting {
-        Some(_) => "A change passed its checks and waits for you. Read it, then approve it.",
-        None => "When a run passes its checks, you read the exact change. Nothing leaves without your yes.",
+/// The first change a person approved. Until then, whatever leads to one: the run that waits
+/// for it, one at work on it, or a report that names what to change.
+async fn approval(runs: Builder<AgentRun>, approved: bool, project: Option<u64>) -> laravel::Result<Step> {
+    let latest = async |runs: Builder<AgentRun>| runs.latest(AgentRun::id).first().await;
+    let waiting = latest(runs.clone().filter(AgentRun::status.eq(RunStatus::AwaitingApproval))).await?;
+    let making = AgentRun::mode.eq(RunMode::Build)
+        & AgentRun::team_run_id.is_null()
+        & AgentRun::status.is_in([
+            RunStatus::Queued,
+            RunStatus::Running,
+            RunStatus::AwaitingPlan,
+            RunStatus::Approved,
+        ]);
+    let (note, action, href) = if let Some(run) = waiting {
+        (
+            "A change passed its checks and waits for you. Read it, then approve it.",
+            "Read the change",
+            format!("/runs/{}", run.id),
+        )
+    } else if let Some(run) = latest(runs.clone().filter(making)).await? {
+        (
+            "A change is being made. Once it passes its checks, you read it and approve it.",
+            "See how far it is",
+            format!("/runs/{}", run.id),
+        )
+    } else if let Some(run) = reports::latest(runs).await? {
+        (
+            "Your report is ready. It changed nothing, so there is nothing to approve yet. Tick in it what to fix, and start a run for that.",
+            "Read the report",
+            format!("/runs/{}#report", run.id),
+        )
+    } else {
+        (
+            "When a run in Build mode passes its checks, you read the exact change. Nothing leaves without your yes.",
+            "Start a run",
+            start_a_run(project),
+        )
     };
     Ok(Step {
         key: "approval",
@@ -214,7 +247,7 @@ async fn approval(runs: Builder<AgentRun>, approved: bool) -> laravel::Result<St
         note: note.into(),
         state: waiting_unless(approved),
         optional: false,
-        action: "Read the change",
-        href: Some(waiting.map_or_else(|| "/runs".into(), |run| format!("/runs/{}", run.id))),
+        action,
+        href: Some(href),
     })
 }

@@ -7,8 +7,8 @@ mod common;
 
 use app::actions::{budgets, plans};
 use app::models::{
-    Budget, ChatgptAccount, HelperCall, HelperMessage, Integration, Membership, ModelProvider, ModelRoute,
-    Organization, Project, Provider, Role, RuleDocument, RuleLevel, RuleSet, RuleVersion, User,
+    AgentRun, Budget, ChatgptAccount, HelperCall, HelperMessage, Integration, Membership, ModelProvider, ModelRoute,
+    Organization, Project, Provider, Role, RuleDocument, RuleLevel, RuleSet, RuleVersion, RunMode, RunStatus, User,
 };
 use laravel::http::client::{self, Request};
 use laravel::model::{create, update};
@@ -16,7 +16,7 @@ use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 use serde_json::Value;
 
-use common::{Scratch, active_rules, member, org_rules, project};
+use common::{Scratch, active_rules, demo_repo, member, org_rules, project};
 
 /// Put together here, so no scanner takes a test for a leak.
 fn token() -> String {
@@ -194,6 +194,54 @@ async fn the_guide_says_what_is_done_and_what_comes_next(app: Application) -> la
     // Engineers start runs; they don't set Tollgate up.
     let engineer = member(&organization, Role::Engineer).await?;
     assert_eq!(guide(&app, &engineer).await, Value::Null);
+    Ok(())
+}
+
+/// A run that only analyzed changes nothing, so there is nothing to read or approve.
+#[laravel::test(app = common::app)]
+async fn after_a_report_the_guide_leads_to_a_change(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let (organization, person) = alone().await?;
+    active_rules(&organization, org_rules()).await?;
+    paid_route(&organization, ModelProvider::Openai).await?;
+    let added = project(&organization, &demo_repo(&mut scratch), &["true"]).await?;
+    let run = async |mode: RunMode, status: RunStatus, findings: Option<&str>| {
+        create!(AgentRun {
+            project_id: added.id,
+            requested_by_id: person.id,
+            ticket: "Look at the home page",
+            mode,
+            status,
+            rule_version_ids: Vec::<u64>::new(),
+            agent: "claude-code-local",
+            base_ref: "main",
+            findings: findings.map(String::from),
+        })
+        .await
+    };
+    let next = async || {
+        let shown = guide(&app, &person).await;
+        let step = step(&shown, "approval").clone();
+        assert_eq!(step["state"], "current");
+        (
+            step["action"].as_str().unwrap().to_string(),
+            step["href"].as_str().unwrap().to_string(),
+        )
+    };
+    let start = format!("/runs/create?project_id={}", added.id);
+
+    run(RunMode::Analyze, RunStatus::Running, None).await?;
+    assert_eq!(next().await, ("Start a run".into(), start.clone()));
+    let report = run(RunMode::Analyze, RunStatus::Completed, Some("**1. The form**")).await?;
+    assert_eq!(
+        next().await,
+        ("Read the report".into(), format!("/runs/{}#report", report.id))
+    );
+    let making = run(RunMode::Build, RunStatus::Running, None).await?;
+    assert_eq!(
+        next().await,
+        ("See how far it is".into(), format!("/runs/{}", making.id))
+    );
     Ok(())
 }
 

@@ -101,6 +101,10 @@ pub struct AgentRun {
     /// The run that was turned back and whose task a person tries again with this one. It
     /// starts afresh, unlike the next attempt at a change.
     pub tries_again_run_id: Option<u64>,
+    /// The run whose report a person started this one from. Its next attempts keep it.
+    pub report_run_id: Option<u64>,
+    /// The points of that report it is about, by number. Empty for the whole report.
+    pub report_points: Option<Json<Vec<u32>>>,
     /// What the run drew when its rules named a challenger.
     pub challenger: Option<Json<ChallengerDraw>>,
     /// Whether a team of agents shares the task. The run's own agent leads: it plans the

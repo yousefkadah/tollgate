@@ -1143,7 +1143,7 @@ The owner wanted a report about a page before any change to it, with their own C
 - [x] An open page loads itself again after an update, and asks first if something was typed there
 - [x] Tried with the real Claude Code
 - [ ] A message when a report is ready
-- [ ] One press makes a task of something a report found
+- [x] One press makes a task of something a report found (V50)
 - [ ] A release with V48
 
 Acceptance tests:
@@ -1166,6 +1166,26 @@ The first real run on a big project stood at its button for 26 seconds and looke
 Acceptance tests:
 
 - [x] The page answers before the code is there, and Claude Code comes to it by itself (`tests/start_claude.rs`)
+
+### V50 From a report to a run
+
+After the first real report its owner wanted to start a run from it, with their own notes, and the setup list asked them to approve a change that wasn't there (0133).
+
+- [x] A person ticks points in a report, adds notes, and the form of the next run opens with the task written
+- [x] The report says which points have a run and how it stands, and the run says where it came from
+- [x] The setup list leads from a report to the first change
+- [ ] Tried with the real Claude Code, from a report to a merged change
+- [ ] A look at the end whether a point is really gone
+- [ ] A release with V50
+
+Acceptance tests:
+
+- [x] The points of a report are found, whether it numbers titles, lines in bold or a list, and no line of it gets lost (`src/actions/reports.rs`)
+- [x] The form gets what was ticked and nothing else, and only from a finished report of the same project that the person may see (`tests/reports.rs`)
+- [x] What hides in a report is shown and stays out of the task (`tests/reports.rs`)
+- [x] The link lasts through a change that is sent back and a task that is tried again (`tests/reports.rs`)
+- [x] Notes reach the task and never the address (`resources/js/components/report/Report.test.tsx`)
+- [x] Nobody is asked to approve a report (`tests/helper.rs`)
 
 ## Open questions
 
