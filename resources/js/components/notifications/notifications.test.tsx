@@ -101,7 +101,15 @@ test('what someone changed is saved before they leave for Slack, and what they w
 test('nobody leaves for Slack with changes that couldn’t be saved', async () => {
     const took: string[] = [];
     vi.stubGlobal('document', { cookie: '' });
-    vi.stubGlobal('window', { location: { assign: (url: string) => took.push(url) } });
+    const browser = Object.assign(new EventTarget(), {
+        location: {
+            assign: (url: string) => {
+                took.push(url);
+                browser.dispatchEvent(new Event('pagehide'));
+            },
+        },
+    });
+    vi.stubGlobal('window', browser);
     vi.stubGlobal('fetch', (path: string) => {
         took.push(path);
         return Promise.resolve(Response.json({ url: 'https://slack.com/oauth/v2/authorize' }));

@@ -1885,7 +1885,7 @@ We decided against:
 - **Connecting all of them.** Tollgate would read more than the person meant.
 - **Having Sentry ask which one.** It can, and it then limits the access to that one, which would be better. But only Sentry can turn that on for an app, not the app's owner.
 
-**Seen at the real Sentry:** its page names Tollgate and asks for reading alone, also when it is asked to show itself every time. It accepts the addresses on one's own computer and refuses any other. The rest was tried with stand-ins, after Sentry's public source: nobody has allowed it and come back yet.
+**Seen at the real Sentry:** its page names Tollgate and asks for reading alone, also when it is asked to show itself every time. It accepts the addresses on one's own computer and refuses any other. The rest was tried with stand-ins, after Sentry's public source. On 31 December 2026 the owner connected a real organization with one press.
 
 No dependency was added, and the database is unchanged.
 

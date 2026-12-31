@@ -18,6 +18,7 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 **Fixed**
 
+- **One press on Connect starts one sign-in.** The button worked again before the service's page was there. A second press started another sign-in, and the service could then refuse the first.
 - **A connection isn't lost any more when you leave the page at the wrong moment.** Many services give Tollgate a new key every few hours and end the old one. If you closed the page or pressed something else right then, the new key could get lost, and you had to connect the service again. The same went for a ChatGPT sign-in.
 
 ## 1.4.0 (December 2026)

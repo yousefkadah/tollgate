@@ -3,6 +3,7 @@ import { type FormEvent, type ReactNode, useId, useState } from 'react';
 
 import { send, words } from '../api';
 import { Icon } from '../icons';
+import { leaving } from '../leaving';
 import { Logo } from '../logos';
 import { type GithubSetup, https } from './services';
 
@@ -26,7 +27,7 @@ async function allow(organization: number, given: { owner?: string; server?: str
     manifest.value = String(answer.manifest);
     form.append(manifest);
     document.body.append(form);
-    form.submit();
+    await leaving(() => form.submit());
     form.remove();
 }
 

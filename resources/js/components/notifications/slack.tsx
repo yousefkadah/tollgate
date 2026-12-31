@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { send, words } from '../api';
 import type { EventKey } from '../events';
 import type { OnePress } from '../integrations/services';
+import { leaving } from '../leaving';
 
 /** How an organization wants to share a channel. */
 interface Shared {
@@ -33,7 +34,7 @@ export function useSlack(saveFirst: () => Promise<void>) {
             await saveFirst();
             const failed = 'Tollgate could not start this. Try again.';
             const { url } = await send('POST', '/notifications/slack', failed, shared ?? {});
-            window.location.assign(url as string);
+            await leaving(() => window.location.assign(url as string));
         } catch (problem) {
             setError(words(problem));
         }
