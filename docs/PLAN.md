@@ -1215,6 +1215,31 @@ Acceptance tests:
 - [x] Turning passwords off shuts nobody out who has no other way in (`tests/microsoft.rs`)
 - [x] An identity provider in the settings comes first (`tests/microsoft.rs`)
 
+### V52 A company's developers sign in with GitHub
+
+The same owner asked for GitHub beside Microsoft. Developers have an account there anyway (0135).
+
+- [x] A chief engineer names the organization and presses three buttons at GitHub, with nothing to copy
+- [x] It stands beside Microsoft or alone, and one can be turned off without the other
+- [x] Someone who is new, someone who has an account and someone who left are treated as with Microsoft
+- [x] A small road shows what happens to each of them
+- [x] After a move to another address, the page says that it takes a new app
+- [ ] Tried with a real organization at GitHub
+- [ ] A company's own GitHub server
+- [ ] A release with V52
+
+Acceptance tests:
+
+- [x] Only an active member of the company's own organization comes in, asked of GitHub at every sign-in (`crates/tollgate-core/tests/github.rs`, `tests/github_sign_in.rs`)
+- [x] An answer works once, and only in the browser that asked for it (`tests/github_sign_in.rs`)
+- [x] The app sees members and addresses and no code, its key is thrown away, and what GitHub gave for a sign-in is given back (`tests/github_sign_in.rs`)
+- [x] Another name at GitHub changes nothing, for a person or for the organization, and whoever takes the old name is somebody else and shuts nobody out (`tests/github_sign_in.rs`)
+- [x] Nobody can agree to an app whose asker was removed or has no say anymore (`crates/tollgate-core/tests/vouching.rs`, `tests/github_sign_in.rs`)
+- [x] A session ends on time although the service it came through was turned off (`crates/tollgate-core/tests/people.rs`, `tests/github_sign_in.rs`)
+- [x] An organization that only asked makes room for another after a day (`crates/tollgate-core/tests/vouching.rs`, `tests/github_sign_in.rs`)
+- [x] Nobody among several chooses the app alone (`crates/tollgate-core/tests/vouching.rs`, `tests/github_sign_in.rs`)
+- [x] Whoever comes in with one of the two doesn't come in with the other (`crates/tollgate-core/tests/vouching.rs`, `tests/github_sign_in.rs`)
+
 ## Open questions
 
 - [ ] One Tollgate for a team whose developers each work with an agent of their own, on Mac, Linux and Windows. Two parts go together. Tollgate on a server hands a run to the Claude Code or Codex on the developer's own computer. And their own tool, such as Claude Code in the Claude app, VS Code or a JetBrains editor, reaches Tollgate through a server for AI tools (MCP) that the repository names: to see tasks, start a run and send a change in to be checked. Such a connection never approves, edits rules or reads secrets.

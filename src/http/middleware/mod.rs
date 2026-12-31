@@ -3,7 +3,7 @@ mod handle_inertia_requests;
 use laravel::auth::Auth;
 use laravel::http::{Method, Next, middleware};
 use laravel::prelude::*;
-use tollgate_core::people::session_holds;
+use tollgate_core::people::still_in;
 
 pub use handle_inertia_requests::HandleInertiaRequests;
 
@@ -27,8 +27,8 @@ pub async fn require_browser_session(request: Request, next: Next) -> laravel::R
     Ok(next.run(request).await)
 }
 
-/// Ends the session of someone the identity provider or Microsoft vouched for too long ago, so whoever
-/// was removed there is out within that time. Everyone else goes on.
+/// Ends the session of someone the identity provider, Microsoft or GitHub vouched for too long
+/// ago, so whoever was removed there is out within that time. Everyone else goes on.
 #[middleware]
 pub async fn still_vouched_for(
     auth: Auth<User>,
@@ -36,13 +36,9 @@ pub async fn still_vouched_for(
     request: Request,
     next: Next,
 ) -> laravel::Result<Response> {
-    let Some(user) = auth.user().await?.filter(User::vouched_for) else {
+    let Some(user) = auth.user().await?.filter(|user| !holds(user, &session)) else {
         return Ok(next.run(request).await);
     };
-    if holds(&user, &session) {
-        return Ok(next.run(request).await);
-    }
-    let by_microsoft = user.by_microsoft();
     tracing::info!(user = user.id, "single sign-on has to vouch for this person again");
     // Logging in leads back to a page, not to what a page fetched meanwhile.
     let is_page = request.acceptable_types().iter().any(|kind| kind == "text/html");
@@ -54,24 +50,29 @@ pub async fn still_vouched_for(
     Ok(Redirect::to("/login")
         .with(
             "status",
-            if by_microsoft {
-                "Sign in again, so Microsoft can say you still belong here."
-            } else {
-                "Log in again, so your identity provider can say you still belong here."
+            match user.door() {
+                Some(door) => format!("Sign in again, so {} can say you still belong here.", door.label()),
+                None if user.vouched_for() => {
+                    "Log in again, so your identity provider can say you still belong here.".to_string()
+                }
+                // What they came through was turned off since, and they have a password again.
+                None => "Log in again.".to_string(),
             },
         )
         .into_response())
 }
 
 /// Whether the identity provider vouched for `user` recently enough for this session, where
-/// it does that at all.
+/// it did that at all.
 pub fn holds(user: &User, session: &Session) -> bool {
-    if !user.vouched_for() {
-        return true;
-    }
-    let vouched = session.get::<i64>(VOUCHED_AT).and_then(|at| u64::try_from(at).ok());
+    let vouched = session.get::<i64>(VOUCHED_AT).map(|at| u64::try_from(at).unwrap_or(0));
     let now = u64::try_from(laravel::now().timestamp().as_second()).unwrap_or(u64::MAX);
-    session_holds(vouched, now, laravel::config().section::<Sso>().holds_for())
+    still_in(
+        user.vouched_for(),
+        vouched,
+        now,
+        laravel::config().section::<Sso>().holds_for(),
+    )
 }
 
 /// Lets in only a registered worker, by its own token. A person's API token is not one,

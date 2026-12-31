@@ -94,6 +94,16 @@ const pages: Record<string, (props: Record<string, unknown>) => Ask[]> = {
         { says: 'What do I need at Microsoft?', typed: 'What do I need at Microsoft to let people sign in here?' },
         { says: 'What if someone leaves?', typed: 'What happens here when someone’s Microsoft account is closed?' },
     ],
+    'People/GitHub': () => [
+        {
+            says: 'What will the app see?',
+            typed: 'What can the app for signing in with GitHub see of my organization there?',
+        },
+        {
+            says: 'What if someone leaves?',
+            typed: 'What happens here when someone is no longer a member of our organization at GitHub?',
+        },
+    ],
     'You/Index': () => [
         { says: 'What is a second step?', typed: 'What does a second step protect me from?' },
         { says: 'What may an API token do?' },

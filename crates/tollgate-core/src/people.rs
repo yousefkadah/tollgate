@@ -83,6 +83,8 @@ pub enum Refusal {
     Nameless,
     /// Whoever asked for it can't also be the second person.
     SecondPersonNeeded,
+    /// Only someone in charge can ask for this, and whoever asked isn't anymore.
+    NotInCharge,
     /// Whoever agreed to someone new has their code, so they don't get the link too.
     HasTheCode,
 }
@@ -99,6 +101,9 @@ impl fmt::Display for Refusal {
             Refusal::Nameless => "An approval must name who asked for the change and who approves it.",
             Refusal::SecondPersonNeeded => {
                 "You asked for this yourself, so someone else who approves rules has to agree."
+            }
+            Refusal::NotInCharge => {
+                "Whoever asked for this isn't in charge here anymore. Someone who is has to ask for it again."
             }
             Refusal::HasTheCode => {
                 "You agreed to this person and have their code, so someone else in charge makes their link."
@@ -229,6 +234,13 @@ pub fn sees_project(every: bool, limited: bool, named: bool) -> bool {
 /// when it began, or that began in the future, doesn't hold.
 pub fn session_holds(signed_in: Option<u64>, now: u64, hours: u64) -> bool {
     signed_in.is_some_and(|began| began <= now && now - began < hours.saturating_mul(60 * 60))
+}
+
+/// Whether someone is still signed in at `now`. `linked` is whether a service vouches for them,
+/// and `vouched` when it did for this session, both as in [`session_holds`]. A session it opened
+/// ends on time even if they have a password again since: they may have left meanwhile.
+pub fn still_in(linked: bool, vouched: Option<u64>, now: u64, hours: u64) -> bool {
+    (!linked && vouched.is_none()) || session_holds(vouched, now, hours)
 }
 
 /// Whether someone may sign in with a password. `linked` is whether they have signed in

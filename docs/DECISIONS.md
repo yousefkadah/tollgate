@@ -2408,3 +2408,42 @@ No dependency was added. There are two new tables: the company's Microsoft, and 
 **Trade-offs:** each company registers Tollgate once, which takes a few minutes and somebody who may do that. Microsoft sends people back only to `https` or to `localhost`, so a team needs a server with a domain. Nobody gets a message when someone new waits. Microsoft's clouds for governments and for China aren't supported. It was tried with a stand-in for Microsoft that signs its answers in a real browser, and with no real company yet.
 
 See THREAT-MODEL.md, T72.
+
+## 0135 A company's developers sign in with GitHub
+
+**Decided:** December 2026.
+
+Not every company has Microsoft 365, and developers are at GitHub all day. Whoever is a member of the company's organization there is already known to it. So GitHub is a second company account to come in with, beside Microsoft or instead of it.
+
+**The rules are those of 0134.** Nobody sees the button before it worked once. Two people choose the app, once several work here. Another app changes nothing until it holds. GitHub says who someone is, and a person gives the role. An address never opens an account. It speaks for one organization, holds for 12 hours, and turning it off locks nobody in charge out. The trust core has these rules once, for both (`vouching`), and what a service has to answer in a module of its own (`microsoft`, `github`).
+
+**GitHub makes the app, so nobody copies anything.** The person types the name of their organization, which Tollgate often knows already from the repositories. Then they press three green buttons at GitHub, one after another: create the app, install it, authorize it. GitHub hands the app's ID and secret to Tollgate directly.
+
+**It is an app of its own,** and not the one Tollgate reads repositories with. That one sees code, and nobody should have to weigh both at once. This one sees who is a member and their email address. It is private to the organization, sends no events, and Tollgate throws away the private key GitHub makes with it. The secret is kept encrypted.
+
+**Tollgate asks at every sign-in whether they are a member.** At GitHub an app stays allowed after somebody left the organization, so being allowed proves nothing. Tollgate asks who they are, whether they are an active member of the one organization, and which address is their confirmed main one. Then it gives the access back. It keeps no key that works for anyone's account.
+
+**A person is their number at GitHub, and so is the organization.** Names there can be changed and then taken by someone else. A company that renames its organization stays in, and whoever takes the old name isn't let in. Tollgate looks up by the number what the organization is called now before it asks about anyone, so a stranger with the old name shuts nobody out either.
+
+**An app goes with whoever asked for it.** If they are removed or lose their say before a second person agreed, nobody can agree to it anymore, and someone in charge asks again. Whoever agrees is also told when the app belongs to another organization than the repositories come from.
+
+**Turning a service off makes no session last longer.** Whoever came through it has a password again, but the session it opened still ends after 12 hours. They may have left the company meanwhile.
+
+**Only asking keeps a service from nobody for good.** One organization of a Tollgate can have it. One that asked and never finished makes room after a day.
+
+**The browser that began is the only one that can finish.** The answer comes back with a value that only this browser's session knows, and the code in it can be used only together with a second one that never left the server (PKCE).
+
+**Someone comes in one way.** Whoever signs in with Microsoft isn't let in by GitHub as well, and the other way round. Otherwise the weaker of the two would decide.
+
+We decided against:
+
+- **An OAuth app.** It takes an ID and a secret to copy, and its smallest right to read memberships covers every organization a person is in.
+- **The app that reads the repositories.** See above.
+- **Roles from GitHub's teams.** An owner at GitHub could then make themselves a chief engineer here.
+- **Personal accounts.** Without an organization there is nobody who says who belongs. One person alone has a password and a second step.
+
+The table for the company's Microsoft is now one for both, and what was in it moved over. No dependency was added.
+
+**Trade-offs:** whoever owns the organization at GitHub can come in as anyone connected, as with Microsoft. It takes an owner there to set it up. The app is made for one address, so a Tollgate that moves to a server needs a new one, and the page says so. A company with a GitHub server of its own isn't supported yet. It was tried with a stand-in for GitHub in a real browser, and with no real organization yet.
+
+See THREAT-MODEL.md, T73.

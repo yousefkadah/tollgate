@@ -5,13 +5,17 @@ import { Icon } from '../icons';
 import { ago } from '../progress';
 import { PersonMark } from './Person';
 import { Doors, RolePicker } from './RoleCards';
+import { type Door, account, doorNames } from './door';
 import { type May, type Role, aRole } from './roles';
 
-/** Someone who signed in with Microsoft and has no role here. */
+/** Someone who signed in with a company account and has no role here. */
 export interface Arrival {
     id: number;
+    door: Door;
     name: string;
     email: string;
+    /** Their name at GitHub. */
+    login: string | null;
     /** Whether their account belongs to another company. */
     guest: boolean;
     seen: string;
@@ -61,10 +65,10 @@ function AtTheDoor({ arrival, roles, second }: { arrival: Arrival; roles: May[];
                 <PersonMark id={arrival.id} name={arrival.name} />
                 <div className="min-w-0 flex-1 basis-56 text-sm">
                     <p className="font-medium break-words">{arrival.name}</p>
-                    <p className="break-all text-muted">{arrival.email}</p>
+                    <p className="break-all text-muted">{account(arrival)}</p>
                     <p className="text-muted">
                         {arrival.guest && <span className="font-medium text-ink">From another company. </span>}
-                        Signed in with Microsoft {ago(arrival.seen)}.
+                        Signed in with {doorNames[arrival.door]} {ago(arrival.seen)}.
                     </p>
                 </div>
                 {role === null && (

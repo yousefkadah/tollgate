@@ -13,7 +13,6 @@ mod integration;
 mod invitation;
 mod lesson;
 mod marked_ticket;
-mod microsoft_sign_in;
 mod model_route;
 mod notification;
 pub(crate) mod organization;
@@ -26,6 +25,7 @@ mod proof;
 mod restoration;
 mod reviewer_run;
 mod rule;
+mod sign_in_app;
 mod study;
 mod team_plan;
 mod user;
@@ -49,7 +49,6 @@ pub use integration::{Integration, IntegrationPolicy, Provider};
 pub use invitation::{Invitation, InvitationPolicy, InvitationState};
 pub use lesson::{Lesson, LessonDoubt, LessonPolicy, LessonState, ToldLesson};
 pub use marked_ticket::{MarkedTicket, MarkedTicketState, TicketWatch, TicketWatchPolicy};
-pub use microsoft_sign_in::{MicrosoftSignIn, MicrosoftSignInPolicy};
 pub use model_route::{ModelProvider, ModelRoute, ModelRoutePolicy, NoKey, RouteConsidered, key_in, model_keys};
 pub use notification::{
     ChannelKind, Choices, NotificationChannel, NotificationChannelPolicy, NotificationEvent, NotificationSetting,
@@ -69,6 +68,7 @@ pub use rule::{
     RuleLevel, RuleSet, RuleSetFactory, RuleSetPolicy, RuleStatus, RuleVersion, RuleVersionFactory, RuleVersionPolicy,
     SecuritySpec, ServiceSpec, TestsDocument,
 };
+pub use sign_in_app::{Door, SignInApp, SignInAppPolicy};
 pub use study::{StudiedProject, Study, StudyKind, SuggestedPlace, Suggestion, SuggestionPolicy, SuggestionState};
 pub use team_plan::{StoredPart, StoredPlan, TeamPlan};
 pub use user::{User, UserFactory};

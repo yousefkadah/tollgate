@@ -5,7 +5,7 @@
 use tollgate_core::hash::sha256;
 use tollgate_core::people::{
     CODE_TRIES, Need, Reach, Refusal, Say, Token, Tried, VOUCHED_DAYS, approve, may_share_link, may_take_away,
-    need_for, need_for_route, password_opens, sees_project, session_holds, token_holds, try_code,
+    need_for, need_for_route, password_opens, sees_project, session_holds, still_in, token_holds, try_code,
 };
 use tollgate_core::rules::DataClass;
 use tollgate_core::solo::{ApprovedBy, People};
@@ -120,6 +120,20 @@ fn a_session_ends_when_nobody_vouched_for_it_lately() {
     assert!(!session_holds(Some(now + 1), now, 12), "it began in the future");
     assert!(!session_holds(Some(now), now, 0));
     assert!(session_holds(Some(0), now, u64::MAX));
+}
+
+/// Turning off the service somebody came through gives them their password back. It doesn't make
+/// the session it opened last for good.
+#[test]
+fn a_session_keeps_its_end_when_its_way_in_is_gone() {
+    const HOUR: u64 = 60 * 60;
+    let now = 100 * HOUR;
+    assert!(still_in(false, None, now, 12), "they came in with a password");
+    assert!(!still_in(true, None, now, 12));
+    for linked in [true, false] {
+        assert!(still_in(linked, Some(now - 11 * HOUR), now, 12), "{linked}");
+        assert!(!still_in(linked, Some(now - 12 * HOUR), now, 12), "{linked}");
+    }
 }
 
 #[test]

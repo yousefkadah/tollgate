@@ -8,9 +8,9 @@ import { Logo } from '../../components/logos';
 import Arrivals, { type Arrival } from '../../components/people/Arrivals';
 import AskedApp, { type AskedFor } from '../../components/people/AskedApp';
 import { CodeCard, Halves, type NewCode, type YourRole, YourNewRole } from '../../components/people/Codes';
-import { type MicrosoftState, microsoftAction } from '../../components/people/OwnMicrosoft';
 import { PersonMark } from '../../components/people/Person';
 import { Doors, RolePicker, WayIn } from '../../components/people/RoleCards';
+import { type Door, type DoorState, account, doorAction, doorNames } from '../../components/people/door';
 import { type May, type Role, aRole, roleNames, roleNotes } from '../../components/people/roles';
 import { ago } from '../../components/progress';
 
@@ -31,8 +31,8 @@ interface Member {
     joined: string;
     signed_in: string | null;
     single_sign_on: boolean;
-    /** Whether that is the company's Microsoft. */
-    microsoft: boolean;
+    /** The company account they come in with. */
+    door: Door | null;
     /** Only for whoever is in charge, and one's own. */
     two_steps: boolean | null;
     tokens: Token[];
@@ -45,8 +45,8 @@ interface Waiting {
     email: string;
     /** A member who gets another role, rather than someone new. */
     member: string | null;
-    /** Someone who signed in with Microsoft and gets a first role. */
-    arrived: { name: string; guest: boolean } | null;
+    /** Someone who signed in with a company account and gets a first role. */
+    arrived: { door: Door; name: string; login: string | null; guest: boolean } | null;
     from: Role | null;
     role: Role;
     state: 'asked' | 'open';
@@ -75,10 +75,10 @@ interface Organization {
     /** Which roles take a second person's word: for someone new, and for someone who has each role. */
     second_person: { new: Role[]; members: Record<Role, Role[]> };
     invitations: Waiting[];
-    /** The company's Microsoft. Nothing where it can't be set up. */
-    microsoft: MicrosoftState | null;
-    /** The app at Microsoft that waits for a second person, for whoever could be that. */
-    asked_app: AskedFor | null;
+    /** The company accounts people can come in with. Nothing where one can't be set up. */
+    doors: Record<Door, DoorState | null> | null;
+    /** The apps for that which wait for a second person, for whoever could be that. */
+    asked_apps: AskedFor[];
     /** Whether someone new can come in by a link. */
     invites: boolean;
     arrivals: Arrival[];
@@ -209,9 +209,7 @@ function Group({ organization, roles, named }: { organization: Organization; rol
                 </Note>
             )}
 
-            {manages && organization.microsoft && (
-                <WithMicrosoft state={organization.microsoft} invites={organization.invites} />
-            )}
+            {organization.doors && <CompanyAccounts states={organization.doors} invites={organization.invites} />}
 
             {organization.your_role && (
                 <YourNewRole
@@ -224,13 +222,13 @@ function Group({ organization, roles, named }: { organization: Organization; rol
 
             <Arrivals arrivals={organization.arrivals} roles={roles} second={organization.second_person.new} />
 
-            {(asks.length > 0 || organization.asked_app) && (
+            {asks.length + organization.asked_apps.length > 0 && (
                 <Waits title="Wait for a second person">
-                    {organization.asked_app && (
-                        <li>
-                            <AskedApp asked={organization.asked_app} />
+                    {organization.asked_apps.map((app) => (
+                        <li key={app.id}>
+                            <AskedApp asked={app} />
                         </li>
-                    )}
+                    ))}
                     {asks.map((one) => (
                         <Asked key={one.id} asked={one} may={roles.find((may) => may.role === one.role)!} />
                     ))}
@@ -262,26 +260,39 @@ function Note({ icon, children }: { icon: 'key' | 'people'; children: ReactNode 
     );
 }
 
-/** The way in with a work account, and what is left to do for it. */
-function WithMicrosoft({ state, invites }: { state: MicrosoftState; invites: boolean }) {
+const offers: Record<Door, string> = {
+    microsoft: 'Does your team use Microsoft 365? Then they can come in with their work email.',
+    github: 'Do your developers use GitHub? Then they can come in with the account they have there.',
+};
+
+/** The ways in with a company account, and what is left to do for each. */
+function CompanyAccounts({ states, invites }: { states: Record<Door, DoorState | null>; invites: boolean }) {
+    const doors = (Object.keys(offers) as Door[]).flatMap((door) => {
+        const state = states[door];
+        return state ? [{ door, state, name: doorNames[door] }] : [];
+    });
+    if (doors.length === 0) return null;
     return (
-        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-rule bg-white px-4 py-3 text-sm">
-            <Logo service="microsoft" name="" size="size-5" bare />
-            <p className="min-w-0 flex-1 basis-64">
-                {state === 'on'
-                    ? invites
-                        ? 'People can sign in with their work account at Microsoft. Whoever is new shows up here.'
-                        : 'People sign in with their work account at Microsoft. Whoever is new shows up here, and gets no password.'
-                    : state === 'waits'
-                      ? 'Signing in with Microsoft works. Everyone can use it once a second person agrees.'
-                      : state === 'untried'
-                        ? 'Microsoft is set up. Try it once with your own account.'
-                        : 'Does your team use Microsoft 365? Then they can come in with their work email, without a password here.'}
-            </p>
-            <Link href="/people/microsoft" className="font-medium text-sign hover:underline">
-                {microsoftAction[state]}
-            </Link>
-        </div>
+        <ul className="mb-4 divide-y divide-rule rounded-xl border border-rule bg-white text-sm">
+            {doors.map(({ door, state, name }) => (
+                <li key={door} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                    <Logo service={door} name="" size="size-5" bare />
+                    <p className="min-w-0 flex-1 basis-64">
+                        {state === 'on'
+                            ? `People ${invites ? 'can sign in' : 'sign in'} with their ${name} account. Whoever is new shows up here${invites ? '.' : ', and gets no password.'}`
+                            : state === 'waits'
+                              ? `Signing in with ${name} works. Everyone can use it once a second person agrees.`
+                              : state === 'untried'
+                                ? `${name} is set up. Try it once with your own account.`
+                                : offers[door]}
+                    </p>
+                    <Link href={`/people/${door}`} className="font-medium text-sign hover:underline">
+                        {doorAction[state]}
+                        <span className="sr-only"> for {name}</span>
+                    </Link>
+                </li>
+            ))}
+        </ul>
     );
 }
 
@@ -372,7 +383,11 @@ function Asked({ asked, may }: { asked: Waiting; may: May }) {
                             {asked.arrived.guest && (
                                 <span className="font-medium text-ink">From another company. </span>
                             )}
-                            Signed in with Microsoft as <span className="break-all">{asked.email}</span>.
+                            Signed in with {doorNames[asked.arrived.door]} as{' '}
+                            <span className="break-all">
+                                {account({ login: asked.arrived.login, email: asked.email })}
+                            </span>
+                            .
                         </p>
                     )}
                     <p className="text-muted">
@@ -568,8 +583,8 @@ function MemberCard({ member, organization, roles }: { member: Member; organizat
                 {(member.single_sign_on || member.two_steps !== null) && (
                     <Chip icon="lock" on={member.two_steps || member.single_sign_on}>
                         {member.single_sign_on
-                            ? member.microsoft
-                                ? 'Signs in with Microsoft'
+                            ? member.door
+                                ? `Signs in with ${doorNames[member.door]}`
                                 : 'Signs in at your provider'
                             : member.two_steps
                               ? 'Two-step sign-in'

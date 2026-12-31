@@ -2,7 +2,8 @@ import { Form } from '@inertiajs/react';
 
 import Entrance, { TextField, card, primary } from '../../components/auth/Entrance';
 import { Icon, type IconName } from '../../components/icons';
-import { MicrosoftButton } from '../../components/people/OwnMicrosoft';
+import { DoorButton } from '../../components/people/OwnDoor';
+import { type Door, doorNames } from '../../components/people/door';
 
 const promises: { icon: IconName; text: string }[] = [
     { icon: 'rules', text: 'One set of rules for every agent and repository' },
@@ -12,14 +13,14 @@ const promises: { icon: IconName; text: string }[] = [
 
 export default function Login({
     sso,
-    microsoft,
+    doors,
     passwords,
     fresh,
     program,
 }: {
     sso: boolean;
-    /** Whether the company's Microsoft is connected. */
-    microsoft: boolean;
+    /** The company accounts people come in with. */
+    doors: Door[];
     /** Whether anyone still gets in with a password. */
     passwords: boolean;
     fresh: boolean;
@@ -62,11 +63,15 @@ export default function Login({
             <div className={card}>
                 <h1 className="text-xl font-semibold">Log in</h1>
                 <p className="mt-1 mb-5 text-sm text-muted">Welcome back. Sign in to the console.</p>
-                {microsoft && (
+                {doors.length > 0 && (
                     <>
-                        <MicrosoftButton href="/auth/microsoft/redirect" wide>
-                            Sign in with Microsoft
-                        </MicrosoftButton>
+                        <div className="space-y-3">
+                            {doors.map((door) => (
+                                <DoorButton key={door} door={door} href={`/auth/${door}/redirect`} wide>
+                                    {`Sign in with ${doorNames[door]}`}
+                                </DoorButton>
+                            ))}
+                        </div>
                         {passwords && (
                             <p className="my-5 flex items-center gap-3 text-sm text-muted">
                                 <span aria-hidden="true" className="h-px flex-1 bg-rule" />

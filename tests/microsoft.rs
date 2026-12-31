@@ -7,7 +7,7 @@
 mod common;
 
 use app::models::{
-    Arrival, Invitation, Membership, MicrosoftSignIn, Organization, OrganizationEvent, Role, Scope, User,
+    Arrival, Door, Invitation, Membership, Organization, OrganizationEvent, Role, Scope, SignInApp, User,
 };
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::rsa::KeySize;
@@ -223,17 +223,22 @@ async fn works(app: &Application, microsoft: &Microsoft) -> laravel::Result<(Org
     Ok((organization, chief))
 }
 
+/// The app that lets people in, or is to.
+async fn kept(in_force: bool) -> laravel::Result<Option<SignInApp>> {
+    SignInApp::first_where(SignInApp::door.eq(Door::Microsoft) & SignInApp::in_force.eq(in_force)).await
+}
+
 /// The app at Microsoft that waits for `by` to agree, as their People page shows it.
 async fn waits_for(app: &Application, by: &User) -> Value {
     let page = app.get("/people").acting_as(by).await;
     page.assert_ok();
-    let asked = page.assert_inertia().prop("organizations.0.asked_app").cloned();
+    let asked = page.assert_inertia().prop("organizations.0.asked_apps.0").cloned();
     asked.unwrap_or_default()
 }
 
 /// `by` agrees to the app they read about under `stamp`.
 async fn agree(app: &Application, by: &User, asked: &Value) -> TestResponse {
-    app.post(format!("/microsoft/{}/approval", asked["id"]))
+    app.post(format!("/sign-in-apps/{}/approval", asked["id"]))
         .acting_as(by)
         .form([("stamp", asked["stamp"].as_str().unwrap_or("none"))])
         .await
@@ -274,7 +279,8 @@ async fn kinds(organization: &Organization) -> laravel::Result<Vec<String>> {
 }
 
 fn offered(login: &TestResponse, microsoft: bool) {
-    login.assert_ok().assert_inertia().equals("microsoft", microsoft);
+    let doors = if microsoft { json!(["microsoft"]) } else { json!([]) };
+    login.assert_ok().assert_inertia().equals("doors", doors);
 }
 
 #[laravel::test(app = common::app)]
@@ -290,23 +296,24 @@ async fn whoever_is_in_charge_sets_it_up_and_tries_it_first(app: Application) ->
         .assert_ok()
         .assert_inertia()
         .component("People/Microsoft")
-        .equals("setup", Value::Null)
+        .equals("way.on", Value::Null)
+        .equals("way.asked", Value::Null)
         .equals("address", "http://localhost/auth/microsoft/callback");
 
     // Their address says which company it is.
     set_up(&app, &organization, &chief, " Chief@Acme.test ", &APP.to_uppercase())
         .await
         .assert_redirect_to("/people/microsoft");
-    let setup = MicrosoftSignIn::query().first().await?.expect("it is kept");
+    let asked_for = kept(false).await?.expect("it is kept");
     assert_eq!(
         (
-            setup.tenant_id.as_str(),
-            setup.asked_client_id.as_deref(),
-            setup.domain.as_str()
+            asked_for.company.as_str(),
+            asked_for.client_id.as_str(),
+            asked_for.named.as_str()
         ),
-        (COMPANY, Some(APP), "acme.test")
+        (COMPANY, APP, "acme.test")
     );
-    assert!(setup.client_id.is_none(), "it isn't on before it was tried");
+    assert!(kept(true).await?.is_none(), "it isn't on before it was tried");
     // Nobody is offered a button that may not work.
     offered(&app.get("/login").await, false);
     app.get("/auth/microsoft/redirect").await.assert_not_found();
@@ -331,10 +338,10 @@ async fn whoever_is_in_charge_sets_it_up_and_tries_it_first(app: Application) ->
         .with_cookies_from(&back)
         .await
         .assert_inertia()
-        .equals("setup.app_id", APP)
-        .equals("setup.asked", Value::Null)
-        .equals("proven.name", ADA.name)
-        .equals("proven.email", ADA.address);
+        .equals("way.on.app_id", APP)
+        .equals("way.asked", Value::Null)
+        .equals("way.account.proven.name", ADA.name)
+        .equals("way.account.proven.email", ADA.address);
     offered(&app.get("/login").await, true);
 
     // Trying it changed nothing about how they come in themselves.
@@ -347,7 +354,7 @@ async fn whoever_is_in_charge_sets_it_up_and_tries_it_first(app: Application) ->
     assert!(Arrival::query().first().await?.is_none());
     assert_eq!(
         kinds(&organization).await?,
-        ["microsoft.set_up", "microsoft.works"],
+        ["sign_in.set_up", "sign_in.works"],
         "someone alone leaves no note of signing in"
     );
     Ok(())
@@ -372,13 +379,13 @@ async fn where_several_work_two_people_choose_the_app(app: Application) -> larav
     app.get("/auth/microsoft/redirect").await.assert_not_found();
     let page = app.get("/people/microsoft").with_cookies_from(&back).await;
     page.assert_inertia()
-        .equals("setup.app_id", Value::Null)
-        .equals("setup.asked.app_id", APP)
-        .equals("setup.asked.tried", true)
-        .equals("setup.asked.may_approve", false)
+        .equals("way.on", Value::Null)
+        .equals("way.asked.app_id", APP)
+        .equals("way.asked.tried", true)
+        .equals("way.asked.may_approve", false)
         // Who that app says someone is counts for nothing yet.
-        .equals("proven", Value::Null);
-    connect(&app, &back, "password").await.assert_not_found();
+        .equals("way.account.proven", Value::Null);
+    connect(&app, &back, "password").await.assert_session_present("problem");
 
     app.get("/dashboard")
         .acting_as(&approver)
@@ -387,7 +394,7 @@ async fn where_several_work_two_people_choose_the_app(app: Application) -> larav
         .equals("waiting.for_you.0.kind", "sign_in");
     let shown = waits_for(&app, &approver).await;
     assert_eq!(shown["app_id"], APP);
-    assert_eq!(shown["domain"], "acme.test");
+    assert_eq!(shown["named"], "acme.test");
     assert_eq!(shown["asked_by"], chief.name);
     assert_eq!(shown["may_approve"], true);
     assert!(waits_for(&app, &engineer).await.is_null());
@@ -412,12 +419,37 @@ async fn where_several_work_two_people_choose_the_app(app: Application) -> larav
     assert!(waits_for(&app, &approver).await.is_null());
     agree(&app, &approver, &shown).await.assert_session_present("problem");
     app::actions::journal::verify_organization(organization.id).await?;
-    let agreed = OrganizationEvent::first_where(OrganizationEvent::kind.eq("microsoft.works"))
+    let agreed = OrganizationEvent::first_where(OrganizationEvent::kind.eq("sign_in.works"))
         .await?
         .expect("it is written down");
     let said: Value = serde_json::from_str(&agreed.payload)?;
     assert_eq!(said["by"]["name"], chief.name);
     assert_eq!(said["approved_by"]["name"], approver.name);
+    Ok(())
+}
+
+/// Whoever asked is gone. Someone else in charge asks for the same app again.
+#[laravel::test(app = common::app)]
+async fn someone_else_in_charge_asks_again(app: Application) -> laravel::Result<()> {
+    let microsoft = Microsoft::new();
+    let (organization, chief) = acme().await?;
+    let approver = member(&organization, Role::RuleApprover).await?;
+    let next = member(&organization, Role::ChiefEngineer).await?;
+    set_up(&app, &organization, &chief, "acme.test", APP).await;
+    microsoft.proves(&app, &chief, &ADA).await;
+    Membership::query()
+        .filter(Membership::user_id.eq(chief.id))
+        .delete()
+        .await?;
+    assert_eq!(waits_for(&app, &approver).await["may_approve"], false);
+
+    set_up(&app, &organization, &next, "acme.test", APP).await;
+    assert!(waits_for(&app, &approver).await.is_null(), "they haven't tried it");
+    microsoft.proves(&app, &next, &ADA).await;
+    let shown = waits_for(&app, &approver).await;
+    assert_eq!(shown["asked_by"], next.name);
+    agree(&app, &approver, &shown).await.assert_session_present("status");
+    assert_eq!(app_in_force(&app).await, APP);
     Ok(())
 }
 
@@ -448,16 +480,16 @@ async fn the_button_keeps_its_app_until_another_one_holds(app: Application) -> l
         .acting_as(&chief)
         .await
         .assert_inertia()
-        .equals("setup.app_id", OTHER_APP)
-        .equals("setup.asked.app_id", APP);
+        .equals("way.on.app_id", OTHER_APP)
+        .equals("way.asked.app_id", APP);
 
     let asked = waits_for(&app, &approver).await;
     assert_eq!(asked["instead_of"], OTHER_APP);
-    app.delete(format!("/microsoft/{}/approval", asked["id"]))
+    app.delete(format!("/sign-in-apps/{}/approval", asked["id"]))
         .acting_as(&member(&organization, Role::Engineer).await?)
         .await
         .assert_forbidden();
-    app.delete(format!("/microsoft/{}/approval", asked["id"]))
+    app.delete(format!("/sign-in-apps/{}/approval", asked["id"]))
         .acting_as(&approver)
         .await
         .assert_redirect();
@@ -476,15 +508,17 @@ async fn the_button_keeps_its_app_until_another_one_holds(app: Application) -> l
     assert!(User::find_or_fail(chief.id).await?.provider.is_none());
 
     // Turned down before one ever held, nothing is left.
-    let setup = MicrosoftSignIn::query().first().await?.unwrap();
-    app.delete(format!("/microsoft/{}", setup.id)).acting_as(&chief).await;
+    let in_force = kept(true).await?.unwrap();
+    app.delete(format!("/sign-in-apps/{}", in_force.id))
+        .acting_as(&chief)
+        .await;
     set_up(&app, &organization, &chief, "acme.test", APP).await;
-    let setup = MicrosoftSignIn::query().first().await?.unwrap();
-    app.delete(format!("/microsoft/{}/approval", setup.id))
+    let asked_for = kept(false).await?.unwrap();
+    app.delete(format!("/sign-in-apps/{}/approval", asked_for.id))
         .acting_as(&chief)
         .await
         .assert_redirect();
-    assert!(MicrosoftSignIn::query().first().await?.is_none());
+    assert!(SignInApp::query().first().await?.is_none());
     Ok(())
 }
 
@@ -500,7 +534,7 @@ async fn a_company_microsoft_doesnt_know_is_said_at_once(app: Application) -> la
     set_up(&app, &organization, &chief, "acme.test", "Tollgate")
         .await
         .assert_invalid(&["app_id"]);
-    assert!(MicrosoftSignIn::query().first().await?.is_none());
+    assert!(SignInApp::query().first().await?.is_none());
 
     let engineer = member(&organization, Role::Engineer).await?;
     set_up(&app, &organization, &engineer, "acme.test", APP)
@@ -809,7 +843,7 @@ async fn an_answer_works_once_and_only_where_it_was_asked_for(app: Application) 
     app.get(post().await)
         .acting_as(&chief)
         .await
-        .assert_session_missing("microsoft_proven");
+        .assert_session_missing("door_proven");
 
     let page = post().await;
     let arrived = app.get(&page).with_cookies_from(&begun).await;
@@ -998,8 +1032,10 @@ async fn an_account_of_another_organization_gets_no_role_here(app: Application) 
     microsoft.guest(&app, &GRACE).await;
     give(&app, &chief, arrival(&GRACE).await?.id, "engineer").await;
     let grace = GRACE.account().await?.unwrap();
-    let setup = MicrosoftSignIn::query().first().await?.unwrap();
-    app.delete(format!("/microsoft/{}", setup.id)).acting_as(&chief).await;
+    let setup = kept(true).await?.unwrap();
+    app.delete(format!("/sign-in-apps/{}", setup.id))
+        .acting_as(&chief)
+        .await;
 
     // Another organization here sets up the same company.
     let second = Organization::factory().create().await?;
@@ -1045,18 +1081,18 @@ async fn it_is_turned_off_without_locking_anyone_in_charge_out(app: Application)
     let back = microsoft.proves(&app, &chief, &ADA).await;
     let connected = connect(&app, &back, "password").await;
     connected.assert_session_has("status", "From now on you sign in with Microsoft, as ada@acme.test.");
-    let setup = MicrosoftSignIn::query().first().await?.unwrap();
-    app.delete(format!("/microsoft/{}", setup.id))
+    let setup = kept(true).await?.unwrap();
+    app.delete(format!("/sign-in-apps/{}", setup.id))
         .acting_as(&member(&organization, Role::Engineer).await?)
         .await
         .assert_forbidden();
 
     // Their old password counts again once Microsoft is off, so they stay in charge.
-    app.delete(format!("/microsoft/{}", setup.id))
+    app.delete(format!("/sign-in-apps/{}", setup.id))
         .with_cookies_from(&connected)
         .await
         .assert_redirect_to("/people/microsoft");
-    assert!(MicrosoftSignIn::query().first().await?.is_none());
+    assert!(SignInApp::query().first().await?.is_none());
     offered(&app.get("/login").await, false);
     app.get("/auth/microsoft/redirect").await.assert_not_found();
     app.post("/login")
@@ -1084,12 +1120,12 @@ async fn it_is_turned_off_without_locking_anyone_in_charge_out(app: Application)
         password: None::<laravel::hash::PasswordHash>,
     })
     .await?;
-    let setup = MicrosoftSignIn::query().first().await?.unwrap();
-    app.delete(format!("/microsoft/{}", setup.id))
+    let setup = kept(true).await?.unwrap();
+    app.delete(format!("/sign-in-apps/{}", setup.id))
         .acting_as(&User::find_or_fail(chief.id).await?)
         .await
         .assert_session_present("problem");
-    assert!(MicrosoftSignIn::query().first().await?.is_some());
+    assert!(SignInApp::query().first().await?.is_some());
     Ok(())
 }
 
@@ -1130,7 +1166,7 @@ async fn what_microsoft_refuses_is_said_in_plain_words(app: Application) -> lara
     assert!(!said.contains("<b>") && !said.contains("AADSTS65004:"), "{said}");
     let said = refused("something_new", "AADSTS99999: Nobody knows.").await;
     assert!(said.contains("AADSTS99999") && !said.contains("Nobody knows"), "{said}");
-    assert!(MicrosoftSignIn::query().first().await?.unwrap().client_id.is_none());
+    assert!(kept(true).await?.is_none());
     drop(microsoft);
     Ok(())
 }
@@ -1171,7 +1207,7 @@ async fn a_guest_of_the_company_is_shown_as_one(app: Application) -> laravel::Re
         .acting_as(&chief)
         .await
         .assert_inertia()
-        .equals("organizations.0.microsoft", "on")
+        .equals("organizations.0.doors.microsoft", "on")
         .equals("organizations.0.arrivals.0.guest", true)
         .equals("organizations.0.arrivals.0.name", "YourChief");
     // They aren't told who is in charge of a company that isn't theirs.
@@ -1198,7 +1234,7 @@ async fn a_guest_of_the_company_is_shown_as_one(app: Application) -> laravel::Re
 async fn whoever_microsoft_vouches_for_joins_no_other_organization(app: Application) -> laravel::Result<()> {
     let microsoft = Microsoft::new();
     let (organization, chief) = works(&app, &microsoft).await?;
-    let setup = MicrosoftSignIn::query().first().await?.expect("it is on");
+    let setup = kept(true).await?.expect("it is on");
     let engineer = member(&organization, Role::Engineer).await?;
     let elsewhere = Organization::factory().create().await?;
     let other_chief = member(&elsewhere, Role::ChiefEngineer).await?;
@@ -1223,7 +1259,7 @@ async fn whoever_microsoft_vouches_for_joins_no_other_organization(app: Applicat
     assert!(Membership::role_of(elsewhere.id, engineer.id).await?.is_none());
 
     // The same link opens for them once Microsoft no longer does.
-    app.delete(format!("/microsoft/{}", setup.id))
+    app.delete(format!("/sign-in-apps/{}", setup.id))
         .acting_as(&chief)
         .await
         .assert_redirect();
@@ -1257,11 +1293,13 @@ async fn an_identity_provider_in_the_settings_comes_first(app: Application) -> l
         .await
         .assert_invalid(&["company"]);
     // One that was set up before stands still while the other is on.
-    create!(MicrosoftSignIn {
+    create!(SignInApp {
         organization_id: organization.id,
-        tenant_id: COMPANY,
-        domain: "acme.test",
+        door: Door::Microsoft,
+        company: COMPANY,
+        named: "acme.test",
         client_id: APP,
+        in_force: true,
     })
     .await?;
     offered(&app.get("/login").await, false);

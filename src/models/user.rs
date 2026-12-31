@@ -5,8 +5,8 @@ use laravel::hash::PasswordHash;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 
-use crate::actions::microsoft;
 use crate::config::sso::Sso;
+use crate::models::Door;
 
 #[model]
 #[derive(Authenticatable)]
@@ -20,7 +20,7 @@ pub struct User {
     #[serde(skip)]
     pub remember_token: Option<RememberToken>,
     /// Set for people who sign in elsewhere: through the identity provider in the settings, or
-    /// with their work account at Microsoft.
+    /// with their account at the company's Microsoft or GitHub.
     #[serde(skip)]
     pub provider: Option<String>,
     #[serde(skip)]
@@ -46,14 +46,16 @@ pub struct User {
 
 impl User {
     /// Whether someone else says that they still belong here: the identity provider while that
-    /// is on, or Microsoft. The latter holds even while it is turned off, so nobody who has no
-    /// other way in stays in by that.
+    /// is on, or the company's Microsoft or GitHub. The latter two hold even while they are turned
+    /// off, so nobody who has no other way in stays in by that.
     pub fn vouched_for(&self) -> bool {
-        self.by_microsoft() || (self.provider.is_some() && laravel::config().section::<Sso>().enabled())
+        self.door().is_some() || (self.provider.is_some() && laravel::config().section::<Sso>().enabled())
     }
 
-    pub fn by_microsoft(&self) -> bool {
-        self.provider.as_deref() == Some(microsoft::PROVIDER)
+    /// The company's own service they sign in at, if they do.
+    pub fn door(&self) -> Option<Door> {
+        let provider = self.provider.as_deref()?;
+        Door::ALL.into_iter().find(|door| door.key() == provider)
     }
 }
 

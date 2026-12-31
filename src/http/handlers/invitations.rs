@@ -2,7 +2,7 @@ use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde_json::json;
 
-use crate::actions::microsoft;
+use crate::actions::doors;
 use crate::actions::people::{self, Asked, Who};
 use crate::http::handlers::people as page;
 use crate::models::{Arrival, Invitation, InvitationPolicy, Membership, Organization, OrganizationPolicy, Role, User};
@@ -30,8 +30,12 @@ pub async fn store(
     {
         invalid!(email => format!("{} belongs to {} already.", known.name, organization.name));
     }
-    if !microsoft::gives_passwords().await? {
-        invalid!(email => "Nobody new gets a password here. Ask them to sign in with Microsoft, then give them a role.");
+    if !doors::gives_passwords().await? {
+        let ways = match doors::names().await?.as_str() {
+            "" => "through your identity provider".to_string(),
+            names => format!("with {names}, then give them a role"),
+        };
+        invalid!(email => format!("Nobody new gets a password here. Ask them to sign in {ways}."));
     }
     Ok(
         match people::invite(&organization, &form.email, form.role, Who::Person(&user)).await? {

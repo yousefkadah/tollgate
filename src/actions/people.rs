@@ -14,13 +14,13 @@ use serde_json::{Value, json};
 use tollgate_core::hash::{Digest, sha256};
 use tollgate_core::people::{self, INVITATION_DAYS, Need, Refusal, Say, Tried};
 
-use crate::actions::microsoft;
+use crate::actions::doors;
 use crate::actions::notifications::app_url;
 use crate::actions::{journal, tokens};
 use crate::models::{
     Arrival, Invitation, InvitationState, Membership, Organization, Project, ProjectPerson, Role, User,
 };
-use crate::support::artifacts::digest;
+use crate::support::{artifacts::digest, heap};
 
 /// What came of asking for a role for someone.
 pub enum Asked {
@@ -299,7 +299,7 @@ pub enum Joins<'a> {
 /// meanwhile.
 pub async fn join(secret: &str, who: Joins<'_>, code: &str) -> laravel::Result<Entered<(User, Organization)>> {
     match who {
-        // Connecting their account to Microsoft meanwhile would bring it into this organization.
+        // Connecting their account to another service meanwhile would bring that into this one.
         Joins::Has(user) => alone_with(user.id, async || let_join(secret, who, code).await).await,
         Joins::New { .. } => let_join(secret, who, code).await,
     }
@@ -316,7 +316,7 @@ async fn let_join(secret: &str, who: Joins<'_>, code: &str) -> laravel::Result<E
         let organization = Organization::find_or_fail(invitation.organization_id).await?;
         // Switched on since: people come in there now.
         let account = matches!(who, Joins::New { .. });
-        if organization.people().await?.single_sign_on || (account && !microsoft::gives_passwords().await?) {
+        if organization.people().await?.single_sign_on || (account && !doors::gives_passwords().await?) {
             return Ok(Entered::Gone);
         }
         let known = User::first_where(User::email.eq(&invitation.email)).await?;
@@ -685,19 +685,20 @@ pub(super) async fn alone_with<T: Send>(
 ) -> laravel::Result<T> {
     cache::lock(&format!("person:{user_id}"), 1.minutes())?
         .block(10.seconds())
-        .get(async || work().await)
+        .get(async || heap(|| work()).await)
         .await
 }
 
 /// Two people changing who belongs at the same moment could leave nobody in charge, so
-/// these go one after the other, each all or nothing.
+/// these go one after the other, each all or nothing. The work is on the heap: around it are a
+/// lock and a transaction, and sometimes a second lock, which is a lot for a thread's stack.
 pub(super) async fn one_at_a_time<T: Send>(
     organization_id: u64,
     work: impl AsyncFnOnce() -> laravel::Result<T> + Send,
 ) -> laravel::Result<T> {
     cache::lock(&format!("people:{organization_id}"), 1.minutes())?
         .block(10.seconds())
-        .get(async || db::transaction(async |_tx| work().await).await)
+        .get(async || db::transaction(async |_tx| heap(|| work()).await).await)
         .await
 }
 

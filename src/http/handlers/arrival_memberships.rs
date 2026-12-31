@@ -12,7 +12,8 @@ pub struct GiveRole {
     role: Role,
 }
 
-/// Gives someone who came from Microsoft their first role, or asks a second person to agree.
+/// Gives someone who signed in at Microsoft or GitHub their first role, or asks a second person to
+/// agree.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     arrival: Arrival,

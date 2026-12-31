@@ -1,35 +1,13 @@
 import { Link } from '@inertiajs/react';
 import { type FormEvent, type ReactNode, useId, useState } from 'react';
 
-import { send, words } from '../api';
+import { words } from '../api';
 import { Icon } from '../icons';
-import { leaving } from '../leaving';
 import { Logo } from '../logos';
+import { makeApp } from './manifest';
 import { type GithubSetup, https } from './services';
 
 const GITHUB = 'https://github.com';
-
-/** Takes the person to GitHub, with everything the app needs filled in there. */
-async function allow(organization: number, given: { owner?: string; server?: string }) {
-    const answer = await send(
-        'POST',
-        `/organizations/${organization}/github-app`,
-        'Tollgate could not start this. Try again.',
-        given,
-    );
-    // GitHub takes the app's description only as a form a browser posts.
-    const form = document.createElement('form');
-    form.method = 'post';
-    form.action = String(answer.url);
-    const manifest = document.createElement('input');
-    manifest.type = 'hidden';
-    manifest.name = 'manifest';
-    manifest.value = String(answer.manifest);
-    form.append(manifest);
-    document.body.append(form);
-    await leaving(() => form.submit());
-    form.remove();
-}
 
 const steps = [
     { title: 'Create the app', note: 'On GitHub, press Create GitHub App. Everything is filled in.' },
@@ -115,7 +93,7 @@ export function Connect({
         setBusy(true);
         setError(null);
         try {
-            await allow(organization, {
+            await makeApp(`/organizations/${organization}/github-app`, {
                 owner: team ? owner.trim() : undefined,
                 server: own ? server.trim() : undefined,
             });
