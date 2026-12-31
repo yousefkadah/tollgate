@@ -1141,7 +1141,7 @@ The owner wanted a report about a page before any change to it, with their own C
 - [x] The report stands high on the run's page, and the road leads to it
 - [x] **Start from** is filled in with the project's branch
 - [x] An open page loads itself again after an update, and asks first if something was typed there
-- [ ] Tried with the real Claude Code
+- [x] Tried with the real Claude Code
 - [ ] A message when a report is ready
 - [ ] One press makes a task of something a report found
 - [ ] A release with V48
@@ -1153,6 +1153,19 @@ Acceptance tests:
 - [x] The rules must allow it as for any run on one's own computer (`crates/tollgate-core/tests/own_computer.rs`, `tests/own_computer.rs`)
 - [x] The form names the branch of the project that is chosen (`resources/js/components/task/StartRun.test.tsx`)
 - [x] A page loads a new version once, never over what someone typed, and never without an end (`resources/js/components/newVersion.test.ts`)
+
+### V49 Nobody waits at Start run
+
+The first real run on a big project stood at its button for 26 seconds and looked stuck (0132).
+
+- [x] The page opens after a few seconds, and the code is fetched beside it
+- [x] It says that Claude Code begins by itself once the code is there
+- [ ] The code of a project is kept between runs, so that only what is new is fetched
+- [ ] A release with V49
+
+Acceptance tests:
+
+- [x] The page answers before the code is there, and Claude Code comes to it by itself (`tests/start_claude.rs`)
 
 ## Open questions
 

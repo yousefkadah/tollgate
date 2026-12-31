@@ -441,7 +441,8 @@ pub async fn start(run: &AgentRun, user: &User, asked: Asked) -> laravel::Result
             return Ok(Err(format!("Tollgate couldn’t start its program{program}: {error}.")));
         }
     };
-    let begun = has_begun(&mut program, session.id).await;
+    let sealed = AgentRun::find_or_fail(run.id).await?.seal_hash.is_some();
+    let begun = has_begun(&mut program, session.id, sealed).await;
     apart::look_after(program);
     begun
 }
@@ -459,9 +460,18 @@ pub async fn go_on(run: &AgentRun, before: u64, user: &User) -> laravel::Result<
     start(&run, user, Asked::default()).await.map(Some)
 }
 
-/// Waits a moment until `program` begins with the session `id`. It takes longer where the source
-/// of the run isn't sealed yet, and nobody waits for that.
-async fn has_begun(program: &mut Child, id: u64) -> laravel::Result<Result<(), String>> {
+/// What to say of the Claude Code that was just started for the run `run_id`.
+pub async fn begun(run_id: u64) -> laravel::Result<&'static str> {
+    Ok(match AgentRun::find_or_fail(run_id).await?.seal_hash {
+        Some(_) => "Claude Code is at work.",
+        None => "Claude Code begins by itself as soon as Tollgate has the code.",
+    })
+}
+
+/// Waits a moment until `program` begins with the session `id`. Where the source of the run isn't
+/// sealed yet, it is enough that the program doesn't end at once.
+async fn has_begun(program: &mut Child, id: u64, sealed: bool) -> laravel::Result<Result<(), String>> {
+    let patience = if sealed { PATIENCE } else { Duration::from_secs(1) };
     let asked = Instant::now();
     loop {
         let ended = program.try_wait()?.is_some();
@@ -475,7 +485,7 @@ async fn has_begun(program: &mut Child, id: u64) -> laravel::Result<Result<(), S
                     apart::log_path().display()
                 )));
             }
-            Some(_) if asked.elapsed() > PATIENCE => return Ok(Ok(())),
+            Some(_) if asked.elapsed() > patience => return Ok(Ok(())),
             Some(_) => task::sleep(Duration::from_millis(50)).await,
         }
     }

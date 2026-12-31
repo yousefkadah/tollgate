@@ -198,7 +198,7 @@ async fn look(mut run: AgentRun) -> laravel::Result<Option<bool>> {
         }),
     )
     .await?;
-    Box::pin(runs::launch_beside(next.0, next.1)).await?;
+    Box::pin(runs::launch_beside(next.0, next.1, runs::AT_ONCE)).await?;
     Ok(Some(true))
 }
 

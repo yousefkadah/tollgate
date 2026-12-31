@@ -2309,6 +2309,28 @@ We decided against:
 
 No dependency was added, and the database is unchanged.
 
-**Trade-offs:** it reads code and never sees the page as a visitor does. Nobody gets a message when a report is ready. It was tried with a stand-in for Claude Code.
+**Trade-offs:** it reads code and never sees the page as a visitor does. Nobody gets a message when a report is ready. The real Claude Code did its first such run on the same day: a report of 14 mistakes in under four minutes, each with its file and line. Seven of them were looked up in the code, and all seven are there.
 
 See THREAT-MODEL.md, T33.
+
+## 0132 Nobody waits at the button until the code is there
+
+**Decided:** December 2026.
+
+**Start run** stood for 26 seconds on a project with 34,000 files, and looked stuck. The page waited up to 20 seconds until the source of a run for one's own computer was sealed, and then 6 more for Claude Code to begin, which it can't before that. On a slower line the page would have given up on its answer after 30.
+
+**It waits two seconds for the source.** That of a small project is sealed by then, and its page opens with Claude Code at work, as before. What takes longer goes on beside the page. It is the same for a change that is sent back and for a study.
+
+**It then waits one second for the program,** if there is no source yet. That is enough to see one that ends at once, and to say so. The program itself waits for the source and begins by itself.
+
+**The page says which of the two it is:** "Claude Code is at work" or "Claude Code begins by itself as soon as Tollgate has the code".
+
+**An attempt that the rules start after failed checks still waits 20 seconds.** No page waits for that one, and the terminal that handed the last attempt over offers the next.
+
+We decided against:
+
+- **Waiting for nothing at all.** The page of a small project would open on a run that has no source for a moment, and a command in a terminal would find none waiting.
+
+No dependency was added, and the database is unchanged.
+
+**Trade-offs:** fetching the code of a big project still takes its minute, and each run fetches it again.

@@ -225,7 +225,7 @@ pub async fn submit_beside(
     follows: Option<u64>,
 ) -> laravel::Result<AgentRun> {
     let (run, on_workers) = record(project, requester, new, None, follows, &[]).await?;
-    launch_beside(run.clone(), on_workers).await?;
+    launch_beside(run.clone(), on_workers, AT_ONCE).await?;
     Ok(run)
 }
 
@@ -703,6 +703,11 @@ pub(crate) async fn launch(mut run: AgentRun, on_workers: bool) -> laravel::Resu
     Ok(run)
 }
 
+/// How long whoever starts a run for a person's own computer waits until its source is there. That
+/// of a small project is by then. A big one takes a minute to fetch, and nobody watches a button
+/// for that long.
+pub(crate) const AT_ONCE: Duration = Duration::from_secs(2);
+
 /// Carries `work` to its end, and waits for that no longer than `patience`: the `sync` queue runs
 /// a workflow right where it is started or goes on, and a page gives up on its answer after 30
 /// seconds. Work that takes longer is finished beside whatever asked for it.
@@ -723,16 +728,16 @@ async fn beside(
 /// Starts a recorded run from a page, a timer or inside another run's workflow. The `sync` queue
 /// runs a workflow right where it is started, and a run takes as long as its agent does, so
 /// there it starts beside whatever asked for it: a page that is closed takes its request along.
-/// One that waits for its person's own computer is ready as soon as its source is sealed, so that
-/// is waited for a while: the terminal that handed the last attempt over offers it next.
-pub(crate) async fn launch_beside(run: AgentRun, on_workers: bool) -> laravel::Result<()> {
+/// One that waits for its person's own computer is ready as soon as its source is sealed, and that
+/// is waited for as long as `patience`.
+pub(crate) async fn launch_beside(run: AgentRun, on_workers: bool, patience: Duration) -> laravel::Result<()> {
     if laravel::config().queue.default != "sync" {
         return launch(run, on_workers).await.map(drop);
     }
     let own_computer = run.on_own_computer();
     let start = async move { launch(run, on_workers).await.map(drop) };
     if own_computer {
-        return beside(start, Duration::from_secs(20)).await;
+        return beside(start, patience).await;
     }
     task::background(start)
 }
@@ -1738,7 +1743,9 @@ pub async fn retry(run_id: u64) -> laravel::Result<()> {
                     json!({ "next": next.id, "attempt": next.attempt, "report": run.report_hash }),
                 )
                 .await?;
-                return Box::pin(launch_beside(next, on_workers)).await;
+                // The terminal that handed the last attempt over offers this one next.
+                let patience = Duration::from_secs(20);
+                return Box::pin(launch_beside(next, on_workers, patience)).await;
             }
             Err(error) => Some(error.to_string()),
         },
@@ -2488,7 +2495,7 @@ pub async fn send_back(run: &AgentRun, by: &User, notes: &str) -> laravel::Resul
     .await?;
     end(&mut run, RunStatus::SentBack, "").await?;
     workflow::resume(token, Decision { approval_id: None }).await?;
-    launch_beside(next.clone(), on_workers).await?;
+    launch_beside(next.clone(), on_workers, AT_ONCE).await?;
     Ok(next)
 }
 

@@ -40,10 +40,11 @@ pub async fn store(
 /// Has Claude Code go on with `run` where `user` last started it from the page of the run
 /// `before`, and says after `status` how that went.
 pub(super) async fn go_on(status: String, run: AgentRun, before: u64, user: User) -> laravel::Result<String> {
+    let id = run.id;
     let gone_on = stages::carry_out(async move { claude_sessions::go_on(&run, before, &user).await });
     Ok(match gone_on.await? {
         None => status,
-        Some(Ok(())) => format!("{status} Claude Code is at work."),
+        Some(Ok(())) => format!("{status} {}", claude_sessions::begun(id).await?),
         Some(Err(why)) => format!("{status} Claude Code didn’t start: {why}"),
     })
 }
