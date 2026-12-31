@@ -1,6 +1,7 @@
 import { Form, Head, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
+import { NewPassword, TextField } from '../../components/auth/Entrance';
 import { Icon, type IconName } from '../../components/icons';
 import { Logo } from '../../components/logos';
 import { Switch } from '../../components/rules/fields';
@@ -10,29 +11,6 @@ const steps: { icon: IconName; label: string; note: string }[] = [
     { icon: 'folder', label: 'Your first project', note: 'Pick a folder. Tollgate suggests its checks and rules.' },
     { icon: 'runs', label: 'Your first run', note: 'Give an agent a task, then approve the exact change.' },
 ];
-
-const input = 'w-full rounded-lg border border-rule px-3 py-2 focus:border-sign';
-
-function TextField({
-    name,
-    label,
-    error,
-    ...rest
-}: {
-    name: string;
-    label: string;
-    error?: string;
-} & React.InputHTMLAttributes<HTMLInputElement>) {
-    return (
-        <div>
-            <label htmlFor={name} className="mb-1 block text-sm font-medium">
-                {label}
-            </label>
-            <input id={name} name={name} required className={input} {...rest} />
-            {error && <p className="mt-1 text-sm text-stop">{error}</p>}
-        </div>
-    );
-}
 
 /** The first person's form, reached only by the link `tollgate:setup` prints. */
 export default function Setup() {
@@ -101,23 +79,7 @@ export default function Setup() {
                                     autoComplete="username"
                                     error={errors.email}
                                 />
-                                <div className="grid gap-4 sm:grid-cols-2">
-                                    <TextField
-                                        name="password"
-                                        label="Password"
-                                        type="password"
-                                        autoComplete="new-password"
-                                        minLength={8}
-                                        error={errors.password}
-                                    />
-                                    <TextField
-                                        name="password_confirmation"
-                                        label="The same again"
-                                        type="password"
-                                        autoComplete="new-password"
-                                        minLength={8}
-                                    />
-                                </div>
+                                <NewPassword error={errors.password} />
                                 <TextField
                                     name="organization"
                                     label="A name for your projects"

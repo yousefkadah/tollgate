@@ -1,7 +1,8 @@
 import { Head, usePage } from '@inertiajs/react';
-import type { ReactNode } from 'react';
+import { type InputHTMLAttributes, type ReactNode, useEffect, useRef, useState } from 'react';
 
 import type { SharedProps } from '../../types';
+import { Icon } from '../icons';
 
 function Mark({ back }: { back: string }) {
     return (
@@ -60,6 +61,44 @@ export const card = 'rounded-xl border border-rule bg-white p-6 shadow-sm';
 export const primary =
     'flex w-full items-center justify-center gap-2 rounded-lg bg-sign px-4 py-2.5 font-medium text-white shadow-sm hover:bg-sign-deep disabled:opacity-60';
 
+const box = 'w-full scroll-my-24 rounded-lg border border-rule py-2 focus:border-sign';
+
+/** A password, with an eye that shows what was typed until it is pressed again or sent. */
+function Password({ id, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
+    const input = useRef<HTMLInputElement>(null);
+    const [shown, setShown] = useState(false);
+    useEffect(() => {
+        const form = input.current?.form;
+        const hide = () => setShown(false);
+        form?.addEventListener('submit', hide);
+        return () => form?.removeEventListener('submit', hide);
+    }, []);
+    return (
+        <div className="relative">
+            <input
+                ref={input}
+                id={id}
+                className={`${box} pr-11 pl-3 [&::-ms-reveal]:hidden`}
+                {...rest}
+                type={shown ? 'text' : 'password'}
+                // Some browsers send a text away to look for mistakes in it.
+                spellCheck={false}
+                autoCapitalize="none"
+                autoCorrect="off"
+            />
+            <button
+                type="button"
+                aria-label={shown ? 'Hide password' : 'Show password'}
+                aria-controls={id}
+                onClick={() => setShown(!shown)}
+                className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-r-lg text-muted hover:text-sign"
+            >
+                <Icon name={shown ? 'eyeOff' : 'eye'} className="size-5" />
+            </button>
+        </div>
+    );
+}
+
 export function TextField({
     name,
     label,
@@ -70,21 +109,21 @@ export function TextField({
     name: string;
     label: string;
     error?: string;
-} & React.InputHTMLAttributes<HTMLInputElement>) {
+} & InputHTMLAttributes<HTMLInputElement>) {
+    const input = {
+        id,
+        name,
+        required: true,
+        'aria-invalid': error ? true : undefined,
+        'aria-describedby': error ? `${id}-error` : undefined,
+        ...rest,
+    };
     return (
         <div>
             <label htmlFor={id} className="mb-1 block text-sm font-medium">
                 {label}
             </label>
-            <input
-                id={id}
-                name={name}
-                required
-                aria-invalid={error ? true : undefined}
-                aria-describedby={error ? `${id}-error` : undefined}
-                className="w-full scroll-my-24 rounded-lg border border-rule px-3 py-2 focus:border-sign"
-                {...rest}
-            />
+            {rest.type === 'password' ? <Password {...input} /> : <input className={`${box} px-3`} {...input} />}
             {error && (
                 <p id={`${id}-error`} className="mt-1 text-sm text-stop">
                     {error}

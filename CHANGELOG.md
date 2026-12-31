@@ -12,6 +12,10 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - **Tollgate only reads there.** It uses the requests that only fetch something, or the tools that say they only read, and only those whose names say that they list or show tickets. From an API it asks for the permissions to list and read tasks alone. It sees what the person who connected it sees.
 - It was tried with a made-up system only. Nobody has connected a real one yet.
 
+**Signing in**
+
+- **An eye shows the password you typed,** wherever Tollgate asks for one. It is hidden again when you press the eye or send the form.
+
 **Fixed**
 
 - **A connection isn't lost any more when you leave the page at the wrong moment.** Many services give Tollgate a new key every few hours and end the old one. If you closed the page or pressed something else right then, the new key could get lost, and you had to connect the service again. The same went for a ChatGPT sign-in.
