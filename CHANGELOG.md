@@ -29,6 +29,7 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 **Signing in**
 
 - **Your team can sign in with their work account at Microsoft,** the one they use for Outlook and Teams. A chief engineer sets it up under **People**: the page says what to press at Microsoft and gives each value to copy, and there is no secret. Where several people work, a second one agrees to it. Someone new sees nothing until you give them a role. Whoever's account is closed at Microsoft is out within 12 hours. [The guide](docs/GUIDE.md#sign-in-with-microsoft) has it in full. For more than your own computer, Tollgate has to run on a server with `https`. It was tried with a stand-in for Microsoft, and with no real company yet.
+- **The foot of the menu is smaller.** Your accounts, Your sign-in and Log out are behind the three dots beside your name, and the setup's progress stands right above it. More of the menu shows at once.
 - **An eye shows the password you typed,** wherever Tollgate asks for one. It is hidden again when you press the eye or send the form.
 
 **Fixed**

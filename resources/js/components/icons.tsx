@@ -149,6 +149,13 @@ const shapes = {
             <path d="M12 5v14" />
         </>
     ),
+    more: (
+        <>
+            <circle cx="12" cy="12" r="1" />
+            <circle cx="12" cy="5" r="1" />
+            <circle cx="12" cy="19" r="1" />
+        </>
+    ),
     logout: (
         <>
             <path d="m16 17 5-5-5-5" />

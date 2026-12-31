@@ -548,7 +548,7 @@ A project's name, branch and image can be changed on the Projects page, and a pr
 - **Invite someone** on the **People** page, change what they may do or remove them. A picture shows what each role may do.
 - **A say needs two.** Once you aren't alone, someone who gets a say in approvals or rules needs a second person's OK. You send them the link, and the second person gives them a code, so nobody can make up a colleague. With single sign-on, your identity provider does all of this. With Microsoft it says who someone is, and you give the role.
 - **Who sees which project.** A project is open to everyone in the organization, until you choose the people it is for. For anyone else it isn't there.
-- **Signing in.** Turn on a second step under **Your sign-in**. API tokens are there too: each ends on a date, and you can cancel it at any time.
+- **Signing in.** The three dots beside your name, at the foot of the menu, open **Your sign-in**, **Your accounts** and **Log out**. Turn on a second step under **Your sign-in**. API tokens are there too: each ends on a date, and you can cancel it at any time.
 - **Who did what.** The **Activity** page tells it in plain words: who approved, who changed a rule and what it was before, who let whom in.
 - **Backups.** One file a day, checked and shown on the **Exports** page. `./tollgate tollgate:restore` puts one back into an empty Tollgate ([SERVER.md](SERVER.md#backups)).
 
