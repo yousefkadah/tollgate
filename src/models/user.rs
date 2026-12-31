@@ -5,6 +5,7 @@ use laravel::hash::PasswordHash;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 
+use crate::actions::microsoft;
 use crate::config::sso::Sso;
 
 #[model]
@@ -18,7 +19,8 @@ pub struct User {
     pub password: Option<PasswordHash>,
     #[serde(skip)]
     pub remember_token: Option<RememberToken>,
-    /// Set for people who signed in through single sign-on.
+    /// Set for people who sign in elsewhere: through the identity provider in the settings, or
+    /// with their work account at Microsoft.
     #[serde(skip)]
     pub provider: Option<String>,
     #[serde(skip)]
@@ -43,9 +45,15 @@ pub struct User {
 }
 
 impl User {
-    /// Whether they come in through the identity provider while that is on.
+    /// Whether someone else says that they still belong here: the identity provider while that
+    /// is on, or Microsoft. The latter holds even while it is turned off, so nobody who has no
+    /// other way in stays in by that.
     pub fn vouched_for(&self) -> bool {
-        self.provider.is_some() && laravel::config().section::<Sso>().enabled()
+        self.by_microsoft() || (self.provider.is_some() && laravel::config().section::<Sso>().enabled())
+    }
+
+    pub fn by_microsoft(&self) -> bool {
+        self.provider.as_deref() == Some(microsoft::PROVIDER)
     }
 }
 

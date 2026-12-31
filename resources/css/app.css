@@ -77,6 +77,10 @@
         animation: step-in 0.35s ease-out;
     }
 
+    .work-road-car {
+        animation: work-road-drive 1.5s cubic-bezier(0.35, 0.1, 0.3, 1);
+    }
+
     .map-arm {
         transition: transform 0.8s cubic-bezier(0.3, 1.4, 0.5, 1);
     }
@@ -112,6 +116,12 @@
 @keyframes map-pin {
     50% {
         transform: translateY(-8px);
+    }
+}
+
+@keyframes work-road-drive {
+    from {
+        transform: translateX(var(--from));
     }
 }
 

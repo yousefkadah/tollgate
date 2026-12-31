@@ -546,8 +546,30 @@ A project's name, branch and image can be changed on the Projects page, and a pr
 ## People
 
 - **Invite someone** on the **People** page, change what they may do or remove them. A picture shows what each role may do.
-- **A say needs two.** Once you aren't alone, someone who gets a say in approvals or rules needs a second person's OK. You send them the link, and the second person gives them a code, so nobody can make up a colleague. With single sign-on, your identity provider does all of this.
+- **A say needs two.** Once you aren't alone, someone who gets a say in approvals or rules needs a second person's OK. You send them the link, and the second person gives them a code, so nobody can make up a colleague. With single sign-on, your identity provider does all of this. With Microsoft it says who someone is, and you give the role.
 - **Who sees which project.** A project is open to everyone in the organization, until you choose the people it is for. For anyone else it isn't there.
 - **Signing in.** Turn on a second step under **Your sign-in**. API tokens are there too: each ends on a date, and you can cancel it at any time.
 - **Who did what.** The **Activity** page tells it in plain words: who approved, who changed a rule and what it was before, who let whom in.
 - **Backups.** One file a day, checked and shown on the **Exports** page. `./tollgate tollgate:restore` puts one back into an empty Tollgate ([SERVER.md](SERVER.md#backups)).
+
+### Sign in with Microsoft
+
+If your company has Microsoft 365, people can come in with the account they use for Outlook and Teams. Tollgate learns who they are and gets no access to mail, files or anything else.
+
+**Set it up once.** Open **People** and press **Set it up** beside Microsoft. You need to be a chief engineer here, and somebody who may register apps in your company's Microsoft.
+
+1. **Register Tollgate at Microsoft.** The page opens the right place and gives you the name and the address to copy.
+2. **Say which company and which app.** Enter your work email and the ID that Microsoft shows for the app.
+3. **Try it with your own account.** You come straight back. Only then does the button appear on the login page.
+
+Then the page asks whether that account is your own way in from now on. Your password stops working if you say so.
+
+**Someone new** presses the button on the login page and waits. You see them on your dashboard and under **People**, and give them a role or turn them away. For a role with a say in a team, a second person agrees and tells them a code. **From another company** beside a name means that they are a guest in your company's Microsoft.
+
+**Someone who has an account with a password** logs in with it, opens **Your sign-in** and connects Microsoft there. An account is never opened by its email address alone.
+
+**Someone who left** is out within 12 hours of their account being closed at Microsoft. If it can't wait, remove them under **People** too.
+
+**Turn it off** at the bottom of the same page. It says first who goes back to a password and who can't get in any more. If Microsoft is down, `./tollgate tollgate:reset-password <email> --without-microsoft` gives someone a password.
+
+Microsoft sends people back only to an address with `https`, or to `localhost`. So for a team, Tollgate has to run [on a server](SERVER.md).

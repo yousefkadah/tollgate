@@ -187,6 +187,12 @@ GitHub, Datadog and Sentry need neither. Sentry can't send people back to your s
 
 On a computer of one's own, Bitbucket and Slack are connected through [Tollgate's sign-in server](https://github.com/yousefkadah/tollgate/tree/main/sign-in-server). It sends nobody back to a server like yours. If you move a Tollgate from a computer to your server with a backup, a Bitbucket that was connected there goes on being renewed through it, until you connect it again. With `TOLLGATE_SIGN_IN_SERVER=off`, Tollgate uses it nowhere.
 
+## Let your team sign in with Microsoft
+
+If your company has Microsoft 365, a chief engineer sets this up under **People**. [The guide](GUIDE.md#sign-in-with-microsoft) says how. Microsoft sends people back to `https://tollgate.example.com/auth/microsoft/callback`, so `APP_URL` has to be the address your team opens. If you tried it on your own computer first, add the server's address to the same app at Microsoft.
+
+A sign-in holds for `TOLLGATE_SSO_HOURS`, 12 by default. With `TOLLGATE_PASSWORD_SIGN_IN=false`, passwords stop working once a chief engineer has connected their Microsoft account.
+
 ## What is open, and to whom
 
 | Port | Who reaches it | What it is |

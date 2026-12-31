@@ -2,6 +2,7 @@ import { Form } from '@inertiajs/react';
 
 import Entrance, { TextField, card, primary } from '../../components/auth/Entrance';
 import { Icon, type IconName } from '../../components/icons';
+import { MicrosoftButton } from '../../components/people/OwnMicrosoft';
 
 const promises: { icon: IconName; text: string }[] = [
     { icon: 'rules', text: 'One set of rules for every agent and repository' },
@@ -11,11 +12,14 @@ const promises: { icon: IconName; text: string }[] = [
 
 export default function Login({
     sso,
+    microsoft,
     passwords,
     fresh,
     program,
 }: {
     sso: boolean;
+    /** Whether the company's Microsoft is connected. */
+    microsoft: boolean;
     /** Whether anyone still gets in with a password. */
     passwords: boolean;
     fresh: boolean;
@@ -58,6 +62,20 @@ export default function Login({
             <div className={card}>
                 <h1 className="text-xl font-semibold">Log in</h1>
                 <p className="mt-1 mb-5 text-sm text-muted">Welcome back. Sign in to the console.</p>
+                {microsoft && (
+                    <>
+                        <MicrosoftButton href="/auth/microsoft/redirect" wide>
+                            Sign in with Microsoft
+                        </MicrosoftButton>
+                        {passwords && (
+                            <p className="my-5 flex items-center gap-3 text-sm text-muted">
+                                <span aria-hidden="true" className="h-px flex-1 bg-rule" />
+                                or with a password
+                                <span aria-hidden="true" className="h-px flex-1 bg-rule" />
+                            </p>
+                        )}
+                    </>
+                )}
                 {passwords && (
                     <Form action="/login" method="post" className="space-y-4">
                         {({ errors, processing }) => (

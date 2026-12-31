@@ -5,6 +5,7 @@ use tollgate_core::solo::Source;
 
 use crate::actions::connections::{self, Answered, NotKept, Place, Question};
 use crate::actions::github_connection;
+use crate::http::handlers::people;
 use crate::integrations::reach::{self, About};
 use crate::integrations::{accounts, datadog, own_system, sentry, sign_in};
 use crate::models::{
@@ -85,6 +86,8 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
     let mut github_setups = Vec::new();
     // Where this person may add a project from what they just connected.
     let mut adds_projects = Vec::new();
+    // Where this person may let people sign in with Microsoft, and whether that is on.
+    let mut sign_ins = Vec::new();
     // Whose account was disconnected, or never connected.
     let mut without_account = Vec::new();
     for organization in &managed {
@@ -101,6 +104,11 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
             && organization.may_add_project(Source::CodeHost).await?.is_ok()
         {
             adds_projects.push(organization.id);
+        }
+        if user.can(OrganizationPolicy::manage_people, organization).await?
+            && let Some(state) = people::microsoft_of(organization).await?
+        {
+            sign_ins.push(json!({ "organization_id": organization.id, "state": state }));
         }
         let waiting = Project::kept()
             .filter(Project::organization_id.eq(organization.id) & Project::integration_id.is_null())
@@ -146,6 +154,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
             question,
             adds_projects,
             without_account,
+            sign_ins,
             // The services Tollgate needs no app's ID for, so connecting them is one press,
             // and whether they send the person back or show a code.
             one_press => sign_in::one_press(&origin),

@@ -46,6 +46,8 @@
 //!   from the console.
 //! - [`people`]: what letting someone in or raising their role takes, who sees a project, and
 //!   how long a session or an API token holds.
+//! - [`microsoft`]: signing in with a work account: which of Microsoft's answers count, and
+//!   which account one may open.
 //! - [`second_step`]: the code that follows a password: which moments count, and that none
 //!   opens twice.
 //! - [`plan`]: a person's own ChatGPT plan: what a sign-in must prove, and the token
@@ -92,6 +94,7 @@ pub mod improvement;
 pub mod journal;
 mod json;
 pub mod lesson;
+pub mod microsoft;
 pub mod model_key;
 pub mod own_computer;
 pub mod patch;

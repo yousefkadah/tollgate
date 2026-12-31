@@ -1,23 +1,25 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
-use laravel::http::middleware::{Throttle, ValidateSignature};
+use laravel::cookie::EncryptCookies;
+use laravel::http::middleware::{PreventRequestForgery, Throttle, ValidateSignature};
 use laravel::prelude::*;
+use laravel::session::StartSession;
 
 use crate::http::handlers::{
-    accounts, activity, api_tokens, autopilot, chatgpt_accounts, chatgpt_sign_ins, claude_accounts, claude_skills,
-    dashboard, export_attempts, exports, github_apps, github_installations, harness, helper_messages,
-    improvement_dismissals, improvement_runs, improvements, integration_checks, integration_returns,
-    integration_sign_in_choices, integration_sign_ins, integrations, invitation_acceptances, invitation_approvals,
-    invitation_codes, invitation_links, invitations, joins, lesson_keeps, lessons, memberships, metrics,
-    model_route_approvals, model_routes, notification_channels, notification_settings, notifications,
-    organization_budgets, organization_exports, organization_policy_repositories, organization_retention,
-    organization_rule_packs, password_resets, passwords, people, policy_repository_checks, project_accounts,
-    project_people, project_preparations, project_restorations, project_signal_checks, project_signals,
-    project_suggestions, project_tasks, project_uses, projects, restorations, rule_draft_proposals, rule_drafts,
-    rule_sets, rule_version_approvals, rule_version_files, rule_version_replays, rule_versions, run_approvals,
-    run_claude_sessions, run_declines, run_evidence, run_follows, run_send_backs, run_stops, run_teams, runs,
-    second_steps, security, security_checkups, security_topics, session_codes, sessions, setups, single_sign_on,
-    slack_sign_ins, studies, suggested_projects, suggestion_dismissals, system_logos, ticket_watch_checks,
-    ticket_watches, you,
+    accounts, activity, api_tokens, arrival_memberships, arrivals, autopilot, chatgpt_accounts, chatgpt_sign_ins,
+    claude_accounts, claude_skills, dashboard, entrances, export_attempts, exports, github_apps, github_installations,
+    harness, helper_messages, improvement_dismissals, improvement_runs, improvements, integration_checks,
+    integration_returns, integration_sign_in_choices, integration_sign_ins, integrations, invitation_acceptances,
+    invitation_approvals, invitation_codes, invitation_links, invitations, joins, lesson_keeps, lessons, memberships,
+    metrics, microsoft_accounts, microsoft_sessions, microsoft_sign_ins, model_route_approvals, model_routes,
+    notification_channels, notification_settings, notifications, organization_budgets, organization_exports,
+    organization_policy_repositories, organization_retention, organization_rule_packs, password_resets, passwords,
+    people, policy_repository_checks, project_accounts, project_people, project_preparations, project_restorations,
+    project_signal_checks, project_signals, project_suggestions, project_tasks, project_uses, projects, restorations,
+    rule_draft_proposals, rule_drafts, rule_sets, rule_version_approvals, rule_version_files, rule_version_replays,
+    rule_versions, run_approvals, run_claude_sessions, run_declines, run_evidence, run_follows, run_send_backs,
+    run_stops, run_teams, runs, second_steps, security, security_checkups, security_topics, session_codes, sessions,
+    setups, single_sign_on, slack_sign_ins, studies, suggested_projects, suggestion_dismissals, system_logos,
+    ticket_watch_checks, ticket_watches, you,
 };
 use crate::http::middleware::{require_browser_session, still_vouched_for};
 
@@ -40,7 +42,24 @@ pub fn routes(route: &mut Router) {
         route.post("/login/code", session_codes::store);
         route.get("/auth/sso/redirect", single_sign_on::redirect);
         route.get("/auth/sso/callback", single_sign_on::callback);
+        route.get("/auth/microsoft/redirect", microsoft_sessions::create);
     });
+
+    // Microsoft's page posts here, and a browser sends none of our cookies along with that. So
+    // this one has no session either: a new one would take the place of the person's own.
+    route
+        .post("/auth/microsoft/callback", microsoft_sessions::store)
+        .without_middleware::<PreventRequestForgery>()
+        .without_middleware::<StartSession>()
+        .without_middleware::<EncryptCookies>();
+    route
+        .middleware(require_browser_session)
+        .middleware(Throttle::per_minute(300).bucket("welcome"))
+        .group(|route| {
+            route.get("/auth/microsoft/callback/{key}", microsoft_sessions::show);
+            route.get("/welcome", entrances::show);
+            route.post("/welcome", entrances::store);
+        });
 
     // Only the link `tollgate:reset-password` prints carries the signature.
     route
@@ -90,6 +109,10 @@ pub fn routes(route: &mut Router) {
             route
                 .delete("/you/second-step", second_steps::destroy)
                 .middleware(Throttle::per_minute(10).bucket("password"));
+            route.get("/you/microsoft", microsoft_accounts::create);
+            route
+                .post("/you/microsoft", microsoft_accounts::store)
+                .middleware(Throttle::per_minute(10).bucket("password"));
             route.post("/api-tokens", api_tokens::store);
             route.delete("/api-tokens/{api_token}", api_tokens::destroy);
 
@@ -102,6 +125,11 @@ pub fn routes(route: &mut Router) {
             route.post("/invitations/{invitation}/acceptance", invitation_acceptances::store);
             route.put("/memberships/{membership}", memberships::update);
             route.delete("/memberships/{membership}", memberships::destroy);
+            route.post("/arrivals/{arrival}/membership", arrival_memberships::store);
+            route.delete("/arrivals/{arrival}", arrivals::destroy);
+            route.get("/people/microsoft", microsoft_sign_ins::edit);
+            route.post("/organizations/{organization}/microsoft", microsoft_sign_ins::store);
+            route.delete("/microsoft/{microsoft_sign_in}", microsoft_sign_ins::destroy);
             route.get("/activity", activity::index);
 
             route.redirect("/", "/dashboard");

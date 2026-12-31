@@ -4,9 +4,8 @@ use laravel::inertia::{self, Inertia, Page, props};
 use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit, TooManyAttempts};
 use laravel::validation::{ValidRequest, invalid};
-use tollgate_core::people::password_opens;
 
-use crate::actions::{people, second_step, setup};
+use crate::actions::{microsoft, people, second_step, setup};
 use crate::config::sso::Sso;
 use crate::http::handlers::{dashboard, session_codes};
 use crate::models::User;
@@ -27,19 +26,19 @@ pub struct Login {
 
 #[laravel::auth::page(login)]
 pub async fn create() -> laravel::Result<Page> {
-    let config = laravel::config().section::<Sso>().clone();
-    let sso = config.enabled();
-    let passwords = password_opens(false, sso, config.passwords);
+    let sso = laravel::config().section::<Sso>().enabled();
+    let microsoft = microsoft::on().await?.is_some();
+    let passwords = microsoft::password_opens(None).await?;
     let fresh = setup::fresh().await?;
     // Anyone can see this page, so it never says where Tollgate is installed.
     Ok(inertia::render(
         "auth/Login",
-        props! { sso, passwords, fresh, program => program() },
+        props! { sso, microsoft, passwords, fresh, program => program() },
     ))
 }
 
-/// Signs someone in by their password. Whoever comes in through the identity provider can't,
-/// and whoever turned the second step on still owes a code.
+/// Signs someone in by their password. Whoever comes in through the identity provider or
+/// Microsoft can't, and whoever turned the second step on still owes a code.
 pub async fn store(auth: Auth<User>, session: Session, form: ValidRequest<Login>) -> laravel::Result<Redirect> {
     let tries = format!("login:{}|{}", form.email, form.request().ip());
     // The second holds whoever tries from many addresses. One address alone never gets there,
@@ -55,9 +54,14 @@ pub async fn store(auth: Auth<User>, session: Session, form: ValidRequest<Login>
     let Some(user) = auth.validate(&form.email, &form.password).await? else {
         invalid!(email => "These credentials do not match our records.");
     };
-    let sso = laravel::config().section::<Sso>().clone();
-    if !password_opens(user.provider.is_some(), sso.enabled(), sso.passwords) {
-        invalid!(email => "Log in with single sign-on. Your password isn't used while it is on.");
+    if !microsoft::password_opens(Some(&user)).await? {
+        invalid!(email => if laravel::config().section::<Sso>().enabled() {
+            "Log in with single sign-on. Your password isn't used while it is on."
+        } else if microsoft::on().await?.is_some() {
+            "Sign in with Microsoft. Your password isn't used while that is on."
+        } else {
+            "Signing in with Microsoft is off now. Whoever runs Tollgate can give you a new password."
+        });
     }
     rate_limit::clear(&tries).await?;
     if second_step::on(&user) {

@@ -14,9 +14,12 @@ use serde_json::{Value, json};
 use tollgate_core::hash::{Digest, sha256};
 use tollgate_core::people::{self, INVITATION_DAYS, Need, Refusal, Say, Tried};
 
+use crate::actions::microsoft;
 use crate::actions::notifications::app_url;
 use crate::actions::{journal, tokens};
-use crate::models::{Invitation, InvitationState, Membership, Organization, Project, ProjectPerson, Role, User};
+use crate::models::{
+    Arrival, Invitation, InvitationState, Membership, Organization, Project, ProjectPerson, Role, User,
+};
 use crate::support::artifacts::digest;
 
 /// What came of asking for a role for someone.
@@ -48,7 +51,7 @@ pub async fn invite(
         };
         replace(
             organization.id,
-            Invitation::email.eq(email) & Invitation::user_id.is_null(),
+            Invitation::email.eq(email) & Invitation::user_id.is_null() & Invitation::arrival_id.is_null(),
         )
         .await?;
         let invitation = create!(Invitation {
@@ -245,7 +248,7 @@ pub async fn new_link(invitation: &Invitation, by: &User) -> laravel::Result<Opt
         let Some(mut invitation) = Invitation::find(invitation.id).await? else {
             return Ok(None);
         };
-        if invitation.state != InvitationState::Open || invitation.user_id.is_some() {
+        if invitation.state != InvitationState::Open || !invitation.takes_link() {
             return Ok(None);
         }
         let people = Organization::people_of(invitation.organization_id).await?;
@@ -304,7 +307,8 @@ pub async fn join(secret: &str, who: Joins<'_>, code: &str) -> laravel::Result<E
         };
         let organization = Organization::find_or_fail(invitation.organization_id).await?;
         // Switched on since: people come in there now.
-        if organization.people().await?.single_sign_on {
+        let account = matches!(who, Joins::New { .. });
+        if organization.people().await?.single_sign_on || (account && !microsoft::password_opens(None).await?) {
             return Ok(Entered::Gone);
         }
         let known = User::first_where(User::email.eq(&invitation.email)).await?;
@@ -536,10 +540,16 @@ async fn set_role(
 }
 
 /// Writes down what happened to an invitation. `by` is null where Tollgate did it.
-async fn record(organization_id: u64, kind: &str, invitation: &Invitation, by: Value) -> laravel::Result<()> {
-    let person = match invitation.user_id {
-        Some(id) => named(&User::find_or_fail(id).await?),
-        None => json!({ "email": invitation.email }),
+pub(super) async fn record(
+    organization_id: u64,
+    kind: &str,
+    invitation: &Invitation,
+    by: Value,
+) -> laravel::Result<()> {
+    let person = match (invitation.user_id, invitation.arrival_id) {
+        (Some(id), _) => named(&User::find_or_fail(id).await?),
+        (None, Some(id)) => json!({ "name": Arrival::find_or_fail(id).await?.name, "email": invitation.email }),
+        (None, None) => json!({ "email": invitation.email }),
     };
     journal::record_organization(
         organization_id,
@@ -580,7 +590,7 @@ fn hash_of(code: &str) -> Digest {
 
 /// Whether `code` is the one whoever agreed got. A wrong one counts, and after a few the
 /// right one doesn't open it either.
-async fn check_code(invitation: &mut Invitation, code: &str) -> laravel::Result<Result<(), String>> {
+pub(super) async fn check_code(invitation: &mut Invitation, code: &str) -> laravel::Result<Result<(), String>> {
     if code.trim().is_empty() {
         return Ok(Err("Enter the code from whoever agreed.".to_string()));
     }
@@ -610,7 +620,7 @@ async fn check_code(invitation: &mut Invitation, code: &str) -> laravel::Result<
 }
 
 /// Withdraws what is asked for or open among `which`.
-async fn replace(organization_id: u64, which: db::Condition) -> laravel::Result<()> {
+pub(super) async fn replace(organization_id: u64, which: db::Condition) -> laravel::Result<()> {
     update!(Invitation::query().filter(
         Invitation::organization_id.eq(organization_id)
             & which
@@ -661,7 +671,7 @@ async fn remember_others(organization_id: u64) -> laravel::Result<()> {
 
 /// Two people changing who belongs at the same moment could leave nobody in charge, so
 /// these go one after the other, each all or nothing.
-async fn one_at_a_time<T: Send>(
+pub(super) async fn one_at_a_time<T: Send>(
     organization_id: u64,
     work: impl AsyncFnOnce() -> laravel::Result<T> + Send,
 ) -> laravel::Result<T> {

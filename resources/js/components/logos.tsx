@@ -13,6 +13,8 @@ import { type ReactNode, useId } from 'react';
  *
  * - The Microsoft Teams tile is drawn here in Teams' colours, since Simple Icons no longer
  *   carries Microsoft's logos.
+ * - Microsoft's four squares stand on the button "Sign in with Microsoft", in the colours its
+ *   guidelines for that button give.
  * - The signs of Claude Code and Anthropic are drawn here too, and look like neither logo:
  *   Anthropic allows those only with its permission (DECISIONS.md, 0126).
  *
@@ -244,6 +246,17 @@ function Slack() {
     );
 }
 
+function Microsoft() {
+    return (
+        <svg viewBox="0 0 21 21" className="size-full" aria-hidden="true">
+            <path fill="#F25022" d="M0 0h10v10H0z" />
+            <path fill="#7FBA00" d="M11 0h10v10H11z" />
+            <path fill="#00A4EF" d="M0 11h10v10H0z" />
+            <path fill="#FFB900" d="M11 11h10v10H11z" />
+        </svg>
+    );
+}
+
 function Teams() {
     return (
         <svg viewBox="0 0 24 24" className="size-full" aria-hidden="true">
@@ -377,6 +390,7 @@ const logos: Record<string, () => ReactNode> = {
     google: Gemini,
     slack: Slack,
     teams: Teams,
+    microsoft: Microsoft,
     postgres: () => (
         <svg viewBox="0 0 24 24" className="size-full" aria-hidden="true">
             <path

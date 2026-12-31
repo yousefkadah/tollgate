@@ -2365,3 +2365,42 @@ No dependency was added. A run has two new columns: the run whose report it came
 **Trade-offs:** a point is known by its place in the report, which never changes once it is there. The agent that fixes gets the points and not the rest of the report. If its change is delivered, the report says "is done", and nobody looked again whether the point is really gone.
 
 See THREAT-MODEL.md, T71.
+
+## 0134 A company's people sign in with Microsoft
+
+**Decided:** December 2026.
+
+Many companies already have an account for each person: the one for Outlook and Teams. Tollgate could use an identity provider, but only with ten settings in a file, and with roles taken from the provider's groups. Microsoft's answer there names no groups and doesn't say whether an address was checked, so for Microsoft that way let nobody in.
+
+**A chief engineer sets it up on a page,** under **People** or **Integrations**. The page says what to press at Microsoft and gives each value to copy. It asks for two things back: an email address of the company, from which Tollgate finds the company at Microsoft, and the ID that Tollgate got there.
+
+**There is no secret.** The company registers Tollgate in its own Microsoft, for its own people only. Microsoft posts a signed answer that says who someone is, and Tollgate checks the signature. It asks for no access to mail, files or anything else.
+
+**Nobody sees the button before it worked once.** Whoever set it up signs in there first and comes back to the page.
+
+**Microsoft says who someone is, and a person says what they may do.** Someone new sees only a page that tells them who can give them a role. That person sees them on the dashboard and under **People**. The rule about two people stays: once several work here, a role with a say needs a second person, who tells the newcomer a code. Someone from another company, whom the company's Microsoft knows as a guest, is marked as one to both.
+
+**A person is known by the ID that Microsoft gave them in the company, never by an address.** Microsoft says itself that an address may change hands. So an account with the same address isn't opened. Its owner logs in with the password and connects Microsoft from inside, with that password once more. From then on the password opens nothing.
+
+**Microsoft vouches for 12 hours** (`TOLLGATE_SSO_HOURS`, as for other providers). Then it is asked again, which most people don't notice. Whoever's account was closed there is out by then, and their tokens end 30 days after they last signed in.
+
+**The answer is read in two steps.** It comes from another site, so the browser sends no cookie with it, and Tollgate can't know whose browser it is. It checks the signature, puts the answer away for two minutes under a random key, and sends the browser to a page of Tollgate's own. That one has the cookie, and takes the answer only for the attempt that this browser began.
+
+**It speaks for one organization.** Whoever looks after a company's Microsoft could come in as anyone connected. So nobody connects who belongs to another organization as well, and nobody who comes in that way joins another one.
+
+**Turning it off locks nobody in charge out.** The page says before who goes back to their password and who is out. A password returns only to those Microsoft vouched for within the hours, so a closed account doesn't come back that way. If no chief engineer had a password, it stays on.
+
+`TOLLGATE_PASSWORD_SIGN_IN=false` counts beside Microsoft too, once a chief engineer is connected. If Microsoft is down, whoever runs Tollgate gives somebody a password with `./tollgate tollgate:reset-password <email> --without-microsoft`. An identity provider in the settings comes first, and works as before.
+
+We decided against:
+
+- **Finding a person by their address,** which is how someone else's account gets opened.
+- **Letting everyone of the company in with a role of its own.** A company's Microsoft has interns, suppliers and shared mailboxes too.
+- **One app of ours for all companies.** Then every Tollgate would depend on us, and Microsoft shows a warning for apps whose maker it hasn't checked. It would save the registration, so it may come later.
+- **Roles from groups at Microsoft.** It takes more rights there, and an administrator of the company's Microsoft could then make themselves a chief engineer here.
+
+No dependency was added. There are two new tables: the company's Microsoft, and people who wait for a role.
+
+**Trade-offs:** each company registers Tollgate once, which takes a few minutes and somebody who may do that. Microsoft sends people back only to `https` or to `localhost`, so a team needs a server with a domain. Nobody gets a message when someone new waits. Microsoft's clouds for governments and for China aren't supported. It was tried with a stand-in for Microsoft that signs its answers in a real browser, and with no real company yet.
+
+See THREAT-MODEL.md, T72.

@@ -27,7 +27,7 @@ pub async fn require_browser_session(request: Request, next: Next) -> laravel::R
     Ok(next.run(request).await)
 }
 
-/// Ends the session of someone the identity provider vouched for too long ago, so whoever
+/// Ends the session of someone the identity provider or Microsoft vouched for too long ago, so whoever
 /// was removed there is out within that time. Everyone else goes on.
 #[middleware]
 pub async fn still_vouched_for(
@@ -42,6 +42,7 @@ pub async fn still_vouched_for(
     if holds(&user, &session) {
         return Ok(next.run(request).await);
     }
+    let by_microsoft = user.by_microsoft();
     tracing::info!(user = user.id, "single sign-on has to vouch for this person again");
     // Logging in leads back to a page, not to what a page fetched meanwhile.
     let is_page = request.acceptable_types().iter().any(|kind| kind == "text/html");
@@ -53,7 +54,11 @@ pub async fn still_vouched_for(
     Ok(Redirect::to("/login")
         .with(
             "status",
-            "Log in again, so your identity provider can say you still belong here.",
+            if by_microsoft {
+                "Sign in again, so Microsoft can say you still belong here."
+            } else {
+                "Log in again, so your identity provider can say you still belong here."
+            },
         )
         .into_response())
 }

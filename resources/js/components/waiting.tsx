@@ -33,6 +33,12 @@ export const kinds: Record<
     proposal: { icon: 'proposals', says: 'Proposal', action: 'Decide', href: (id) => `/improvements/${id}` },
     ticket: { icon: 'ticket', says: 'Marked ticket', action: 'Read it', href: () => '/autopilot' },
     lessons: { icon: 'lessons', says: 'Learned on a run', action: 'Decide', href: () => '/lessons' },
+    arrival: {
+        icon: 'people',
+        says: 'Signed in with Microsoft, needs a role',
+        action: 'Decide',
+        href: () => '/people',
+    },
     person: { icon: 'people', says: 'Someone to let in or give a role', action: 'Decide', href: () => '/people' },
     link: { icon: 'chain', says: 'Agreed to: send them their link', action: 'Make it', href: () => '/people' },
     code: { icon: 'key', says: 'Your new role: enter the code', action: 'Enter it', href: () => '/people' },

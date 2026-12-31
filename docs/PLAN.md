@@ -1187,7 +1187,34 @@ Acceptance tests:
 - [x] Notes reach the task and never the address (`resources/js/components/report/Report.test.tsx`)
 - [x] Nobody is asked to approve a report (`tests/helper.rs`)
 
+### V51 A company's people sign in with Microsoft
+
+The owner of the first company here has Microsoft 365, and wants the team to come in with their work email. It is the first step to one Tollgate that a whole team shares (0134).
+
+- [x] A chief engineer sets it up on a page and tries it before anyone sees the button
+- [x] Someone new waits until a person gives them a role, and whoever decides sees them on the dashboard and under People
+- [x] A member connects their own account, and their password opens nothing from then on
+- [x] It can be turned off without locking anyone in charge out
+- [x] A small road shows what happens to a new colleague, to someone with a role and to someone who left
+- [ ] Tried with a real company's Microsoft
+- [ ] A message when someone new waits
+- [ ] One app of ours at Microsoft, so that nobody has to register one
+- [ ] Microsoft's clouds for governments and for China
+- [ ] A release with V51
+
+Acceptance tests:
+
+- [x] Only an answer of the company's own Microsoft, for this app and this attempt, signs anyone in (`crates/tollgate-core/tests/microsoft.rs`, `tests/microsoft.rs`)
+- [x] An answer works once, and only in the browser that asked for it (`tests/microsoft.rs`)
+- [x] An address never opens somebody's account (`tests/microsoft.rs`)
+- [x] A say takes two, also for someone who came from Microsoft, and a guest is shown as one to both (`tests/microsoft.rs`)
+- [x] An account that was closed there is out within half a day, and an old password doesn't bring it back (`tests/microsoft.rs`)
+- [x] Whoever Microsoft vouches for joins no other organization (`tests/microsoft.rs`)
+- [x] An identity provider in the settings comes first (`tests/microsoft.rs`)
+
 ## Open questions
+
+- [ ] One Tollgate for a team whose developers each work with an agent of their own, on Mac, Linux and Windows. Two parts go together. Tollgate on a server hands a run to the Claude Code or Codex on the developer's own computer. And their own tool, such as Claude Code in the Claude app, VS Code or a JetBrains editor, reaches Tollgate through a server for AI tools (MCP) that the repository names: to see tasks, start a run and send a change in to be checked. Such a connection never approves, edits rules or reads secrets.
 
 - [x] Self-hosted first or hosted first? Self-hosted first (DECISIONS.md, 0035).
 - [x] DCO sign-off or a CLA for contributions? DCO sign-off (DECISIONS.md, 0046).

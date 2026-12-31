@@ -1,4 +1,4 @@
-import { usePage } from '@inertiajs/react';
+import { Link, usePage } from '@inertiajs/react';
 import { Fragment, type ReactNode, useEffect, useState } from 'react';
 
 import Layout from '../../components/Layout';
@@ -113,6 +113,40 @@ function Tile({
     );
 }
 
+interface SignIn {
+    organization_id: number;
+    state: 'on' | 'untried' | 'off';
+}
+
+/** The company's Microsoft, which lets people in rather than work. */
+function PeopleSignIn({ state }: { state: SignIn['state'] }) {
+    return (
+        <section aria-labelledby="sign-in">
+            <Heading id="sign-in" title="How your people sign in" />
+            <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-rule bg-white p-4 shadow-sm">
+                <Logo service="microsoft" name="Microsoft" size="size-11" />
+                <div className="min-w-0 flex-1 basis-64">
+                    <h3 className="font-semibold">Microsoft 365</h3>
+                    <p className="mt-0.5 text-sm text-muted">
+                        {state === 'on'
+                            ? 'Your team can sign in with their work email.'
+                            : state === 'untried'
+                              ? 'It is set up. Try it once, and your team can use it.'
+                              : 'Your team signs in with their work email, and needs no password here.'}
+                    </p>
+                </div>
+                <Link
+                    href="/people/microsoft"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-sign bg-white px-4 py-1.5 text-sm font-medium text-sign hover:bg-sign hover:text-white"
+                >
+                    {state === 'on' ? 'Settings' : state === 'untried' ? 'Try it' : 'Set it up'}
+                    <Icon name="arrow" className="size-3.5" />
+                </Link>
+            </div>
+        </section>
+    );
+}
+
 function Heading({ id, title, count, children }: { id: string; title: string; count?: number; children?: ReactNode }) {
     return (
         <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -136,6 +170,7 @@ export default function Index({
     question,
     adds_projects,
     without_account,
+    sign_ins,
     one_press,
     comes_back_to,
 }: {
@@ -148,6 +183,8 @@ export default function Index({
     adds_projects: number[];
     /** Projects on a code host whose account is gone. */
     without_account: Waiting[];
+    /** Where this person may let people sign in with Microsoft, and whether that is on. */
+    sign_ins: SignIn[];
     /** The services that know Tollgate, or take it in by themselves. */
     one_press: Record<string, OnePress | undefined>;
     /** Where each service sends people back to, for telling those that don't know Tollgate. */
@@ -176,6 +213,7 @@ export default function Index({
     const setup = github_setups.find(here);
     const asked = question && here(question) ? question : undefined;
     const almost = [setup && 'github', asked?.provider];
+    const signIn = sign_ins.find(here);
     const absent = all.filter((provider) => !row(provider) && !almost.includes(provider));
     const missing = families
         .map((family) => ({ ...family, services: family.services.filter((provider) => absent.includes(provider)) }))
@@ -322,6 +360,7 @@ export default function Index({
                                 </div>
                             </section>
                         )}
+                        {signIn && <PeopleSignIn state={signIn.state} />}
                     </div>
                     {open && (
                         <ServiceSheet

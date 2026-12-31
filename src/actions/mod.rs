@@ -1,5 +1,6 @@
 pub mod activity;
 pub mod agents;
+pub mod arrivals;
 pub mod audits;
 pub mod backups;
 pub mod budgets;
@@ -22,6 +23,7 @@ pub mod live_map;
 pub mod marked_tickets;
 pub mod merges;
 pub mod metrics;
+pub mod microsoft;
 pub mod model_routes;
 pub mod notifications;
 pub mod outside_checks;

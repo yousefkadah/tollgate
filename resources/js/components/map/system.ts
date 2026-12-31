@@ -74,6 +74,7 @@ export interface WaitingRef {
         | 'proposal'
         | 'ticket'
         | 'lessons'
+        | 'arrival'
         | 'person'
         | 'link'
         | 'code'

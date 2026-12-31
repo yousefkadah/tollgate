@@ -8,7 +8,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use crate::actions::{backups, lessons, own_computer, runs};
+use crate::actions::{arrivals, backups, lessons, own_computer, runs};
 use crate::models::{
     AgentRun, AgentRunPolicy, Improvement, ImprovementPolicy, ImprovementState, Invitation, InvitationPolicy,
     InvitationState, Lesson, LessonPolicy, MarkedTicket, MarkedTicketState, Membership, ModelRoute, ModelRoutePolicy,
@@ -32,7 +32,7 @@ pub struct Waiting {
 #[derive(Debug, Serialize)]
 pub struct Item {
     pub kind: Kind,
-    /// The run, rule version, invitation, model route or proposal.
+    /// The run, rule version, invitation, arrival, model route or proposal.
     pub id: u64,
     pub title: String,
     /// The project it is about, or the rules' organization.
@@ -55,6 +55,8 @@ pub enum Kind {
     OwnComputer,
     /// A rule version another admin proposed.
     Rules,
+    /// Someone who came from Microsoft and has no role yet.
+    Arrival,
     /// Someone who joins, or gets a role with more of a say, once a second person agrees.
     Person,
     /// Someone new a second person agreed to, whose link nobody made yet.
@@ -207,6 +209,28 @@ pub async fn of(user: &User, projects: &[Project], organizations: &BTreeMap<u64,
                 tier: None,
                 since: invitation.updated_at,
             });
+        }
+    }
+
+    for (id, name) in organizations {
+        if !Membership::role_of(*id, user.id)
+            .await?
+            .is_some_and(Role::manages_people)
+        {
+            continue;
+        }
+        for arrival in arrivals::of(*id).await? {
+            if arrival.turned_away_at.is_none() {
+                for_you.push(Item {
+                    kind: Kind::Arrival,
+                    id: arrival.id,
+                    title: arrival.name,
+                    place: name.clone(),
+                    project: None,
+                    tier: None,
+                    since: arrival.created_at,
+                });
+            }
         }
     }
 

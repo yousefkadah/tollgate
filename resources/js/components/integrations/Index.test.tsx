@@ -18,6 +18,7 @@ const page = (query: string, onePress: Record<string, OnePress> = {}) =>
             question={null}
             adds_projects={[]}
             without_account={[]}
+            sign_ins={[]}
             one_press={{ sentry: 'back', ...onePress }}
             comes_back_to={{}}
         />,
