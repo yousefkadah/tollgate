@@ -2513,3 +2513,36 @@ No dependency and no table was added.
 **Trade-offs:** a list takes a second or two to come, because it is asked for each time. Where no work has come from Jira yet, only whoever may connect services sees a list. Choosing on the Integrations page which Jira projects everyone may see would be better, and is still to do. It was tried with made-up trackers, and not yet with a real Jira.
 
 See THREAT-MODEL.md, T75.
+
+## 0138 Two clearer pages about agents, and a run that shortens instructions
+
+**Decided:** January 2027. Replaces the five signs of 0123 and the road in WebGL of 0114 on a run's page. What they are made from stays as it was.
+
+The owner said that two things weren't clear: what an agent gets, and how several agents work on one task. Both pages showed everything at once, and left it to the reader to find out what mattered. They saw a sketch of each that they could press, and said yes to both.
+
+**Four questions instead of five signs.** What does it read, what can it do, what is closed to it, who checks it. A question is something a person has; "Told" and "Kept in" had to be learned first. Each answer is one sentence with at most one thing to fix, and everything else is a press away. Above them stands whether the project is ready. The menu says **Agents**, since few people know what a harness is. The address stays `/harness`.
+
+**What is wrong has a button.** The page used to say that a file is too long, and how to split it. That is an afternoon's work, and the file stayed as it was. Now a run does it, and a person approves the result.
+
+**Tollgate moves the old text, and the agent writes only the new one.** Claude Code started by the button has nothing that runs a command, so it would have to write hundreds of thousands of characters again to move them, and could change some on the way. So the trust core moves them before the agent starts: `CLAUDE.md` becomes `CLAUDE-in-full.md`, in the same folder, where links from it still lead somewhere and where no agent reads it at its start. That is a change like any other, which the run's agent goes on from, wherever it works. It writes what every task needs, and for the rest the headings to search for.
+
+**Such a run can change two files,** whatever else the rules allow, and only if they allow those two. It has no test writer, no team and no "only analyze". If the agent writes no new file, the run fails.
+
+**The page says what the trust core can prove.** It compares the old text with the kept one. If they are the same, it says that nothing is lost, and shows the new text without hundreds of red lines above it. If they aren't, it says so and shows all of them. Git's own text always shows everything. Whether the new text names all that matters can't be proven, and the page doesn't say that it does.
+
+**The run's road became part of the page.** In WebGL it was pretty and hard to read: yards, desks, an arch and a hall, with the words far away from them. Now it is a row of figures with a name and what they do, and one truck. Beside it stands what each one told the next, out of the journal, the plan, the checks and what the agents themselves said. An agent's own words are marked as such by a note that what really changed is below. Words that Tollgate writes for somebody are in the third person. The moments and the stories of 0114 stay, and the dashboard and the website keep their roads.
+
+**A made-up task can be played on the Agents page,** because most people have no run with a team to look at when they ask what one is. It goes the way a real one does, and a test holds it to that: a mistake that a checker finds goes to the person, never straight back to the coder.
+
+We decided against:
+
+- **An agent that shortens without a person,** each time a file grows too long. Every later agent goes by that text.
+- **Splitting the file into many, or into skills.** That is better for some projects, and it is a decision about how a team works. The short file and the headings help at once and can be undone.
+- **Measuring whether the shorter file helps.** It needs old tasks to be done again with both, which takes hours on a project with slow checks. It stays open in V45.
+- **Two roads to choose from on a run's page.** Nobody would know which one to look at.
+
+No dependency and no table was added. A run has one column more, for the file it shortens.
+
+**Trade-offs:** to shorten a file a second time, the earlier `-in-full` file has to be renamed first. Files that an instruction file only names are not shortened, nor are those in a folder of rules. The run's road shows one truck, and parts that are on their way at the same time are "2 parts" on it. It was tried with made-up projects and agents, and not yet with the real Claude Code on a file that is too long.
+
+See THREAT-MODEL.md, T76.

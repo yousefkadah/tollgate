@@ -14,8 +14,9 @@ import { Text } from '../../components/changes/Text';
 import UsedBy, { type UsingProject } from '../../components/changes/UsedBy';
 import { readPatch } from '../../components/changes/patch';
 import { hostNames } from '../../components/map/LoopScene';
+import { Shortened } from '../../components/harness/Shortened';
 import { Taught } from '../../components/harness/Taught';
-import type { Taught as TaughtFile } from '../../components/harness/types';
+import type { Shortened as ShortenedFile, Taught as TaughtFile } from '../../components/harness/types';
 import DraftNote from '../../components/helper/DraftNote';
 import { draftSent, useDraft } from '../../components/helper/store';
 import Layout, { Badge, Hash, Section } from '../../components/Layout';
@@ -164,6 +165,8 @@ interface Props {
     /** The security lists it is about, and what a check of its change said. */
     /** The files its change touches that tell later agents something. */
     teaches: TaughtFile[];
+    /** What became of the instruction file it shortens, once there is a change. */
+    shortened: ShortenedFile | null;
     security: RunSecurity | null;
     /** What its agents were told by earlier runs, and what they leave for later ones. */
     lessons: RunLessons;
@@ -237,6 +240,7 @@ export default function Show({
     part,
     lessons,
     teaches,
+    shortened,
     security,
 }: Props) {
     const { auth } = usePage<SharedProps>().props;
@@ -405,6 +409,7 @@ export default function Show({
                     security,
                     guide: changeGuide,
                     proof,
+                    said: fromPage?.said,
                     lessons,
                     usedBy,
                 }}
@@ -638,9 +643,9 @@ export default function Show({
                 </div>
             )}
 
-            {fromPage?.said && patch && <LastWords said={fromPage.said} />}
-
             <ChangeSet changes={changeSet} run={run.id} mayLetGo={mayLetGo} />
+
+            {shortened && <Shortened made={shortened} read={goTo({ path: shortened.path, line: null })} />}
 
             {patch && (
                 <Changes
@@ -652,6 +657,7 @@ export default function Show({
                     before={before}
                     notes={notes}
                     place={place}
+                    shortened={shortened}
                 />
             )}
 
@@ -681,7 +687,7 @@ export default function Show({
                     canSendBack={canSendBack}
                     attemptsLeft={attempts.max - run.attempt}
                     approvedByYou={approvedByYou}
-                    team={run.team || run.carries_on}
+                    team={run.team || run.carries_on || run.shortens !== null}
                     tested={run.tests_first}
                     tests={team?.tests && <TestsProof tests={team.tests} report={run.report} />}
                     proof={beforeAndAfter}
@@ -759,6 +765,7 @@ export default function Show({
 
             {run.report && (
                 <Section
+                    id="checks"
                     title={part?.tests ? 'The tests alone, without the code' : 'Independent verification'}
                     aside={
                         <span className="text-xs text-muted">
@@ -942,24 +949,6 @@ export default function Show({
     );
 }
 
-/** What the person's own Claude Code said when it was done, which they would have read in a terminal. */
-function LastWords({ said }: { said: string }) {
-    return (
-        <section className="mb-6 flex items-start gap-3 rounded-xl border border-rule bg-white px-4 py-3 text-sm shadow-sm">
-            <Logo service="claude" name="Claude Code" size="size-8" />
-            <div className="min-w-0">
-                <h2 className="font-medium">What Claude Code says</h2>
-                <div className="mt-1 max-h-80 overflow-y-auto">
-                    <Said text={said} />
-                </div>
-                <p className="mt-2 text-xs text-muted">
-                    These are its own words. What it really changed is below, as Tollgate rebuilt and checked it.
-                </p>
-            </div>
-        </section>
-    );
-}
-
 /** How many approvals the change has of the ones it needs, once it is scored. */
 function approvalsOf(run: AgentRun, stillNeeded: NeededApproval[], given: number) {
     const needed = run.review?.risk?.requirements;
@@ -1056,7 +1045,7 @@ function ApprovalPanel({
     canSendBack: boolean;
     attemptsLeft: number;
     approvedByYou: boolean;
-    /** Whether a team made the change, so the next attempt goes on from it. */
+    /** Whether the next attempt goes on from the change, as after a team. */
     team: boolean;
     /** Whether another agent wrote the tests. */
     tested: boolean;

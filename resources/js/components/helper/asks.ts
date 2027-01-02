@@ -197,7 +197,7 @@ const pages: Record<string, (props: Record<string, unknown>) => Ask[]> = {
     'Harness/Index': () => [
         { says: 'Which of these files reach my agent?' },
         { says: 'How long should CLAUDE.md be?' },
-        { says: 'What should go into the rules instead?' },
+        { says: 'When is a team of agents worth it?' },
     ],
     'Structure/Index': () => [
         { says: 'Which suggestion first?', typed: 'Which structure suggestion should I start first?', reads: true },

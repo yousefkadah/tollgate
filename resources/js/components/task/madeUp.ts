@@ -76,6 +76,7 @@ export function told({ run = {}, steps = stepsTo('agent', 'current'), rules: rul
             team: false,
             team_run_id: null,
             carries_on: false,
+            shortens: null,
             tests_first: false,
             delivery: null,
             outcome: null,

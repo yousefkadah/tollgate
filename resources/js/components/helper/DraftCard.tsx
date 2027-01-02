@@ -40,7 +40,7 @@ const services: Record<string, string> = {
 const pages: Record<string, string> = {
     '/accounts': 'your accounts',
     '/exports': 'Exports',
-    '/harness': 'Harness',
+    '/harness': 'Agents',
     '/improvements': 'Proposals',
     '/integrations': 'Integrations',
     '/lessons': 'Lessons',

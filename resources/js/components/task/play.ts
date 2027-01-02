@@ -140,12 +140,15 @@ export function usePlay<Words extends { text: string }>({
     const hold = (paused: boolean) => setView((was) => ({ ...was, playing: true, paused }));
 
     const members = everyone(acting);
+    /** Opens or closes somebody's card. What plays waits meanwhile. */
+    const open = (key: string) => {
+        setWho(who === key ? null : key);
+        setView((was) => ({ ...was, paused: was.playing }));
+    };
     /** Opens or closes an agent's card, or goes to the moment that is about a place. */
     const press = (key: string) => {
-        if (members.some((member) => member.key === key)) {
-            setWho(who === key ? null : key);
-            setView((was) => ({ ...was, paused: was.playing }));
-        } else if (key === 'back' && moment.about !== 'back') {
+        if (members.some((member) => member.key === key)) open(key);
+        else if (key === 'back' && moment.about !== 'back') {
             // Nothing was turned back, so it shows what would be.
             const refused = stories.find((one) => one.moments.some(({ about }) => about === 'back'));
             if (refused) play(refused.key);
@@ -172,6 +175,9 @@ export function usePlay<Words extends { text: string }>({
         over: !story && isOver(told),
         /** The agent whose card is open. */
         member: members.find((one) => one.key === who) ?? null,
+        /** Whose card is open, an agent's or anybody else's. */
+        who,
+        open,
         press,
         close: () => setWho(null),
         go,

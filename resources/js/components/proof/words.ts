@@ -105,7 +105,7 @@ const within = (trouble: string | null) =>
     trouble === null ? 'they came to no answer.' : trouble.charAt(0).toLowerCase() + trouble.slice(1);
 
 /** `why` as a sentence of its own. */
-function sentence(why: string): string {
+export function sentence(why: string): string {
     const text = why.charAt(0).toUpperCase() + why.slice(1);
     return /[.!?…]$/.test(text) ? text : `${text}.`;
 }

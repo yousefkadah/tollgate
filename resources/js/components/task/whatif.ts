@@ -50,7 +50,7 @@ export function whatIfs(told: Told, cast: Cast): WhatIf[] {
         run.mode !== 'analyze' && !part && loopRules.checks.length > 0 && fails(told, cast, coder, story),
         builds && again && sentBack(told, cast, coder, story),
         builds && changedLate(told, cast, story),
-        builds && told.team === null && loopRules.team_size > 1 && asTeam(told, cast),
+        builds && !run.shortens && told.team === null && loopRules.team_size > 1 && asTeam(told, cast),
     ];
     const happened = own(told);
     return stories.filter((one): one is WhatIf => one !== false && !happened.includes(one.key));

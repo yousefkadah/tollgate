@@ -24,11 +24,11 @@ import { LinkPaths } from '../projects/LeftOut';
 import type { RunProof } from '../proof/words';
 import { OWN_COMPUTER, dollars } from '../rules/summary';
 import type { RunSecurity } from '../security/types';
-import { type Home, current, explain, headline, isHome } from '../takeHome/way';
+import { type Home, current, explain, headline } from '../takeHome/way';
 import { isDone, proofs, verdict } from '../teams/plan';
 import { tokens } from '../tokens';
-import { type Movement, type Place, hostNames, inWords, lasting } from './LoopScene';
-import type { NoteRow, Tone } from './drawing';
+import { hostNames, inWords, lasting } from './LoopScene';
+import type { Tone } from './drawing';
 
 /** What the run's page knows that its map tells. */
 export interface Told {
@@ -76,6 +76,8 @@ export interface Told {
     guide: ShownGuide | null;
     /** The bug its task tells of on the old code and on the new, or how to see that. */
     proof: RunProof | null;
+    /** What its agent said when it was done, where a page started it. */
+    said?: string | null;
     /** What its agents were told by earlier runs. */
     lessons: RunLessons | null;
     /** The projects that use this one. */
@@ -87,32 +89,16 @@ export type RuleKey = 'protected' | 'links' | 'checks' | 'reviewers' | 'approval
 
 type Fact = [string, ReactNode];
 
-/** One step of the run, told in plain words and drawn on the map. */
+/** One step of the run, told in plain words. */
 export interface Story {
-    at: Place;
     title: string;
     text: string;
     tag: string;
     tone: Tone;
     facts: Fact[];
-    moving: Movement[];
-    note?: { title: string; rows: NoteRow[] };
     rules: RuleKey[];
     action?: ReactNode;
 }
-
-const placeOf: Record<string, Place> = {
-    sealed: 'agent',
-    plan: 'agent',
-    tests: 'agent',
-    agent: 'agent',
-    scope: 'gate',
-    verified: 'checks',
-    approved: 'you',
-    delivered: 'host',
-    merged: 'host',
-    finished: 'you',
-};
 
 /** What each step will do, for one the run hasn't reached. */
 const ahead: Record<string, [string, string]> = {
@@ -157,21 +143,10 @@ export function lines(patch: string | null): { added: number; removed: number } 
 const button =
     'flex min-h-10 flex-1 items-center justify-center rounded-lg bg-sign px-3 py-2 text-center text-sm font-medium text-white hover:bg-sign-deep';
 
-/** The first few of a list as lines of a note, and how many more there are. */
-function rows<T>(items: T[], row: (item: T) => NoteRow): NoteRow[] {
-    const shown = items.slice(0, items.length > 4 ? 3 : 4).map(row);
-    if (items.length > shown.length) shown.push({ text: `${items.length - shown.length} more`, mark: 'busy' });
-    return shown;
-}
-
-const tail = (path: string) => (path.length > 26 ? `…${path.slice(-25)}` : path);
-
 export function tell(step: RunStep, told: Told, patch: string | null): Story {
     const { run } = told;
     const base = {
-        at: placeOf[step.key] ?? 'agent',
         facts: [] as [string, ReactNode][],
-        moving: [] as Movement[],
         rules: [] as RuleKey[],
     };
     if (step.state === 'waiting') {
@@ -273,7 +248,6 @@ function sealed({ run, events }: Told, now: boolean, failed: boolean, why: strin
                   ]
                 : []),
         ],
-        moving: failed ? [] : [{ way: 'seal', kind: 'copy' }],
     };
 }
 
@@ -378,7 +352,6 @@ function planning(told: Told, team: Team | null, now: boolean, failed: boolean, 
         text: now
             ? 'It says which agent does what, and which files each may change. It changes nothing itself.'
             : 'Every agent is held to its own part, and all of them to your rules.',
-        moving: now && run.route !== null ? [{ way: 'talk', kind: 'talk', both: true }] : [],
     };
 }
 
@@ -387,7 +360,6 @@ function testing(told: Told, now: boolean, failed: boolean, why: string): Part {
     const { run, team } = told;
     const writer = team?.plan?.parts.find((part) => part.tests);
     const kept = writer?.state === 'kept';
-    const own = run.agent === OWN_COMPUTER;
     const theirs = now ? waitsForThem(told) : null;
     const tried = team?.tests ?? null;
     const found = tried ? proofs(tried, run.report) : [];
@@ -409,14 +381,6 @@ function testing(told: Told, now: boolean, failed: boolean, why: string): Part {
                 : tried
                   ? `Whoever writes the code can’t change them. ${verdict(tried, found).title}.`
                   : 'Whoever writes the code can’t change them.',
-        moving: !failed && (own || run.route !== null) ? [{ way: 'talk', kind: 'talk', both: true }] : [],
-        note:
-            found.length > 0 && !now
-                ? {
-                      title: 'Without the code',
-                      rows: rows(found, (proof) => ({ text: `${tail(proof.name)} fails`, mark: 'no' })),
-                  }
-                : undefined,
         rules: failed ? [] : ['protected'],
         action: (
             <a href="#team" className={button}>
@@ -462,17 +426,6 @@ function together(told: Told, team: Team, now: boolean, failed: boolean, why: st
               : own
                 ? 'They ran outside Tollgate’s sandbox, so Tollgate rebuilt every part on its own copy before joining them.'
                 : 'Tollgate looked at the files of every part itself, and joined them.',
-        moving: !failed && (own || run.route !== null) ? [{ way: 'talk', kind: 'talk', both: true }] : [],
-        note:
-            parts.length > 1
-                ? {
-                      title: 'Who does what',
-                      rows: rows(parts, (part) => ({
-                          text: tail(part.title),
-                          mark: isDone(part.state) ? 'ok' : part.state === 'failed' ? 'no' : 'busy',
-                      })),
-                  }
-                : undefined,
         // What an agent couldn't finish broke no rule.
         rules: failed ? [] : ['protected', 'limit'],
         action: (
@@ -514,7 +467,6 @@ function atWork(step: RunStep, told: Told, now: boolean, failed: boolean, why: s
     const talks = own ? (ownComputer?.opened ?? !now) : run.route !== null || gateway.length > 0;
     const part = {
         facts,
-        moving: talks && !failed ? [{ way: 'talk', kind: 'talk', both: true } as Movement] : [],
         rules: ['protected', 'limit'] as RuleKey[],
     };
     if (failed) return { ...part, title: `${name} stopped`, text: why };
@@ -568,9 +520,6 @@ function gate({ run }: Told, patch: string | null, now: boolean, failed: boolean
         facts.push(['Changed', `${count(changes.length, 'file')}${size ? `, +${size.added} −${size.removed}` : ''}`]);
         facts.push(['Rules broken', broken.length === 0 ? 'none' : broken.length]);
     }
-    const breaks = (path: string) => broken.some((violation) => violation.includes(path));
-    // The files that broke a rule come first, so that they show.
-    const listed = [...changes].sort((a, b) => Number(breaks(b.path)) - Number(breaks(a.path)));
     return {
         title: now ? 'The gate compares every file' : failed ? 'The gate stayed shut' : 'The gate opened',
         text: now
@@ -581,17 +530,6 @@ function gate({ run }: Told, patch: string | null, now: boolean, failed: boolean
                 ? 'The agent changed nothing.'
                 : 'Every changed file is one your rules allow.',
         facts,
-        moving: failed ? [] : [{ way: 'patch', kind: 'change' }],
-        note:
-            listed.length > 0
-                ? {
-                      title: 'What changed',
-                      rows: rows(listed, (change) => ({
-                          text: tail(change.path),
-                          mark: breaks(change.path) ? 'no' : 'ok',
-                      })),
-                  }
-                : undefined,
         rules: gateRules(run, broken),
     };
 }
@@ -610,10 +548,9 @@ function gateRules({ submodules }: AgentRun, broken: string[]): RuleKey[] {
     ];
 }
 
-function checks({ run, loopRules, checking }: Told, now: boolean, failed: boolean, why: string): Part {
+function checks({ run, checking }: Told, now: boolean, failed: boolean, why: string): Part {
     if (now && checking) return underWay(checking);
     const ran = run.report?.checks ?? [];
-    const names = loopRules?.checks ?? [];
     return {
         title: now ? 'Your checks run in a clean room' : failed ? 'The checks didn’t pass' : 'Your checks passed',
         text: failed
@@ -625,17 +562,6 @@ function checks({ run, loopRules, checking }: Told, now: boolean, failed: boolea
                 check.name,
                 check.passed ? `passed in ${(check.duration_ms / 1000).toFixed(1)} s` : 'failed',
             ]),
-        moving: [{ way: 'through', kind: 'change' }],
-        note:
-            ran.length + names.length > 0
-                ? {
-                      title: 'Checks you asked for',
-                      rows:
-                          ran.length > 0
-                              ? rows(ran, (check) => ({ text: tail(check.name), mark: check.passed ? 'ok' : 'no' }))
-                              : rows(names, (name) => ({ text: tail(name), mark: 'busy' })),
-                  }
-                : undefined,
         rules: ['checks'],
     };
 }
@@ -650,15 +576,6 @@ function underWay(checking: Checking): Part {
             ['Time', left(checking)],
             ...checking.checks.slice(from, from + 4).map((check): Fact => [check.name, time(check)]),
         ],
-        moving: [{ way: 'through', kind: 'change' }],
-        note: {
-            title: 'Checks you asked for',
-            rows: rows(checking.checks.slice(from), ({ name, state }) => ({
-                text: tail(name),
-                mark: state === 'passed' ? 'ok' : state === 'failed' ? 'no' : 'busy',
-                now: state === 'running' && checking.silent_seconds === null,
-            })),
-        },
         rules: ['checks'],
     };
 }
@@ -671,38 +588,22 @@ function reviewers({ loopRules, events, checksSecurity }: Told): Part {
     // Who checks the security comes after the last reviewer, and the guide's writer at the end.
     if (finished.length >= names.length && checksSecurity) {
         return {
-            at: 'checks',
             title: 'An agent checks its security',
             text: 'The checks passed. It goes through each point of the security lists. What is open needs a look from whoever approves.',
             facts: [],
-            moving: [{ way: 'through', kind: 'change' }],
         };
     }
     if (finished.length >= names.length) {
         return {
-            at: 'checks',
             title: 'An agent explains the change',
             text: 'The checks passed. Its guide helps you read the change, and counts for nothing in the approval.',
             facts: [],
-            moving: [{ way: 'through', kind: 'change' }],
         };
     }
     return {
-        at: 'checks',
         title: 'AI reviewers read the change',
         text: 'The checks passed. What the reviewers find can ask for more approvals, never for fewer.',
         facts: [['Finished', `${finished.length} of ${Math.max(names.length, finished.length)}`]],
-        moving: [{ way: 'through', kind: 'change' }],
-        note:
-            names.length > 0
-                ? {
-                      title: 'Reviewers',
-                      rows: rows(names, (name) => ({
-                          text: tail(name),
-                          mark: finished.includes(name) ? 'ok' : 'busy',
-                      })),
-                  }
-                : undefined,
         rules: ['reviewers'],
     };
 }
@@ -718,7 +619,6 @@ function decision(step: RunStep, told: Told, now: boolean, failed: boolean, why:
     if (risk) facts.push(['Risk', `${risk.tier}, ${risk.score} points`]);
     const part = {
         facts,
-        moving: [{ way: 'result', kind: 'result' } as Movement],
         rules: ['approval'] as RuleKey[],
     };
     if (run.status === 'sent_back' && failed) {
@@ -728,7 +628,6 @@ function decision(step: RunStep, told: Told, now: boolean, failed: boolean, why:
             tone: 'you',
             title: 'Sent back with notes',
             text: `The notes go to the agent with the same sealed source. ${next ? `Attempt ${next.number}` : 'The next attempt'} goes through every step again.`,
-            moving: [{ way: 'back', kind: 'note' }],
             rules: ['attempts'],
             action: next ? (
                 <Link href={`/runs/${next.id}`} className={button}>
@@ -744,7 +643,6 @@ function decision(step: RunStep, told: Told, now: boolean, failed: boolean, why:
             tag: declined ? 'Declined' : 'Stopped',
             title: declined ? 'The change was declined' : 'It stopped before a decision',
             text: declined ? `${told.declinedFor ? `“${told.declinedFor}” ` : ''}Nothing was delivered.` : why,
-            moving: [],
         };
     }
     if (!now) {
@@ -809,7 +707,6 @@ function delivery({ run, project, requester, home: found }: Told, now: boolean, 
             : home && !now && !failed
               ? [['Branch', <code className="font-mono text-xs">tollgate/run-{run.id}</code>]]
               : [],
-        moving: failed ? [] : [{ way: 'ship', kind: 'change' }],
         action:
             home && !now && !failed ? (
                 <a href="#take-home" className={button}>
@@ -828,7 +725,6 @@ function inFolder(home: Home, mine: boolean): Part {
         title: headline(home, mine),
         text: next === null ? 'It went all the way. Nothing is left to do.' : explain(home, next),
         facts: [['Branch', <code className="font-mono text-xs break-all">{home.branch}</code>]],
-        moving: isHome(home) ? [] : [{ way: 'ship', kind: 'change' }],
         action: (
             <a href="#take-home" className={button}>
                 {next === null ? 'See the way it went' : 'Show what is left'}
@@ -882,7 +778,6 @@ function ended(run: AgentRun, now: boolean): Part {
     const analysis = run.mode === 'analyze';
     if (run.team_run_id !== null) {
         return {
-            at: 'gate',
             title: now ? 'Handing its part over' : 'Its part is ready to join',
             text: 'Tollgate puts it together with what the other agents made. The checks and the approval are for the whole change.',
         };
@@ -892,7 +787,6 @@ function ended(run: AgentRun, now: boolean): Part {
         text: analysis
             ? 'The agent read the code and changed nothing. Tick in its report what the next run should fix.'
             : 'A run in assist mode ends here. The change is checked, and nothing is delivered.',
-        moving: [{ way: analysis ? 'read' : 'result', kind: 'result' }],
         action:
             analysis && !now && run.findings ? (
                 <a href="#report" className={button}>

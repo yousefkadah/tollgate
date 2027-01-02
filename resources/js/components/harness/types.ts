@@ -20,6 +20,8 @@ export interface Way {
 export interface Harness {
     project: { id: number; name: string };
     readable: boolean;
+    /** Whether whoever looks may start a run there. */
+    may_start: boolean;
     ways: Way[];
     usual: WayKey | null;
     lessons: { on: boolean | null; kept: number };
@@ -28,6 +30,8 @@ export interface Harness {
         /** One list for each level of rules that says so. A file has to be in all of them. */
         writable: string[][];
         protected: string[];
+        /** What an agent may change, but needs more than usual to be approved. */
+        sensitive: string[];
         max_changed_files: number | null;
         budget_cents: number | null;
     };
@@ -42,6 +46,26 @@ export interface Start {
     through: string | null;
     characters: number;
     /** Whether it is too long. The agent that is handed its files doesn't get this one. */
+    over: boolean;
+    /** What a run that shortens it would do, if it is too long. */
+    shorter: { kept: string; hindered: Hindered | null } | null;
+}
+
+/** Why no run can shorten a file, and which of its two files that is about. */
+export interface Hindered {
+    path: string;
+    why: 'link' | 'taken' | 'closed';
+}
+
+/** What a run that shortens a file made of it. */
+export interface Shortened {
+    path: string;
+    /** Where the old text is. */
+    kept: string;
+    kept_whole: boolean;
+    before: number | null;
+    after: number | null;
+    /** Whether the new one is still too long. */
     over: boolean;
 }
 

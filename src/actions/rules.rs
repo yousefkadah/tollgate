@@ -12,6 +12,7 @@ use tollgate_core::routing;
 use tollgate_core::rules::{DataClass, EffectiveScope, ScopeRules};
 use tollgate_core::sandbox::{Image, Service, Services};
 use tollgate_core::scope;
+use tollgate_core::shortening::Shortening;
 use tollgate_core::solo::ApprovedBy;
 use tollgate_core::team::{self, Part};
 use tollgate_core::test_writer::{self, TestPlaces};
@@ -111,6 +112,13 @@ impl Rules {
         self.scope = self.open.clone();
         self.fingerprint = verify::rules_fingerprint(&self.scope, &self.checks, &self.services);
         self
+    }
+
+    /// These rules for a run that shortens an instruction file, and may change nothing else.
+    pub fn with_shortening(mut self, shortening: &Shortening) -> laravel::Result<Rules> {
+        self.scope = shortening.narrow(&self.scope)?;
+        self.fingerprint = verify::rules_fingerprint(&self.scope, &self.checks, &self.services);
+        Ok(self)
     }
 
     /// What whoever writes the code beside a test writer may change.
@@ -543,6 +551,9 @@ pub async fn in_shadow(project: &Project) -> laravel::Result<Vec<(RuleSet, RuleV
 /// [`combine_for`] for another attempt at `run`'s change, or for that change under other rules.
 pub fn combine_like(levels: &[(RuleSet, RuleVersion)], run: &AgentRun) -> laravel::Result<Rules> {
     let rules = combine_for(levels, run.improvement)?;
+    if let Some(shortening) = run.shortening() {
+        return rules.with_shortening(&shortening);
+    }
     Ok(match run.tests_first {
         true => rules.with_test_writer(),
         false => rules,

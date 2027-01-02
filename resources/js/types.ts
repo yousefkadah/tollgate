@@ -395,6 +395,8 @@ export interface AgentRun {
     ticket_source: TicketSource | null;
     /** The run whose report this one was started from. */
     report_run_id: number | null;
+    /** The instruction file it shortens. */
+    shortens: string | null;
     /** Whether several agents share the task. */
     team: boolean;
     /** The team's run, when this is one of its agents. */

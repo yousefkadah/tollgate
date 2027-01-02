@@ -333,3 +333,78 @@ async fn a_change_to_what_agents_are_told_is_marked_beside_the_approval(app: App
     }
     Ok(())
 }
+
+// Acceptance (V55): beside a file that is too long stands what a run that shortens it would do, or
+// why none can, so nobody is offered a button that ends in a refusal.
+#[laravel::test(app = common::app)]
+async fn a_file_that_is_too_long_can_be_shortened_or_says_why_not(app: Application) -> laravel::Result<()> {
+    let mut scratch = Scratch::new();
+    let long = "a".repeat(40_001);
+    let closed = || RuleDocument {
+        protected: vec!["*-in-full.md".into()],
+        review: Some(app::models::ReviewDocument {
+            sensitive: vec!["src/**".into(), "src/**".into()],
+            ..app::models::ReviewDocument::default()
+        }),
+        ..org_rules()
+    };
+    let put_long = |repo: &Path| put(repo, "CLAUDE.md", &long);
+    let linked = |repo: &Path| {
+        put(repo, "AGENTS.md", &long);
+        std::os::unix::fs::symlink("AGENTS.md", repo.join("CLAUDE.md")).unwrap();
+    };
+    let taken = |repo: &Path| {
+        put(repo, "CLAUDE.md", &long);
+        put(repo, "CLAUDE-in-full.md", "From an earlier time.\n");
+    };
+    type Lay<'a> = &'a dyn Fn(&Path);
+    let cases: [(RuleDocument, Lay, Value); 4] = [
+        (org_rules(), &put_long, Value::Null),
+        (
+            closed(),
+            &put_long,
+            json!({ "path": "CLAUDE-in-full.md", "why": "closed" }),
+        ),
+        (org_rules(), &linked, json!({ "path": "CLAUDE.md", "why": "link" })),
+        (
+            org_rules(),
+            &taken,
+            json!({ "path": "CLAUDE-in-full.md", "why": "taken" }),
+        ),
+    ];
+    for (rules, lay, hindered) in cases {
+        let organization = Organization::factory().create().await?;
+        active_rules(&organization, rules).await?;
+        let repo = demo_repo(&mut scratch);
+        lay(&repo);
+        commit(&repo);
+        let shop = project(&organization, &repo, &["true"]).await?;
+        let user = member(&organization, Role::Engineer).await?;
+        let page = app.get(format!("/harness?project={}", shop.id)).acting_as(&user).await;
+        page.assert_inertia()
+            .equals("harness.may_start", true)
+            .load_deferred_props()
+            .await
+            .equals(
+                "files.given.claude.0.shorter",
+                json!({ "kept": "CLAUDE-in-full.md", "hindered": hindered }),
+            );
+    }
+
+    // One that is short enough says nothing of it, and a viewer starts nothing.
+    let organization = Organization::factory().create().await?;
+    active_rules(&organization, closed()).await?;
+    let shop = project(&organization, &told_repo(&mut scratch), &["true"]).await?;
+    let viewer = member(&organization, Role::Viewer).await?;
+    let page = app
+        .get(format!("/harness?project={}", shop.id))
+        .acting_as(&viewer)
+        .await;
+    page.assert_inertia()
+        .equals("harness.may_start", false)
+        .equals("harness.kept_in.sensitive", json!(["src/**"]))
+        .load_deferred_props()
+        .await
+        .equals("files.given.claude.0.shorter", Value::Null);
+    Ok(())
+}
