@@ -15,15 +15,15 @@ import type { Picked } from '../../components/report/types';
 import { SecurityPicker } from '../../components/security/Picker';
 import type { Topic } from '../../components/security/types';
 import { TicketPicker } from '../../components/task/TicketPicker';
-import type { System } from '../../components/task/tasks';
+import type { Trackers } from '../../components/task/tickets';
 import { Pair } from '../../components/teams/Pair';
 import { useChoice } from '../../components/projects/choice';
 import type { Project, Provider, RunMode, TicketSource } from '../../types';
 
 interface Props {
     projects: Project[];
-    /** The system its organization built itself, for each project that can get a task from one. */
-    systems: Record<number, System>;
+    /** Where tickets can come from, for each organization. */
+    trackers: Record<number, Trackers>;
     preview: {
         project_id: number | null;
         provider: Provider | null;
@@ -527,7 +527,7 @@ function IconTile({ name }: { name: IconName }) {
 
 export default function Create({
     projects,
-    systems,
+    trackers,
     preview,
     ticket,
     agentText,
@@ -569,10 +569,10 @@ export default function Create({
     const writer = projectId === undefined ? undefined : testWriters[projectId];
     const told = projectId === undefined ? [] : (lessons[projectId] ?? []);
 
-    const loadTicket = (provider: Provider, reference: string) =>
+    const loadTicket = (on: number, provider: Provider, reference: string) =>
         router.get(
             '/runs/create',
-            { project_id: projectId, provider, reference },
+            { project_id: on, provider, reference },
             {
                 preserveState: true,
                 preserveScroll: true,
@@ -637,18 +637,43 @@ export default function Create({
 
             {/* The task that is tried again, or comes from a report, is already there. */}
             {!before && !reported && (
-                <Section title="From a ticket">
-                    <TicketPicker
-                        projects={projects}
-                        systems={systems}
-                        project={projectId}
-                        pickProject={setProjectId}
-                        from={preview}
-                        ticket={ticket}
-                        load={loadTicket}
-                    />
-                    {previewError && <p className="mt-2 text-sm text-stop">{previewError}</p>}
-                </Section>
+                <section className="mb-8 rounded-xl border border-rule bg-white p-4 shadow-sm sm:p-5">
+                    <label htmlFor="project" className="mb-2 block font-medium">
+                        Project
+                    </label>
+                    <select
+                        id="project"
+                        value={projectId}
+                        onChange={(event) => setProjectId(Number(event.target.value))}
+                        className="mb-5 min-h-10 max-w-full rounded-lg border border-rule bg-white px-3 text-sm"
+                    >
+                        {projects.map(({ id, name }) => (
+                            <option key={id} value={id}>
+                                {name}
+                            </option>
+                        ))}
+                    </select>
+                    {project && (
+                        <TicketPicker
+                            key={project.id}
+                            label="Where does the task come from?"
+                            drop={() =>
+                                router.get('/runs/create', { project_id: project.id }, { preserveScroll: true })
+                            }
+                            trackers={trackers[project.organization_id]}
+                            projects={[project]}
+                            organization={project.organization_id}
+                            first={preview.provider}
+                            ticket={ticket}
+                            error={previewError}
+                            load={loadTicket}
+                            back={{
+                                to: 'your run',
+                                path: (provider) => `/runs/create?project_id=${project.id}&provider=${provider}`,
+                            }}
+                        />
+                    )}
+                </section>
             )}
 
             {ticket && (
@@ -701,11 +726,7 @@ export default function Create({
                         ) : (
                             <>
                                 <label htmlFor="ticket" className="mb-1 block text-sm font-medium">
-                                    {reported
-                                        ? 'The task and your notes'
-                                        : before
-                                          ? 'The task'
-                                          : 'Or describe the task'}
+                                    {reported ? 'The task and your notes' : 'The task'}
                                 </label>
                                 <textarea
                                     id="ticket"

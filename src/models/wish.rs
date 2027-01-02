@@ -76,6 +76,9 @@ pub enum ReadingPlace {
 pub struct WishFile {
     pub name: String,
     pub bytes: u64,
+    /// The ticket it holds the text of, where it isn't a file someone had.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<TicketSource>,
 }
 
 /// What a person makes of a plan (`tollgate_core::wish::Chosen`).

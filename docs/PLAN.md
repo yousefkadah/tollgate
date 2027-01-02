@@ -1091,7 +1091,7 @@ The owner's team of five developers and three designers keeps its tickets and ta
 - [ ] A marked ticket there starts by itself
 - [ ] Pictures in a ticket reach the agent
 - [ ] Search on the system's side, for more than the first hundred of each status
-- [ ] The same list for GitHub, GitLab, Jira and Linear
+- [x] The same list for GitHub, GitLab, Jira and Linear (V54)
 - [ ] A sign-in that is on another server than the system
 - [ ] A release with V46, with the README and the website saying so
 
@@ -1264,6 +1264,25 @@ Acceptance tests:
 - [x] A task starts once those before it are merged, and not if its person may no longer start runs (`tests/wishes.rs`)
 - [x] A plan that fails or is stopped says why, and the plan before it is still there (`tests/wishes.rs`)
 - [x] Nobody sees a wish who doesn't see all of its projects, and no API token reaches one (`tests/wishes.rs`)
+
+### V54 A wish starts from a ticket
+
+The owner sent a first wish and asked why it couldn't come from Jira or from their own system. It could, behind a small link and by typing a number (0137).
+
+- [x] The form for a wish begins with where it comes from: one's own words, or a tracker, each with its logo
+- [x] A tracker shows its open tickets, and pressing one fills in what it says. So it does where a run starts
+- [x] One that isn't connected has its own way to connect it, and the form is there again afterwards
+- [x] A ticket can be added to a wish that has a plan, for the agent to plan again with it
+- [ ] Tried with a real Jira
+- [ ] The tickets of Jira and Linear that everybody may see are chosen on the Integrations page
+- [ ] A release with V54
+
+Acceptance tests:
+
+- [x] Every tracker is offered and says whether it is connected (`tests/open_tickets.rs`)
+- [x] The open tickets on GitHub, GitLab, Jira and Linear are listed with the run each already has, and nothing is written there (`tests/open_tickets.rs`)
+- [x] Only whoever may start runs sees a list. In Jira and Linear they see the places work already comes from, and whoever connects services sees everything (`tests/open_tickets.rs`)
+- [x] A ticket that is added to a wish goes to the agent without what it hides, and only as its person saw it (`tests/wishes.rs`)
 
 ## Open questions
 

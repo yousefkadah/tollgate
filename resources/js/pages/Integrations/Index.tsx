@@ -9,6 +9,7 @@ import { isCodeHost } from '../../components/integrations/accounts';
 import AnotherAccount from '../../components/integrations/AnotherAccount';
 import Connected from '../../components/integrations/Connected';
 import GitHubCard from '../../components/integrations/GitHubCard';
+import { GoesBack } from '../../components/integrations/GoesBack';
 import ServiceSheet from '../../components/integrations/ServiceSheet';
 import {
     type GithubSetup,
@@ -280,6 +281,7 @@ export default function Index({
                 </p>
             ) : (
                 <>
+                    <GoesBack rows={connected} />
                     {oneClick && !row('github')?.has_token && (
                         <DraftNote next="Press Connect GitHub, and allow it there." />
                     )}

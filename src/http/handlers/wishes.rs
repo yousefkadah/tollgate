@@ -8,8 +8,8 @@ use tollgate_core::structure::MAX_PROJECTS;
 use tollgate_core::{ticket, wish as plan};
 
 use crate::actions::project_choice::Choice;
-use crate::actions::wishes::{self, Far, Going, MOST_BYTES, MOST_FILES, NewWish, Stands};
-use crate::actions::{claude_sessions, own_computer, own_tasks, progress, rules, runs, studies};
+use crate::actions::wishes::{self, Far, Going, MOST_BYTES, MOST_FILES, NewFile, NewWish, Stands};
+use crate::actions::{claude_sessions, own_computer, progress, rules, runs, studies, trackers};
 use crate::integrations::{Connection, TicketSource, tickets};
 use crate::models::{
     Membership, Organization, OrganizationPolicy, Project, Provider, ReadingPlace, User, Wish, WishFile, WishPolicy,
@@ -19,10 +19,10 @@ use crate::models::{
 #[laravel::query]
 #[derive(Clone, Serialize)]
 pub struct FromTicket {
-    project_id: Option<u64>,
-    provider: Option<Provider>,
+    pub(super) project_id: Option<u64>,
+    pub(super) provider: Option<Provider>,
     #[validate(max_length(255))]
-    reference: Option<String>,
+    pub(super) reference: Option<String>,
 }
 
 #[laravel::input]
@@ -99,7 +99,7 @@ pub async fn index(
         props! {
             wishes => listed,
             organizations,
-            systems => own_tasks::systems(&projects).await?,
+            trackers => trackers::of(&user, &projects, &request.origin()).await?,
             projects,
             from,
             // The page looks at its list every few seconds, and the tracker isn't asked each time.
@@ -121,7 +121,7 @@ async fn loaded(from: &FromTicket, projects: &[Project]) -> laravel::Result<Opti
 }
 
 /// What the ticket says, for a wish to start with, or why it can't be read.
-async fn read_ticket(
+pub(super) async fn read_ticket(
     from: &FromTicket,
     projects: &[Project],
 ) -> laravel::Result<Option<Result<(TicketSource, String), String>>> {
@@ -139,6 +139,14 @@ async fn read_ticket(
         Ok(imported) => Ok((imported.source(), imported.agent_text())),
         Err(error) => Err(error.to_string()),
     }))
+}
+
+/// The projects of an organization that `user` may start runs on. What belongs to one organization
+/// comes into no other's wishes.
+pub(super) async fn startable_in(organization_id: u64, user: &User) -> laravel::Result<Vec<Project>> {
+    let mut projects = Project::startable_by(user).await?;
+    projects.retain(|project| project.organization_id == organization_id);
+    Ok(projects)
 }
 
 /// A wish on a list: what it is, and where it stands.
@@ -182,7 +190,7 @@ pub async fn store(
         invalid!(words => "Say what you wish for.");
     }
 
-    let startable = Project::startable_by(&user).await?;
+    let startable = startable_in(organization.id, &user).await?;
     let mut projects = match form.place {
         ReadingPlace::OwnComputer => studies::readable(&organization).await?,
         ReadingPlace::Sandbox => studies::sandboxed(&organization).await?,
@@ -236,7 +244,7 @@ pub async fn store(
 
 /// The name and content of each of `files`, if an agent can read them and they aren't too many or
 /// too large beside those `there` are.
-pub(super) async fn readable(files: &[UploadedFile], there: &[WishFile]) -> laravel::Result<Vec<(String, Vec<u8>)>> {
+pub(super) async fn readable(files: &[UploadedFile], there: &[WishFile]) -> laravel::Result<Vec<NewFile>> {
     let bytes = files
         .iter()
         .map(UploadedFile::size)
@@ -253,12 +261,21 @@ pub(super) async fn readable(files: &[UploadedFile], there: &[WishFile]) -> lara
                 plan::file_name(&name, &[])
             ));
         }
-        read.push((name, content));
+        read.push(NewFile {
+            name,
+            content,
+            ticket: None,
+        });
     }
     Ok(read)
 }
 
-pub async fn show(Authenticated(user): Authenticated<User>, wish: Wish) -> laravel::Result<Page> {
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    wish: Wish,
+    Query(from): Query<FromTicket>,
+    request: Request,
+) -> laravel::Result<Page> {
     user.authorize(WishPolicy::view, &wish).await?;
     let stands = wishes::stands(&wish).await?;
     let (reads, run) = match &stands {
@@ -287,10 +304,12 @@ pub async fn show(Authenticated(user): Authenticated<User>, wish: Wish) -> larav
         "id": wish.id,
         "title": wishes::title(&wish),
         "words": wish.words,
-        "ticket": wish.ticket_source.as_ref().map(|source| json!({
-            "provider": source.provider, "reference": source.reference, "url": source.url,
-        })),
-        "files": wish.files,
+        "ticket": wish.ticket_source.as_ref().map(|source| named(source)),
+        "files": wish.files.iter().map(|file| json!({
+            "name": file.name,
+            "bytes": file.bytes,
+            "ticket": file.ticket.as_ref().map(named),
+        })).collect::<Vec<_>>(),
         "by": asked_by.name,
         "asked_at": wish.asked_at,
         "place": wish.place,
@@ -306,9 +325,19 @@ pub async fn show(Authenticated(user): Authenticated<User>, wish: Wish) -> larav
         "finished_at": wish.finished_at,
     });
     let may_decide = user.can(WishPolicy::decide, &wish).await?;
+    // While the plan can be made again, a ticket can still be added.
+    let mut tickets_of = Vec::new();
+    if may_decide && reads.is_none() && wish.started_at.is_none() {
+        tickets_of = startable_in(wish.organization_id, &user).await?;
+    }
+    let among = tickets_of.clone();
     Ok(inertia::render(
         "Wishes/Show",
         props! {
+            trackers => trackers::of(&user, &tickets_of, &request.origin()).await?,
+            ticketsOf => tickets_of,
+            from => from.clone(),
+            loaded => inertia::lazy(async move || loaded(&from, &among).await),
             wish => told,
             projects,
             plan => wishes::plan_of(&wish)?.map(|plan| planned(&plan, wishes::digest(&wish))),
@@ -320,6 +349,11 @@ pub async fn show(Authenticated(user): Authenticated<User>, wish: Wish) -> larav
             mostBytes => MOST_BYTES,
         },
     ))
+}
+
+/// A ticket as the page names it.
+fn named(source: &TicketSource) -> Value {
+    json!({ "provider": source.provider, "reference": source.reference, "url": source.url })
 }
 
 fn planned(plan: &plan::Plan, digest: Option<String>) -> Value {

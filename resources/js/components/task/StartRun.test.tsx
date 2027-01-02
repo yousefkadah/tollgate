@@ -32,7 +32,7 @@ const form = (project_id: number, claudeWaits: string | null = null, report: Pic
     onPage(
         <Create
             projects={[project(2, 'shop', 'develop'), project(3, 'app', 'main')]}
-            systems={{}}
+            trackers={{}}
             preview={{
                 project_id,
                 provider: null,
@@ -83,7 +83,7 @@ describe('the form for a new run', () => {
         expect(html).toContain('name="points" value="2"');
         expect(text(html)).toContain('Tollgate wrote this task from one point of run 4');
         expect(text(html)).toContain('This report contains text a reader would not see');
-        expect(text(html)).not.toContain('From a ticket');
+        expect(text(html)).not.toContain('Where does the task come from?');
         expect(form(3)).not.toContain('name="report"');
     });
 

@@ -64,7 +64,7 @@ pub mod project_restorations;
 pub mod project_signal_checks;
 pub mod project_signals;
 pub mod project_suggestions;
-pub mod project_tasks;
+pub mod project_tickets;
 pub mod project_uses;
 pub mod projects;
 pub mod restorations;

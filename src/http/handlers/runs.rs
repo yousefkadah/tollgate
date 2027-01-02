@@ -12,8 +12,8 @@ use crate::actions::live_map::LoopRules;
 use crate::actions::project_choice::Choice;
 use crate::actions::runs::{self as stages, NewRun};
 use crate::actions::{
-    change_sets, checking, claude_sessions, guides, harness, lessons, own_computer, own_tasks, plans, progress,
-    project_uses, proofs, reports, rules, security, studies, take_home, teams, wishes,
+    change_sets, checking, claude_sessions, guides, harness, lessons, own_computer, plans, progress, project_uses,
+    proofs, reports, rules, security, studies, take_home, teams, trackers, wishes,
 };
 use crate::integrations::{Connection, TicketSource, tickets};
 use crate::models::{
@@ -210,6 +210,7 @@ async fn person(payload: &serde_json::Value) -> laravel::Result<Option<String>> 
 pub async fn create(
     Authenticated(user): Authenticated<User>,
     Query(preview): Query<TicketPreview>,
+    request: Request,
 ) -> laravel::Result<Page> {
     let projects = Project::startable_by(&user).await?;
 
@@ -322,13 +323,13 @@ pub async fn create(
         );
     }
 
-    let systems = own_tasks::systems(&projects).await?;
+    let trackers = trackers::of(&user, &projects, &request.origin()).await?;
     let lists: Vec<StoredTopic> = tollgate_core::security::lists().iter().map(StoredTopic::from).collect();
     Ok(inertia::render(
         "Runs/Create",
         props! {
             projects,
-            systems,
+            trackers,
             preview,
             ticket,
             agentText => agent_text,

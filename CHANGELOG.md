@@ -6,11 +6,19 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 **From a wish to tasks**
 
-- **Write down what a client wants, and get a task for each project that has to change.** On the new **Wishes** page you say what should be possible afterwards, add the files it speaks of and tick the projects. An agent that can change nothing reads them all and plans the smallest version that is useful. Your own Claude Code does that on your computer, or the agent your rules name on a server. A wish can also come from a ticket. [The guide](docs/GUIDE.md#from-a-wish-to-tasks) has more.
+- **Write down what a client wants, and get a task for each project that has to change.** On the new **Wishes** page you say what should be possible afterwards, add the files it speaks of and tick the projects. An agent that can change nothing reads them all and plans the smallest version that is useful. Your own Claude Code does that on your computer, or the agent your rules name on a server. [The guide](docs/GUIDE.md#from-a-wish-to-tasks) has more.
 - **Correct the plan with presses.** Choose another answer to what only you can know, take a task out, take in a piece that was left for later, or write a note for every task. If more is wrong, the agent plans again with your corrections.
 - **One yes starts the tasks in order,** each once the ones it builds on are merged. Each is an ordinary run under its project's rules, and every change still waits for your approval.
 - **A road shows it all:** the agent at your projects, the plan at your gate, and each task on its way. **Try an example** plays it before you write anything.
 - In trials with five features that were finished long ago, the agent named the right projects for four and said nothing wrong about the code, but left out about a third of what had been needed. No change has gone this way up to its merge yet.
+
+**Tickets**
+
+- **Pick a ticket from a list.** A run and a wish now begin with where they come from: your own words, or a tracker with its logo. Press GitHub, GitLab, Jira, Linear or your own system, and its open tickets are there, with who has them and which already have a run. Before, you had to know a ticket's number. [The guide](docs/GUIDE.md#pick-a-ticket) has more.
+- **Connect a tracker from there.** One that isn't connected says **Connect**. You allow Tollgate there and are back at the form. A wish you had begun is still written there.
+- **Add a ticket to a wish that has a plan,** and the agent plans again with it.
+- **In Jira and Linear not everyone sees everything.** Whoever may connect services sees all that is open. The others see the projects and teams that work here has already come from.
+- It was tried with made-up trackers, and not yet with a real Jira.
 
 **Starting a run**
 
@@ -30,7 +38,7 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 - **Start a run from a ticket in the CRM or tracker that your company built.** Give the address where it describes its API (OpenAPI), or of its server for AI tools (MCP), allow Tollgate there, and you come back connected. If Claude or ChatGPT can already use your system, it has such a server. The Integrations page says what else it needs, for you to show to whoever runs it. [The guide](docs/GUIDE.md#a-system-you-built-yourself) has it in full.
 - **It can have its own name and logo.** Set `TOLLGATE_SYSTEM_NAME`, `TOLLGATE_SYSTEM_URL` and `TOLLGATE_SYSTEM_LOGO`, and it stands among the trackers like Jira does. One press connects it, and nobody types an address.
-- **Its open tickets and tasks are listed when you start a run,** with who has them, when they are due and which already have a run. Search, or type a number, and press the one you want.
+- **Its open tickets and tasks are listed** when you start a run or write a wish, with who has them, when they are due and which already have a run. Search, or type a number, and press the one you want.
 - **Tollgate only reads there.** It uses the requests that only fetch something, or the tools that say they only read, and only those whose names say that they list or show tickets. From an API it asks for the permissions to list and read tasks alone. It sees what the person who connected it sees.
 - It was tried with a made-up system only. Nobody has connected a real one yet.
 

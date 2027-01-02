@@ -18,6 +18,7 @@ use tollgate_core::ticket;
 use tollgate_core::tracker::{self, Input, Tool};
 
 use super::mcp::{self, NoSignIn, Refusal, Server};
+use super::open_tickets::OpenTicket;
 use super::tickets::Ticket;
 use super::{Connection, accounts, open_api, server_address, sign_in};
 use crate::config::tollgate::Tollgate;
@@ -120,24 +121,6 @@ impl<'a> Door<'a> {
             Door::Api { own, token } => open_api::read(own, token, &call.tool, given).await,
         }
     }
-}
-
-/// A task as a list shows it.
-#[derive(Debug, PartialEq, Eq, Serialize)]
-pub struct Task {
-    /// Such as `desk-tickets#12`.
-    pub reference: String,
-    pub title: String,
-    pub status: Option<String>,
-    pub priority: Option<String>,
-    pub assignee: Option<String>,
-    /// Whether anybody has it, if the system says so. It may give no name.
-    pub taken: Option<bool>,
-    pub project: Option<String>,
-    pub due: Option<String>,
-    /// When it was last changed, for putting them in order.
-    #[serde(skip)]
-    changed: Option<String>,
 }
 
 /// The system as whoever runs this Tollgate introduced it, so that people connect it like any
@@ -376,7 +359,7 @@ fn texts(value: &Value) -> Vec<&str> {
 }
 
 /// The tasks on the list called `name` that aren't done, and whether there may be more.
-pub async fn open(connection: &Connection, name: &str) -> laravel::Result<(Vec<Task>, bool)> {
+pub async fn open(connection: &Connection, name: &str) -> laravel::Result<(Vec<OpenTicket>, bool)> {
     let list = connection
         .lists
         .iter()
@@ -387,7 +370,7 @@ pub async fn open(connection: &Connection, name: &str) -> laravel::Result<(Vec<T
         .map_err(|refusal| said_no(refusal, &format!("{} doesn't show that list.", called())))?
         .ok_or_else(unreadable)?;
     let open = listed.into_iter().filter(|(_, done)| !done);
-    let mut open: Vec<Task> = open.map(|(task, _)| task).collect();
+    let mut open: Vec<OpenTicket> = open.map(|(task, _)| task).collect();
     // An API lists for programs, often the oldest change first. People look for what is new.
     if list.is_in_an_api() {
         open.sort_by(|a, b| b.changed.cmp(&a.changed));
@@ -539,7 +522,7 @@ const DONE_WORDS: [&str; 14] = [
 ];
 
 /// Tasks as a list has them, and whether each is done.
-type Listed = Vec<(Task, bool)>;
+type Listed = Vec<(OpenTicket, bool)>;
 
 impl List {
     fn is_in_an_api(&self) -> bool {
@@ -624,7 +607,7 @@ impl List {
         (listed.is_empty() || !tasks.is_empty()).then_some((tasks, listed.len() as u64 >= self.most))
     }
 
-    fn task(&self, task: &Value) -> Option<(Task, bool)> {
+    fn task(&self, task: &Value) -> Option<(OpenTicket, bool)> {
         let status = status(task);
         let done = DONE.iter().any(|key| match &task[key] {
             Value::Bool(done) => *done,
@@ -635,7 +618,7 @@ impl List {
         let due = ["due_date", "due_at", "due", "deadline"]
             .iter()
             .find_map(|key| shown(&task[key]));
-        let task = Task {
+        let task = OpenTicket {
             reference: format!("{}#{}", self.name, self.id_of(task)?),
             title: ticket::headline(text(task, &TITLE)?, 200)?,
             status,

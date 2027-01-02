@@ -7,6 +7,7 @@ import { ago } from '../../components/progress';
 import { ProjectName } from '../../components/projects/Mark';
 import { Elsewhere } from '../../components/projects/Switcher';
 import { Example } from '../../components/wishes/Example';
+import { begun } from '../../components/wishes/begun';
 import { type ForNew, NewWish } from '../../components/wishes/NewWish';
 import type { Far, State } from '../../components/wishes/types';
 
@@ -32,7 +33,7 @@ type Given = Omit<ForNew, 'ticket' | 'words' | 'ticketError'> & {
 };
 
 export default function Index({ wishes, loaded, ...given }: Given) {
-    const [writes, setWrites] = useState(wishes.length === 0 || given.from.provider !== null);
+    const [writes, setWrites] = useState(() => wishes.length === 0 || given.from.provider !== null || begun() !== null);
     const [plays, setPlays] = useState(wishes.length === 0);
     const live = wishes.some(({ state }) => state === 'reading' || state === 'going');
     const { start, stop } = usePoll(REFRESH_MS, { only: ['wishes', 'choice'] }, { autoStart: false });

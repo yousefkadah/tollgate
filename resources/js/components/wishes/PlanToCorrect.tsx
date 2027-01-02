@@ -5,6 +5,7 @@ import { AgentPicker } from '../../pages/Runs/Create';
 import { Icon } from '../icons';
 import { ProjectName } from '../projects/Mark';
 import { Attach } from './Attach';
+import { MoreTicket, type MoreTickets } from './MoreTicket';
 import type { Room } from './files';
 import { changed, corrected, partsOf, starting, toggled } from './plan';
 import { listed } from './scene';
@@ -27,6 +28,7 @@ export function PlanToCorrect({
     ownComputer,
     claudeWaits,
     room,
+    tickets,
 }: {
     wish: Wish;
     plan: Plan;
@@ -39,6 +41,7 @@ export function PlanToCorrect({
     /** Why Tollgate can't start it for this person, who then opens it in a terminal. */
     claudeWaits: string | null;
     room: Room;
+    tickets: MoreTickets;
 }) {
     const { answers, without, added, note } = corrections;
     const parts = partsOf(plan, corrections);
@@ -146,6 +149,7 @@ export function PlanToCorrect({
                     ownComputer={ownComputer}
                     claudeWaits={claudeWaits}
                     room={room}
+                    tickets={tickets}
                 />
             ) : (
                 <p className={`${card} p-5 text-sm text-muted`}>
@@ -393,6 +397,7 @@ function Decide({
     ownComputer,
     claudeWaits,
     room,
+    tickets,
 }: {
     wish: Wish;
     plan: Plan;
@@ -403,9 +408,12 @@ function Decide({
     ownComputer: number[];
     claudeWaits: string | null;
     room: Room;
+    tickets: MoreTickets;
 }) {
     const { errors } = usePage().props;
     const [files, setFiles] = useState<File[]>([]);
+    const ticket = tickets.loaded?.ticket ?? null;
+    const more = files.length > 0 || ticket !== null;
     const [working, setWorking] = useState(false);
     const count = starting(plan, corrections);
     const touched = projects.filter(({ folder }) => changed(plan, corrections).includes(folder));
@@ -422,7 +430,22 @@ function Decide({
         router.post(`/wishes/${wish.id}/start`, { ...corrections, plan: plan.digest, note, agent }, visit);
     };
     const again = () =>
-        router.post(`/wishes/${wish.id}/plan`, { ...corrections, plan: plan.digest, note, files }, visit);
+        router.post(
+            `/wishes/${wish.id}/plan`,
+            {
+                ...corrections,
+                plan: plan.digest,
+                note,
+                files,
+                ...(ticket && {
+                    ticket_project_id: tickets.from.project_id,
+                    ticket_provider: ticket.provider,
+                    ticket_reference: ticket.reference,
+                    ticket_digest: ticket.digest,
+                }),
+            },
+            visit,
+        );
     const left = { files: room.files - wish.files.length, bytes: room.bytes - sizeOf(wish) };
     return (
         <form onSubmit={start} className={`${card} overflow-hidden`}>
@@ -444,18 +467,20 @@ function Decide({
                     <div className="mt-2">
                         <Attach files={files} onChange={setFiles} room={left} error={errors.files} />
                     </div>
+                    <MoreTicket wish={wish} {...tickets} error={errors.ticket_reference} />
                     <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
                         <button
                             type="button"
                             onClick={again}
-                            disabled={working || !(corrected({ ...corrections, note }) || files.length > 0)}
+                            disabled={working || !(corrected({ ...corrections, note }) || more)}
                             className="flex min-h-11 items-center gap-2 rounded-lg border border-sign px-4 text-sm font-medium text-sign hover:bg-tint disabled:border-rule disabled:text-muted disabled:hover:bg-transparent"
                         >
                             <Icon name="retry" />
                             Plan again with this
                         </button>
                         <p className="min-w-0 flex-1 basis-60 text-sm text-muted">
-                            For when the tasks should be cut differently, or the agent needs a file to get them right.
+                            For when the tasks should be cut differently, or the agent needs a file or a ticket to get
+                            them right.
                         </p>
                     </div>
                 </div>
@@ -491,8 +516,8 @@ function Decide({
                 <p className="min-w-0 flex-1 basis-64 text-sm text-muted">
                     {count === 0
                         ? 'Every task is left out. Tick at least one.'
-                        : files.length > 0
-                          ? 'The files go along only when you plan again.'
+                        : more
+                          ? 'What you added goes along only when you plan again.'
                           : 'Your answers and your note go along with each of them. You still approve every change.'}
                 </p>
                 {errors.plan && (

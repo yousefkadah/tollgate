@@ -77,12 +77,23 @@ export interface Going {
 
 export type State = 'reading' | 'plan' | 'problem' | 'going' | 'done';
 
+export interface NamedTicket {
+    provider: Provider;
+    reference: string;
+    url: string;
+}
+
 export interface Wish {
     id: number;
     title: string;
     words: string;
-    ticket: { provider: Provider; reference: string; url: string } | null;
-    files: { name: string; bytes: number }[];
+    ticket: NamedTicket | null;
+    files: {
+        name: string;
+        bytes: number;
+        /** The ticket it holds the text of. */
+        ticket: NamedTicket | null;
+    }[];
     /** Who asked. */
     by: string;
     asked_at: string;

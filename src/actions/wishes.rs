@@ -78,10 +78,32 @@ pub const GONE: &str = "Nothing was heard of the agent any more, as when the com
 pub struct NewWish {
     pub words: String,
     pub ticket_source: Option<TicketSource>,
-    /// Each file by the name its person gave it.
-    pub files: Vec<(String, Vec<u8>)>,
+    pub files: Vec<NewFile>,
     pub projects: Vec<Project>,
     pub place: ReadingPlace,
+}
+
+/// A file someone adds to what they want.
+pub struct NewFile {
+    /// What its person calls it.
+    pub name: String,
+    pub content: Vec<u8>,
+    /// The ticket it holds the text of.
+    pub ticket: Option<TicketSource>,
+}
+
+impl NewFile {
+    /// The ticket `source` says `text`, without what it hides, as a file for the agent that reads.
+    pub fn of(source: TicketSource, text: &str) -> NewFile {
+        let (tracker, reference) = (source.provider.label(), &source.reference);
+        NewFile {
+            // All of it is the name, not only what stands behind the last slash.
+            name: format!("{tracker} {reference}.md").replace('/', "-"),
+            content: format!("The ticket {reference} from {tracker} belongs to this wish. It says:\n\n{text}\n")
+                .into_bytes(),
+            ticket: Some(source),
+        }
+    }
 }
 
 /// What a person says to a plan.
@@ -144,20 +166,21 @@ pub async fn make(organization: &Organization, person: &User, new: NewWish) -> l
 }
 
 /// The files `there` are and the `new` ones, each under the name it is laid out with.
-fn named(there: &[WishFile], new: &[(String, Vec<u8>)]) -> Vec<WishFile> {
+fn named(there: &[WishFile], new: &[NewFile]) -> Vec<WishFile> {
     let mut all = there.to_vec();
-    for (name, content) in new {
+    for file in new {
         let taken: Vec<String> = all.iter().map(|file| file.name.clone()).collect();
         all.push(WishFile {
-            name: wish::file_name(name, &taken),
-            bytes: content.len() as u64,
+            name: wish::file_name(&file.name, &taken),
+            bytes: file.content.len() as u64,
+            ticket: file.ticket.clone(),
         });
     }
     all
 }
 
 /// Keeps `files` for the wish with this `id`, which has `before` of them already.
-async fn keep_files(id: u64, before: usize, files: Vec<(String, Vec<u8>)>) -> laravel::Result<()> {
+async fn keep_files(id: u64, before: usize, files: Vec<NewFile>) -> laravel::Result<()> {
     if files.is_empty() {
         return Ok(());
     }
@@ -168,8 +191,8 @@ async fn keep_files(id: u64, before: usize, files: Vec<(String, Vec<u8>)>) -> la
             let _ = fs::remove_dir_all(&dir);
         }
         fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
-        for (index, (_, content)) in files.into_iter().enumerate() {
-            fs::write(dir.join((before + index + 1).to_string()), content)?;
+        for (index, file) in files.into_iter().enumerate() {
+            fs::write(dir.join((before + index + 1).to_string()), file.content)?;
         }
         Ok(())
     })
@@ -403,12 +426,7 @@ pub async fn stands(wish: &Wish) -> laravel::Result<Stands> {
 /// Notes that `person` wants an agent to read for `wish`, again if there is a plan, with what
 /// they say to it, and with `files` beside those it has. Refuses it, for people to read, where
 /// nobody may or one does already.
-pub async fn ask(
-    wish: &mut Wish,
-    person: &User,
-    reply: Option<Reply>,
-    files: Vec<(String, Vec<u8>)>,
-) -> laravel::Result<()> {
+pub async fn ask(wish: &mut Wish, person: &User, reply: Option<Reply>, files: Vec<NewFile>) -> laravel::Result<()> {
     if wish.started_at.is_some() {
         return refuse(STARTED);
     }
@@ -493,12 +511,7 @@ fn check(wish: &Wish, plan: &Plan, reply: &Reply) -> laravel::Result<()> {
 
 /// Has an agent read for `wish` apart from whatever asked for it, as [`ask`] says. What keeps it
 /// from starting is the problem of the wish.
-pub async fn read(
-    wish: &mut Wish,
-    person: &User,
-    reply: Option<Reply>,
-    files: Vec<(String, Vec<u8>)>,
-) -> laravel::Result<()> {
+pub async fn read(wish: &mut Wish, person: &User, reply: Option<Reply>, files: Vec<NewFile>) -> laravel::Result<()> {
     ask(wish, person, reply, files).await?;
     let problem = match wish.place {
         ReadingPlace::Sandbox => in_the_sandbox(wish, person).await?,
