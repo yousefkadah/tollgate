@@ -304,7 +304,7 @@ impl Place {
     }
 
     fn tasks(&self, list: &str) -> String {
-        format!("/projects/{}/tasks?list={list}", self.project.id)
+        format!("/projects/{}/tickets?provider=own_system&list={list}", self.project.id)
     }
 }
 
@@ -362,16 +362,24 @@ async fn whoever_starts_a_run_picks_one_of_the_open_tasks(app: Application) -> l
     let place = Place::new(&mut scratch).await?;
     let system = System::new();
     let empty = app.get("/runs/create").acting_as(&place.engineer).await;
-    empty.assert_ok().assert_inertia().equals("systems", json!({}));
+    let first = format!("trackers.{}.all.0", place.organization.id);
+    // Nobody is offered a system this Tollgate knows nothing of.
+    empty
+        .assert_ok()
+        .assert_inertia()
+        .equals(&format!("{first}.provider"), "github");
     connect(&app, &place.organization, &place.chief).await?;
 
     let page = app.get("/runs/create").acting_as(&place.engineer).await;
     page.assert_ok().assert_inertia().component("Runs/Create").equals(
-        "systems",
-        json!({ (place.project.id.to_string()): {
-                "name": "crm.example.com",
-                "lists": ["desk-tickets", "desk-tasks"],
-            } }),
+        &first,
+        json!({
+            "provider": "own_system",
+            "name": "crm.example.com",
+            "connected": true,
+            "lists": ["desk-tickets", "desk-tasks"],
+            "one_press": "back",
+        }),
     );
 
     let found = app.get(place.tasks("desk-tickets")).acting_as(&place.engineer).await;
@@ -380,7 +388,8 @@ async fn whoever_starts_a_run_picks_one_of_the_open_tasks(app: Application) -> l
         found.json(),
         json!({
             "more": false,
-            "tasks": [
+            "only": null,
+            "tickets": [
                 {
                     "reference": "desk-tickets#41",
                     "title": "Fees are doubled at midnight",
@@ -408,7 +417,7 @@ async fn whoever_starts_a_run_picks_one_of_the_open_tasks(app: Application) -> l
         "without the one that is done"
     );
     let none = app.get(place.tasks("desk-tasks")).acting_as(&place.engineer).await;
-    assert_eq!(none.json(), json!({ "more": false, "tasks": [] }));
+    assert_eq!(none.json(), json!({ "more": false, "only": null, "tickets": [] }));
 
     // The page says why there is no list, instead of an empty one.
     let refused = async |list: &str| {
@@ -445,7 +454,7 @@ async fn what_is_done_doesnt_hide_what_isnt(app: Application) -> laravel::Result
             .acting_as(&place.engineer)
             .await
             .json();
-        let tasks = found["tasks"].as_array().unwrap();
+        let tasks = found["tickets"].as_array().unwrap();
         let shown: Vec<String> = tasks
             .iter()
             .map(|task| task["reference"].as_str().unwrap().to_string())
@@ -529,9 +538,9 @@ async fn a_run_starts_from_a_task_and_the_list_says_so(app: Application) -> lara
     // Nobody starts the same task twice without knowing.
     let found = app.get(place.tasks("desk-tickets")).acting_as(&place.engineer).await;
     let found = found.json();
-    assert_eq!(found["tasks"][0]["run"]["id"], json!(run.id));
-    assert_eq!(found["tasks"][0]["run"]["status"], json!(run.status));
-    assert_eq!(found["tasks"][1]["run"], Value::Null);
+    assert_eq!(found["tickets"][0]["run"]["id"], json!(run.id));
+    assert_eq!(found["tickets"][0]["run"]["status"], json!(run.status));
+    assert_eq!(found["tickets"][1]["run"], Value::Null);
     // It was read, and nothing was written there.
     system
         .http
@@ -878,7 +887,7 @@ async fn a_system_with_a_name_connects_with_one_press_like_any_other(app: Applic
         .acting_as(&place.engineer)
         .await
         .assert_inertia()
-        .equals(&format!("systems.{}.name", place.project.id), "Acme CRM");
+        .equals(&format!("trackers.{}.all.0.name", place.organization.id), "Acme CRM");
     system.change(|answers| answers.down = true);
     let refused = app
         .get(place.tasks("desk-tickets"))

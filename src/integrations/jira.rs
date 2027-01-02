@@ -32,6 +32,9 @@ pub const SCOPES: &str = "read:me read:account read:jira:agent-interface search:
 /// What Tollgate reads of an issue.
 const FIELDS: [&str; 5] = ["summary", "description", "reporter", "labels", "status"];
 
+/// What a list of them shows.
+const SHOWN: [&str; 6] = ["summary", "status", "priority", "assignee", "duedate", "project"];
+
 /// How much the server shows of an issue. In its usual, shorter view it leaves out who wrote
 /// it, also when asked for that.
 const VIEW: &str = "evidence";
@@ -127,14 +130,29 @@ pub async fn issue(connection: &Connection, key: &str) -> laravel::Result<Value>
 
 /// The issues `jql` finds, at most `most`.
 pub async fn search(connection: &Connection, jql: &str, most: usize) -> laravel::Result<Vec<Value>> {
+    let found = find(connection, jql, most, &FIELDS).await?;
+    match connection.signed_in && !found.iter().all(is_readable) {
+        true => Err(unreadable()),
+        false => Ok(found),
+    }
+}
+
+/// The issues `jql` finds, at most `most`, as a list shows them: without their texts.
+pub async fn open(connection: &Connection, jql: &str, most: usize) -> laravel::Result<Vec<Value>> {
+    let found = find(connection, jql, most, &SHOWN).await?;
+    let has_a_name = |issue: &Value| issue["key"].is_string() && issue["fields"]["summary"].is_string();
+    match found.iter().all(has_a_name) {
+        true => Ok(found),
+        false => Err(unreadable()),
+    }
+}
+
+async fn find(connection: &Connection, jql: &str, most: usize, fields: &[&str]) -> laravel::Result<Vec<Value>> {
     const WHAT: &str = "search the issues";
     if connection.signed_in {
-        let said = read_only(connection, "searchJiraIssuesUsingJql", looking_for(jql, most), WHAT).await?;
-        let found = listed(&said, &["issues"]).ok_or_else(unreadable)?;
-        if !found.iter().all(is_readable) {
-            return Err(unreadable());
-        }
-        return Ok(found.to_vec());
+        let given = looking_for(jql, most, fields);
+        let said = read_only(connection, "searchJiraIssuesUsingJql", given, WHAT).await?;
+        return Ok(listed(&said, &["issues"]).ok_or_else(unreadable)?.to_vec());
     }
     // Jira Cloud, which signs in with an email address, has replaced the older search.
     let path = if connection.email.is_some() {
@@ -147,7 +165,7 @@ pub async fn search(connection: &Connection, jql: &str, most: usize) -> laravel:
         .get(path)
         .query([
             ("jql", jql),
-            ("fields", &FIELDS.join(",")),
+            ("fields", &fields.join(",")),
             ("maxResults", &most.min(PAGE).to_string()),
         ])
         .await?;
@@ -155,10 +173,10 @@ pub async fn search(connection: &Connection, jql: &str, most: usize) -> laravel:
     Ok(found["issues"].as_array().cloned().unwrap_or_default())
 }
 
-fn looking_for(jql: &str, most: usize) -> Value {
+fn looking_for(jql: &str, most: usize, fields: &[&str]) -> Value {
     json!({
         "jql": jql,
-        "fields": FIELDS,
+        "fields": fields,
         "maxResults": most.min(PAGE),
         "view": VIEW,
         "responseContentFormat": "markdown",
@@ -188,7 +206,7 @@ pub async fn comment(connection: &Connection, key: &str, message: &str) -> larav
 /// something Tollgate can read.
 pub async fn works(connection: &Connection) -> Result<bool, Refusal> {
     // Jira refuses a search without a limit.
-    let given = looking_for("created >= -30d ORDER BY created DESC", 1);
+    let given = looking_for("created >= -30d ORDER BY created DESC", 1, &FIELDS);
     let said = at_its_site(connection, "searchJiraIssuesUsingJql", given, TRIES).await?;
     Ok(listed(&said, &["issues"]).is_some_and(|found| found.iter().all(is_readable)))
 }

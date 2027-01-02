@@ -16,7 +16,8 @@ import { inWords } from '../../components/wishes/files';
 import { useCorrections } from '../../components/wishes/kept';
 import { starting } from '../../components/wishes/plan';
 import { happens, sceneOf } from '../../components/wishes/scene';
-import type { Corrections, Going, Plan, Touched, Wish } from '../../components/wishes/types';
+import type { Corrections, Going, NamedTicket, Plan, Touched, Wish } from '../../components/wishes/types';
+import type { MoreTickets } from '../../components/wishes/MoreTicket';
 
 interface Props {
     wish: Wish;
@@ -29,6 +30,11 @@ interface Props {
     claudeWaits: string | null;
     mostFiles: number;
     mostBytes: number;
+    trackers: MoreTickets['trackers'];
+    /** The projects whose tickets can be added. */
+    ticketsOf: MoreTickets['projects'];
+    from: MoreTickets['from'];
+    loaded: MoreTickets['loaded'];
 }
 
 /** How often it looks again: while an agent reads, and while tasks are on their way. */
@@ -112,6 +118,12 @@ export default function Show(given: Props) {
                     ownComputer={given.ownComputer}
                     claudeWaits={given.claudeWaits}
                     room={{ files: given.mostFiles, bytes: given.mostBytes }}
+                    tickets={{
+                        trackers: given.trackers,
+                        projects: given.ticketsOf,
+                        from: given.from,
+                        loaded: given.loaded,
+                    }}
                 />
             )}
             {tasks.length > 0 && (
@@ -175,16 +187,8 @@ function AboutIt({ wish, projects }: { wish: Wish; projects: Touched[] }) {
                 <span>
                     {by}, {ago(at)}
                 </span>
-                {ticket && (
-                    <a
-                        href={ticket.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="flex items-center gap-1.5 text-sign hover:underline"
-                    >
-                        <Logo service={ticket.provider} name={ticket.provider} bare size="size-4" />
-                        {ticket.reference}
-                    </a>
+                {[ticket, ...files.map((file) => file.ticket)].map(
+                    (one) => one && <FromTicket key={`${one.provider} ${one.reference}`} ticket={one} />,
                 )}
             </p>
             <details className="mt-2">
@@ -214,6 +218,15 @@ function AboutIt({ wish, projects }: { wish: Wish; projects: Touched[] }) {
                 </div>
             </details>
         </div>
+    );
+}
+
+function FromTicket({ ticket: { provider, reference, url } }: { ticket: NamedTicket }) {
+    return (
+        <a href={url} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 text-sign hover:underline">
+            <Logo service={provider} name="" bare size="size-4" />
+            {reference}
+        </a>
     );
 }
 

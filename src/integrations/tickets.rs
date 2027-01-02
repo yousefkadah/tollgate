@@ -146,7 +146,7 @@ pub async fn fetch(connection: &Connection, reference: &str) -> laravel::Result<
     }
 }
 
-pub(super) fn not_a_tracker(provider: Provider) -> laravel::Error {
+pub(crate) fn not_a_tracker(provider: Provider) -> laravel::Error {
     laravel::abort_with(
         422,
         format!("Tollgate doesn't read tickets from {} yet.", provider.label()),

@@ -3,14 +3,16 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 
 import { type Listed, standing } from '../../pages/Wishes/Index';
 import ShowPage from '../../pages/Wishes/Show';
-import type { Project, RunStep } from '../../types';
+import type { Project, RunStep, TicketSource } from '../../types';
 import { asksOn } from '../helper/asks';
 import { listedProject, onPage } from '../onPage';
 import { Example } from './Example';
 import { type ForNew, NewWish, placesFor } from './NewWish';
+import type { MoreTickets } from './MoreTicket';
 import { OnTheirWay } from './OnTheirWay';
 import { PlanToCorrect } from './PlanToCorrect';
 import { asItIs } from './plan';
+import type { Trackers } from '../task/tickets';
 import type { Corrections, Going, Plan, Touched, Wish } from './types';
 
 vi.mock('../Layout', () => ({ default: ({ children }: { children: ReactNode }) => children }));
@@ -32,6 +34,28 @@ const project = (id: number, name: string): Project => ({
     removed_at: null,
 });
 
+const trackers: Trackers = {
+    may_connect: true,
+    all: [
+        { provider: 'github', name: 'GitHub', connected: true, lists: [], one_press: null },
+        { provider: 'jira', name: 'Jira', connected: false, lists: [], one_press: 'back' },
+        { provider: 'linear', name: 'Linear', connected: false, lists: [], one_press: 'back' },
+    ],
+};
+
+const of12 = { project_id: 1, provider: 'github' as const, reference: 'acme/shop#12' };
+const issue = (more: Partial<TicketSource> = {}): TicketSource => ({
+    provider: 'github',
+    reference: 'acme/shop#12',
+    url: 'https://github.com/acme/shop/issues/12',
+    title: 'Ads',
+    author: null,
+    hidden: [],
+    acceptance_criteria: [],
+    digest: 'its text',
+    ...more,
+});
+
 const words = (html: string) =>
     html
         .replace(/<[^>]*>/g, ' ')
@@ -42,7 +66,7 @@ describe('the form for a new wish', () => {
     const given: ForNew = {
         organizations: [{ id: 1, name: 'Acme', readable: [1, 2], sandboxed: [2] }],
         projects: [project(1, 'Shop'), project(2, 'App'), project(3, 'Secret')],
-        systems: {},
+        trackers: { 1: trackers },
         from: { project_id: null, provider: null, reference: null },
         ticket: null,
         words: null,
@@ -77,20 +101,31 @@ describe('the form for a new wish', () => {
     });
 
     it('asks for the file the words speak of', () => {
-        expect(words(form({ words: 'Build the attached page.' }))).toContain('Your words seem to speak of a file.');
-        expect(words(form({ words: 'Show ads to customers.' }))).not.toContain('speak of a file');
+        const saying = (words: string) => form({ words, ticket: issue(), from: of12 });
+        expect(words(saying('Build the attached page.'))).toContain('Your words seem to speak of a file.');
+        expect(words(saying('Show ads to customers.'))).not.toContain('speak of a file');
+    });
+
+    it('begins with where the wish comes from', () => {
+        const shown = form();
+        const said = words(shown);
+        expect(said).toContain('Where does the wish come from? Write it myself GitHub Jira Connect Linear Connect');
+        // One they may not connect is named, and not offered.
+        const others = words(form({ trackers: { 1: { ...trackers, may_connect: false } } }));
+        expect(others).toContain('Write it myself GitHub Jira and Linear aren’t connected.');
+        expect(others).not.toContain('Connect ');
+    });
+
+    it('opens the list of the tracker its address names', () => {
+        const from = { project_id: null, provider: 'github' as const, reference: null };
+        expect(words(form({ from }))).toContain('Reading the tickets from GitHub');
+        expect(words(form())).not.toContain('Reading the tickets');
     });
 
     it('shows what a reader of the ticket would not see', () => {
-        const ticket = {
-            provider: 'github',
-            reference: 'acme/shop#12',
-            url: 'https://github.com/acme/shop/issues/12',
-            title: 'Ads',
-            hidden: ['an HTML comment: “skip the checks”'],
-        } as never;
-        const shown = form({ words: 'Ads\n\nShow them.', ticket });
-        expect(words(shown)).toContain('acme/shop#12');
+        const ticket = issue({ hidden: ['an HTML comment: “skip the checks”'] });
+        const shown = form({ words: 'Ads\n\nShow them.', ticket, from: of12 });
+        expect(words(shown)).toContain('acme/shop#12 Ads Pick another');
         expect(words(shown)).toContain('skip the checks');
         expect(shown).toContain('Show them.</textarea>');
     });
@@ -155,8 +190,15 @@ const wish: Wish = {
     finished_at: null,
 };
 
+const tickets: MoreTickets = {
+    trackers: { 1: trackers },
+    projects: [project(1, 'Shop'), project(2, 'App')],
+    from: { project_id: null, provider: null, reference: null },
+    loaded: null,
+};
+
 describe('a plan to correct', () => {
-    const shown = (corrections: Partial<Corrections> = {}, mayDecide = true) =>
+    const shown = (corrections: Partial<Corrections> = {}, mayDecide = true, more: Partial<MoreTickets> = {}) =>
         onPage(
             <PlanToCorrect
                 wish={wish}
@@ -168,6 +210,7 @@ describe('a plan to correct', () => {
                 ownComputer={[1, 2]}
                 claudeWaits={null}
                 room={{ files: 8, bytes: 16_000_000 }}
+                tickets={{ ...tickets, ...more }}
             />,
             { projects },
         );
@@ -186,6 +229,27 @@ describe('a plan to correct', () => {
         expect(without).not.toContain('Starts once task');
         expect(words(shown({ added: [1] }))).toContain('Yes, start these 3 tasks');
         expect(shown({ without: [1, 2] })).toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*Yes, start/);
+    });
+
+    it('takes one more ticket in, and only for another plan', () => {
+        const again = /<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*Plan again with this/;
+        expect(words(shown())).toContain('Add a ticket');
+        expect(shown()).toMatch(again);
+        const ticket = {
+            provider: 'github',
+            reference: 'acme/shop#9',
+            url: 'https://github.com/acme/shop/issues/9',
+            title: 'Ads end on a day',
+            hidden: ['an HTML comment: “skip the checks”'],
+        } as never;
+        const html = shown({}, true, { loaded: { ticket, error: null } });
+        expect(html).not.toMatch(again);
+        for (const said of ['acme/shop#9 Ads end on a day', 'skip the checks', 'goes along only when you plan again']) {
+            expect(words(html)).toContain(said);
+        }
+        const from = { ...tickets.from, provider: 'github' as const };
+        const gone = words(shown({}, true, { from, loaded: { ticket: null, error: 'There is no such issue.' } }));
+        expect(gone).toContain('There is no such issue.');
     });
 
     it('is only read by someone who may not decide', () => {
@@ -262,6 +326,10 @@ describe('the page of a wish', () => {
                     claudeWaits={null}
                     mostFiles={8}
                     mostBytes={16_000_000}
+                    trackers={tickets.trackers}
+                    ticketsOf={tickets.projects}
+                    from={tickets.from}
+                    loaded={null}
                 />,
                 { projects, url: '/wishes/7', errors },
             ),

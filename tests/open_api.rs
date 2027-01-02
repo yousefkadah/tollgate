@@ -306,18 +306,21 @@ async fn whoever_starts_a_run_sees_what_changed_last_first(app: Application) -> 
     connect(&app, &organization, &person).await;
     let open = async || {
         let found = app
-            .get(format!("/projects/{}/tasks?list=tasks", project.id))
+            .get(format!(
+                "/projects/{}/tickets?provider=own_system&list=tasks",
+                project.id
+            ))
             .acting_as(&engineer)
             .await;
         found.assert_ok();
         let found = found.json();
-        let references: Vec<String> = found["tasks"]
+        let references: Vec<String> = found["tickets"]
             .as_array()
             .unwrap()
             .iter()
             .map(|task| task["reference"].as_str().unwrap().to_string())
             .collect();
-        (found["tasks"][0].clone(), references, found["more"] == true)
+        (found["tickets"][0].clone(), references, found["more"] == true)
     };
     let (first, references, more) = open().await;
     assert_eq!(references, ["tasks#43", "tasks#42"], "without the one that is done");

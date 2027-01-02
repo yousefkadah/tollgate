@@ -15,7 +15,7 @@ use crate::http::handlers::{
     notification_settings, notifications, organization_budgets, organization_exports, organization_policy_repositories,
     organization_retention, organization_rule_packs, password_resets, passwords, people, policy_repository_checks,
     project_accounts, project_people, project_preparations, project_restorations, project_signal_checks,
-    project_signals, project_suggestions, project_tasks, project_uses, projects, restorations, rule_draft_proposals,
+    project_signals, project_suggestions, project_tickets, project_uses, projects, restorations, rule_draft_proposals,
     rule_drafts, rule_sets, rule_version_approvals, rule_version_files, rule_version_replays, rule_versions,
     run_approvals, run_claude_sessions, run_declines, run_evidence, run_follows, run_send_backs, run_stops, run_teams,
     runs, second_steps, security, security_checkups, security_topics, session_codes, sessions, setups,
@@ -255,7 +255,7 @@ pub fn routes(route: &mut Router) {
                 suggested_projects::store,
             );
             route.post("/claude-skill", claude_skills::store);
-            route.get("/projects/{project}/tasks", project_tasks::index);
+            route.get("/projects/{project}/tickets", project_tickets::index);
             route.post("/project-uses", project_uses::store);
             route.delete("/project-uses/{project_use}", project_uses::destroy);
             route.get("/structure", studies::index);

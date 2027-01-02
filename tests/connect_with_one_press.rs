@@ -19,7 +19,7 @@ mod common;
 use std::sync::{Arc, Mutex};
 
 use app::actions::connections;
-use app::integrations::{Connection, marked, tickets};
+use app::integrations::{Connection, marked, open_tickets, tickets};
 use app::models::{Membership, Organization, Provider, Role, User};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -197,8 +197,12 @@ impl Atlassian {
                     "getAccessibleAtlassianResources" => event(&id, packed(listed.lock().unwrap().clone())),
                     "searchJiraIssuesUsingJql" => {
                         assert!(given["maxResults"].as_u64().unwrap() <= 100);
-                        let marked = given["jql"].as_str().unwrap().contains("labels = \"Tollgate\"");
+                        let jql = given["jql"].as_str().unwrap();
+                        let marked = jql.contains("labels = \"Tollgate\"");
                         let issues = match marked {
+                            _ if jql == "statusCategory != Done ORDER BY updated DESC" => {
+                                vec![without_text("ENG-10"), without_text("ENG-7")]
+                            }
                             true => vec![
                                 issue("ENG-7", "They should not be.", Some("atlassian")),
                                 issue("ENG-8", "From a customer.", Some("customer")),
@@ -516,6 +520,26 @@ async fn tickets_are_read_and_answered_through_atlassians_server(app: Applicatio
 
     let refused = tickets::fetch(&connection, "ENG-404").await.err().unwrap().to_string();
     assert_eq!(refused, "Jira refused to show the issue.");
+    Ok(())
+}
+
+#[laravel::test(app = common::app)]
+async fn the_open_tickets_are_listed_through_atlassians_server(app: Application) -> laravel::Result<()> {
+    let (organization, person) = alone().await?;
+    let atlassian = Atlassian::new();
+    with_jira(&app, &organization, &person).await?;
+    let connection = Connection::for_organization(organization.id, Provider::Jira).await?;
+    // A list needs no texts, so one that leaves them out is as good.
+    for as_before in [false, true] {
+        *atlassian.as_before.lock().unwrap() = as_before;
+        let (open, more) = open_tickets::open(&connection, &[]).await?;
+        let references: Vec<&str> = open.iter().map(|ticket| ticket.reference.as_str()).collect();
+        assert_eq!(references, ["ENG-10", "ENG-7"]);
+        assert_eq!(open[0].title, "Fees are doubled at midnight");
+        assert_eq!(open[0].status.as_deref(), Some("To Do"));
+        assert_eq!(open[0].taken, None, "the server didn't say whose it is");
+        assert!(!more);
+    }
     Ok(())
 }
 

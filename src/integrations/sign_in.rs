@@ -567,7 +567,7 @@ pub fn one_press(origin: &str) -> BTreeMap<String, Way> {
 }
 
 /// What the page calls `provider`.
-fn name(provider: Provider) -> String {
+pub(crate) fn name(provider: Provider) -> String {
     json!(provider).as_str().unwrap_or_default().to_string()
 }
 

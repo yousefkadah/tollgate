@@ -16,6 +16,7 @@ pub mod marked;
 pub mod mcp;
 pub mod microsoft;
 pub mod open_api;
+pub mod open_tickets;
 pub mod own_system;
 pub mod pagerduty;
 pub mod provider;

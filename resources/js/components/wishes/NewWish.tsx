@@ -4,12 +4,12 @@ import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { HiddenText } from '../../pages/Runs/Create';
 import type { Project, Provider, TicketSource } from '../../types';
 import { Icon } from '../icons';
-import { Logo } from '../logos';
 import { ProjectMark } from '../projects/Mark';
 import { useChoice } from '../projects/choice';
 import { TicketPicker } from '../task/TicketPicker';
-import type { System } from '../task/tasks';
+import { type Trackers, together } from '../task/tickets';
 import { Attach } from './Attach';
+import { type Said, type Taken, begun, isBeside, keep, takeIn, takeOut } from './begun';
 import { type Room, speaksOfAFile, tooMuch } from './files';
 import type { Place } from './types';
 
@@ -27,8 +27,8 @@ export interface Readable {
 export interface ForNew {
     organizations: Readable[];
     projects: Project[];
-    /** The system its organization built itself, for each project that can get a task from one. */
-    systems: Record<number, System>;
+    /** Where tickets can come from, for each organization. */
+    trackers: Record<number, Trackers>;
     /** What the address names. */
     from: { project_id: number | null; provider: Provider | null; reference: string | null };
     ticket: TicketSource | null;
@@ -57,31 +57,41 @@ export const placesFor = ({ readable, sandboxed }: Readable, chosen: number[], c
 
 /** The form for a wish: its words or a ticket, the files that belong to it, and the projects it may touch. */
 export function NewWish(given: ForNew) {
-    const { organizations, projects, systems, from, ticket, words, ticketError, claudeWaits } = given;
+    const { organizations, projects, trackers, from, ticket, words, ticketError, claudeWaits } = given;
     const { errors } = usePage().props;
     const { id: narrowed } = useChoice();
-    const [organizationId, setOrganization] = useState(
-        () =>
-            organizations.find((one) => projects.find(({ id }) => id === narrowed)?.organization_id === one.id)?.id ??
-            organizations[0]?.id,
-    );
+    const [kept] = useState(begun);
+    const [organizationId, setOrganization] = useState(() => {
+        const of = (project: number | null) => projects.find(({ id }) => id === project)?.organization_id;
+        const wanted = of(from.project_id) ?? kept?.organization ?? of(narrowed);
+        return (organizations.find(({ id }) => id === wanted) ?? organizations[0])?.id;
+    });
     const organization = organizations.find(({ id }) => id === organizationId);
     const may = projects.filter(({ id }) => organization && mayRead(organization, id, claudeWaits));
-    const [picked, setPicked] = useState<number[] | null>(null);
+    const [picked, setPicked] = useState(kept?.organization === organizationId ? kept.picked : null);
     // Most wishes touch a few projects, and the agent says which. So all of them are read to begin with.
-    const chosen = picked ?? may.slice(0, given.mostProjects).map(({ id }) => id);
-    const [wanted, setWanted] = useState<Place | null>(null);
-    const [said, setSaid] = useState(words ?? '');
+    const chosen =
+        picked?.filter((id) => may.some((project) => project.id === id)) ??
+        may.slice(0, given.mostProjects).map(({ id }) => id);
+    const [wanted, setWanted] = useState(kept?.place ?? null);
+    const loaded: Taken | null =
+        ticket && words !== null && from.project_id !== null ? { ...ticket, project_id: from.project_id, words } : null;
+    const [said, setSaid] = useState(() => takeIn({ words: kept?.words ?? '', taken: kept?.taken ?? null }, loaded));
     const [files, setFiles] = useState<File[]>([]);
+    const [away, setAway] = useState(kept?.files ?? []);
     const [none, setNone] = useState(false);
     const [asked, setAsked] = useState(false);
     const [working, setWorking] = useState(false);
-    const [trackers, setTrackers] = useState(from.provider !== null);
-    const [ticketProject, setTicketProject] = useState(from.project_id ?? narrowed ?? projects[0]?.id);
     const question = useRef<HTMLDivElement>(null);
     useEffect(() => {
-        if (words !== null) setSaid(words);
-    }, [words]);
+        setSaid((said) => takeIn(said, loaded));
+        // It is another one once what it says or its name differs.
+    }, [ticket?.provider, ticket?.reference, words]);
+    useEffect(() => {
+        if (organizationId === undefined) return;
+        const names = [...away, ...files.map(({ name }) => name)];
+        keep({ ...said, organization: organizationId, picked, place: wanted, files: names });
+    }, [said, organizationId, picked, wanted, files, away]);
 
     if (organization === undefined || may.length === 0) {
         return <Nobody projects={projects.length} claudeWaits={organizations.length > 0 ? claudeWaits : null} />;
@@ -90,8 +100,11 @@ export function NewWish(given: ForNew) {
     const room: Room = { files: given.mostFiles, bytes: given.mostBytes };
     const open = placesFor(organization, chosen, claudeWaits);
     const place = wanted && open.includes(wanted) ? wanted : open[0];
-    const misses = speaksOfAFile(said) && files.length === 0 && !none;
-    const ready = said.trim() !== '' && chosen.length > 0 && chosen.length <= given.mostProjects && place;
+    const { taken } = said;
+    const misses = speaksOfAFile(said.words) && files.length === 0 && !none;
+    const beside = isBeside(said, loaded) ? loaded : null;
+    const ready =
+        said.words.trim() !== '' && !beside && chosen.length > 0 && chosen.length <= given.mostProjects && place;
     const send = (event: FormEvent) => {
         event.preventDefault();
         if (!ready || tooMuch(files, room)) return;
@@ -104,25 +117,27 @@ export function NewWish(given: ForNew) {
             '/wishes',
             {
                 organization_id: organization.id,
-                words: said,
+                words: said.words,
                 projects: chosen,
                 place,
                 files,
-                ...(ticket && {
-                    ticket_project_id: from.project_id,
-                    ticket_provider: ticket.provider,
-                    ticket_reference: ticket.reference,
+                ...(taken && {
+                    ticket_project_id: taken.project_id,
+                    ticket_provider: taken.provider,
+                    ticket_reference: taken.reference,
                 }),
             },
-            { preserveScroll: 'errors', onStart: () => setWorking(true), onFinish: () => setWorking(false) },
+            {
+                preserveScroll: 'errors',
+                onStart: () => setWorking(true),
+                onSuccess: () =>
+                    keep({ words: '', taken: null, organization: 0, picked: null, place: null, files: [] }),
+                onFinish: () => setWorking(false),
+            },
         );
     };
-    const load = (provider: Provider, reference: string) =>
-        router.get(
-            '/wishes',
-            { project_id: ticketProject, provider, reference },
-            { preserveState: true, preserveScroll: true },
-        );
+    const look = (query: { project_id?: number; provider?: Provider; reference?: string }) =>
+        router.get('/wishes', query, { preserveState: true, preserveScroll: true });
     return (
         <form onSubmit={send} className="rounded-xl border border-rule bg-white p-4 shadow-sm sm:p-5">
             {organizations.length > 1 && (
@@ -135,6 +150,9 @@ export function NewWish(given: ForNew) {
                             onClick={() => {
                                 setOrganization(id);
                                 setPicked(null);
+                                // A ticket belongs to the organization it was read for.
+                                setSaid(takeOut(said));
+                                if (ticket) look({});
                             }}
                             className={`min-h-10 rounded-lg border px-4 text-sm ${id === organization.id ? 'border-sign bg-tint font-medium text-sign' : 'border-rule hover:bg-paper'}`}
                         >
@@ -143,54 +161,32 @@ export function NewWish(given: ForNew) {
                     ))}
                 </div>
             )}
-            <div className="mb-1.5 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
-                <label htmlFor="words" className="font-medium">
-                    What should be possible afterwards?
-                </label>
-                <button
-                    type="button"
-                    aria-expanded={trackers}
-                    onClick={() => setTrackers(!trackers)}
-                    className="flex items-center gap-1.5 text-sm font-medium text-sign underline-offset-2 hover:underline"
-                >
-                    <Icon name="ticket" className="size-4" />
-                    Take it from a ticket
-                </button>
+            <div className="mb-5">
+                <TicketPicker
+                    key={organization.id}
+                    label="Where does the wish come from?"
+                    drop={() => {
+                        setSaid(takeOut(said));
+                        if (ticket) look({});
+                    }}
+                    trackers={trackers[organization.id]}
+                    projects={projects.filter((project) => project.organization_id === organization.id)}
+                    organization={organization.id}
+                    first={from.provider ?? taken?.provider ?? null}
+                    ticket={ticket ?? taken}
+                    error={ticketError}
+                    load={(project, provider, reference) => look({ project_id: project, provider, reference })}
+                    back={{ to: 'your wish', path: (provider) => `/wishes?provider=${provider}` }}
+                />
             </div>
-            {trackers && (
-                <div className="mb-3">
-                    <TicketPicker
-                        projects={projects}
-                        systems={systems}
-                        project={ticketProject}
-                        pickProject={setTicketProject}
-                        from={from}
-                        ticket={ticket}
-                        load={load}
-                    />
-                    {ticketError && (
-                        <p role="alert" className="mt-2 text-sm text-stop">
-                            {ticketError}
-                        </p>
-                    )}
-                </div>
-            )}
-            {ticket && (
-                <p className="mb-2 flex flex-wrap items-center gap-2 text-sm text-muted">
-                    <Logo service={ticket.provider} name={ticket.provider} bare size="size-4" />
-                    <span>
-                        From{' '}
-                        <a href={ticket.url} target="_blank" rel="noreferrer" className="text-sign hover:underline">
-                            {ticket.reference}
-                        </a>
-                        . Change or add what you like.
-                    </span>
-                </p>
-            )}
+            <label htmlFor="words" className="mb-1.5 block font-medium">
+                What should be possible afterwards?
+            </label>
+            {beside && <Beside loaded={beside} said={said} say={setSaid} />}
             <textarea
                 id="words"
-                value={said}
-                onChange={(event) => setSaid(event.target.value)}
+                value={said.words}
+                onChange={(event) => setSaid({ ...said, words: event.target.value })}
                 rows={6}
                 maxLength={20000}
                 dir="auto"
@@ -198,10 +194,24 @@ export function NewWish(given: ForNew) {
                 className="w-full rounded-lg border border-rule p-3"
             />
             {errors.words && <p className="mt-1 text-sm text-stop">{errors.words}</p>}
-            {ticket && ticket.hidden.length > 0 && <HiddenText items={ticket.hidden} />}
+            {taken && taken.hidden.length > 0 && <HiddenText items={taken.hidden} />}
 
             <div className="mt-3">
-                <Attach files={files} onChange={setFiles} room={room} error={errors.files} />
+                <Attach
+                    files={files}
+                    onChange={(files) => {
+                        setFiles(files);
+                        setAway([]);
+                    }}
+                    room={room}
+                    error={errors.files}
+                />
+                {away.length > 0 && (
+                    <p className="mt-2 text-sm">
+                        <span className="font-medium">Attach {together(away)} again.</span>{' '}
+                        <span className="text-muted">A browser doesn’t keep files while you are on another page.</span>
+                    </p>
+                )}
             </div>
             <div ref={question} role={asked ? 'alert' : undefined}>
                 {misses && (
@@ -274,13 +284,15 @@ export function NewWish(given: ForNew) {
                     Read my projects
                 </button>
                 <p className="min-w-0 flex-1 basis-64 text-sm text-muted">
-                    {chosen.length > given.mostProjects
-                        ? `At most ${given.mostProjects} projects at once.`
-                        : chosen.length === 0
-                          ? 'Pick at least one project.'
-                          : place
-                            ? `${places[place].note} It changes nothing, and no task starts before you say yes.`
-                            : 'Your rules don’t let one agent read all of these. Pick fewer.'}
+                    {beside
+                        ? `Say above what should happen with the words of ${beside.reference}.`
+                        : chosen.length > given.mostProjects
+                          ? `At most ${given.mostProjects} projects at once.`
+                          : chosen.length === 0
+                            ? 'Pick at least one project.'
+                            : place
+                              ? `${places[place].note} It changes nothing, and no task starts before you say yes.`
+                              : 'Your rules don’t let one agent read all of these. Pick fewer.'}
                 </p>
             </div>
             {errors.place && (
@@ -289,6 +301,34 @@ export function NewWish(given: ForNew) {
                 </p>
             )}
         </form>
+    );
+}
+
+/** What a ticket says, for someone who already wrote something. */
+function Beside({ loaded, said, say }: { loaded: Taken; said: Said; say: (said: Said) => void }) {
+    const button = 'min-h-10 rounded-lg border border-rule bg-white px-4 font-medium hover:border-sign hover:text-sign';
+    return (
+        <div
+            role="alert"
+            className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-sign/30 bg-tint px-4 py-3 text-sm"
+        >
+            <p className="min-w-0 flex-1 basis-64">
+                <span className="font-medium">You already wrote something.</span> What should happen with the words of{' '}
+                {loaded.reference}?
+            </p>
+            <div className="flex flex-wrap gap-2">
+                <button
+                    type="button"
+                    onClick={() => say({ words: `${said.words.trim()}\n\n${loaded.words}`, taken: loaded })}
+                    className={button}
+                >
+                    Add them to mine
+                </button>
+                <button type="button" onClick={() => say({ words: loaded.words, taken: loaded })} className={button}>
+                    Replace mine
+                </button>
+            </div>
+        </div>
     );
 }
 

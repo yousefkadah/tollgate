@@ -2483,3 +2483,33 @@ No dependency was added. There are two new tables, for wishes and their tasks.
 **Trade-offs:** a plan costs minutes of someone's plan at Claude, and more for more projects. Word and Excel files have to be saved as PDF. The agent of a task sees one project, so what two projects agree on stands only in the words of the plan. A task that was declined holds up those behind it until a person tries it again or goes on without it.
 
 See THREAT-MODEL.md, T74.
+
+## 0137 A wish starts from a ticket
+
+**Decided:** January 2027.
+
+The owner sent a first wish and asked why it couldn't come from Jira or from their own system. It could, behind a small link and by typing a number nobody knows by heart. What a company wants done already stands in its tracker, so the form begins there.
+
+**Where it comes from is the first question.** One's own words or a tracker, each a large button with its logo. A tracker shows its open tickets, the last changed first, with who has them and which already have a run. One press fills in what the ticket says. Starting a run asks the same way, so there is one thing to learn.
+
+**A tracker that isn't connected is offered too,** with its own way to connect it. Whoever may connect services goes there, allows Tollgate and is back at the form. Everyone else reads who can do it. What was typed and ticked is kept in the browser's tab until the wish is sent, and never on the server. Files have to be attached again, and the page says which.
+
+**Nobody's words are overwritten.** If someone has written something and then picks a ticket, the page asks whether to add the ticket's words or to replace theirs, and sends nothing before they say.
+
+**Not everybody sees all of Jira.** Tollgate sees there what the person who connected it sees, and that is often a chief engineer with access to the management's and the personnel department's tickets too. On GitHub and GitLab the list is the project's own repository, which everyone who sees the project may know. Jira and Linear have no such tie. So whoever may connect services sees everything that is open, and the others see only the Jira projects and Linear teams that work they may see has already come from: a run, a wish or a place where marked tickets are looked for. The list says so. A ticket elsewhere is still loaded by its number, as before.
+
+**A ticket can be added to a wish that has a plan.** The agent then plans again with it. It is kept as one of the wish's files, so the limits and the deletion of files hold for it. It holds only what a reader sees in the ticket, and the page shows what was hidden.
+
+**What goes to the agent is what the person saw.** The page sends the ticket's SHA-256 along. Tollgate reads the ticket again, and if it has changed, it asks the person to look once more. That is the rule for runs, and now it holds here.
+
+We decided against:
+
+- **A copy of the tickets here.** They would be old at once, and a second place that knows what a company plans. Each look asks the tracker.
+- **A search at the tracker.** The list holds the 100 that changed last, and the field above it looks through those. A number finds the rest.
+- **Keeping half a wish on the server.** It would need an owner, a page and a day on which it is deleted.
+
+No dependency and no table was added.
+
+**Trade-offs:** a list takes a second or two to come, because it is asked for each time. Where no work has come from Jira yet, only whoever may connect services sees a list. Choosing on the Integrations page which Jira projects everyone may see would be better, and is still to do. It was tried with made-up trackers, and not yet with a real Jira.
+
+See THREAT-MODEL.md, T75.

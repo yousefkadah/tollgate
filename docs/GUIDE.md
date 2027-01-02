@@ -162,12 +162,26 @@ A run is one change to one project. What a client or a colleague asks for is oft
 
 ### Write a wish
 
-1. Press **New wish** and say what should be possible afterwards, in your own words or your client's. How it is built is not your part. **Take it from a ticket** fills in what a ticket says.
-2. **Attach the files it speaks of**, such as a design or a list. Text, pictures and PDFs can be read. Save a Word or Excel file as a PDF first. If your words speak of a file and none is there, the page asks for it before anyone reads, because an agent without it has to guess.
-3. Tick the projects to read. The agent finds out which of them have to change, so leave one in if you aren't sure.
-4. Press **Read my projects**. On your own computer your own Claude Code reads them, on [your Claude plan](#work-with-your-claude-plan). On a server it is the agent your rules name for [studies](#have-an-agent-study-how-they-are-built), in the sandbox. It can change nothing. You can close the page, and **Stop** ends it.
+1. Press **New wish** and choose where it comes from. **Write it myself**, or press a tracker, such as GitHub or Jira, and then [one of its open tickets](#pick-a-ticket). That fills in what the ticket says.
+2. Say what should be possible afterwards, in your own words or your client's. How it is built is not your part. Change what the ticket said as you like.
+3. **Attach the files it speaks of**, such as a design or a list. Text, pictures and PDFs can be read. Save a Word or Excel file as a PDF first. If your words speak of a file and none is there, the page asks for it before anyone reads, because an agent without it has to guess.
+4. Tick the projects to read. The agent finds out which of them have to change, so leave one in if you aren't sure.
+5. Press **Read my projects**. On your own computer your own Claude Code reads them, on [your Claude plan](#work-with-your-claude-plan). On a server it is the agent your rules name for [studies](#have-an-agent-study-how-they-are-built), in the sandbox. It can change nothing. You can close the page, and **Stop** ends it.
 
 A good wish says who wants to do what, and how you would notice that it works. It also says what must stay as it is. **Try an example** plays the whole way with a made-up shop.
+
+What you typed stays in this tab until you send it, also when you look at another page or load it again. Files have to be attached again.
+
+### Pick a ticket
+
+Wishes and runs begin the same way: with a button for each tracker that Tollgate can read.
+
+- **A tracker that is connected** shows its open tickets, the last changed first, with who has them and which already have a run. Press one. The field above the list looks through it, and a number typed there, such as `ENG-12`, loads any other ticket.
+- **One that isn't** says **Connect**. Allow Tollgate there, and you are back where you were. If someone else connects services in your company, the page says so.
+- **If you have written something already,** Tollgate asks whether to add the ticket's words to yours or to replace them.
+- **If a ticket hides text that a reader wouldn't see,** the page shows it. An agent never gets it.
+
+**In Jira and Linear you may not see every ticket.** Tollgate sees there what the person who connected it sees, which can be more than everyone here should. So whoever may connect services sees all that is open. Everyone else sees the Jira projects and Linear teams that work here has already come from, and loads any other ticket by its number.
 
 ### Correct the plan
 
@@ -181,7 +195,7 @@ The agent plans the smallest version that is really useful. Whatever else the wi
 | **What is wrong or missing?** | Write a note. It goes to the agent of every task |
 | **A person has to do this** | Remember it: no agent does these |
 
-None of that needs the agent again, and the road above shows at once what would start. If the tasks should be cut differently, or a file was missing, write that down and press **Plan again with this**. If no better plan comes, the one before is still there, with your corrections. If someone else had it planned again while you were reading, your yes is refused and the page shows the new plan, so you never start what you haven't seen.
+None of that needs the agent again, and the road above shows at once what would start. If the tasks should be cut differently, write that down. If a file or a ticket was missing, attach the file or press **Add a ticket**. Then press **Plan again with this**. If no better plan comes, the one before is still there, with your corrections. If someone else had it planned again while you were reading, your yes is refused and the page shows the new plan, so you never start what you haven't seen.
 
 **A wish is too big** if a task reads like several, or if you can't say how you would try it out. Then ask in the note for a smaller first version, or take tasks out and write another wish later.
 
@@ -201,7 +215,7 @@ Only someone who sees every project of a wish sees the wish. Of them, everyone w
 
 ### Start one
 
-Press **Start a run** on the Runs page. If it touches several projects, [write a wish](#from-a-wish-to-tasks) instead. Describe the task, or name a ticket on GitHub, GitLab, Jira or Linear. If your company's [own system](#a-system-you-built-yourself) is connected, its open tickets and tasks are listed there: press the one you want. The run starts from the project's branch, which **Start from** shows. Change that only to start from another one. Then choose what may come of it:
+Press **Start a run** on the Runs page. If it touches several projects, [write a wish](#from-a-wish-to-tasks) instead. Write the task yourself, or [pick a ticket](#pick-a-ticket) on GitHub, GitLab, Jira, Linear or your company's [own system](#a-system-you-built-yourself). The run starts from the project's branch, which **Start from** shows. Change that only to start from another one. Then choose what may come of it:
 
 | Mode | What the agent does |
 | --- | --- |
@@ -442,7 +456,7 @@ If your Tollgate runs on a server, [its guide](SERVER.md#connecting-your-service
 
 ### A system you built yourself
 
-Your tickets may live in a CRM or a tracker that your company built. Tollgate can start runs from them as it does from Jira's. Press **Connect** at **Your own system** and give the address where it describes its API, or of its server for AI tools. You allow Tollgate there and come back connected. Then everyone who may start runs sees the open tickets and tasks under **Start a run**, with who has them, when they are due and which already have a run.
+Your tickets may live in a CRM or a tracker that your company built. Tollgate can start runs from them as it does from Jira's. Press **Connect** at **Your own system** and give the address where it describes its API, or of its server for AI tools. You allow Tollgate there and come back connected. Then everyone who may start runs sees the open tickets and tasks when they start a run or write a wish, with who has them, when they are due and which already have a run.
 
 Your system needs three things. Show them to whoever runs it:
 
