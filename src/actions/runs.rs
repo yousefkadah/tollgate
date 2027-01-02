@@ -713,7 +713,7 @@ pub(crate) const AT_ONCE: Duration = Duration::from_secs(2);
 /// Carries `work` to its end, and waits for that no longer than `patience`: the `sync` queue runs
 /// a workflow right where it is started or goes on, and a page gives up on its answer after 30
 /// seconds. Work that takes longer is finished beside whatever asked for it.
-async fn beside(
+pub(crate) async fn beside(
     work: impl Future<Output = laravel::Result<()>> + Send + 'static,
     patience: Duration,
 ) -> laravel::Result<()> {

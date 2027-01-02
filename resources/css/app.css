@@ -81,6 +81,16 @@
         animation: work-road-drive 1.5s cubic-bezier(0.35, 0.1, 0.3, 1);
     }
 
+    .wish-moves {
+        transition:
+            offset-distance 1.4s ease-in-out,
+            opacity 0.4s linear 1.2s;
+    }
+
+    .wish-leaves {
+        animation: wish-leaves 1.8s ease-in-out var(--after) backwards;
+    }
+
     .map-arm {
         transition: transform 0.8s cubic-bezier(0.3, 1.4, 0.5, 1);
     }
@@ -122,6 +132,13 @@
 @keyframes work-road-drive {
     from {
         transform: translateX(var(--from));
+    }
+}
+
+@keyframes wish-leaves {
+    from {
+        offset-distance: var(--from);
+        opacity: 1;
     }
 }
 

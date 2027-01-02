@@ -99,6 +99,8 @@ pub struct Standing {
     pub target_here: bool,
     /// Whether that branch has it, here or on a remote.
     pub merged: bool,
+    /// Whether the local branch of that name has it, so that a run started now builds on it.
+    pub merged_here: bool,
 }
 
 impl Standing {
@@ -124,6 +126,11 @@ impl Standing {
             None => false,
             Some(commit) => folder.holds(&ends, commit)? || folder.search(&ends, &wanted)?.is_some(),
         };
+        let here: Vec<String> = ends.iter().filter(|end| end.starts_with(HEADS)).cloned().collect();
+        let merged_here = match &found.commit {
+            Some(commit) if merged => folder.holds(&here, commit)? || folder.search(&here, &wanted)?.is_some(),
+            _ => false,
+        };
         let pushed = match &found.tip {
             None => false,
             Some(tip) => folder.on_remote(tip)? || (merged && folder.squashed_on_remote(&ends, &wanted)?),
@@ -139,6 +146,7 @@ impl Standing {
             target_here: target.as_deref().is_some_and(|name| folder.refs.contains(&local(name))),
             target,
             merged,
+            merged_here,
         })
     }
 }

@@ -165,6 +165,15 @@ export function says(entry: Entry): Said {
             };
         case 'marked_tickets.off':
             return { icon: 'ticket', text: 'stopped marked tickets from starting runs', href: '/autopilot' };
+        case 'wish.started': {
+            const tasks = Number(at(detail, 'tasks'));
+            return {
+                icon: 'wish',
+                text: `said yes to the plan for a wish, which starts ${tasks === 1 ? 'its task' : `its ${tasks} tasks in order`}`,
+                tone: 'yes',
+                href: `/wishes/${word(detail, 'wish')}`,
+            };
+        }
         case 'lesson.kept':
             return { icon: 'lessons', text: 'kept a lesson for the next agents', tone: 'yes', href: '/lessons' };
         case 'lesson.written':

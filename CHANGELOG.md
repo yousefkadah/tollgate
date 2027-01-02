@@ -4,6 +4,14 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 
 ## Not released yet
 
+**From a wish to tasks**
+
+- **Write down what a client wants, and get a task for each project that has to change.** On the new **Wishes** page you say what should be possible afterwards, add the files it speaks of and tick the projects. An agent that can change nothing reads them all and plans the smallest version that is useful. Your own Claude Code does that on your computer, or the agent your rules name on a server. A wish can also come from a ticket. [The guide](docs/GUIDE.md#from-a-wish-to-tasks) has more.
+- **Correct the plan with presses.** Choose another answer to what only you can know, take a task out, take in a piece that was left for later, or write a note for every task. If more is wrong, the agent plans again with your corrections.
+- **One yes starts the tasks in order,** each once the ones it builds on are merged. Each is an ordinary run under its project's rules, and every change still waits for your approval.
+- **A road shows it all:** the agent at your projects, the plan at your gate, and each task on its way. **Try an example** plays it before you write anything.
+- In trials with five features that were finished long ago, the agent named the right projects for four and said nothing wrong about the code, but left out about a third of what had been needed. No change has gone this way up to its merge yet.
+
 **Starting a run**
 
 - **Your own Claude Code can only look at something.** Choose **Analyze** with **Claude Code on your computer**. It reads the code by itself, can change nothing and run nothing, and its report comes to the run's page. Before, only an agent with an API key could do that. If any file changed all the same, Tollgate refuses the report.

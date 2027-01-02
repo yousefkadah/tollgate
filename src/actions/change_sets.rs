@@ -40,7 +40,7 @@ pub async fn attempts(run: &AgentRun) -> laravel::Result<Vec<AgentRun>> {
     Ok(chain)
 }
 
-fn standing(attempts: &[AgentRun]) -> Followed {
+pub(crate) fn standing(attempts: &[AgentRun]) -> Followed {
     let attempts: Vec<Attempt> = attempts.iter().map(attempt).collect();
     Followed::by(&attempts)
 }

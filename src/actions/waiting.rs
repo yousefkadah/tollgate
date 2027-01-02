@@ -8,12 +8,13 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
+use crate::actions::wishes::{self, Stands};
 use crate::actions::{arrivals, backups, doors, lessons, own_computer, runs};
 use crate::models::{
     AgentRun, AgentRunPolicy, Door, Improvement, ImprovementPolicy, ImprovementState, Invitation, InvitationPolicy,
     InvitationState, Lesson, LessonPolicy, MarkedTicket, MarkedTicketState, Membership, ModelRoute, ModelRoutePolicy,
     Project, ProjectPolicy, Role, RuleLevel, RuleSet, RuleStatus, RuleVersion, RuleVersionPolicy, RunStatus,
-    SignInAppPolicy, User,
+    SignInAppPolicy, User, Wish, WishPolicy,
 };
 
 /// About how many entries of each kind are looked at. What a person has to do is a short
@@ -52,6 +53,8 @@ pub enum Kind {
     Change,
     /// A team's plan to read and start.
     Plan,
+    /// The tasks an agent planned for their wish, to correct and start.
+    Wish,
     /// A run that starts once they open Claude Code on their computer.
     OwnComputer,
     /// A rule version another admin proposed.
@@ -134,6 +137,34 @@ pub async fn of(user: &User, projects: &[Project], organizations: &BTreeMap<u64,
     for run in plans {
         if user.can(AgentRunPolicy::plan, &run).await? {
             for_you.push(of_run(Kind::Plan, run));
+        }
+    }
+
+    let wishes = Wish::query()
+        .filter(
+            Wish::organization_id.is_in(organizations.keys().copied().collect::<Vec<_>>())
+                & Wish::asked_by_id.eq(user.id)
+                & Wish::answer.is_not_null()
+                & Wish::started_at.is_null(),
+        )
+        .latest(Wish::id)
+        .limit(LOOKED_AT as u64)
+        .get()
+        .await?;
+    for wish in wishes {
+        if wish.projects.iter().any(|one| ids.contains(&one.id))
+            && user.can(WishPolicy::decide, &wish).await?
+            && !matches!(wishes::stands(&wish).await?, Stands::Reads(..))
+        {
+            for_you.push(Item {
+                kind: Kind::Wish,
+                id: wish.id,
+                title: wishes::title(&wish),
+                place: organizations.get(&wish.organization_id).cloned().unwrap_or_default(),
+                project: None,
+                tier: None,
+                since: wish.ended_at.unwrap_or(wish.updated_at),
+            });
         }
     }
 

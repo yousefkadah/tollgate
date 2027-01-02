@@ -13,13 +13,13 @@ use crate::actions::project_choice::Choice;
 use crate::actions::runs::{self as stages, NewRun};
 use crate::actions::{
     change_sets, checking, claude_sessions, guides, harness, lessons, own_computer, own_tasks, plans, progress,
-    project_uses, proofs, reports, rules, security, studies, take_home, teams,
+    project_uses, proofs, reports, rules, security, studies, take_home, teams, wishes,
 };
 use crate::integrations::{Connection, TicketSource, tickets};
 use crate::models::{
     AgentRun, AgentRunPolicy, Approval, CodeHost, GatewayRequest, Membership, Organization, OrganizationPolicy,
     Project, ProjectPolicy, Provider, RuleSet, RuleSetPolicy, RuleVersion, RunEvent, RunMode, RunStatus, Suggestion,
-    SuggestionPolicy, User,
+    SuggestionPolicy, User, WishPolicy,
 };
 use crate::support::artifacts::StoredTopic;
 use crate::support::awake;
@@ -483,6 +483,7 @@ pub async fn store(
         })
         .await?;
         reports::carried_over(&again, &mut run).await?;
+        wishes::carried_over(&again, &run).await?;
     }
     if let Some(report) = report {
         report.started(&mut run).await?;
@@ -651,6 +652,17 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
         false => inertia::null(),
     };
 
+    let study = studies::done_by(&agent_run).await?;
+    let from_wish = match wishes::of_run(&agent_run).await? {
+        Some((wish, task)) if user.can(WishPolicy::view, &wish).await? => Some(json!({
+            "id": wish.id,
+            "title": wishes::title(&wish),
+            "number": task.number,
+            "tasks": wishes::tasks_of(&wish).await?.len(),
+        })),
+        _ => None,
+    };
+
     Ok(inertia::render(
         "Runs/Show",
         props! {
@@ -693,10 +705,13 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             part => teams::part_shown(&agent_run).await?,
             lessons => lessons::of_run(&agent_run, &project, &user).await?,
             // Whether its findings are a study, which has a page of its own.
-            study => studies::done_by(&agent_run).await?.is_some(),
+            study => study.is_some(),
+            // The wish it plans tasks for, if it does that.
+            plansWish => study.and_then(|study| study.wish_id),
             // Not `report`: that is what the run's own checks say.
             analysis => reports::shown(&agent_run, &user).await?,
             fromReport => reports::source_of(&agent_run).await?,
+            fromWish => from_wish,
             loopRules => in_force.as_ref().map(LoopRules::of),
             week,
         },

@@ -387,9 +387,10 @@ fn it_is_merged_here_or_on_the_code_host() {
     folder.git(&["switch", "-q", "main"]);
     folder.git(&["merge", "-q", BRANCH]);
     let standing = folder.standing();
-    assert!(standing.merged && !standing.pushed);
+    assert!(standing.merged && standing.merged_here && !standing.pushed);
     folder.git(&["branch", "-q", "-d", BRANCH]);
-    assert!(folder.standing().merged);
+    let standing = folder.standing();
+    assert!(standing.merged && standing.merged_here);
     folder.git(&["push", "-q", "origin", "main"]);
     let standing = folder.standing();
     assert!(standing.merged && standing.pushed);
@@ -413,6 +414,11 @@ fn it_is_merged_here_or_on_the_code_host() {
     let standing = folder.standing();
     assert!(standing.merged && standing.pushed);
     assert_eq!(standing.unlike, Vec::<String>::new());
+    // The folder's own branch has it only once it was pulled.
+    assert!(!standing.merged_here);
+    folder.git(&["switch", "-q", "main"]);
+    folder.git(&["merge", "-q", "--ff-only", "origin/main"]);
+    assert!(folder.standing().merged_here);
 }
 
 // A squash or a rebase makes a new commit, on newer code. The change in it is the same one.

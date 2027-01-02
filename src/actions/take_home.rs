@@ -31,6 +31,9 @@ pub struct Left {
     pub branch: String,
     /// The branch it is to end up on, if that is still there.
     pub target: Option<String>,
+    /// Whether the folder's own branch of that name has it, so that the next run starts from it.
+    #[serde(skip)]
+    pub here: bool,
     pub remote: Option<String>,
     /// The code host the remote is on, if it is one everybody uses.
     pub host: Option<CodeHost>,
@@ -163,6 +166,7 @@ pub async fn left(run: &AgentRun, project: &Project, mine: bool) -> laravel::Res
                 steps: Vec::new(),
                 branch: own,
                 target: None,
+                here: false,
                 remote: None,
                 host: None,
                 unlike: Vec::new(),
@@ -194,6 +198,7 @@ pub async fn left(run: &AgentRun, project: &Project, mine: bool) -> laravel::Res
         steps,
         branch: standing.branch.unwrap_or(own),
         target: standing.target,
+        here: standing.merged_here,
         host: standing
             .remote
             .as_ref()

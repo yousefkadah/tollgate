@@ -41,7 +41,7 @@ use tollgate_core::tree::{Manifest, remove_tree};
 use crate::actions::agents::Agent;
 use crate::actions::rules::Rules;
 use crate::actions::runs::{self, AgentRan, RunDirs};
-use crate::actions::{claude_sessions, guides, harness, journal, lessons, notifications, proofs, rules, teams};
+use crate::actions::{claude_sessions, guides, harness, journal, lessons, notifications, proofs, rules, teams, wishes};
 use crate::models::{
     AgentRun, ByItself, ClaudeAccount, JobKind, JobStatus, ModelRoute, Project, RunMode, RunStatus, Study, TeamPlan,
     User, WorkerJob, resets_in,
@@ -953,6 +953,15 @@ pub async fn tidy() -> laravel::Result<()> {
                 && study_folder(&study)? == item.path()
             {
                 remove_tree(&item.path())?;
+            }
+            continue;
+        }
+        if name.starts_with("wish-") {
+            // The program that read there removes it itself, unless it was killed.
+            if wishes::is_left_behind(&name).await?
+                && let Err(error) = remove_tree(&item.path())
+            {
+                tracing::warn!(%error, folder = name, "could not remove what was read for a wish");
             }
             continue;
         }

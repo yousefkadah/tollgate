@@ -6,7 +6,7 @@ use laravel::process::{OutputKind, Process};
 use laravel::{Application, cache, inertia, model, task};
 use tollgate_core::sandbox::GATEWAY_HOST;
 
-use crate::actions::{marked_tickets, restorations};
+use crate::actions::{marked_tickets, restorations, wishes};
 use crate::config::sso::Sso;
 use crate::config::tollgate::{Tollgate, host_of};
 use crate::http::middleware::HandleInertiaRequests;
@@ -46,6 +46,10 @@ pub fn configure() -> ApplicationBuilder {
                 .name("marked-tickets")
                 .when(|host| host.is_server());
             ticks
+                .every(60.seconds(), go_on_with_wishes)
+                .name("wishes")
+                .when(|host| host.is_server());
+            ticks
                 .every(10.seconds(), run_timed_jobs)
                 .name("timed-jobs")
                 .when(|host| host.is_server());
@@ -81,6 +85,15 @@ async fn start_marked_tickets() -> laravel::Result<()> {
         tracing::warn!(%failure, "marked tickets could not be read");
     }
     Ok(())
+}
+
+/// Starts the tasks of wishes whose turn it is. What they start goes on in this process for as
+/// long as it takes, which the process of a scheduled command wouldn't wait for.
+async fn go_on_with_wishes() -> laravel::Result<()> {
+    if !restorations::acts().await? {
+        return Ok(());
+    }
+    wishes::go_on_with_all().await.map(drop)
 }
 
 /// Starts the scheduler once at the start of each minute, as `schedule:work` would, so a

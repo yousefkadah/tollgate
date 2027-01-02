@@ -127,6 +127,15 @@ const pages: Record<string, (props: Record<string, unknown>) => Ask[]> = {
         return [{ says: 'What does this version change?', typed: `What does rule version ${id} change?`, reads: true }];
     },
     'RuleDrafts/Show': () => [{ says: 'Explain my rules in plain words' }],
+    'Wishes/Index': () => [
+        { says: 'Help me write a wish', typed: 'Ask me what you need to know, and write a wish with me' },
+        { says: 'A wish or a run?', typed: 'When do I write a wish, and when do I start a run myself?' },
+    ],
+    'Wishes/Show': () => [
+        { says: 'What happens after my yes?', typed: 'What happens once I say yes to the plan of a wish?' },
+        { says: 'What if a task stops?', typed: 'What happens to the other tasks of a wish when one stops?' },
+        { says: 'Should I cut it smaller?', typed: 'How do I see that a wish is too big for one plan?' },
+    ],
     'Runs/Index': () => [
         { says: 'What needs me now?', reads: true },
         { says: 'Why do my runs stop?', reads: true },

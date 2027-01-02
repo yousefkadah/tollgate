@@ -42,49 +42,61 @@ pub async fn check() -> laravel::Result<Checked> {
 
     let mut checked = Checked::default();
     for run in runs {
-        let Some(delivery) = run.delivery.as_ref().map(|delivery| delivery.0.clone()) else {
-            continue;
-        };
-        if delivery.number.is_none() {
+        if !is_open(&run) {
             continue;
         }
         checked.asked += 1;
-        let found = async {
-            let project = Project::find_or_fail(run.project_id).await?;
-            let connection = Connection::for_project(&project).await?;
-            code_host::outcome(&connection, &project, &delivery).await
-        }
-        .await;
-        let outcome = match found {
-            Ok(Some(outcome)) => outcome,
-            Ok(None) => continue,
+        match ask(run.clone()).await {
+            Ok(Some(OutcomeState::Merged)) => checked.merged += 1,
+            Ok(Some(_)) => checked.closed += 1,
+            Ok(None) => {}
             Err(error) => {
                 tracing::warn!(run = run.id, %error, "could not ask the code host about a delivered request");
                 checked.failed.push((run.id, error.to_string()));
-                continue;
             }
-        };
-
-        let (kind, payload) = match outcome.state {
-            OutcomeState::Merged => {
-                checked.merged += 1;
-                let as_delivered = outcome.head.as_deref() == Some(delivery.commit.as_str());
-                (
-                    "delivery.merged",
-                    json!({ "at": outcome.at, "head": outcome.head, "as_delivered": as_delivered }),
-                )
-            }
-            _ => {
-                checked.closed += 1;
-                ("delivery.closed", json!({ "at": outcome.at, "head": outcome.head }))
-            }
-        };
-        let mut run = run;
-        update!(run {
-            outcome: Some(Json(outcome)),
-        })
-        .await?;
-        journal::record(&run, kind, payload).await?;
+        }
     }
     Ok(checked)
+}
+
+/// Whether `run` has a request on a code host that nobody merged or closed, as far as Tollgate
+/// knows.
+pub fn is_open(run: &AgentRun) -> bool {
+    let has_request = run.delivery.as_ref().is_some_and(|delivery| delivery.number.is_some());
+    run.status == RunStatus::Delivered && run.outcome.is_none() && has_request
+}
+
+/// Asks the code host what became of the request of `run`, and notes it once there is an end.
+pub async fn ask(mut run: AgentRun) -> laravel::Result<Option<OutcomeState>> {
+    let Some(delivery) = run.delivery.as_ref().map(|delivery| delivery.0.clone()) else {
+        return Ok(None);
+    };
+    let project = Project::find_or_fail(run.project_id).await?;
+    let connection = Connection::for_project(&project).await?;
+    let Some(outcome) = code_host::outcome(&connection, &project, &delivery).await? else {
+        return Ok(None);
+    };
+    let state = outcome.state;
+    let (kind, payload) = match state {
+        OutcomeState::Merged => {
+            let as_delivered = outcome.head.as_deref() == Some(delivery.commit.as_str());
+            (
+                "delivery.merged",
+                json!({ "at": outcome.at, "head": outcome.head, "as_delivered": as_delivered }),
+            )
+        }
+        _ => ("delivery.closed", json!({ "at": outcome.at, "head": outcome.head })),
+    };
+    // Another look may have come first.
+    let open = AgentRun::query().filter(AgentRun::id.eq(run.id) & AgentRun::outcome.is_null());
+    if update!(open {
+        outcome: Some(Json(outcome.clone())),
+    })
+    .await?
+        > 0
+    {
+        run.outcome = Some(Json(outcome));
+        journal::record(&run, kind, payload).await?;
+    }
+    Ok(Some(state))
 }

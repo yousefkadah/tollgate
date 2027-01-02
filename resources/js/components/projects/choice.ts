@@ -7,6 +7,7 @@ import { type Mark, marksOf } from './marks';
 /** The pages that show one project's things when one is chosen. */
 const FOLLOWING = [
     '/dashboard',
+    '/wishes',
     '/runs',
     '/improvements',
     '/lessons',

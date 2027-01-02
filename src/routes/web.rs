@@ -1,6 +1,6 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::cookie::EncryptCookies;
-use laravel::http::middleware::{PreventRequestForgery, Throttle, ValidateSignature};
+use laravel::http::middleware::{LimitUploads, PreventRequestForgery, Throttle, ValidateSignature};
 use laravel::prelude::*;
 use laravel::session::StartSession;
 
@@ -20,7 +20,8 @@ use crate::http::handlers::{
     run_approvals, run_claude_sessions, run_declines, run_evidence, run_follows, run_send_backs, run_stops, run_teams,
     runs, second_steps, security, security_checkups, security_topics, session_codes, sessions, setups,
     sign_in_app_approvals, sign_in_apps, single_sign_on, slack_sign_ins, studies, suggested_projects,
-    suggestion_dismissals, system_logos, ticket_watch_checks, ticket_watches, you,
+    suggestion_dismissals, system_logos, ticket_watch_checks, ticket_watches, wish_plans, wish_starts, wish_tasks,
+    wishes, you,
 };
 use crate::http::middleware::{require_browser_session, still_vouched_for};
 
@@ -260,6 +261,21 @@ pub fn routes(route: &mut Router) {
             route.get("/structure", studies::index);
             route.post("/studies", studies::store);
             route.post("/suggestions/{suggestion}/dismissal", suggestion_dismissals::store);
+            route.get("/wishes", wishes::index);
+            // More than a wish takes, so that the page can say so.
+            route
+                .post("/wishes", wishes::store)
+                .middleware(LimitUploads::megabytes(64));
+            route.get("/wishes/{wish}", wishes::show);
+            route.delete("/wishes/{wish}", wishes::destroy);
+            route
+                .post("/wishes/{wish}/plan", wish_plans::store)
+                .middleware(LimitUploads::megabytes(64));
+            route.delete("/wishes/{wish}/plan", wish_plans::destroy);
+            route.post("/wishes/{wish}/start", wish_starts::store);
+            route.delete("/wishes/{wish}/start", wish_starts::destroy);
+            route.put("/wish-tasks/{wish_task}", wish_tasks::update);
+            route.delete("/wish-tasks/{wish_task}", wish_tasks::destroy);
             route.get("/security", security::index);
             route.post("/security/checkups", security_checkups::store);
             route

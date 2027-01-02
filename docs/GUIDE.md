@@ -6,6 +6,7 @@ How to use Tollgate, from your first project to a whole company. The [README](..
 | --- | --- |
 | Add your projects and start | [Your first project](#your-first-project) |
 | Know what you see | [Find your way around](#find-your-way-around) |
+| Turn a client's wish into tasks | [From a wish to tasks](#from-a-wish-to-tasks) |
 | Get more out of an agent | [Runs](#runs) |
 | Decide about a change | [Before you approve](#before-you-approve) |
 | Bring an approved change to its merge | [After you approve](#after-you-approve) |
@@ -153,11 +154,54 @@ Either way:
 - **It never needs a token.** Paste tokens into their own form. A message or an answer that looks like it has one is refused.
 - **What a ticket or an agent wrote is marked as such** before Claude Code reads it. In a try, a ticket told the AI to call the change safe and have it approved, and Claude Code told the owner about that instead. Still, read the change yourself: an AI can miss things.
 
+## From a wish to tasks
+
+A run is one change to one project. What a client or a colleague asks for is often more: a few sentences that touch several projects and leave questions open. Write that down on the **Wishes** page. An agent reads your projects and plans a task for each one that has to change. You correct the plan and say yes, and the tasks start in the right order.
+
+**When to use which:** if you know the one project and what should change in it, [start a run](#start-one). If you only know what should be possible afterwards, write a wish.
+
+### Write a wish
+
+1. Press **New wish** and say what should be possible afterwards, in your own words or your client's. How it is built is not your part. **Take it from a ticket** fills in what a ticket says.
+2. **Attach the files it speaks of**, such as a design or a list. Text, pictures and PDFs can be read. Save a Word or Excel file as a PDF first. If your words speak of a file and none is there, the page asks for it before anyone reads, because an agent without it has to guess.
+3. Tick the projects to read. The agent finds out which of them have to change, so leave one in if you aren't sure.
+4. Press **Read my projects**. On your own computer your own Claude Code reads them, on [your Claude plan](#work-with-your-claude-plan). On a server it is the agent your rules name for [studies](#have-an-agent-study-how-they-are-built), in the sandbox. It can change nothing. You can close the page, and **Stop** ends it.
+
+A good wish says who wants to do what, and how you would notice that it works. It also says what must stay as it is. **Try an example** plays the whole way with a made-up shop.
+
+### Correct the plan
+
+The agent plans the smallest version that is really useful. Whatever else the wish asks for stands under **Left for later**. Read the plan like the work of a new colleague: in our trials it chose the right projects for four wishes of five and said nothing wrong about the code, but it left out about a third of what had been needed in the end.
+
+| You see | You can |
+| --- | --- |
+| **Only you can answer these** | Choose another answer, or write your own. The agent's choice is marked, and the plan was made with it |
+| **The tasks, in order** | Take one out with its tick. What waited for it then waits for what came before it |
+| **Left for later** | Take a piece in with one press. It becomes a task of its own, after the others |
+| **What is wrong or missing?** | Write a note. It goes to the agent of every task |
+| **A person has to do this** | Remember it: no agent does these |
+
+None of that needs the agent again, and the road above shows at once what would start. If the tasks should be cut differently, or a file was missing, write that down and press **Plan again with this**. If no better plan comes, the one before is still there, with your corrections. If someone else had it planned again while you were reading, your yes is refused and the page shows the new plan, so you never start what you haven't seen.
+
+**A wish is too big** if a task reads like several, or if you can't say how you would try it out. Then ask in the note for a smaller first version, or take tasks out and write another wish later.
+
+### Say yes, and what happens then
+
+Choose who writes the changes and press **Yes, start these tasks**. Each becomes a run of yours in its project, under that project's rules and with its checks. **Your yes starts the work and approves none of it**: every change still waits for its own approval.
+
+- **A task starts once the ones it builds on are merged**, so its agent finds their code. Tollgate looks once a minute. Tasks that don't need each other start together, but never two in the same project.
+- **The road shows each task as a truck**: at the agent, in the checks, at your gate or merged. Below it stands what waits for you. Your dashboard lists it as well.
+- **If a task stops** or you decline its change, the ones behind it wait, and the others go on. Press **Try it again**, which starts a new run with the same task, or **Go on without it**.
+- **If a task can't start**, such as when its project was removed, the page says why. Put it right and press **Start it again**.
+- **Don't start the rest** leaves out every task that hasn't started. Runs that are under way stay.
+
+Only someone who sees every project of a wish sees the wish. Of them, everyone who may start runs can correct the plan and say yes, and the runs are then theirs. If [only some people see a project](#people), the tasks of the others don't name it. The files are deleted once the tasks start, and the agents of the tasks don't get them: what they need from a file has to stand in the plan.
+
 ## Runs
 
 ### Start one
 
-Press **Start a run** on the Runs page. Describe the task, or name a ticket on GitHub, GitLab, Jira or Linear. If your company's [own system](#a-system-you-built-yourself) is connected, its open tickets and tasks are listed there: press the one you want. The run starts from the project's branch, which **Start from** shows. Change that only to start from another one. Then choose what may come of it:
+Press **Start a run** on the Runs page. If it touches several projects, [write a wish](#from-a-wish-to-tasks) instead. Describe the task, or name a ticket on GitHub, GitLab, Jira or Linear. If your company's [own system](#a-system-you-built-yourself) is connected, its open tickets and tasks are listed there: press the one you want. The run starts from the project's branch, which **Start from** shows. Change that only to start from another one. Then choose what may come of it:
 
 | Mode | What the agent does |
 | --- | --- |

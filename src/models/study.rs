@@ -23,6 +23,8 @@ pub struct Study {
     #[serde(skip)]
     pub asked: Option<Json<Vec<StoredTopic>>>,
     pub projects: Json<Vec<StudiedProject>>,
+    /// The wish it plans tasks for, if it does that.
+    pub wish_id: Option<u64>,
     /// The run that does it in the sandbox. `None` for one on the person's own computer.
     pub agent_run_id: Option<u64>,
     /// The agent's answer, which the trust core reads again wherever it is used.
@@ -44,6 +46,8 @@ pub enum StudyKind {
     Structure,
     /// A check-up of one project against security lists.
     Security,
+    /// A plan of tasks for a wish.
+    Wish,
 }
 
 /// A project as a study read it.

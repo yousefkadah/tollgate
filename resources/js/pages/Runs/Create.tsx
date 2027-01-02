@@ -14,7 +14,7 @@ import { taskOf } from '../../components/report/task';
 import type { Picked } from '../../components/report/types';
 import { SecurityPicker } from '../../components/security/Picker';
 import type { Topic } from '../../components/security/types';
-import TaskPicker from '../../components/task/TaskPicker';
+import { TicketPicker } from '../../components/task/TicketPicker';
 import type { System } from '../../components/task/tasks';
 import { Pair } from '../../components/teams/Pair';
 import { useChoice } from '../../components/projects/choice';
@@ -74,13 +74,6 @@ interface TestWriter {
     closed: string[];
     closed_by: { id: number; name: string }[];
 }
-
-const providers: { value: Provider; label: string; name: string; example: string }[] = [
-    { value: 'github', label: 'GitHub issue', name: 'GitHub', example: 'owner/repo#12' },
-    { value: 'gitlab', label: 'GitLab issue', name: 'GitLab', example: 'group/project#12' },
-    { value: 'jira', label: 'Jira issue', name: 'Jira', example: 'ABC-12' },
-    { value: 'linear', label: 'Linear issue', name: 'Linear', example: 'ENG-12' },
-];
 
 const modes: { value: string; label: string; note: string; icon: IconName }[] = [
     { value: 'analyze', label: 'Analyze', note: 'Report findings, change nothing', icon: 'analyze' },
@@ -557,14 +550,6 @@ export default function Create({
         preview.project_id ?? projects.find((project) => project.id === chosen)?.id ?? projects[0]?.id,
     );
     const project = projects.find((candidate) => candidate.id === projectId);
-    const system = projectId === undefined ? undefined : systems[projectId];
-    const [picked, setPicked] = useState<Provider | null>(preview.provider);
-    // Whoever has a system of their own keeps their tasks there.
-    const provider: Provider =
-        picked && (picked !== 'own_system' || system) ? picked : system ? 'own_system' : 'github';
-    const trackers = [...(system ? [{ value: 'own_system' as const, name: system.name }] : []), ...providers];
-    const tracker = providers.find((one) => one.value === provider);
-    const [reference, setReference] = useState(preview.reference ?? '');
     const fromTicket = ticket !== null;
     // It was written for one project, so it goes when another is picked.
     const followOn = projectId === preview.project_id ? following : null;
@@ -584,7 +569,7 @@ export default function Create({
     const writer = projectId === undefined ? undefined : testWriters[projectId];
     const told = projectId === undefined ? [] : (lessons[projectId] ?? []);
 
-    const loadTicket = (reference: string) =>
+    const loadTicket = (provider: Provider, reference: string) =>
         router.get(
             '/runs/create',
             { project_id: projectId, provider, reference },
@@ -639,91 +624,29 @@ export default function Create({
             <p className="mt-1 mb-6 text-sm text-muted">
                 Give the agent a ticket or a task. It works on a copy under your rules, Tollgate checks the result
                 itself, and nothing is delivered until a person approves the exact change.
+                {projects.length > 1 && !before && !reported && (
+                    <>
+                        {' '}
+                        Does it touch several projects?{' '}
+                        <Link href={wishFrom(preview)} className="text-sign underline-offset-2 hover:underline">
+                            Let an agent plan a task for each one
+                        </Link>
+                    </>
+                )}
             </p>
 
             {/* The task that is tried again, or comes from a report, is already there. */}
             {!before && !reported && (
                 <Section title="From a ticket">
-                    <div className="space-y-4 rounded-xl border border-rule bg-white p-4 shadow-sm">
-                        <div>
-                            <p className="mb-1.5 text-sm" id="tracker-label">
-                                Tracker
-                            </p>
-                            <div className="flex flex-wrap gap-2" role="group" aria-labelledby="tracker-label">
-                                {trackers.map((p) => (
-                                    <button
-                                        key={p.value}
-                                        type="button"
-                                        onClick={() => setPicked(p.value)}
-                                        aria-pressed={provider === p.value}
-                                        className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm ${
-                                            provider === p.value
-                                                ? 'border-sign bg-tint font-medium text-sign'
-                                                : 'border-rule hover:bg-paper'
-                                        }`}
-                                    >
-                                        <Logo service={p.value} name={p.name} bare size="size-4" />
-                                        {p.name}
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
-                        <div className="flex flex-wrap items-end gap-3">
-                            <div>
-                                <label htmlFor="preview_project" className="mb-1 block text-sm">
-                                    Project
-                                </label>
-                                <select
-                                    id="preview_project"
-                                    value={projectId}
-                                    onChange={(e) => setProjectId(Number(e.target.value))}
-                                    className="rounded-lg border border-rule px-3 py-2"
-                                >
-                                    {projects.map((project) => (
-                                        <option key={project.id} value={project.id}>
-                                            {project.name}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-                            {tracker && (
-                                <>
-                                    <div className="grow">
-                                        <label htmlFor="reference" className="mb-1 block text-sm">
-                                            {tracker.label}
-                                        </label>
-                                        <div className="flex items-center gap-2 rounded-lg border border-rule px-3 focus-within:border-sign">
-                                            <Icon name="ticket" className="size-4 text-muted" />
-                                            <input
-                                                id="reference"
-                                                value={reference}
-                                                onChange={(e) => setReference(e.target.value)}
-                                                placeholder={tracker.example}
-                                                className="w-full py-2 font-mono outline-none"
-                                            />
-                                        </div>
-                                    </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => loadTicket(reference)}
-                                        className="flex items-center gap-1.5 rounded-lg border border-rule px-4 py-2 hover:bg-paper"
-                                    >
-                                        Load ticket
-                                        <Icon name="arrow" className="size-4" />
-                                    </button>
-                                </>
-                            )}
-                        </div>
-                        {provider === 'own_system' && system && projectId !== undefined && (
-                            <TaskPicker
-                                key={system.name}
-                                project={projectId}
-                                system={system}
-                                chosen={ticket?.provider === 'own_system' ? ticket.reference : null}
-                                pick={loadTicket}
-                            />
-                        )}
-                    </div>
+                    <TicketPicker
+                        projects={projects}
+                        systems={systems}
+                        project={projectId}
+                        pickProject={setProjectId}
+                        from={preview}
+                        ticket={ticket}
+                        load={loadTicket}
+                    />
                     {previewError && <p className="mt-2 text-sm text-stop">{previewError}</p>}
                 </Section>
             )}
@@ -942,6 +865,12 @@ export default function Create({
             </Form>
         </Layout>
     );
+}
+
+/** The page that plans tasks for several projects, with the ticket this page shows. */
+function wishFrom({ project_id, provider, reference }: Props['preview']): string {
+    if (!project_id || !provider || !reference) return '/wishes';
+    return `/wishes?${new URLSearchParams({ project_id: String(project_id), provider, reference })}`;
 }
 
 export function HiddenText({ items, subject = 'ticket' }: { items: string[]; subject?: string }) {

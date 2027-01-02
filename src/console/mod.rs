@@ -19,6 +19,7 @@ mod study;
 mod take_home;
 mod task_box;
 mod tollgate;
+mod wishes;
 
 use laravel::prelude::*;
 use laravel::schedule::{self, Schedule};
