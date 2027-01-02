@@ -16,6 +16,8 @@
 //! - [`bundle`]: a sealed tree carried to a worker, and an agent's changes carried back,
 //!   checked as they are unpacked.
 //! - [`verify`]: required checks rerun on the patched seal in a fresh, offline sandbox.
+//! - [`wish`]: a wish that touches several projects, taken apart into tasks: what an agent
+//!   suggests, what a person makes of it, and in which order the tasks start.
 //! - [`proof`]: the same steps on the code before a change and with it, to see that a bug is
 //!   gone, written by an agent that never sees the change.
 //! - [`scope`]: checks a set of changes against the effective scope rules.
@@ -123,5 +125,6 @@ pub mod tracker;
 pub mod tree;
 pub mod verify;
 pub mod vouching;
+pub mod wish;
 
 pub use error::{Error, Result};

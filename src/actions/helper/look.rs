@@ -124,6 +124,7 @@ async fn everything(organization: &Organization, user: &User) -> laravel::Result
             let page = match item.kind {
                 Kind::Change | Kind::Plan | Kind::OwnComputer => run_url(item.id),
                 Kind::Rules => format!("{}/rule-versions/{}", app_url(), item.id),
+                Kind::Wish => format!("{}/wishes/{}", app_url(), item.id),
                 Kind::Arrival | Kind::Person | Kind::Link | Kind::Code | Kind::SignIn => {
                     format!("{}/people", app_url())
                 }

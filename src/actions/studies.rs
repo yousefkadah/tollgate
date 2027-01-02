@@ -2,7 +2,8 @@
 //! asks for one, and an agent reads the projects together with no way to change anything: their
 //! own Claude Code on their plan, or in the sandbox the agent the rules name, as a run that only
 //! analyzes. It is told how people linked them and what became of what it suggested before. The
-//! trust core reads what it found (`structure::Structure`, `security::Answers`).
+//! trust core reads what it found (`structure::Structure`, `security::Answers`). A plan for a
+//! wish is read the same way in the sandbox, and kept with the wish ([`wishes`]).
 //!
 //! A study decides nothing. A person starts a suggestion as an ordinary run, or turns it
 //! down and says why.
@@ -28,11 +29,11 @@ use tollgate_core::structure::{Earlier, MAX_PROJECTS, Structure, Studied, kept_f
 use tollgate_core::tree::{Manifest, remove_tree};
 
 use crate::actions::runs::{NewRun, RunDirs};
-use crate::actions::{change_sets, guides, journal, own_computer, rules, runs};
+use crate::actions::{change_sets, guides, journal, own_computer, rules, runs, wishes};
 use crate::integrations::OutcomeState;
 use crate::models::{
     AgentRun, Organization, Project, ProjectUse, RunMode, RunStatus, StudiedProject, Study, StudyKind, SuggestedPlace,
-    Suggestion, SuggestionState, User,
+    Suggestion, SuggestionState, User, Wish,
 };
 use crate::support::artifacts::StoredTopic;
 
@@ -83,11 +84,13 @@ pub async fn sandboxed(organization: &Organization) -> laravel::Result<Vec<Proje
     Ok(named)
 }
 
-/// What a study is asked for: how projects are built, or how one meets these security lists.
+/// What a study is asked for: how projects are built, how one meets these security lists, or
+/// which tasks the wish with this ID needs in them.
 #[derive(Clone, Debug)]
 pub enum About {
     Structure,
     Security(Vec<StoredTopic>),
+    Wish(u64),
 }
 
 impl About {
@@ -95,13 +98,21 @@ impl About {
         match self {
             About::Structure => StudyKind::Structure,
             About::Security(_) => StudyKind::Security,
+            About::Wish(_) => StudyKind::Wish,
+        }
+    }
+
+    fn wish(&self) -> Option<u64> {
+        match self {
+            About::Wish(id) => Some(*id),
+            _ => None,
         }
     }
 
     fn asked(self) -> Option<Json<Vec<StoredTopic>>> {
         match self {
-            About::Structure => None,
             About::Security(topics) => Some(Json(topics)),
+            _ => None,
         }
     }
 }
@@ -145,6 +156,7 @@ pub async fn start(
     let what = match about {
         About::Structure => "Study the structure of",
         About::Security(_) => "Check the security of",
+        About::Wish(_) => "Plan a wish for",
     };
     // Its title is in lists the run itself isn't shown in, so a project that is only for some
     // people isn't named there.
@@ -185,6 +197,10 @@ pub async fn start(
 /// Refuses a study while an agent still does the one of its `kind` that `person` asked for
 /// before.
 async fn refuse_second(organization_id: u64, person: &User, kind: StudyKind) -> laravel::Result<()> {
+    // Each wish has one of its own.
+    if kind == StudyKind::Wish {
+        return Ok(());
+    }
     match waiting(organization_id, person, kind).await? {
         Some(study) if study.agent_run_id.is_some() => Err(laravel::abort_with(
             422,
@@ -195,7 +211,7 @@ async fn refuse_second(organization_id: u64, person: &User, kind: StudyKind) -> 
 }
 
 /// The folder each of `projects` is read in.
-fn folders(projects: &[Project]) -> laravel::Result<Vec<StudiedProject>> {
+pub(crate) fn folders(projects: &[Project]) -> laravel::Result<Vec<StudiedProject>> {
     if projects.is_empty() || projects.len() > MAX_PROJECTS {
         return Err(laravel::abort_with(
             422,
@@ -232,7 +248,11 @@ async fn keep(
 ) -> laravel::Result<Study> {
     let kind = about.kind();
     refuse_second(organization.id, person, kind).await?;
-    if let Some(mut waiting) = waiting(organization.id, person, kind).await? {
+    let replaced = match kind {
+        StudyKind::Wish => None,
+        _ => waiting(organization.id, person, kind).await?,
+    };
+    if let Some(mut waiting) = replaced {
         update!(waiting {
             asked: about.asked(),
             projects: Json(folders),
@@ -245,6 +265,7 @@ async fn keep(
         organization_id: organization.id,
         requested_by_id: person.id,
         kind,
+        wish_id: about.wish(),
         asked: about.asked(),
         projects: Json(folders),
         agent_run_id: run,
@@ -276,6 +297,7 @@ pub fn page(kind: StudyKind) -> (&'static str, &'static str) {
     match kind {
         StudyKind::Structure => ("Structure", "/structure"),
         StudyKind::Security => ("Security", "/security"),
+        StudyKind::Wish => ("Wishes", "/wishes"),
     }
 }
 
@@ -366,6 +388,18 @@ async fn conclude(
     mut study: Study,
     answered: Result<(String, Files), String>,
 ) -> laravel::Result<Result<usize, String>> {
+    if let Some(id) = study.wish_id {
+        let failure = match Wish::find(id).await? {
+            Some(wish) => wishes::planned(&wish, &study.projects, answered).await?.err(),
+            None => Some("its wish was removed".into()),
+        };
+        update!(study {
+            failure,
+            finished_at: Some(laravel::now()),
+        })
+        .await?;
+        return Ok(Ok(0));
+    }
     let read = match &answered {
         Ok((answer, _)) => suggested(&study, answer),
         Err(why) => Err(why.clone()),
@@ -458,7 +492,7 @@ pub fn topic_of(point: &str) -> &str {
 }
 
 /// The files of each studied project, by its folder's name and a slash.
-type Files = BTreeSet<String>;
+pub(crate) type Files = BTreeSet<String>;
 
 /// Lays the projects out in `root` and asks about them. Keeps which commits were read.
 async fn read_projects(study: &mut Study, root: &Path) -> laravel::Result<Result<(String, Files), String>> {
@@ -482,7 +516,7 @@ async fn read_projects(study: &mut Study, root: &Path) -> laravel::Result<Result
 /// Lays each project's source out in its own folder of `source`, at the commit its default
 /// branch is at, by way of `root`. Returns them with those commits, every file, and every
 /// link to another repository.
-async fn lay_out(
+pub(crate) async fn lay_out(
     projects: &[StudiedProject],
     root: &Path,
     source: &Path,
@@ -522,6 +556,9 @@ pub async fn seal(mut study: Study, run: &AgentRun, dirs: &RunDirs) -> laravel::
         .find(|one| one.id == run.project_id)
         .and_then(|one| one.commit.clone())
         .ok_or_else(|| laravel::Error::msg("the study leaves out its run's own project"))?;
+    if let Some(id) = study.wish_id {
+        wishes::lay_files(&wishes::find(id).await?, &dirs.sealed).await?;
+    }
     update!(study {
         projects: Json(studied)
     })
@@ -542,6 +579,9 @@ pub async fn seal(mut study: Study, run: &AgentRun, dirs: &RunDirs) -> laravel::
 
 /// What an agent that does `study` is asked about `studied`, its projects as they were laid out.
 pub async fn brief(study: &Study, studied: &[StudiedProject]) -> laravel::Result<String> {
+    if let Some(id) = study.wish_id {
+        return wishes::brief(&wishes::find(id).await?, studied).await;
+    }
     if study.kind == StudyKind::Structure {
         let earlier = earlier(studied, StudyKind::Structure).await?;
         return Ok(structure_task(&told(studied).await?, &earlier));
@@ -581,7 +621,7 @@ pub async fn brief(study: &Study, studied: &[StudiedProject]) -> laravel::Result
 }
 
 /// The projects with the links people drew between them.
-async fn told(studied: &[StudiedProject]) -> laravel::Result<Vec<Studied>> {
+pub(crate) async fn told(studied: &[StudiedProject]) -> laravel::Result<Vec<Studied>> {
     let ids: Vec<u64> = studied.iter().map(|one| one.id).collect();
     let links = ProjectUse::query()
         .filter(ProjectUse::project_id.is_in(ids))
@@ -613,6 +653,8 @@ async fn remembered(projects: Vec<u64>, kind: StudyKind) -> laravel::Result<Vec<
     match kind {
         StudyKind::Structure => all.filter(Suggestion::point.is_null()).limit(REMEMBERED),
         StudyKind::Security => all.filter(Suggestion::point.is_not_null()).limit(POINTS_REMEMBERED),
+        // It suggests nothing of this sort.
+        StudyKind::Wish => return Ok(Vec::new()),
     }
     .get()
     .await

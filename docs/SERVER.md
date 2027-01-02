@@ -118,7 +118,7 @@ docker compose run --rm server tollgate:backup     # with Compose
 sudo -u tollgate ./tollgate tollgate:backup        # on one machine
 ```
 
-One file holds the whole database and every delivered change. It has what the database has: people's addresses, hashed passwords, encrypted tokens and your tasks. Keep it as safe as the database. The keys in `.env` aren't in it.
+One file holds the whole database and every delivered change. It has what the database has: people's addresses, hashed passwords, encrypted tokens and your tasks. Keep it as safe as the database. The keys in `.env` aren't in it, and neither are files attached to a wish whose tasks haven't started.
 
 **Copy them to another computer**, because a server that is lost takes its backups with it. With Compose, get them out first with `docker compose cp server:/backups/. ./backups`. Then fetch the folder from the other computer, with `scp -r` for example.
 

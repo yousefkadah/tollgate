@@ -2447,3 +2447,39 @@ The table for the company's Microsoft is now one for both, and what was in it mo
 **Trade-offs:** whoever owns the organization at GitHub can come in as anyone connected, as with Microsoft. It takes an owner there to set it up. The app is made for one address, so a Tollgate that moves to a server needs a new one, and the page says so. A company with a GitHub server of its own isn't supported yet. It was tried with a stand-in for GitHub in a real browser, and with no real organization yet.
 
 See THREAT-MODEL.md, T73.
+
+## 0136 From a wish to tasks
+
+**Decided:** January 2027.
+
+A run is one change to one project. A client's wish is neither: it is a few sentences that touch several projects, leave questions open and are often too big for one go. Until now a person had to take it apart by hand before Tollgate could help. The owner of a company with four projects asked for that step. It was tried by hand on six wishes first, five of them for features that were finished long ago. The agent named the right projects for four of those five, and missed about a third of what the finished features had needed. Of 62 things it said about the code, none was wrong. So its plan is a good start and never the last word.
+
+**An agent reads, and a person decides.** Someone writes the wish, adds the files it speaks of and ticks the projects. An agent that can change nothing reads them all at once. It answers with a plan: what the first version does, what only a person can answer, one task after another for the projects that have to change, what a person must do by hand, and everything that can come later. The person corrects the plan and says yes. Nothing starts before that.
+
+**A big wish is cut first.** The agent looks for the smallest version that is really useful. Everything else the wish asks for stands under what comes later, and each piece there can be added with one press. Nothing the wish asks for may be missing from both.
+
+**Correcting is quicker than writing.** The agent marks its own choice for each question, and another answer is one press. A task is taken out with its tick. A note goes to every task. None of that needs the agent again: the trust core writes the tasks from the plan and what the person chose. If more is wrong, the agent reads again with the corrections, and the plan that was there stays until the new one is.
+
+**A yes starts tasks, and approves none.** Each task becomes an ordinary run of whoever said yes, under its project's own rules, with its own checks and its own approval. A task starts once the ones it builds on are merged, so it finds their code. Two tasks of one project are never at work at once. `serve` looks every minute, as it does for marked tickets (0066), and `tollgate:start-wish-tasks` does the same. When it is a task's turn, it checks again that its person may still start runs there. What doesn't start says why on the page and waits for a person. That is no change to 0011: Tollgate merges nothing.
+
+**A yes is to the plan its person read.** The page sends the SHA-256 of the plan it shows along with the yes. If the agent has read again meanwhile, in another window or for someone else, the yes is refused and the page shows the new plan. An agent that comes back late, after its reading was given up, changes nothing.
+
+**The trust core reads the plan** as strictly as every other answer (`wish`). It names only projects the agent was given, and a task can wait only for one before it, so a plan has no circles. What a reader wouldn't see is taken out. The places it names in the code are shown only if they are there.
+
+**It works as studies do (0085).** On a Tollgate that one person has to themselves, their own Claude Code reads, started with one press and watched on the page (0130). On a server it is the agent the rules name for studies, in the sandbox.
+
+**Files stay here.** A file someone adds is kept beside Tollgate's own, given to the agent that reads, and deleted once the tasks start. Text, pictures and PDFs can be read. The agent that does a task never sees them, so the plan has to say what it needs from them. If the wish speaks of a file that nobody added, the page asks for it first, and the agent says so as well.
+
+**Who sees it.** A wish says something about every project it read, so only someone who sees them all sees it. A task's text is seen by whoever sees that project. So where only some people may know of another project, the trust core writes "[another project]" in place of its name, wherever the plan says it, and leaves out the wish itself. Such a name can still be guessed from what a task is about.
+
+We decided against:
+
+- **Starting all runs at once,** each waiting to be merged (0060). A task that builds on another would be written without its code.
+- **Going on without the plan's yes.** The trials had missed too much for that.
+- **A list of tickets of our own.** Tollgate reads the trackers a company has, and a wish can come from one.
+
+No dependency was added. There are two new tables, for wishes and their tasks.
+
+**Trade-offs:** a plan costs minutes of someone's plan at Claude, and more for more projects. Word and Excel files have to be saved as PDF. The agent of a task sees one project, so what two projects agree on stands only in the words of the plan. A task that was declined holds up those behind it until a person tries it again or goes on without it.
+
+See THREAT-MODEL.md, T74.

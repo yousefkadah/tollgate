@@ -30,6 +30,14 @@ describe('what someone did', () => {
         );
     });
 
+    it('names the plan someone said yes to, and leads to it', () => {
+        expect(says(entry('wish.started', { wish: 7, tasks: 3 }))).toMatchObject({
+            text: 'said yes to the plan for a wish, which starts its 3 tasks in order',
+            href: '/wishes/7',
+        });
+        expect(says(entry('wish.started', { wish: 7, tasks: 1 })).text).toContain('which starts its task');
+    });
+
     it('tells joining and leaving from letting in and removing', () => {
         expect(says(entry('person.joined', { person: ada, role: 'engineer' })).text).toBe('joined as an engineer');
         expect(says(entry('person.removed', { person: ada })).text).toBe('left');

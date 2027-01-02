@@ -23,6 +23,7 @@ export const kinds: Record<
 > = {
     change: { icon: 'check', says: 'Change to approve', action: 'Review', href: (id) => `/runs/${id}` },
     plan: { icon: 'team', says: 'Plan to start', action: 'Read it', href: (id) => `/runs/${id}` },
+    wish: { icon: 'wish', says: 'Plan for your wish', action: 'Correct and start', href: (id) => `/wishes/${id}` },
     own_computer: {
         icon: 'runs',
         says: 'Waits for you and your Claude Code',

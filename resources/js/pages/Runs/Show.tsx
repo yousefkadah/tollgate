@@ -139,6 +139,10 @@ interface Props {
     analysis: Analysis | null;
     /** The report this run was started from. */
     fromReport: { run: number; titles: string[] } | null;
+    /** The wish this run plans tasks for. */
+    plansWish: number | null;
+    /** The wish whose task this run does. */
+    fromWish: { id: number; title: string; number: number; tasks: number } | null;
     /** How far a delivered change is in the folder it was made for. Missing while Git looks there. */
     home?: Home | null;
     /** The last attempt at this change that made one, from the same source. */
@@ -225,6 +229,8 @@ export default function Show({
     study,
     analysis,
     fromReport,
+    plansWish,
+    fromWish,
     loopRules,
     week,
     team,
@@ -281,6 +287,17 @@ export default function Show({
                         </details>
                     )}
                     {fromReport && <FromReport {...fromReport} />}
+                    {fromWish && (
+                        <p className="mt-2 flex max-w-3xl items-start gap-1.5 text-sm text-muted">
+                            <Icon name="wish" className="mt-0.5 size-4 shrink-0" />
+                            <span className="min-w-0 break-words">
+                                Task {fromWish.number} of {fromWish.tasks} for the wish{' '}
+                                <Link href={`/wishes/${fromWish.id}`} className="text-sign hover:underline" dir="auto">
+                                    {fromWish.title}
+                                </Link>
+                            </span>
+                        </p>
+                    )}
                     {run.ticket_source && (
                         <p className="mt-1 text-sm text-muted">
                             From{' '}
@@ -844,9 +861,14 @@ export default function Show({
             {study && run.findings && (
                 <Section title="Findings" id="report">
                     <p className="rounded-lg border border-rule bg-white p-4 text-sm">
-                        This run studied how projects are built.{' '}
-                        <Link href="/structure" className="text-sign hover:underline">
-                            See what it found
+                        {plansWish
+                            ? 'This run read the projects to plan the tasks of a wish.'
+                            : 'This run studied how projects are built.'}{' '}
+                        <Link
+                            href={plansWish ? `/wishes/${plansWish}` : '/structure'}
+                            className="text-sign hover:underline"
+                        >
+                            {plansWish ? 'See the plan' : 'See what it found'}
                         </Link>
                     </p>
                 </Section>

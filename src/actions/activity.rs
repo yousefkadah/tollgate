@@ -30,7 +30,7 @@ impl About {
     /// The journal's own words for it, by how they start.
     fn starts(self) -> &'static [&'static str] {
         match self {
-            About::Runs => &["marked_tickets.", "lesson."],
+            About::Runs => &["marked_tickets.", "lesson.", "wish."],
             About::Rules => &["rule_version.", "policy_repository."],
             About::People => &["person.", "token.", "organization."],
             About::Projects => &["project."],

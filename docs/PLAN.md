@@ -1240,6 +1240,31 @@ Acceptance tests:
 - [x] Nobody among several chooses the app alone (`crates/tollgate-core/tests/vouching.rs`, `tests/github_sign_in.rs`)
 - [x] Whoever comes in with one of the two doesn't come in with the other (`crates/tollgate-core/tests/vouching.rs`, `tests/github_sign_in.rs`)
 
+### V53 From a wish to tasks
+
+The owner of a company with four projects asked what is missing between a client's wish and the first run. A person had to take the wish apart by hand (0136).
+
+- [x] Someone writes a wish or takes it from a ticket, adds files, and an agent reads the projects it may touch
+- [x] The plan is corrected with presses: answers, tasks to take out, pieces to add, a note
+- [x] One yes starts the tasks, each once the ones it builds on are merged
+- [x] A road shows the agent at the projects, the plan at its gate and each task on its way
+- [x] The page asks for a file the wish speaks of
+- [ ] Tried with the owner's real wish, up to the first merged change
+- [ ] A release with V53
+
+Acceptance tests:
+
+- [x] A plan names only the projects it was given, has no circles, and keeps two tasks of one project apart (`crates/tollgate-core/tests/wish.rs`)
+- [x] The tasks have the person's answers and note in them, and not what they took out (`crates/tollgate-core/tests/wish.rs`)
+- [x] One press has the person's own Claude Code read the projects and the files, and it can change nothing (`tests/wishes.rs`)
+- [x] On a server the agent the rules name reads them in the sandbox (`tests/wishes.rs`)
+- [x] Nothing starts before the yes, and a second yes starts nothing twice (`tests/wishes.rs`)
+- [x] A yes to another plan than the one its person read is refused, and an agent that comes back late changes nothing (`tests/wishes.rs`)
+- [x] A project only some people see is named in no other's task (`crates/tollgate-core/tests/wish.rs`, `tests/wishes.rs`)
+- [x] A task starts once those before it are merged, and not if its person may no longer start runs (`tests/wishes.rs`)
+- [x] A plan that fails or is stopped says why, and the plan before it is still there (`tests/wishes.rs`)
+- [x] Nobody sees a wish who doesn't see all of its projects, and no API token reaches one (`tests/wishes.rs`)
+
 ## Open questions
 
 - [ ] One Tollgate for a team whose developers each work with an agent of their own, on Mac, Linux and Windows. Two parts go together. Tollgate on a server hands a run to the Claude Code or Codex on the developer's own computer. And their own tool, such as Claude Code in the Claude app, VS Code or a JetBrains editor, reaches Tollgate through a server for AI tools (MCP) that the repository names: to see tasks, start a run and send a change in to be checked. Such a connection never approves, edits rules or reads secrets.

@@ -29,6 +29,7 @@ mod sign_in_app;
 mod study;
 mod team_plan;
 mod user;
+mod wish;
 mod worker;
 
 pub use agent_run::{
@@ -72,4 +73,5 @@ pub use sign_in_app::{Door, SignInApp, SignInAppPolicy};
 pub use study::{StudiedProject, Study, StudyKind, SuggestedPlace, Suggestion, SuggestionPolicy, SuggestionState};
 pub use team_plan::{StoredPart, StoredPlan, TeamPlan};
 pub use user::{User, UserFactory};
+pub use wish::{Corrections, ReadingPlace, Wish, WishFile, WishPolicy, WishTask};
 pub use worker::{JobKind, JobStatus, Worker, WorkerJob, WorkerLocation};

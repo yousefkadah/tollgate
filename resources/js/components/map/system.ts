@@ -69,6 +69,7 @@ export interface WaitingRef {
     kind:
         | 'change'
         | 'plan'
+        | 'wish'
         | 'own_computer'
         | 'rules'
         | 'proposal'

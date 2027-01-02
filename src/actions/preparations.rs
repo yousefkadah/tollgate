@@ -14,11 +14,10 @@
 //! while they are installed.
 
 use std::collections::BTreeSet;
-use std::fs::{self, File};
+use std::fs;
 use std::os::unix::fs::DirBuilderExt;
-use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -34,10 +33,10 @@ use tollgate_core::solo::Source;
 use tollgate_core::tree::remove_tree;
 
 use crate::actions::agents::Agent;
-use crate::actions::guides::READ_ONLY;
-use crate::actions::own_computer::{self, Running, TELLS};
+use crate::actions::own_computer;
 use crate::actions::project_suggestions::{self, KnownAs, Place};
-use crate::actions::unattended::{AtWork, Why};
+use crate::actions::reading::{self, LOOKS, Read, Reading};
+use crate::actions::unattended::AtWork;
 use crate::actions::{claude_code, claude_sessions, projects, rules, runs};
 use crate::integrations::Connection;
 use crate::models::{
@@ -45,15 +44,10 @@ use crate::models::{
 };
 use crate::support::awake::Awake;
 use crate::support::meanwhile::{self, since};
-use crate::support::stream::{Heard, Listener, Trouble};
 use crate::support::{apart, program_here};
 
 /// How often Claude Code may answer until the checks pass.
 const TRIES: i32 = 3;
-
-/// How often the program looks whether Claude Code is done, and how often at everything else.
-const PULSE: Duration = Duration::from_millis(250);
-const LOOKS: Duration = Duration::from_secs(1);
 
 /// How long a page waits for the program to begin or to end.
 const PATIENCE: Duration = Duration::from_secs(6);
@@ -446,7 +440,10 @@ pub async fn carry_out(id: u64, shutdown: &Shutdown) -> laravel::Result<()> {
     .await?;
     let _awake = Awake::hold();
     let (board, stop) = (Board::default(), Stop::new());
-    let watching = task::spawn(watch(id, shutdown.clone(), stop.clone()));
+    let watching = task::spawn(reading::watch(shutdown.clone(), stop.clone(), async move || {
+        let asked = Preparation::find(id).await?;
+        Ok(asked.is_none_or(|asked| asked.asked_to_stop_at.is_some()))
+    }));
     let mut program = Program {
         asked,
         copied: None,
@@ -482,29 +479,6 @@ pub async fn carry_out(id: u64, shutdown: &Shutdown) -> laravel::Result<()> {
     })
     .await?;
     error.map_or(Ok(()), Err)
-}
-
-/// Asks for the `stop` once the person of the one with this `id` does, or the system does.
-async fn watch(id: u64, shutdown: Shutdown, stop: Stop) {
-    loop {
-        let called_off = match Preparation::find(id).await {
-            Ok(asked) => asked.is_none_or(|asked| asked.asked_to_stop_at.is_some()),
-            Err(error) => {
-                tracing::warn!(%error, preparation = id, "could not look whether it was asked to stop");
-                false
-            }
-        };
-        if called_off || shutdown.is_requested() {
-            return stop.ask();
-        }
-        task::sleep(LOOKS).await;
-    }
-}
-
-/// What came of having Claude Code read.
-enum Read {
-    Answered(String),
-    Not(Came),
 }
 
 /// Tollgate's program for one of them, at work.
@@ -555,7 +529,8 @@ impl Program {
             let brief = self.brief(&organization, &place, came_of_it.as_deref()).await?;
             let answer = match self.have_read(&place, brief).await? {
                 Read::Answered(answer) => answer,
-                Read::Not(came) => return Ok(came),
+                Read::Stopped => return Ok(Came::Stopped),
+                Read::Nothing { problem, said } => return Ok(Came::Nothing { problem, said }),
             };
             let kept = match project_suggestions::read_answer(&answer, &self.asked.name) {
                 Ok(suggested) => project_suggestions::keep(&organization, place.clone(), None, suggested).await?,
@@ -646,89 +621,21 @@ impl Program {
 
     /// Has Claude Code read the code and do what `brief` says. It says on the board what it does.
     async fn have_read(&mut self, place: &Place, brief: String) -> laravel::Result<Read> {
-        let person = self.asked.asked_by_id;
-        if let Some(reason) = own_computer::stopped(person).await? {
-            return Ok(Read::Not(Came::nothing(reason)));
-        }
         let source = match self.lay_out(place).await? {
             Ok(source) => source,
-            Err(problem) => return Ok(Read::Not(Came::nothing(problem))),
+            Err(problem) => return Ok(Read::nothing(problem)),
         };
         let task = self.asked.root()?.join("task");
         fs::write(&task, brief)?;
-        let mut command = Command::new(runs::settings().claude);
-        command
-            .args(READ_ONLY)
-            .args(TELLS)
-            .current_dir(&source)
-            .stdin(File::open(&task)?)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .process_group(0);
-        for name in own_computer::withheld().await? {
-            command.env_remove(name);
-        }
-        let mut claude = Running(command.spawn()?);
-        let Some(says) = claude.0.stdout.take() else {
-            return Err(laravel::Error::msg("Claude Code has nowhere to answer"));
+        let reading = Reading {
+            id: self.asked.id,
+            person: self.asked.asked_by_id,
+            source: &source,
+            task: &task,
         };
-        let listener = Listener::to(says, &source, BTreeSet::new());
-
-        let (began, began_at) = (Instant::now(), laravel::now().timestamp());
-        let patience = Duration::from_secs(runs::settings().agent_timeout_seconds);
-        let mut limits = Vec::new();
-        let status = loop {
-            if let Some(status) = claude.0.try_wait()? {
-                break status;
-            }
-            let heard = listener.so_far();
-            if heard.limits != limits {
-                limits.clone_from(&heard.limits);
-                if let Some(reason) = own_computer::heard(person, &limits).await? {
-                    self.board.lock().reads = None;
-                    return Ok(Read::Not(Came::nothing(reason)));
-                }
-            }
-            self.board.lock().reads = Some(self.at_work(&heard, began_at));
-            if self.stop.asked() {
-                return Ok(Read::Not(Came::Stopped));
-            }
-            if began.elapsed() > patience {
-                self.board.lock().reads = None;
-                return Ok(Read::Not(Came::nothing(Why::TooLong.says())));
-            }
-            task::sleep(PULSE).await;
-        };
-        drop(claude);
-        self.board.lock().reads = None;
-        let heard = task::spawn_blocking(move || listener.everything()).await?;
-        if heard.limits != limits {
-            own_computer::heard(person, &heard.limits).await?;
-        }
-        Ok(match heard.end {
-            Some(end) if status.success() && !end.went_wrong => Read::Answered(end.says),
-            _ => Read::Not(Came::Nothing {
-                problem: match heard.trouble {
-                    Some(Trouble::SignedOut) => Why::SignedOut.says(),
-                    Some(Trouble::NothingLeft) => Why::NothingLeft.says(),
-                    None => Why::Failed.says(),
-                },
-                said: heard.last_words().filter(|_| heard.trouble.is_none()),
-            }),
-        })
-    }
-
-    fn at_work(&self, heard: &Heard, since: Timestamp) -> AtWork {
-        AtWork {
-            run: self.asked.id,
-            title: None,
-            plans: false,
-            since,
-            steps: heard.steps.clone().into(),
-            read: heard.read.len(),
-            changed: Vec::new(),
-            says: heard.says.clone(),
-        }
+        reading
+            .carry_out(&self.stop, |does| self.board.lock().reads = does)
+            .await
     }
 
     /// Everything Claude Code is told: what the skill for a terminal says of reading a project and

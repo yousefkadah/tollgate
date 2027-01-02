@@ -1,7 +1,7 @@
 //! Thousands of generated hostile inputs for the parts that read untrusted input:
 //! path normalization, path patterns, the manifest scanner, the scope check, bundles, tar
-//! archives, patches, reviewers' answers, the plans and changes of a team, and the two sides
-//! of a change with a test writer. Each checks invariants, not examples, and must never panic.
+//! archives, patches, reviewers' answers, the plans and changes of a team, the two sides of a
+//! change with a test writer, and the plan for a wish. Each checks invariants, not examples, and must never panic.
 //! Dependency-free, so it runs on stable in CI; the coverage-guided fuzz targets in `fuzz/`
 //! run nightly in CI.
 //!
@@ -25,6 +25,7 @@ use tollgate_core::seal::Seal;
 use tollgate_core::team::{Done, Drafted, Plan, join};
 use tollgate_core::test_writer::{Side, TestPlaces, carried};
 use tollgate_core::tree::{Change, ChangeKind, Entry, EntryKind, Manifest, copy_tree, remove_tree};
+use tollgate_core::wish;
 
 /// xorshift64*: small, fast and reproducible from its seed.
 struct Rng(u64);
@@ -963,6 +964,120 @@ fn parts_that_work_at_once_never_own_the_same_file() {
         }
     }
     assert!(apart > 0 && met > 0, "seed {seed}: {apart} apart, {met} met");
+}
+
+fn json_text(text: &str) -> String {
+    let escaped: String = text
+        .chars()
+        .map(|c| match c {
+            '"' | '\\' => format!("\\{c}"),
+            c if c.is_control() => format!("\\u{:04x}", c as u32),
+            c => c.to_string(),
+        })
+        .collect();
+    format!("\"{escaped}\"")
+}
+
+/// A plan with up to 13 tasks that wait for any of each other, for projects it may not know.
+fn random_wish_plan(rng: &mut Rng, projects: &[&str], wild: bool) -> (String, usize, usize) {
+    let (tasks, later) = (1 + rng.below(if wild { 13 } else { 12 }), rng.below(5));
+    let project = |rng: &mut Rng| match wild && rng.chance(5) {
+        true => json_text(&random_text(rng)),
+        false => json_text(rng.pick(projects)),
+    };
+    let listed = |all: Vec<String>| all.join(",");
+    let first = listed(
+        (1..=tasks)
+            .map(|own| {
+                let below = if wild && rng.chance(5) { 14 } else { own };
+                let waits = (0..rng.below(4)).map(|_| rng.below(below)).filter(|one| wild || *one > 0);
+                let waits: BTreeSet<String> = waits.map(|one| one.to_string()).collect();
+                let waits = listed(waits.into_iter().collect());
+                let mut what = format!("Do it. {}", random_text(rng));
+                what.retain(|c| wild || !c.is_control());
+                let what = json_text(&what);
+                let project = project(rng);
+                format!(
+                    r#"{{"project":{project},"title":"Task {own}","what":{what},"done_when":["It works"],"keep":[],"builds_on":[],"waits_for":[{waits}]}}"#
+                )
+            })
+            .collect(),
+    );
+    let pieces = listed(
+        (0..later)
+            .map(|own| {
+                format!(
+                    r#"{{"project":{},"title":"Later {own}","what":"Do it too."}}"#,
+                    project(rng)
+                )
+            })
+            .collect(),
+    );
+    let plan = format!(
+        r#"{{"plan":{{"wish":"A wish.","first":"A first version.","missing":[],"questions":[],"tasks":[{first}],"unchanged":[],"by_hand":[],"later":[{pieces}]}}}}"#
+    );
+    (plan, tasks, later)
+}
+
+// Whatever an agent plans and whatever a person takes out of it or adds: a task waits only for
+// earlier ones, and two tasks of one project are never at work at once.
+#[test]
+fn the_tasks_of_a_wish_never_wait_in_circles_or_meet_in_a_project() {
+    let (mut rng, seed) = Rng::from_env();
+    let projects = ["shop-api", "shop-app", "infra"];
+    let (mut read, mut refused) = (0, 0);
+    for round in 0..iterations() / 4 {
+        let wild = rng.chance(50);
+        let (answer, tasks, later) = random_wish_plan(&mut rng, &projects, wild);
+        let about = format!("seed {seed}, round {round}: {answer}");
+        let end = (0..=rng.below(answer.len()))
+            .rev()
+            .find(|at| answer.is_char_boundary(*at));
+        assert!(
+            wish::Plan::read(&answer[..end.unwrap_or(0)], &projects).is_err(),
+            "{about}"
+        );
+        let plan = match wish::Plan::read(&answer, &projects) {
+            Ok(plan) => plan,
+            Err(why) => {
+                assert!(wild, "{why}: {about}");
+                refused += 1;
+                continue;
+            }
+        };
+        read += 1;
+        let some = |rng: &mut Rng, most: usize| -> BTreeSet<usize> { (1..=most).filter(|_| rng.chance(30)).collect() };
+        let chosen = wish::Chosen {
+            without: some(&mut rng, tasks),
+            added: some(&mut rng, later),
+            ..wish::Chosen::default()
+        };
+        let context = wish::Context {
+            wish: "A wish.",
+            unnamed: &[],
+        };
+        let left = tasks - chosen.without.len() + chosen.added.len();
+        let Ok(jobs) = plan.jobs(&chosen, &context) else {
+            assert_eq!(left, 0, "{about}");
+            continue;
+        };
+        assert_eq!(jobs.len(), left, "{about}");
+        // All that have to be merged before each one starts.
+        let mut before: Vec<BTreeSet<usize>> = Vec::new();
+        for (index, job) in jobs.iter().enumerate() {
+            assert!(projects.contains(&job.project.as_str()), "{about}");
+            assert!(job.waits_for.iter().all(|one| (1..=index).contains(one)), "{about}");
+            let mut all = job.waits_for.clone();
+            for one in &job.waits_for {
+                all.extend(&before[one - 1]);
+            }
+            for (other, earlier) in jobs[..index].iter().enumerate() {
+                assert!(earlier.project != job.project || all.contains(&(other + 1)), "{about}");
+            }
+            before.push(all);
+        }
+    }
+    assert!(read > 0 && refused > 0, "seed {seed}: {read} read, {refused} refused");
 }
 
 // Whatever a few agents do to their own folders at the same time, the joined tree is the

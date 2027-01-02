@@ -1,7 +1,6 @@
-import { useLayoutEffect, useRef, useState } from 'react';
-
 import { Icon, type IconName } from '../icons';
 import { LogoMark } from '../logos';
+import { useWidth } from '../useWidth';
 import { HEIGHT, type Home, type HomeKey, wayOf } from './way';
 
 const signs: Record<HomeKey, IconName> = {
@@ -13,21 +12,6 @@ const signs: Record<HomeKey, IconName> = {
 
 /** How far below its sign a stop's road is. */
 const POST = 30;
-
-function useWidth() {
-    const ref = useRef<HTMLDivElement>(null);
-    const [width, setWidth] = useState(800);
-    useLayoutEffect(() => {
-        const node = ref.current;
-        if (!node) return;
-        const measure = () => setWidth(Math.max(240, Math.round(node.clientWidth)));
-        measure();
-        const watch = new ResizeObserver(measure);
-        watch.observe(node);
-        return () => watch.disconnect();
-    }, []);
-    return [ref, width] as const;
-}
 
 /**
  * The way of the change: it turns off the main road onto a branch, passes a sign for each step, and
