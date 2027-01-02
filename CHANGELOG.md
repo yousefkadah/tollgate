@@ -20,6 +20,13 @@ What changed in each release, for people who run Tollgate. [docs/DECISIONS.md](d
 - **In Jira and Linear not everyone sees everything.** Whoever may connect services sees all that is open. The others see the projects and teams that work here has already come from.
 - It was tried with made-up trackers, and not yet with a real Jira.
 
+**What agents get, and how they work together**
+
+- **The Harness page is called Agents now, and answers four questions:** what does an agent read, what can it do, what is closed to it, and who checks it. At the top it says whether the project is ready, and if not, what to fix first. [The guide](docs/GUIDE.md#see-what-an-agent-gets) has more.
+- **Let Claude shorten it.** If a `CLAUDE.md`, `AGENTS.md` or `GEMINI.md` is too long for an agent, one press opens a run that writes a short one. Tollgate first moves the old text into a file beside it, word for word, and says on the run's page that it is still there. The run can change those two files and nothing else, and you approve the new text like any change. [The guide](docs/GUIDE.md#let-claude-shorten-a-long-instruction-file) has more. It was tried with made-up files, and not yet with the real Claude Code.
+- **A run's page shows who works on the task:** a planner, a tester, the coders, Tollgate with your checks, the checkers and you, with a truck that carries the work from one to the next. Beside it stands **What they told each other**, from the task to your approval. It works without WebGL, and on a phone.
+- **Watch a made-up task before you start one.** The Agents page plays how agents share the work, and what happens when a mistake is found.
+
 **Starting a run**
 
 - **Your own Claude Code can only look at something.** Choose **Analyze** with **Claude Code on your computer**. It reads the code by itself, can change nothing and run nothing, and its report comes to the run's page. Before, only an agent with an API key could do that. If any file changed all the same, Tollgate refuses the report.

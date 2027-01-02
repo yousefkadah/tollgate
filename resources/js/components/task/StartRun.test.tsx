@@ -28,7 +28,14 @@ const project = (id: number, name: string, default_branch: string): Project => (
     agent_command: [],
     removed_at: null,
 });
-const form = (project_id: number, claudeWaits: string | null = null, report: Picked | null = null) =>
+type Shorten = Parameters<typeof Create>[0]['shorten'];
+const form = (
+    project_id: number,
+    claudeWaits: string | null = null,
+    report: Picked | null = null,
+    shorten: Shorten = null,
+    agent: string | null = null,
+) =>
     onPage(
         <Create
             projects={[project(2, 'shop', 'develop'), project(3, 'app', 'main')]}
@@ -42,6 +49,7 @@ const form = (project_id: number, claudeWaits: string | null = null, report: Pic
                 again: null,
                 report: report?.run ?? null,
                 points: report ? '2' : null,
+                agent,
             }}
             ticket={null}
             agentText={null}
@@ -58,6 +66,7 @@ const form = (project_id: number, claudeWaits: string | null = null, report: Pic
             testWriters={{}}
             lessons={{}}
             addProject={null}
+            shorten={shorten}
         />,
         { url: '/runs/create', auth: { user: null }, helper: null, guide: null },
     );
@@ -68,6 +77,29 @@ describe('the form for a new run', () => {
     it('starts from the branch of its project', () => {
         expect(startsFrom(form(2))).toContain('value="develop"');
         expect(startsFrom(form(3))).toContain('value="main"');
+    });
+
+    it('asks for nothing that a run which shortens a file has no use for', () => {
+        const asked = {
+            path: 'CLAUDE.md',
+            kept: 'CLAUDE-in-full.md',
+            task: 'Write a shorter CLAUDE.md.',
+            closed: null,
+        };
+        const html = form(2, null, null, asked);
+        expect(html).toContain('Write a shorter CLAUDE.md.</textarea>');
+        expect(html).toMatch(/<input[^>]*name="shorten"[^>]*value="CLAUDE.md"/);
+        expect(html).toMatch(/<input type="hidden" name="mode" value="build"/);
+        expect(text(html)).toContain('puts the old text into CLAUDE-in-full.md, word for word');
+        expect(html).not.toContain('Where does the task come from?');
+        // The agent that the button named is chosen, where the project offers it.
+        const chosen = (html: string) =>
+            /<input(?=[^>]*name="agent")(?=[^>]*checked)[^>]*value="([^"]*)"/.exec(html)?.[1];
+        expect(chosen(form(2, null, null, asked, 'codex'))).toBe('codex');
+        expect(chosen(form(2, null, null, asked, 'command'))).toBe('claude-code-local');
+        const closed = form(2, null, null, { ...asked, closed: 'CLAUDE.md' });
+        expect(text(closed)).toContain('The rules close CLAUDE.md to agents');
+        expect(closed).toMatch(/<button[^>]*type="submit"[^>]*disabled/);
     });
 
     it('has the task written when it comes from a report', () => {

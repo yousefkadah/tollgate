@@ -5,10 +5,12 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use laravel::auth::Authorizable;
 use laravel::{str, task};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tollgate_core::harness::{self as core, Found, Given, Handed, Limit, Reader};
+use tollgate_core::shortening::{Obstacle, Shortening};
 
 use crate::actions::agents::Agent;
 use crate::actions::lessons::FirstTime;
@@ -16,7 +18,7 @@ use crate::actions::runs::RunDirs;
 use crate::actions::{lessons, rules, runs};
 use crate::integrations::repository::{fetch_names, fetch_objects};
 use crate::integrations::{Connection, code_host};
-use crate::models::{AgentRun, ClaudeSession, CodeHost, Project, RunStatus, User};
+use crate::models::{AgentRun, ClaudeSession, CodeHost, Project, ProjectPolicy, RuleSet, RuleVersion, RunStatus, User};
 
 /// The most files a page lists of one project.
 const LISTED: usize = 200;
@@ -59,6 +61,8 @@ pub struct KeptIn {
     /// Where it may write: one list for each level that says so. A file has to be in all of them.
     pub writable: Vec<Vec<String>>,
     pub protected: Vec<String>,
+    /// What an agent may change, but needs more than usual to be approved.
+    pub sensitive: Vec<String>,
     pub max_changed_files: Option<u32>,
     pub budget_cents: Option<u64>,
 }
@@ -86,6 +90,8 @@ pub struct Harness {
     pub project: Named,
     /// Whether its rules can be read. Nothing starts there if they can't.
     pub readable: bool,
+    /// Whether whoever looks may start a run there.
+    pub may_start: bool,
     pub ways: Vec<Way>,
     /// How its latest run was started, or else the first way it may be.
     pub usual: Option<&'static str>,
@@ -98,7 +104,8 @@ pub struct Harness {
 }
 
 pub async fn of(user: &User, project: &Project) -> laravel::Result<Harness> {
-    let rules = rules::combine(&rules::in_force(project).await?).ok();
+    let levels = rules::in_force(project).await?;
+    let rules = rules::combine(&levels).ok();
     let mut ways = Vec::new();
     if let Some(rules) = &rules {
         if rules.own_computer && rules.allows_agent(Agent::OWN_COMPUTER) {
@@ -142,6 +149,7 @@ pub async fn of(user: &User, project: &Project) -> laravel::Result<Harness> {
             name: project.name.clone(),
         },
         readable: rules.is_some(),
+        may_start: user.can(ProjectPolicy::start_run, project).await?,
         ways,
         usual,
         lessons: Lessons {
@@ -152,7 +160,13 @@ pub async fn of(user: &User, project: &Project) -> laravel::Result<Harness> {
             .as_ref()
             .filter(|rules| rules.agent_services)
             .map_or(0, |rules| rules.services.iter().count()),
-        kept_in: rules.as_ref().map(kept_in).unwrap_or_default(),
+        kept_in: rules
+            .as_ref()
+            .map(|rules| KeptIn {
+                sensitive: sensitive(&levels),
+                ..kept_in(rules)
+            })
+            .unwrap_or_default(),
         checked: rules
             .as_ref()
             .map(|rules| Checked {
@@ -210,9 +224,24 @@ fn kept_in(rules: &rules::Rules) -> KeptIn {
     KeptIn {
         writable: rules.scope.writable().map(written).collect(),
         protected,
+        sensitive: Vec::new(),
         max_changed_files: rules.scope.max_changed_files(),
         budget_cents: rules.budget_cents,
     }
+}
+
+/// The paths any level calls sensitive, each once.
+fn sensitive(levels: &[(RuleSet, RuleVersion)]) -> Vec<String> {
+    let mut sensitive: Vec<String> = Vec::new();
+    let named = levels
+        .iter()
+        .filter_map(|(_, version)| version.document.review.as_ref());
+    for path in named.flat_map(|review| &review.sensitive) {
+        if !sensitive.contains(path) {
+            sensitive.push(path.clone());
+        }
+    }
+    sensitive
 }
 
 /// A file that tells agents something.
@@ -231,6 +260,26 @@ pub struct Start {
     pub through: Option<String>,
     pub characters: usize,
     pub over: bool,
+    /// What a run that shortens it would do, if it is too long.
+    pub shorter: Option<Shorter>,
+}
+
+/// A file that a run could shorten.
+#[derive(Debug, Serialize)]
+pub struct Shorter {
+    /// Where its old text would go.
+    pub kept: String,
+    /// Why no run can, if that is so.
+    pub hindered: Option<Hindered>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Hindered {
+    /// Which of the two files it is about.
+    pub path: String,
+    /// `link` if it only links to another file, `taken` if it is there already, or `closed` if
+    /// the rules keep agents from it.
+    pub why: &'static str,
 }
 
 impl From<Given> for Start {
@@ -240,8 +289,26 @@ impl From<Given> for Start {
             through: given.through,
             characters: given.characters,
             over: given.over,
+            shorter: None,
         }
     }
+}
+
+/// What a run that shortens the file at `path` would do under `rules`.
+fn shorter(path: &str, found: &Found, rules: &rules::Rules) -> Option<Shorter> {
+    let shortening = Shortening::of(path)?;
+    let hindered = match found.hindered.get(path) {
+        Some(Obstacle::Taken) => Some((shortening.kept(), Obstacle::Taken.as_str())),
+        Some(obstacle) => Some((path, obstacle.as_str())),
+        None => shortening.denial(&rules.scope).map(|(path, _)| (path, "closed")),
+    };
+    Some(Shorter {
+        hindered: hindered.map(|(path, why)| Hindered {
+            path: path.to_string(),
+            why,
+        }),
+        kept: shortening.kept().to_string(),
+    })
 }
 
 /// What a project's repository holds for its agents.
@@ -276,7 +343,17 @@ pub async fn files(project: &Project) -> laravel::Result<Files> {
         kind: kind.as_str(),
         may_change: rules.as_ref().map(|rules| rules.scope.denial(path).is_none()),
     });
-    let started = |files: Vec<Given>| files.into_iter().map(Start::from).collect::<Vec<_>>();
+    let started = |files: Vec<Given>| -> Vec<Start> {
+        let files = files.into_iter().map(|given| {
+            let rules = rules.as_ref().filter(|_| given.over);
+            let shorter = rules.and_then(|rules| shorter(&given.path, &found, rules));
+            Start {
+                shorter,
+                ..Start::from(given)
+            }
+        });
+        files.collect()
+    };
     let limit = |reader: Reader| match reader.limit()? {
         Limit::Warns(most) | Limit::Stops(most) => Some(most),
     };
@@ -299,11 +376,74 @@ pub async fn files(project: &Project) -> laravel::Result<Files> {
 }
 
 /// What an agent of `run` is handed of the project's instructions, if it doesn't look for them
-/// itself. They come from the sealed source, so nothing an agent changed since is among them.
+/// itself. They come from the sealed source, so nothing an agent changed since is among them. One
+/// that the run shortens is its task.
 pub async fn handed(run: &AgentRun) -> laravel::Result<Handed> {
     let sealed = runs::sealed(run)?;
     let dirs = RunDirs::of(run.id);
-    task::spawn_blocking(move || Ok(core::sealed(&runs::listed_seal(&dirs, &sealed)?)?.handed())).await?
+    let handed = task::spawn_blocking(move || -> laravel::Result<Handed> {
+        Ok(core::sealed(&runs::listed_seal(&dirs, &sealed)?)?.handed())
+    });
+    let mut handed = handed.await??;
+    handed
+        .files
+        .retain(|file| !file.over || Some(&file.path) != run.shortens.as_ref());
+    Ok(handed)
+}
+
+/// What the run that shortens a file is asked to do, for its person to read and add to.
+pub fn shortening_task(shortening: &Shortening) -> String {
+    let (path, kept, most) = (shortening.path(), shortening.kept(), shortening.most());
+    format!(
+        "Write a shorter {path}.
+
+{path} is what agents are given before every task here, and it has grown longer than they can take in. Its whole text is now in {kept}, word for word.
+
+1. Read {kept} to its end, part by part.
+2. Write {path} with what every task here needs: what the project is, how it is built and checked, and the rules that hold everywhere. Copy the rules in their own words. Leave none out, soften none and make none up.
+3. For everything else write a list in {path}: what it is about, when an agent needs it, and the heading it stands under in {kept}, spelled exactly as it is there, so that an agent finds it by searching.
+4. End {path} with one sentence for whoever adds to it later: what every task needs goes there, and what is about one part of the project goes into {kept}.
+
+{path} may have {most} characters at most, which is about {words} words. At the end, say which rules you took over and what you only point to.",
+        most = thousands(most),
+        words = thousands(most / 6),
+    )
+}
+
+fn thousands(number: usize) -> String {
+    match number {
+        0..1000 => number.to_string(),
+        _ => format!("{},{:03}", number / 1000, number % 1000),
+    }
+}
+
+/// What a run that shortens a file made of it.
+#[derive(Debug, Serialize)]
+pub struct Shortened {
+    pub path: String,
+    pub kept: String,
+    /// Whether the old text is there exactly as it was.
+    pub kept_whole: bool,
+    pub before: Option<usize>,
+    pub after: Option<usize>,
+    /// Whether the new file is still longer than agents take in.
+    pub over: bool,
+}
+
+/// What the change of `run` made of the file it shortens.
+pub fn shortened(run: &AgentRun) -> laravel::Result<Option<Shortened>> {
+    let (Some(shortening), Some(patch)) = (run.shortening(), &run.patch) else {
+        return Ok(None);
+    };
+    let made = shortening.made(&rules::stored_changes(run)?, patch);
+    Ok(Some(Shortened {
+        path: shortening.path().to_string(),
+        kept: shortening.kept().to_string(),
+        kept_whole: made.kept_whole,
+        before: made.before,
+        after: made.after,
+        over: made.after.is_some_and(|after| after > shortening.limit()),
+    }))
 }
 
 /// The files of `handed` by name: those it gets whole, and those that are too long for that.

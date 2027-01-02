@@ -5,6 +5,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::workflow::RunId;
 use serde::{Deserialize, Serialize};
+use tollgate_core::shortening::Shortening;
 
 use crate::actions::studies;
 use crate::integrations::{DeliveryRecord, Review, TicketSource};
@@ -105,6 +106,9 @@ pub struct AgentRun {
     pub report_run_id: Option<u64>,
     /// The points of that report it is about, by number. Empty for the whole report.
     pub report_points: Option<Json<Vec<u32>>>,
+    /// The instruction file it shortens. Its agent finds the old text moved, and may change
+    /// those two files and no other.
+    pub shortens: Option<String>,
     /// What the run drew when its rules named a challenger.
     pub challenger: Option<Json<ChallengerDraw>>,
     /// Whether a team of agents shares the task. The run's own agent leads: it plans the
@@ -147,6 +151,11 @@ impl AgentRun {
     /// Every run but the parts of a team, which belong to the run whose task they share.
     pub fn whole() -> Builder<AgentRun> {
         AgentRun::query().filter(AgentRun::team_run_id.is_null())
+    }
+
+    /// What it shortens, and where the old text goes.
+    pub fn shortening(&self) -> Option<Shortening> {
+        Shortening::of(self.shortens.as_deref()?)
     }
 
     /// Whether it does one part of a team's task.

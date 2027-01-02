@@ -33,6 +33,7 @@ interface Props {
         again: number | null;
         report: number | null;
         points: string | null;
+        agent?: string | null;
     };
     ticket: TicketSource | null;
     agentText: string | null;
@@ -44,6 +45,8 @@ interface Props {
     again: { run: number; task: string; why: string | null; mode: RunMode } | null;
     /** What was picked from the report of a run that only analyzed. */
     report: Picked | null;
+    /** The instruction file agents can't take in, which the run shortens. */
+    shorten: Shorten | null;
     /** The security lists that suggestion is about, by key. */
     suggestedLists: string[];
     /** Every security list there is. */
@@ -61,6 +64,15 @@ interface Props {
     lessons: Record<number, ToldLesson[]>;
     /** The organization this person may add a project to here, if there is one. */
     addProject: number | null;
+}
+
+interface Shorten {
+    path: string;
+    /** Where its old text goes. */
+    kept: string;
+    task: string;
+    /** The one of the two files that the rules close to agents. */
+    closed: string | null;
 }
 
 interface TestWriter {
@@ -118,6 +130,37 @@ function FromPoints({ picked, noted }: { picked: Picked; noted: boolean }) {
                 </p>
                 <p className="mt-0.5 text-muted">
                     Read it, and write into it whatever else the agent should know. Then press Start run.
+                </p>
+            </div>
+        </div>
+    );
+}
+
+/** What the run that shortens an instruction file does, or why there can't be one. */
+function ToShorten({ path, kept, closed }: Shorten) {
+    const look = 'mb-4 flex items-start gap-3 rounded-lg border px-4 py-3 text-sm';
+    if (closed !== null) {
+        return (
+            <div className={`${look} border-stop/40 bg-white`}>
+                <Icon name="lock" className="mt-0.5 size-4 shrink-0 text-stop" />
+                <p className="min-w-0 break-words">
+                    The rules close {closed} to agents, so none can shorten {path}. A person can, or the{' '}
+                    <Link href="/rule-sets" className="text-sign underline-offset-2 hover:underline">
+                        rules
+                    </Link>{' '}
+                    can open it.
+                </p>
+            </div>
+        );
+    }
+    return (
+        <div className={`${look} border-sign/30 bg-tint`}>
+            <Icon name="copy" className="mt-0.5 size-4 shrink-0 text-sign" />
+            <div className="min-w-0 break-words">
+                <p className="font-medium">This run writes a shorter {path}</p>
+                <p className="mt-0.5">
+                    Tollgate first puts the old text into {kept}, word for word, so nothing is lost. The agent can
+                    change those two files and no other, and you read the new one before it counts.
                 </p>
             </div>
         </div>
@@ -189,18 +232,21 @@ const commanded = ['command', 'acp'];
 /**
  * The agents as cards for a form's `agent` field: only `allowed` in that order, or else all of them,
  * with the person's own computer only if the rules let them use it, and the project's command only if
- * it has one. The first is chosen to start with: their own Claude Code where there is no command.
+ * it has one. `first` is chosen to start with, or else the first: their own Claude Code where there
+ * is no command.
  * `children` are there while their own Claude Code is chosen.
  */
 export function AgentPicker({
     allowed,
     ownComputer = false,
     command = true,
+    first,
     children,
 }: {
     allowed?: string[];
     ownComputer?: boolean;
     command?: boolean;
+    first?: string | null;
     children?: ReactNode;
 }) {
     const shown = allowed
@@ -217,15 +263,16 @@ export function AgentPicker({
               .filter((agent) => agent.value !== OWN_COMPUTER || ownComputer)
               .filter((agent) => command || !commanded.includes(agent.value))
               .sort((a, b) => (command ? 0 : Number(b.value === OWN_COMPUTER) - Number(a.value === OWN_COMPUTER)));
-    const [picked, setPicked] = useState(shown[0]?.value);
+    const start = (shown.find(({ value }) => value === first) ?? shown[0])?.value;
+    const [picked, setPicked] = useState(start);
     const cards = (
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {shown.map((agent, index) => (
+            {shown.map((agent) => (
                 <Choice
                     key={agent.value}
                     name="agent"
                     value={agent.value}
-                    defaultChecked={index === 0}
+                    defaultChecked={agent.value === start}
                     mark={
                         agent.logo ? (
                             <Logo service={agent.logo} name={agent.label} />
@@ -536,6 +583,7 @@ export default function Create({
     suggestedLists,
     again,
     report,
+    shorten: shortens,
     securityLists,
     previewError,
     ownComputer,
@@ -556,14 +604,17 @@ export default function Create({
     const suggestion = projectId === preview.project_id ? suggested : null;
     const before = projectId === preview.project_id ? again : null;
     const reported = projectId === preview.project_id ? report : null;
+    const shorten = projectId === preview.project_id ? shortens : null;
     const kept = useMarks(reported?.run ?? 0);
     const marks = reported ? kept : none;
     const noted =
         marks.more.trim() !== '' || (reported?.points.some(({ number }) => marks.notes[number]?.trim()) ?? false);
-    const written = followOn ?? suggestion ?? before?.task ?? (reported && taskOf(reported, marks));
+    const written = followOn ?? suggestion ?? before?.task ?? shorten?.task ?? (reported && taskOf(reported, marks));
     const opened = useDraft('run');
-    const draft = opened && !fromTicket && opened.fields.project_id === projectId ? opened.fields : null;
+    const draft = opened && !fromTicket && !shorten && opened.fields.project_id === projectId ? opened.fields : null;
     const [mode, setMode] = useState<string>(draft?.mode ?? again?.mode ?? 'build');
+    // One agent shortens a file, and there is no code to share out, to test or to check.
+    const changesCode = mode !== 'analyze' && !shorten;
     const [typed, setTyped] = useState<string | null>(null);
     const most = projectId === undefined ? 1 : (teamSizes[projectId] ?? 1);
     const writer = projectId === undefined ? undefined : testWriters[projectId];
@@ -624,7 +675,7 @@ export default function Create({
             <p className="mt-1 mb-6 text-sm text-muted">
                 Give the agent a ticket or a task. It works on a copy under your rules, Tollgate checks the result
                 itself, and nothing is delivered until a person approves the exact change.
-                {projects.length > 1 && !before && !reported && (
+                {projects.length > 1 && !before && !reported && !shorten && (
                     <>
                         {' '}
                         Does it touch several projects?{' '}
@@ -635,8 +686,8 @@ export default function Create({
                 )}
             </p>
 
-            {/* The task that is tried again, or comes from a report, is already there. */}
-            {!before && !reported && (
+            {/* The task that is tried again, or that Tollgate wrote, is already there. */}
+            {!before && !reported && !shorten && (
                 <section className="mb-8 rounded-xl border border-rule bg-white p-4 shadow-sm sm:p-5">
                     <label htmlFor="project" className="mb-2 block font-medium">
                         Project
@@ -699,7 +750,8 @@ export default function Create({
                     <HiddenText items={reported.hidden} subject="report" />
                 </div>
             )}
-            {written && !before && !reported && !draft && (
+            {shorten && <ToShorten {...shorten} />}
+            {written && !before && !reported && !shorten && !draft && (
                 <p className="mb-4 flex items-start gap-2 rounded-lg border border-sign/30 bg-tint px-4 py-3 text-sm">
                     <Icon name={followOn ? 'chain' : 'structure'} className="mt-0.5 size-4 shrink-0 text-sign" />
                     Tollgate wrote this task for {project?.name} from the {followOn ? 'change' : 'suggestion'} you came
@@ -743,6 +795,12 @@ export default function Create({
                         {preview.again && projectId === preview.project_id && (
                             <input type="hidden" name="again" value={preview.again} />
                         )}
+                        {shorten && (
+                            <>
+                                <input type="hidden" name="shorten" value={shorten.path} />
+                                <input type="hidden" name="mode" value={before?.mode ?? 'build'} />
+                            </>
+                        )}
                         {reported && (
                             <>
                                 <input type="hidden" name="report" value={reported.run} />
@@ -774,25 +832,27 @@ export default function Create({
                         {errors.ticket && <p className="text-sm text-stop">{errors.ticket}</p>}
                         {errors.ticket_reference && <p className="text-sm text-stop">{errors.ticket_reference}</p>}
 
-                        <fieldset className="mt-5">
-                            <legend className="mb-2 text-sm font-medium">Mode</legend>
-                            <div className="grid gap-2 sm:grid-cols-3">
-                                {modes.map((mode) => (
-                                    <Choice
-                                        key={mode.value}
-                                        name="mode"
-                                        value={mode.value}
-                                        defaultChecked={mode.value === (draft?.mode ?? 'build')}
-                                        mark={<IconTile name={mode.icon} />}
-                                        label={mode.label}
-                                        note={mode.note}
-                                        onPick={() => setMode(mode.value)}
-                                    />
-                                ))}
-                            </div>
-                        </fieldset>
+                        {!shorten && (
+                            <fieldset className="mt-5">
+                                <legend className="mb-2 text-sm font-medium">Mode</legend>
+                                <div className="grid gap-2 sm:grid-cols-3">
+                                    {modes.map((mode) => (
+                                        <Choice
+                                            key={mode.value}
+                                            name="mode"
+                                            value={mode.value}
+                                            defaultChecked={mode.value === (draft?.mode ?? 'build')}
+                                            mark={<IconTile name={mode.icon} />}
+                                            label={mode.label}
+                                            note={mode.note}
+                                            onPick={() => setMode(mode.value)}
+                                        />
+                                    ))}
+                                </div>
+                            </fieldset>
+                        )}
 
-                        {mode !== 'analyze' && (
+                        {changesCode && (
                             <SecurityPicker
                                 key={projectId}
                                 lists={securityLists}
@@ -802,11 +862,9 @@ export default function Create({
                         )}
                         {errors.security && <p className="mt-1 text-sm text-stop">{errors.security}</p>}
 
-                        {mode !== 'analyze' && (
-                            <Workers key={`${most}-${draft?.team}`} most={most} asked={draft?.team} />
-                        )}
+                        {changesCode && <Workers key={`${most}-${draft?.team}`} most={most} asked={draft?.team} />}
 
-                        {mode !== 'analyze' && writer && (
+                        {changesCode && writer && (
                             <TestsFirst
                                 key={`tests-${projectId}-${draft?.tests_first}`}
                                 writer={writer}
@@ -820,6 +878,7 @@ export default function Create({
                                 key={projectId}
                                 ownComputer={projectId !== undefined && ownComputer.includes(projectId)}
                                 command={project === undefined || project.agent_command.length > 0}
+                                first={shorten && preview.agent}
                             >
                                 <HowItRuns waits={claudeWaits} reports={mode === 'analyze'} />
                             </AgentPicker>
@@ -875,7 +934,7 @@ export default function Create({
 
                         <button
                             type="submit"
-                            disabled={processing}
+                            disabled={processing || (shorten?.closed ?? null) !== null}
                             className="mt-5 flex items-center gap-2 rounded-lg bg-sign px-5 py-2.5 font-medium text-white shadow-sm hover:bg-sign-deep disabled:opacity-60"
                         >
                             <Icon name="runs" />

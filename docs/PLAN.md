@@ -1059,7 +1059,7 @@ The owner asked whether Tollgate can be the harness around their coding agents. 
 - [ ] The same tried with the real Claude Code, on a small task of the owner's
 - [ ] A file that an instruction file only names is marked too when a change touches it
 - [ ] What Codex and Gemini CLI read, tried with the real ones
-- [ ] Better instructions with Tollgate's help: shared ones for several projects, a reason that comes up again told to the next agents, a run that shortens a long file. Each as a change that a person approves
+- [ ] Better instructions with Tollgate's help: shared ones for several projects, a reason that comes up again told to the next agents. Each as a change that a person approves. A run that shortens a long file is built (V55)
 - [ ] Whether a change of the instructions helps, measured on tasks that were done before
 - [x] A release with V45: [v1.4.0](https://github.com/yousefkadah/tollgate/releases/tag/v1.4.0)
 
@@ -1283,6 +1283,28 @@ Acceptance tests:
 - [x] The open tickets on GitHub, GitLab, Jira and Linear are listed with the run each already has, and nothing is written there (`tests/open_tickets.rs`)
 - [x] Only whoever may start runs sees a list. In Jira and Linear they see the places work already comes from, and whoever connects services sees everything (`tests/open_tickets.rs`)
 - [x] A ticket that is added to a wish goes to the agent without what it hides, and only as its person saw it (`tests/wishes.rs`)
+
+### V55 Two clearer pages about agents
+
+The owner said that two things have to become clear: what an agent gets, and how several agents work on one task. Both pages showed all there is to know at once. They saw a sketch of each that they could press, and said yes to both (0138).
+
+- [x] The page about what an agent gets answers four questions: what does it read, what can it do, what is closed to it, and who checks it. Each has a tick or a mark
+- [x] It says at the top whether the project is ready, and if not, the one thing to fix first
+- [x] A button starts a run that shortens an instruction file agents can't take in. Its old text stays in the project, word for word, and the page says so beside Approve
+- [x] The road of a run shows who works on the task as figures, and says what each one told the next
+- [x] A made-up task plays how a planner, a tester, a coder, a checker and a person share the work, without starting a run
+- [ ] The button tried with the real Claude Code, on a file that is too long
+- [ ] The road tried on a real run with **A team**
+- [ ] A release with V55
+
+Acceptance tests:
+
+- [x] A run that shortens a file may change that file and the one with its old text, and nothing else, whatever else the rules allow (`tests/shortening.rs`, `crates/tollgate-core/tests/shortening.rs`)
+- [x] Its agent finds the old text moved, and the file to write is free. That holds on a person's computer, in a sandbox and on a worker (`tests/shortening.rs`)
+- [x] It isn't offered, and doesn't start, where the rules close either file, where the file is a link, or for someone who may not start runs (`tests/shortening.rs`, `tests/harness.rs`)
+- [x] The run's page says whether the old text is still there word for word, and how long the new one is (`tests/shortening.rs`)
+- [x] The four questions have their answers and marks, and the verdict follows from them (`resources/js/components/harness/story.test.ts`)
+- [x] The figures, their states and what they told each other are those of the run (`resources/js/components/task/road.test.ts`)
 
 ## Open questions
 

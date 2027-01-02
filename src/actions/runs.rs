@@ -34,6 +34,7 @@ use tollgate_core::sandbox::{
 };
 use tollgate_core::scope;
 use tollgate_core::seal::Seal;
+use tollgate_core::shortening::Shortening;
 use tollgate_core::tree::Manifest;
 use tollgate_core::verify::{self, Findings, Report};
 
@@ -95,7 +96,8 @@ impl RunDirs {
         }
     }
 
-    /// Keeps the side of the attempt before that a part goes on from, while it is at work.
+    /// Keeps the change a run starts from, while it is at work: a part's side of the attempt
+    /// before, or a file's old text, moved.
     pub(crate) fn carry(&self, side: &Patch) -> io::Result<()> {
         fs::write(self.root.join("carried.patch"), side.bytes())?;
         fs::write(self.root.join("carried.tree"), side.tree().to_hex())
@@ -183,10 +185,10 @@ struct NextAttempt {
 }
 
 /// Whether the attempt after `run` starts from its change instead of the original source: what
-/// several agents made is more than one could be told, so whoever comes after them goes on from
-/// it, as long as the rules in force now still allow all of it.
+/// several agents made, or a long file that was moved, is more than one could be told, so whoever
+/// comes after them goes on from it, as long as the rules in force now still allow all of it.
 fn carries_on(run: &AgentRun, rules: &rules::Rules) -> laravel::Result<bool> {
-    if !(run.has_parts() || run.carries_on) || run.patch.is_none() {
+    if !(run.has_parts() || run.carries_on || run.shortens.is_some()) || run.patch.is_none() {
         return Ok(false);
     }
     Ok(scope::check(&rules.scope, &rules::stored_changes(run)?).passed())
@@ -212,7 +214,7 @@ fn asks_for_tests(rules: &rules::Rules, mode: RunMode, improvement: Option<Impro
 /// Records a run under the rules in force now and starts its workflow, for a command that waits
 /// for it. Callers authorize.
 pub async fn submit(project: &Project, requester: &User, new: NewRun) -> laravel::Result<AgentRun> {
-    let (run, on_workers) = record(project, requester, new, None, None, &[]).await?;
+    let (run, on_workers) = record(project, requester, new, None, None, &[], None).await?;
     launch(run, on_workers).await
 }
 
@@ -224,7 +226,19 @@ pub async fn submit_beside(
     new: NewRun,
     follows: Option<u64>,
 ) -> laravel::Result<AgentRun> {
-    let (run, on_workers) = record(project, requester, new, None, follows, &[]).await?;
+    let (run, on_workers) = record(project, requester, new, None, follows, &[], None).await?;
+    launch_beside(run.clone(), on_workers, AT_ONCE).await?;
+    Ok(run)
+}
+
+/// [`submit_beside`], for a run that shortens an instruction file.
+pub async fn submit_shortening(
+    project: &Project,
+    requester: &User,
+    new: NewRun,
+    shortening: &Shortening,
+) -> laravel::Result<AgentRun> {
+    let (run, on_workers) = record(project, requester, new, None, None, &[], Some(shortening)).await?;
     launch_beside(run.clone(), on_workers, AT_ONCE).await?;
     Ok(run)
 }
@@ -237,7 +251,7 @@ pub(crate) async fn record_study(
     new: NewRun,
     studied: &[StudiedProject],
 ) -> laravel::Result<(AgentRun, bool)> {
-    record(project, requester, new, None, None, studied).await
+    record(project, requester, new, None, None, studied, None).await
 }
 
 /// Checks and records a run under the rules in force now, without starting it. Returns
@@ -249,6 +263,7 @@ async fn record(
     attempt: Option<NextAttempt>,
     follows: Option<u64>,
     studied: &[StudiedProject],
+    shortening: Option<&Shortening>,
 ) -> laravel::Result<(AgentRun, bool)> {
     let Some(agent) = Agent::named(&new.agent) else {
         return Err(laravel::abort_with(
@@ -279,6 +294,28 @@ async fn record(
         return Err(laravel::abort_with(422, blocked.says));
     }
     rules::narrow_to(&mut rules, studied).await?;
+    let previous = match &attempt {
+        Some(next) => Some(AgentRun::find_or_fail(next.previous).await?),
+        None => None,
+    };
+    let shortening = shortening
+        .cloned()
+        .or_else(|| previous.as_ref().and_then(AgentRun::shortening));
+    if let Some(shortening) = &shortening {
+        if !new.mode.core().verifies() || new.team.is_some() || new.tests_first {
+            return Err(laravel::abort_with(
+                422,
+                "One agent shortens a file, in a run that makes a change.",
+            ));
+        }
+        if let Some((path, _)) = shortening.denial(&rules.scope) {
+            return Err(laravel::abort_with(
+                422,
+                format!("The rules keep agents from changing {path}, so no run can shorten this file."),
+            ));
+        }
+        rules = rules.with_shortening(shortening)?;
+    }
     if !rules.allows_agent(&new.agent) {
         return Err(laravel::abort_with(
             422,
@@ -304,7 +341,8 @@ async fn record(
     if new.team.is_some() {
         teams::may_start(&rules, new.mode)?;
     }
-    let tests_first = new.tests_first || asks_for_tests(&rules, new.mode, new.improvement);
+    // Words for agents have no tests.
+    let tests_first = new.tests_first || shortening.is_none() && asks_for_tests(&rules, new.mode, new.improvement);
     if tests_first {
         teams::may_write_tests(&rules, new.mode)?;
         rules = rules.with_test_writer();
@@ -321,10 +359,6 @@ async fn record(
     let told = match rules.lessons && studied.is_empty() {
         true => lessons::for_the_next_run(project.id).await?,
         false => Vec::new(),
-    };
-    let previous = match &attempt {
-        Some(next) => Some(AgentRun::find_or_fail(next.previous).await?),
-        None => None,
     };
     let security = match new.mode.core().verifies() && studied.is_empty() {
         true => {
@@ -391,6 +425,7 @@ async fn record(
         follows_run_id: follows,
         report_run_id: previous.as_ref().and_then(|run| run.report_run_id),
         report_points: previous.as_ref().and_then(|run| run.report_points.clone()),
+        shortens: shortening.as_ref().map(|shortening| shortening.path().to_string()),
         team: new.team.is_some(),
         tests_first,
         carries_on: attempt.as_ref().is_some_and(|next| next.carries_on),
@@ -439,6 +474,9 @@ async fn record(
     }
     if let Some(kind) = run.improvement {
         submitted["improvement"] = json!(kind);
+    }
+    if let Some(path) = &run.shortens {
+        submitted["shortens"] = json!(path);
     }
     if let Some(draw) = &challenger {
         submitted["challenger"] = json!(draw);
@@ -778,7 +816,7 @@ pub async fn seal(run_id: u64) -> laravel::Result<()> {
 
     fs::write(&dirs.manifest, seal.manifest.to_list())?;
     let seal_hash = seal.tree_hash().to_hex();
-    let submodules = (!seal.submodules.is_empty()).then_some(seal.submodules);
+    let submodules = (!seal.submodules.is_empty()).then(|| seal.submodules.clone());
     update!(run {
         base_commit: &seal.base_commit,
         seal_hash: &seal_hash,
@@ -790,8 +828,31 @@ pub async fn seal(run_id: u64) -> laravel::Result<()> {
         recorded["submodules"] = json!(submodules);
     }
     journal::record(&run, "sealed", recorded).await?;
+    if let Some(shortening) = run.shortening().filter(|_| !run.carries_on) {
+        move_old_text(&mut run, shortening, seal).await?;
+    }
 
     is_over(run_id).await.map(drop)
+}
+
+/// Leaves the change that a run which shortens a file starts from beside its source: the old
+/// text, moved. Ends the run if that can't be done.
+async fn move_old_text(run: &mut AgentRun, shortening: Shortening, seal: Seal) -> laravel::Result<()> {
+    let scope = rules::for_run(run).await?.scope;
+    let dirs = RunDirs::of(run.id);
+    let path = shortening.path().to_string();
+    let moved = task::spawn_blocking(move || -> laravel::Result<_> {
+        let moved = shortening.begin(&seal, &scope, &dirs.scratch);
+        Ok(moved.map(|patch| dirs.carry(&patch)))
+    })
+    .await??;
+    match moved {
+        Ok(kept) => Ok(kept?),
+        Err(error) => {
+            let failure = format!("Tollgate couldn’t move the old text of {path}: {error}.");
+            end(run, RunStatus::Failed, &failure).await
+        }
+    }
 }
 
 /// Seals `project`'s source into `sealed`, inside `root`, which is emptied first: the commit
@@ -962,17 +1023,19 @@ pub async fn agent_job(run: &mut AgentRun, read_only: Vec<String>) -> laravel::R
     }))
 }
 
-/// The change of the attempt before `run`, if its agent finds that in its copy. A part finds
-/// its own side of it, which its team left beside its source.
+/// The change `run`'s agent finds in its copy, if it doesn't start from the source as it is:
+/// that of the attempt before. A part finds its own side of it, and whoever shortens a file the
+/// old text moved. Both were left beside the source.
 pub(crate) async fn change_before(run: &AgentRun) -> laravel::Result<Option<Patch>> {
-    if run.is_part() {
+    let left_beside_it = match run.carries_on {
+        true => run.is_part(),
+        false => run.shortens.is_some(),
+    };
+    if left_beside_it {
         let dirs = RunDirs::of(run.id);
-        return match run.carries_on {
-            true => task::spawn_blocking(move || dirs.carried().map(Some)).await?,
-            false => Ok(None),
-        };
+        return task::spawn_blocking(move || dirs.carried().map(Some)).await?;
     }
-    match run.previous_run_id.filter(|_| run.carries_on) {
+    match run.previous_run_id.filter(|_| run.carries_on && !run.is_part()) {
         Some(previous) => Ok(Some(stored_patch(&AgentRun::find_or_fail(previous).await?)?)),
         None => Ok(None),
     }
@@ -1011,6 +1074,12 @@ pub async fn agent_task(run: &AgentRun) -> laravel::Result<String> {
 /// it, [`task_with_notes`]: tests are for what was asked, not for what an attempt made.
 pub(crate) async fn coding_task(run: &AgentRun) -> laravel::Result<String> {
     let mut task = task_with_notes(run);
+    if let Some(shortening) = run.shortening() {
+        let (path, kept) = (shortening.path(), shortening.kept());
+        task.push_str(&format!(
+            "\n\n---\n\nTollgate moved the old text of {path} to {kept}, word for word. Leave it there as it is, and write {path}. This run may change no other file.\n"
+        ));
+    }
     if let Some(failed) = &run.failed_checks {
         let again = match run.carries_on {
             true => "Go on from the change so far until every required check passes.",
@@ -1511,6 +1580,15 @@ pub async fn inspect(run_id: u64) -> laravel::Result<bool> {
         end(&mut run, RunStatus::Rejected, &violations.join("; ")).await?;
         return Ok(false);
     }
+    if let Some(shortening) = run.shortening() {
+        let path = shortening.path();
+        let written = |change: &tollgate_core::tree::Change| change.path == path && change.after.is_some();
+        if !inspection.changes.iter().any(written) {
+            let failure = format!("The agent wrote no shorter {path}, so there is nothing to check.");
+            end(&mut run, RunStatus::Failed, &failure).await?;
+            return Ok(false);
+        }
+    }
 
     if let Some(patch) = patch {
         let patch_hash = patch.digest().to_hex();
@@ -1871,7 +1949,7 @@ async fn attempt_after(
         by_itself: Some(why),
         ..same_again(run)
     };
-    record(&project, &requester, again, Some(next), run.follows_run_id, &[]).await
+    record(&project, &requester, again, Some(next), run.follows_run_id, &[], None).await
 }
 
 /// Another run for `run`'s change, asked for as it was.
@@ -2472,6 +2550,7 @@ pub async fn send_back(run: &AgentRun, by: &User, notes: &str) -> laravel::Resul
         Some(next),
         run.follows_run_id,
         &[],
+        None,
     )
     .await
     {

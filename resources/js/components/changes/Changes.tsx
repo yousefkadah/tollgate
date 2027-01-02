@@ -1,6 +1,8 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 
 import type { AttemptBefore, GuidePlace, ShownGuide } from '../../types';
+import { asRead } from '../harness/shorter';
+import type { Shortened } from '../harness/types';
 import { Icon } from '../icons';
 import { type Note, NoteCount, Notes } from './Findings';
 import Guide from './Guide';
@@ -32,6 +34,7 @@ export default function Changes({
     before,
     notes,
     place,
+    shortened = null,
 }: {
     patch: string;
     /** `patch`, read. */
@@ -43,11 +46,13 @@ export default function Changes({
     notes: Note[];
     /** Where another part of the page asks to go. A new object goes there again. */
     place: { at: GuidePlace } | null;
+    /** What became of the file the run was to shorten. Its old text, only moved, stays closed. */
+    shortened?: Shortened | null;
 }) {
     const { files, dropped } = useMemo(() => {
         const compared = before ? since(plain, readPatch(before.patch)) : { files: plain, dropped: [] };
         return {
-            files: compared.files
+            files: asRead(compared.files, shortened)
                 .map((file) => ({ file, group: groupOf(file.path) }))
                 .sort((a, b) => order(a.group) - order(b.group)),
             dropped: compared.dropped,
@@ -63,7 +68,8 @@ export default function Changes({
         return Object.fromEntries(
             files.map(({ file, group }) => {
                 const known = file.since?.state === 'same' && about(file.path).length === 0;
-                const fits = group !== 'generated' && !known && size(file) <= room;
+                const moved = shortened?.kept_whole && file.path === shortened.kept;
+                const fits = group !== 'generated' && !known && !moved && size(file) <= room;
                 if (fits) room -= size(file);
                 return [file.path, !fits];
             }),

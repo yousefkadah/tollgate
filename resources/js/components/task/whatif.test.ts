@@ -29,6 +29,8 @@ const withTeam: Given = {
 describe('what could happen to a task', () => {
     it('is only what its own rules answer', () => {
         expect(keys()).toEqual(['protected', 'wrong', 'back', 'late', 'team']);
+        // One agent shortens a file, never a team.
+        expect(keys({ run: { shortens: 'CLAUDE.md' } })).not.toContain('team');
         expect(keys({ rules: { checks: [] } })).not.toContain('wrong');
         expect(keys(withTeam)).toEqual(['test', 'beside', 'wrong', 'back', 'late']);
         expect(keys({ run: { mode: 'analyze' } })).toEqual(['protected']);

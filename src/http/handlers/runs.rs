@@ -25,6 +25,7 @@ use crate::support::artifacts::StoredTopic;
 use crate::support::awake;
 use tollgate_core::own_computer::Window;
 use tollgate_core::review::DEFAULT_ATTEMPTS;
+use tollgate_core::shortening::Shortening;
 
 /// Which tracker ticket to preview on the start-run page.
 #[laravel::query]
@@ -45,11 +46,20 @@ pub struct TicketPreview {
     /// Which points of it, by number and with commas between them. The whole report without.
     #[validate(max_length(255))]
     points: Option<String>,
+    /// The instruction file the new one shortens.
+    #[validate(max_length(255))]
+    shorten: Option<String>,
+    /// The agent to choose at first, if the project offers it.
+    #[validate(max_length(50))]
+    agent: Option<String>,
 }
 
 #[laravel::input]
 #[validate(authenticated)]
 pub struct StartRun {
+    /// The instruction file it shortens.
+    #[validate(max_length(255))]
+    shorten: Option<String>,
     #[validate(required)]
     project_id: u64,
     #[validate(required)]
@@ -264,12 +274,14 @@ pub async fn create(
 
     // The task of a run that was turned back. One from a ticket is read there again instead.
     let mut again = None;
+    let mut shortens = None;
     if let (Some(id), Some(project_id)) = (preview.again, preview.project_id)
         && projects.iter().any(|project| project.id == project_id)
         && let Some(run) = turned_back(id, project_id, &user).await?
         && run.ticket_source.is_none()
     {
         again = Some(json!({ "run": run.id, "task": run.ticket, "why": run.failure, "mode": run.mode }));
+        shortens = run.shortens;
     }
 
     // What a run that only analyzed found, as far as the person picked it.
@@ -279,6 +291,24 @@ pub async fn create(
         && let Some(picked) = reports::picked(id, preview.points.as_deref(), project_id, &user).await?
     {
         report = Some(picked.told());
+    }
+
+    // The instruction file that agents can't take in, and what is asked about it. One that was
+    // turned back is tried again with its own words.
+    let mut shorten = None;
+    if let Some(project_id) = preview.project_id
+        && let Some(project) = projects.iter().find(|project| project.id == project_id)
+        && let Some(path) = shortens.as_ref().or(preview.shorten.as_ref())
+        && let Some(shortening) = Shortening::of(path)
+    {
+        let rules = rules::combine(&rules::in_force(project).await?).ok();
+        let closed = rules.and_then(|rules| shortening.denial(&rules.scope).map(|(path, _)| path.to_string()));
+        shorten = Some(json!({
+            "path": path,
+            "kept": shortening.kept(),
+            "task": harness::shortening_task(&shortening),
+            "closed": closed,
+        }));
     }
 
     let mut own_computer = Vec::new();
@@ -338,6 +368,7 @@ pub async fn create(
             suggestedLists => suggested_lists,
             again,
             report,
+            shorten,
             securityLists => lists,
             previewError => preview_error,
             ownComputer => own_computer,
@@ -449,26 +480,29 @@ pub async fn store(
         None => None,
     };
 
-    let submitted = stages::submit_beside(
-        &project,
-        &user,
-        NewRun {
-            ticket,
-            mode: form.mode,
-            agent: form.agent.clone(),
-            base_ref: form.base_ref.clone().filter(|base| !base.trim().is_empty()),
-            ticket_source,
-            improvement: None,
-            by_itself: None,
-            team: form.team.then_some(teams::Wanted {
-                see_first: !form.start_at_once,
-            }),
-            tests_first: form.tests_first,
-            security: lists,
-        },
-        follows,
-    )
-    .await;
+    let new = NewRun {
+        ticket,
+        mode: form.mode,
+        agent: form.agent.clone(),
+        base_ref: form.base_ref.clone().filter(|base| !base.trim().is_empty()),
+        ticket_source,
+        improvement: None,
+        by_itself: None,
+        team: form.team.then_some(teams::Wanted {
+            see_first: !form.start_at_once,
+        }),
+        tests_first: form.tests_first,
+        security: lists,
+    };
+    let submitted = match &form.shorten {
+        Some(path) => {
+            let Some(shortening) = Shortening::of(path) else {
+                invalid!(ticket => format!("{path} isn’t a file that tells agents how to work."));
+            };
+            stages::submit_shortening(&project, &user, new, &shortening).await
+        }
+        None => stages::submit_beside(&project, &user, new, follows).await,
+    };
     let mut run = match submitted {
         // Said beside the choice it refuses, not on a page of its own.
         Err(error) if error.status().as_u16() == 422 => invalid!(agent => error.to_string()),
@@ -698,6 +732,7 @@ pub async fn show(user: Authenticated<User>, agent_run: AgentRun) -> laravel::Re
             proof,
             security,
             teaches => harness::teaches(&agent_run)?,
+            shortened => harness::shortened(&agent_run)?,
             usedBy => used_by,
             changeSet => change_sets::of(&agent_run, &user).await?,
             mayLetGo => may_let_go,

@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 
 import { Icon, type IconName } from '../icons';
 import { useChoice } from '../projects/choice';
-import { type Station, count, given, inSandbox, limitOf, lineSays, skills, tooLong, usesSetup } from './story';
+import { type Stop, count, given, inSandbox, limitOf, lineSays, skills, usesSetup } from './story';
 import type { Files, Harness, Reader, Reads, Start, Way } from './types';
 
 interface Shown {
@@ -12,54 +12,25 @@ interface Shown {
     way: Way;
 }
 
-/** What waits at a station, in full. */
-export function Details({ station, ...shown }: Shown & { station: Station }) {
-    const parts: Record<Station, (shown: Shown) => ReactNode> = {
-        told: Told,
-        use: CanUse,
-        kept: KeptIn,
-        checked: Checked,
-        learned: Learned,
+/** All there is to know about the answer at a stop. */
+export function Details({ stop, ...shown }: Shown & { stop: Stop }) {
+    const parts: Record<Stop, (shown: Shown) => ReactNode> = {
+        read: Told,
+        do: CanUse,
+        closed: KeptIn,
+        checks: Checked,
     };
-    const Part = parts[station];
-    return (
-        <div className="mt-5">
-            <Part {...shown} />
-        </div>
-    );
+    const Part = parts[stop];
+    return <Part {...shown} />;
 }
 
 function Told({ harness, files, way }: Shown) {
     const { lessons } = harness;
-    if (files === undefined) return <Reading />;
-    if (files.problem) return <Problem text={files.problem} />;
+    if (files === undefined || files.problem) return null;
     const read = given(files, way);
     const limit = limitOf(files, way);
-    const over = read.filter((file) => file.over);
     return (
         <>
-            {over.map((file) => (
-                <div
-                    key={file.path}
-                    className="mb-5 flex gap-3 rounded-lg bg-amber/15 p-4 text-sm ring-1 ring-amber/60"
-                >
-                    <Icon name="warning" className="mt-0.5 size-5" />
-                    <div className="max-w-3xl">
-                        <p>{tooLong(file, way.reads as Reads, limit!)}</p>
-                        <p className="mt-1.5">
-                            {way.reads === 'codex' ? (
-                                'Keep what every task needs, and put that first.'
-                            ) : (
-                                <>
-                                    Keep in it what every task needs. The rest can go into files in{' '}
-                                    <code>.claude/rules</code> that name the paths they are for
-                                    {usesSetup(way) && ', or into skills'}: those are read only when a task needs them.
-                                </>
-                            )}
-                        </p>
-                    </div>
-                </div>
-            ))}
             {read.length > 0 && <Lengths files={read} limit={limit} reads={way.reads as Reads} />}
             {way.reads === 'handed' && read.length > 0 && (
                 <p className="mb-5 max-w-3xl text-sm">
@@ -70,18 +41,17 @@ function Told({ harness, files, way }: Shown) {
                 </p>
             )}
             <ul className="space-y-2.5 text-sm">
-                <Fact icon="ticket">Your task, as you write it</Fact>
                 <Fact icon="lessons" off={lessons.on === false}>
                     {lessons.on === false ? (
-                        'No lessons: the rules turn them off'
+                        'No lessons from earlier runs: the rules turn them off'
                     ) : (
                         <>
-                            <To href="/lessons">{count(lessons.kept, 'lesson')}</To> you kept
+                            <To href="/lessons">{count(lessons.kept, 'lesson')}</To> from earlier runs
                         </>
                     )}
                 </Fact>
                 <Fact icon="guard">
-                    The <To href="/security">security lists</To> its task touches
+                    The <To href="/security">security lists</To> that its task touches
                 </Fact>
             </ul>
             <WhoMayChange files={files} />
@@ -236,7 +206,7 @@ function CanUse({ harness, files, way }: Shown) {
 }
 
 function KeptIn({ harness, way }: Shown) {
-    const { writable, protected: closed, max_changed_files, budget_cents } = harness.kept_in;
+    const { writable, protected: closed, sensitive, max_changed_files, budget_cents } = harness.kept_in;
     const narrow = writable.filter((level) => !level.includes('**'));
     return (
         <>
@@ -263,6 +233,12 @@ function KeptIn({ harness, way }: Shown) {
                         </>
                     )}
                 </Fact>
+                {sensitive.length > 0 && (
+                    <Fact icon="eye">
+                        Sensitive: it may change these, and its change counts as riskier then
+                        <Chips of={sensitive} />
+                    </Fact>
+                )}
                 {max_changed_files !== null && (
                     <Fact icon="copy">At most {count(max_changed_files, 'changed file')}</Fact>
                 )}
@@ -281,6 +257,7 @@ function KeptIn({ harness, way }: Shown) {
 
 function Checked({ harness }: Shown) {
     const { checks, reviewers, security } = harness.checked;
+    const { first, sent_back, delivered } = harness.learned;
     return (
         <>
             <ul className="space-y-2.5 text-sm">
@@ -308,39 +285,14 @@ function Checked({ harness }: Shown) {
                     {security ? 'Gone through against your security lists' : 'No security check by itself'}
                 </Fact>
                 <Fact icon="people">And nothing is delivered until a person approves it</Fact>
+                {first.of > 0 && (
+                    <Fact icon="metrics">
+                        {first.passed} of {count(first.of, 'first attempt')} passed the checks so far.{' '}
+                        {count(delivered, 'change')} delivered, {sent_back.toLocaleString('en-US')} sent back.
+                    </Fact>
+                )}
             </ul>
             <More href="/rule-sets">Change what checks it</More>
-        </>
-    );
-}
-
-function Learned({ harness }: Shown) {
-    const { first, sent_back, delivered } = harness.learned;
-    return (
-        <>
-            {first.of > 0 && (
-                <div className="mb-5 max-w-xl">
-                    <span aria-hidden="true" className="block h-3 overflow-hidden rounded bg-paper">
-                        <span
-                            className="block h-full bg-sign"
-                            style={{ width: `${(first.passed / first.of) * 100}%` }}
-                        />
-                    </span>
-                    <p className="mt-1.5 text-xs text-muted">Changes whose checks passed the first time</p>
-                </div>
-            )}
-            <ul className="space-y-2.5 text-sm">
-                <Fact icon="merged" off={delivered === 0}>
-                    {count(delivered, 'change')} delivered
-                </Fact>
-                <Fact icon="turnLeft" off={sent_back === 0}>
-                    {count(sent_back, 'change')} sent back with notes
-                </Fact>
-                <Fact icon="lessons" off={harness.lessons.kept === 0}>
-                    <To href="/lessons">{count(harness.lessons.kept, 'lesson')}</To> the next agent is told
-                </Fact>
-            </ul>
-            <More href="/runs">See its runs</More>
         </>
     );
 }
@@ -392,20 +344,7 @@ function More({ href, children }: { href: string; children: ReactNode }) {
     );
 }
 
-function Reading() {
-    return (
-        <p className="flex items-center gap-2.5 text-sm text-muted">
-            <span className="size-4 animate-spin rounded-full border-2 border-sign/30 border-t-sign motion-reduce:animate-none" />
-            Reading the project’s files&hellip;
-        </p>
-    );
-}
-
+/** What a program said, as it said it. */
 export function Problem({ text }: { text: string }) {
-    return (
-        <p className="flex gap-3 rounded-lg bg-stop/10 p-4 text-sm break-words ring-1 ring-stop/30">
-            <Icon name="warning" className="mt-0.5 size-5 text-stop" />
-            <span className="min-w-0">{text}</span>
-        </p>
-    );
+    return <p className="mt-1 font-mono text-xs break-words whitespace-pre-wrap text-muted">{text}</p>;
 }

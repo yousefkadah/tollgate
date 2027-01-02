@@ -16,7 +16,7 @@ export function ProjectList({
 }) {
     const longest = Math.max(1, ...(lengths ?? []).map((one) => one.longest?.characters ?? 0));
     return (
-        <ul className="divide-y divide-rule overflow-hidden rounded-2xl border border-rule bg-white shadow-sm">
+        <ul className="mb-10 divide-y divide-rule overflow-hidden rounded-2xl border border-rule bg-white shadow-sm">
             {byLength(projects, lengths ?? []).map((project) => {
                 const length = lengths?.find((one) => one.project_id === project.id);
                 const file = length?.longest;
@@ -28,16 +28,21 @@ export function ProjectList({
                         >
                             <ProjectMark id={project.id} size="medium" />
                             <span className="min-w-0 flex-1 truncate font-medium sm:max-w-60">{project.name}</span>
+                            {file && (
+                                <span
+                                    className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium sm:order-1 ${file.over ? 'bg-amber/25' : 'bg-good/20'}`}
+                                >
+                                    <Icon name={file.over ? 'warning' : 'check'} className="size-3.5" />
+                                    {file.over ? 'Too long for an agent' : 'Fits'}
+                                </span>
+                            )}
                             <Icon name="arrow" className="size-4 text-muted sm:order-last" />
                             <span className="w-full min-w-0 text-sm sm:w-auto sm:flex-1">
                                 {file ? (
                                     <>
                                         <span className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 text-xs">
                                             <code className="break-all">{file.path}</code>
-                                            <span className={file.over ? 'font-medium' : 'text-muted'}>
-                                                {count(file.characters, 'character')}
-                                                {file.over && ', too long'}
-                                            </span>
+                                            <span className="text-muted">{count(file.characters, 'character')}</span>
                                         </span>
                                         <span aria-hidden="true" className="block h-2 rounded bg-paper">
                                             <span

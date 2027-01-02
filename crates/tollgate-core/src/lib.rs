@@ -116,6 +116,7 @@ pub mod scope;
 pub mod seal;
 pub mod second_step;
 pub mod security;
+pub mod shortening;
 pub mod solo;
 pub mod structure;
 pub mod team;

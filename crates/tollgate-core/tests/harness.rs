@@ -2,10 +2,12 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use tollgate_core::harness::{Found, Kind, Limit, Reader, Texts, kind, read, sealed, touched};
 use tollgate_core::seal::Seal;
+use tollgate_core::shortening::Obstacle;
 use tollgate_core::tree::Manifest;
 
 fn texts(files: &[(&str, &str)]) -> Texts {
@@ -214,6 +216,9 @@ fn a_repository_is_read_as_it_was_committed() {
             ("docs/style.md", "Plain words."),
         ])
     );
+    // What only points to another file has no text of its own to shorten.
+    let hindered: Vec<_> = found.hindered.iter().map(|(path, why)| (path.as_str(), *why)).collect();
+    assert_eq!(hindered, [("CLAUDE.md", Obstacle::Link), ("GEMINI.md", Obstacle::Link)]);
 }
 
 #[test]
@@ -257,6 +262,7 @@ fn holds(files: &[(&str, &str)]) -> Found {
             .filter_map(|path| Some((path.clone(), kind(path)?)))
             .collect(),
         texts,
+        hindered: BTreeMap::new(),
     }
 }
 

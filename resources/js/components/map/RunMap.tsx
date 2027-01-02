@@ -1,24 +1,24 @@
 import { Link } from '@inertiajs/react';
-import { type ReactNode, useRef, useState } from 'react';
+import { type ReactNode, useRef } from 'react';
 
 import { agentName } from '../agents';
 import { headline, left } from '../checks/words';
 import { Icon, type IconName } from '../icons';
 import { doesNow } from '../ownComputer/words';
 import { type StepperItem, Stepper } from '../progress';
-import { useChoice } from '../projects/choice';
-import { useWindow } from '../road/RoadBox';
-import { OWN_COMPUTER, dollars } from '../rules/summary';
+import { dollars } from '../rules/summary';
 import { current } from '../takeHome/way';
-import { TaskRoad } from '../task/TaskRoad';
+import { CrewRoad, useTruck } from '../task/CrewRoad';
+import { Messages } from '../task/Messages';
+import { OtherCard, Rows, personRows } from '../task/Others';
 import { Who } from '../task/Who';
 import { type Card, castOf, isOver } from '../task/cast';
 import { type Tale, endOf, taleOf } from '../task/moments';
 import { useInSight, usePlay } from '../task/play';
+import { figuresOf, looksOf, standsOf } from '../task/road';
+import { messagesOf } from '../task/talk';
 import { type WhatIf, goesWell, whatIfs } from '../task/whatif';
 import { tokens } from '../tokens';
-import { FlatMap } from './FlatMap';
-import { short } from './LoopScene';
 import { Chip, type Tone } from './drawing';
 import { type RuleKey, type Story, type Told, tell } from './story';
 
@@ -29,7 +29,7 @@ const toneStyles: Record<Tone, string> = {
     done: 'bg-good text-ink',
 };
 
-/** Where one run is now, who works on it, what happened on its way there, and the loop its rules set. */
+/** Where one run is now, who works on it, what each of them told the next, and what could still happen to it. */
 export function RunMap({
     told,
     patch,
@@ -46,12 +46,9 @@ export function RunMap({
     live: boolean;
     heading: string;
 }) {
-    const { run, project, steps } = told;
-    const { mark } = useChoice();
-    const [big, setBig] = useState(false);
+    const { run, steps } = told;
     const top = useRef<HTMLElement>(null);
     const card = useRef<HTMLDivElement>(null);
-    useWindow(big, () => setBig(false));
 
     const cast = castOf(told);
     const tale = taleOf(told, cast);
@@ -64,36 +61,40 @@ export function RunMap({
         stories: well ? [...stories, well] : stories,
         tell: (story, index) => (story ? whatItSays(told, story, index) : saysAt(told, patch, tale, index)),
     });
-    const { story, moments, moment, index, last, words, playing, paused, over, member } = shown;
+    const { story, moments, moment, index, last, words, playing, paused, over, member, who, doing, showing } = shown;
+    const figures = figuresOf(told, shown.cast);
+    const said = messagesOf(told, cast, tale, index);
+    const stands = standsOf(figures, shown.cast, moments, story?.start);
+    const truck = useTruck({
+        story: showing.story,
+        stands,
+        index: showing.index,
+        on: showing.on,
+        rests: shown.rests,
+    });
+    const other = figures.find(({ key, members }) => key === who && members.length === 0);
     const at = tale.moments[tale.here].step;
-    /** The step the flat map shows. It knows no stories. */
-    const flat = story ? at : moment.step;
     const pickStep = (step: number) => {
         shown.goTo({ step });
         // On a phone the steps are a column under the road.
         const box = top.current?.getBoundingClientRect();
         if (box && box.top < 0) top.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
-    useInSight(card, big ? null : (member?.key ?? null));
+    useInSight(card, who);
 
     // The checks and the approval are for a team's whole change, not for one agent's part of it.
     const delivers = run.mode === 'build' && run.team_run_id === null;
+    const rules = <YourLoop told={told} on={words.rules} bad={words.tone === 'bad'} />;
 
     return (
         <section
             ref={top}
             aria-label="Progress"
-            className={`@container overflow-hidden bg-white ${
-                big
-                    ? 'fixed inset-0 z-50 flex flex-col lg:grid lg:grid-cols-2 lg:grid-rows-[auto_minmax(0,1fr)_auto]'
-                    : `mb-6 scroll-mt-20 rounded-2xl border shadow-sm ${
-                          steps[at].state === 'failed' && run.status !== 'sent_back' ? 'border-stop/40' : 'border-rule'
-                      }`
+            className={`@container mb-6 scroll-mt-20 overflow-hidden rounded-2xl border bg-white shadow-sm ${
+                steps[at].state === 'failed' && run.status !== 'sent_back' ? 'border-stop/40' : 'border-rule'
             }`}
         >
-            <header
-                className={`flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 sm:px-5 ${big ? 'py-3 lg:col-span-full' : 'pt-4'}`}
-            >
+            <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 pt-4 sm:px-5">
                 <p className="font-semibold">{heading}</p>
                 {live && (
                     <span className="flex items-center gap-1.5 text-xs text-muted">
@@ -105,7 +106,7 @@ export function RunMap({
                     </span>
                 )}
             </header>
-            <ul className={`flex flex-wrap gap-2 px-4 py-3 sm:px-5 ${big ? 'hidden' : ''}`}>
+            <ul className="flex flex-wrap gap-2 px-4 py-3 sm:px-5">
                 <Chip label={crewIs(told)} tone={agentTone(told)}>
                     {agentDoes(told)}
                 </Chip>
@@ -127,37 +128,26 @@ export function RunMap({
                     </Chip>
                 )}
             </ul>
-            <TaskRoad
-                world={{
-                    track: shown.track,
-                    cast: shown.cast,
-                    name: short(project.name),
-                    agent: run.agent,
-                    color: mark(project.id)?.color ?? '#4b5678',
-                    host: project.code_host,
-                    own: run.agent === OWN_COMPUTER,
-                    gate: told.mayDecide ? 'Your gate' : 'The gate',
-                }}
-                doing={shown.doing}
-                showing={shown.showing}
-                over={over}
-                picked={member?.key ?? null}
-                onPick={shown.press}
-                onRest={shown.rests}
-                label={`The task’s road. ${words.title}. ${words.text}`}
-                note={story && (story === well ? 'What comes next' : 'This didn’t happen')}
-                big={big}
-                onBig={setBig}
-                instead={<FlatMap told={told} story={tell(steps[flat], told, patch)} index={flat} here={at} />}
-            />
-            <div
-                className={`flex flex-col gap-x-6 gap-y-3 border-b border-rule px-4 py-3 sm:px-5 @4xl:flex-row ${
-                    big ? 'lg:col-start-2 lg:row-start-3 lg:border-b-0 lg:border-l lg:pt-5' : '@4xl:items-center'
-                }`}
-            >
+            <div className={story ? 'bg-tint/50' : ''}>
+                {story && (
+                    <p className="px-4 pt-3 text-sm font-medium sm:px-5">
+                        {story === well ? 'What comes next. None of it has happened yet.' : 'This didn’t happen.'}
+                    </p>
+                )}
+                <CrewRoad
+                    figures={figures}
+                    looks={looksOf(figures, stands, showing.index, doing.states, doing.waits)}
+                    states={doing.states}
+                    truck={truck}
+                    picked={who}
+                    onPick={shown.open}
+                    label={`The task’s road. ${words.title}. ${words.text}`}
+                />
+            </div>
+            <div className="flex flex-col gap-x-6 gap-y-3 border-b border-rule px-4 py-3 sm:px-5">
                 <div className="flex shrink-0 flex-wrap gap-2">
                     {well && (
-                        <MapButton icon="runs" pressed={story === well} onClick={() => shown.play(well.key)}>
+                        <MapButton icon="play" pressed={story === well} onClick={() => shown.play(well.key)}>
                             {well.ask}
                         </MapButton>
                     )}
@@ -173,7 +163,11 @@ export function RunMap({
                         )
                     )}
                     {playing && (
-                        <MapButton pressed={paused} onClick={() => shown.hold(!paused)}>
+                        <MapButton
+                            icon={paused ? 'play' : 'pause'}
+                            pressed={paused}
+                            onClick={() => shown.hold(!paused)}
+                        >
                             {paused ? 'Go on' : 'Pause'}
                         </MapButton>
                     )}
@@ -207,7 +201,7 @@ export function RunMap({
                     </div>
                 )}
             </div>
-            <div className={big ? 'contents' : 'grid @3xl:grid-cols-2'}>
+            <div className="grid @3xl:grid-cols-2">
                 <Now
                     words={words}
                     counts={story ? `${index + 1} of ${moments.length}` : `Step ${moment.step + 1} of ${steps.length}`}
@@ -221,27 +215,15 @@ export function RunMap({
                               : null
                     }
                     again={story && index === last && !playing ? () => shown.play(story.key) : null}
-                    print={
-                        story &&
-                        (story === well
-                            ? 'None of this has happened yet. It shows how this run goes on if nothing goes wrong.'
-                            : 'None of this happened. It shows what this run’s rules would do.')
-                    }
-                    brief={big}
                 />
                 <div
                     ref={card}
-                    className={`border-rule ${
-                        big
-                            ? // It lies over the road, below the buttons there.
-                              `absolute inset-x-0 bottom-0 z-30 max-h-1/2 overflow-y-auto border-t bg-white shadow-lg lg:relative lg:col-span-full lg:row-start-2 lg:mt-16 lg:mr-3 lg:max-h-[calc(100%-4.75rem)] lg:w-104 lg:self-start lg:justify-self-end lg:rounded-xl lg:border ${member ? '' : 'hidden'}`
-                            : `@3xl:border-l ${member ? 'order-first border-b @3xl:order-none @3xl:border-b-0' : 'border-t @3xl:border-t-0'}`
-                    }`}
+                    className={`border-rule @3xl:border-l ${who ? 'order-first border-b @3xl:order-none @3xl:border-b-0' : 'border-t @3xl:border-t-0'}`}
                 >
                     {member ? (
                         <Who
                             member={member}
-                            state={shown.doing.states[member.key] ?? member.state}
+                            state={doing.states[member.key] ?? member.state}
                             told={told}
                             cast={shown.cast}
                             over={over}
@@ -249,12 +231,30 @@ export function RunMap({
                             // What a story tells of an agent can be read nowhere.
                             onward={story ? undefined : (link) => <Onward {...link} />}
                         />
+                    ) : other ? (
+                        <OtherCard figure={other} onClose={shown.close}>
+                            {other.key === 'tollgate' ? rules : <Rows rows={personRows(told)} />}
+                        </OtherCard>
+                    ) : story ? (
+                        <div className="p-4 sm:p-5">{rules}</div>
                     ) : (
-                        <YourLoop told={told} on={words.rules} bad={words.tone === 'bad'} />
+                        <div className="max-h-136 overflow-y-auto p-4 sm:p-5">
+                            <h2 className="text-lg leading-snug font-semibold">What they told each other</h2>
+                            <p className="mb-1 text-sm text-muted">
+                                Press anyone on the road to see what they get and what they give.
+                            </p>
+                            <Messages messages={said} figures={figures} />
+                            {patch && said.some(({ by, own }) => own && by !== 'person') && (
+                                <p className="border-t border-rule pt-3 text-sm text-muted">
+                                    An agent’s words are its own. What really changed is further down, as Tollgate
+                                    rebuilt and checked it.
+                                </p>
+                            )}
+                        </div>
                     )}
                 </div>
             </div>
-            <div className={`border-t border-rule p-4 sm:p-5 ${big ? 'hidden' : ''}`}>
+            <div className="border-t border-rule p-4 sm:p-5">
                 <Stepper items={items} picked={story ? undefined : moment.step} onPick={pickStep} />
             </div>
         </section>
@@ -273,7 +273,6 @@ function saysAt(told: Told, patch: string | null, { moments, here }: Tale, index
         tag: past ? 'Done' : isOver(told) ? 'Not reached' : 'Not yet',
         tone: past ? 'done' : 'now',
         facts: [],
-        note: undefined,
         action: undefined,
     };
 }
@@ -290,14 +289,12 @@ function whatItSays({ mayDecide }: Told, { key, moments }: WhatIf, index: number
         done: '',
     };
     return {
-        at: 'agent',
         title: '',
         text: '',
         ...moment.words,
         tag: tags[tone],
         tone,
         facts: [],
-        moving: [],
         rules: [],
     };
 }
@@ -402,8 +399,6 @@ function Now({
     after,
     end,
     again,
-    print,
-    brief,
 }: {
     words: Story;
     counts: string;
@@ -411,13 +406,9 @@ function Now({
     after: (() => void) | null;
     end: { says: string; go: () => void } | null;
     again: (() => void) | null;
-    /** What to know of a story: none of it happened. */
-    print: string | null;
-    /** Whether there is only room for what happens. */
-    brief: boolean;
 }) {
     return (
-        <div className={`flex flex-col p-4 sm:p-5 ${brief ? 'lg:row-start-3' : ''}`}>
+        <div className="flex flex-col p-4 sm:p-5">
             <div className="flex items-center justify-between gap-3 text-xs text-muted">
                 <span>{counts}</span>
                 <span className={`rounded-full px-2.5 py-0.5 font-semibold ${toneStyles[words.tone]}`}>
@@ -428,8 +419,7 @@ function Now({
                 <h2 className="mt-2 text-lg leading-snug font-semibold">{words.title}</h2>
                 <p className="mt-1.5 max-w-prose text-sm break-words">{words.text}</p>
             </div>
-            {print && <p className="mt-3 text-xs text-muted">{print}</p>}
-            {!brief && words.facts.length > 0 && (
+            {words.facts.length > 0 && (
                 <dl className="mt-3 text-sm">
                     {words.facts.map(([label, value]) => (
                         <div key={label} className="flex justify-between gap-3 border-t border-rule py-1.5">
@@ -591,7 +581,7 @@ function rulesOf({ run, loopRules, week, requester, approvals }: Told): Rule[] {
 function YourLoop({ told, on, bad }: { told: Told; on: RuleKey[]; bad: boolean }) {
     const rules = rulesOf(told);
     return (
-        <div className="h-full bg-paper/40 p-4 sm:p-5">
+        <div>
             <h3 className="text-xs text-muted">
                 {told.run.team_run_id === null ? 'The loop your rules set' : 'What your rules hold this part to'}
             </h3>

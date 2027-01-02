@@ -243,7 +243,12 @@ export function taleOf(told: Told, cast: Cast): Tale {
     }
     if (waitsForPerson(told)) {
         const { frames } = moments[here];
-        const waits = frames[frames.length - 1].map((load): Load => ({ ...load, tone: 'you' }));
+        const found = cast.readers.reduce((sum, reader) => sum + (reader.found ?? 0), 0);
+        const waits = frames[frames.length - 1].map((load): Load => ({
+            ...load,
+            tone: 'you',
+            carries: load.at === 'gate' && found > 0 ? plural(found, 'finding') : load.carries,
+        }));
         moments[here] = { ...moments[here], frames: [...frames.slice(0, -1), waits] };
     }
     return { moments, here };

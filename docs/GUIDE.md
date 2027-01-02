@@ -130,14 +130,15 @@ The **project switcher** at the top of the menu narrows every page to one projec
 
 ### A run's page
 
-It draws the task as a road of its own. Everyone who works on it has a yard, in the order they work. Trucks carry the work from one to the next, under your rules and through your checks to your gate, and on to your code host. The page refreshes itself while the run is in progress.
+It draws the task as a road with everyone who works on it, in the order they work: the planner, whoever writes the tests, the coders, Tollgate with your checks, the agents that look for mistakes, and you. A run with one agent shows fewer. A truck carries the work from one to the next. Who is at work is blue, who is done is light blue, where something was turned back is red, and yellow waits for you. The page refreshes itself while the run is in progress.
 
-- **Press an agent** to see what it got, which files it may change, what it handed over and what it never sees.
+- **What they told each other** stands beside the road, the newest first: your task, the plan, what each agent said about its work, what Tollgate's checks came to, what was found and what you sent back. An agent's words are its own. What really changed is further down, as Tollgate rebuilt and checked it.
+- **Press anyone on the road** to see what they got, which files they may change, what they handed over and what they never see.
 - **Pick any step** to go back to it, or press **Play from the start** to watch the run again.
 - **See how it will go** plays the rest of a run that is still under way.
-- **What if** plays what this run's rules would do: an agent changes a protected file, the code is wrong, you send it back, or a line changes after your yes.
+- **What if** plays what this run's rules would do: an agent changes a protected file, the code is wrong, you send it back, or a line changes after your yes. The page says all the while that this didn't happen.
 
-Beside the step you look at stands what the run's rules set, such as the paths it never touches, the checks it must pass, who approves it and how many attempts it gets. You approve further down, beside the exact change, never on the road.
+Press **Tollgate** on the road to see what the run's rules set, such as the paths an agent never touches, the checks it must pass, who approves it and how many attempts it gets. You approve further down, beside the exact change, never on the road.
 
 ### Ask AI on any page
 
@@ -284,24 +285,35 @@ Your rules say where tests are, under **Tests**. If they keep every agent from y
 
 ### See what an agent gets
 
-**Harness** in the menu draws a project as a road with five signs, and an agent as a truck with its load:
+**Agents** in the menu answers four questions about a project:
 
-| Sign | What it says |
+| Question | What you see |
 | --- | --- |
-| **Told** | The files it reads before your task, how long each is, and the lessons and security lists it gets |
-| **Can use** | Commands, the internet, services, and the project's skills |
-| **Kept in** | Where it may write, what is closed to it, and what it may spend |
-| **Checked** | The checks, reviewers and people that look at its change |
-| **Learned** | How often the first attempt passed, what was delivered and what you sent back |
+| **What does it read?** | The files it gets before your task, how long each is, and the lessons and security lists |
+| **What can it do?** | Commands, the internet, services, and the project's skills |
+| **What is closed to it?** | Where it may write, what it may never touch, and what it may spend |
+| **Who checks it?** | The checks, the reviewers and the people that look at its change, and how often the first attempt passed |
 
-Press a sign to see what is there, or **Send an agent along** to drive past all of them. Above the road you say how the agent starts, because that changes what it gets:
+Each has a tick, or a mark if something needs a look. At the top the page says whether the project is ready, and the first thing to fix stands open. Press a question for its answer and **Show all of it** for every name, or **Drive through** to see one after the other. Above them you choose how the agent starts, because that changes what it gets:
 
 - **In a terminal and in the sandbox,** Claude Code reads the project's `CLAUDE.md`, the files that one names and `.claude/rules`. It reads `AGENTS.md` only if there is no `CLAUDE.md`. Codex reads `AGENTS.md`, and Gemini CLI `GEMINI.md`.
 - **With the button on a run's page,** Tollgate gives Claude Code the same files with your task, as they were when the run began. The settings and hooks in the folder stay out, so that nothing there can start by itself on your computer. A file that is too long stays out as well, and Claude Code is told to look up in it what your task touches.
 
-An amber mark means that a file is too long. Claude Code itself warns from 40,000 characters on, and Codex stops reading after 32 KB. Keep what every task needs, and move the rest into rules for some paths or into skills. With **All projects** chosen, those with a file that is too long come first.
+With **All projects** chosen, those with a file that is too long for an agent come first. Tollgate reads only what is committed on the project's branch, and shows names and lengths, never what the files say.
 
-Tollgate reads only what is committed on the project's branch, and shows names and lengths, never what the files say.
+### Let Claude shorten a long instruction file
+
+Instructions grow until agents can't take them in. Claude Code itself warns from 40,000 characters on, and Codex stops reading after 32 KB. The page says which file is too long, and **Let Claude shorten it** opens the form for a run that helps. Nothing starts before you press **Start run** there.
+
+1. **Tollgate moves the old text first,** word for word, into a file beside it: `CLAUDE.md` goes into `CLAUDE-in-full.md`. Agents don't read that one at their start.
+2. **The agent writes a new `CLAUDE.md`** with what every task needs. For everything else it names the heading in the long file, so that an agent finds it by searching.
+3. **You read the new text** on the run's page, and approve it like any change. The page says how long it was and is, and whether the old text is still there word for word. If it isn't, it says so, and shows every line that went.
+
+Such a run can change those two files and nothing else, whatever your rules allow. They still hold: if they close one of the two to agents, no run starts, and the page says so. It works for `AGENTS.md` and `GEMINI.md` too. Read the new text with care, since every later agent goes by it: Tollgate can prove that the old one is still there, and not that the new one names all that matters.
+
+### Watch agents work together
+
+Further down, the **Agents** page plays a made-up task with a planner, a tester, a coder, a checker and you. Press **Play**, or **Next** for one step at a time. **A mistake is found** shows what happens then: the checker tells you, never the coder. You send it back with a note, and the whole way is gone again. Nothing is started and nothing costs anything. To have a task of your own worked on like that, [give it to a team](#give-a-big-task-to-a-team).
 
 ### Let agents learn from each other
 

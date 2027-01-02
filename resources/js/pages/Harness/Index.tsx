@@ -3,6 +3,7 @@ import { Link } from '@inertiajs/react';
 import Layout from '../../components/Layout';
 import { ProjectList } from '../../components/harness/List';
 import { Road } from '../../components/harness/Road';
+import { Together } from '../../components/harness/Together';
 import type { Files, Harness, Length } from '../../components/harness/types';
 import { Icon } from '../../components/icons';
 
@@ -17,15 +18,20 @@ interface Props {
 
 export default function Index({ projects, harness, files, lengths }: Props) {
     return (
-        <Layout title="Harness">
-            <div className="mb-6 max-w-3xl">
-                <h1 className="text-2xl font-semibold">Harness</h1>
-                <p className="mt-2 text-sm text-muted">
-                    {harness
-                        ? `What an agent on ${harness.project.name} is given to work with, what keeps it in, and who looks at what it did.`
-                        : 'What the agents of each project are given to work with. Choose a project to see its road.'}
-                </p>
-            </div>
+        <Layout title="Agents">
+            {!harness?.ways.length && (
+                <div className="mb-6 max-w-3xl">
+                    <h1 className="text-2xl font-semibold">
+                        {harness ? `What an agent gets on ${harness.project.name}` : 'What your agents get'}
+                    </h1>
+                    {!harness && projects.length > 0 && (
+                        <p className="mt-2 text-sm text-muted">
+                            What they read, what they can do, what is closed to them and who checks them. Choose a
+                            project.
+                        </p>
+                    )}
+                </div>
+            )}
             {harness && !harness.readable && (
                 <Nothing>
                     The rules of {harness.project.name} can’t be read, so no agent starts there.{' '}
@@ -44,6 +50,9 @@ export default function Index({ projects, harness, files, lengths }: Props) {
             )}
             {harness && <Road key={harness.project.id} harness={harness} files={files ?? undefined} />}
             {!harness && projects.length > 0 && <ProjectList projects={projects} lengths={lengths ?? undefined} />}
+            {projects.length > 0 && (
+                <Together start={harness?.may_start ? `/runs/create?project_id=${harness.project.id}` : null} />
+            )}
             {projects.length === 0 && (
                 <Nothing>
                     There is no project yet.{' '}

@@ -14,6 +14,7 @@ use std::path::Path;
 use crate::glob::fold_path;
 use crate::hash::sha256;
 use crate::seal::Seal;
+use crate::shortening::{Obstacle, Shortening};
 use crate::ticket::without_invisible;
 use crate::tree::{Change, EntryKind};
 use crate::{Error, Result, git};
@@ -105,6 +106,14 @@ pub fn kind(path: &str) -> Option<Kind> {
     }
 }
 
+/// Whether the file at `path` is read as instructions for what it is called. In a folder of
+/// rules every file is, so any other file beside it would be too.
+pub(crate) fn is_given_for_its_name(path: &str) -> bool {
+    let folded = fold_path(path);
+    let (folder, name) = folded.rsplit_once('/').unwrap_or(("", &folded));
+    INSTRUCTIONS.contains(&name) && !folder.split('/').any(|part| matches!(part, "rules" | ".clinerules"))
+}
+
 /// Those of `changes` that change what a coding agent is told, may do or starts with.
 pub fn touched(changes: &[Change]) -> Vec<(&str, Kind)> {
     changes
@@ -182,6 +191,13 @@ impl Reader {
             Reader::Codex => &[&["AGENTS.override.md"], &["AGENTS.md"]],
             Reader::Gemini => &[&["GEMINI.md"]],
         }
+    }
+
+    /// Whether it reads a file for being called what the one at `path` is, in any folder.
+    pub(crate) fn reads(self, path: &str) -> bool {
+        let name = |path: &str| fold_path(path.rsplit('/').next().unwrap_or(path));
+        let named = self.looks().iter().copied().flatten();
+        named.into_iter().any(|own| name(own) == name(path))
     }
 
     /// What it is given of `texts` when it starts, in the order it reads them.
@@ -308,6 +324,8 @@ pub struct Found {
     pub files: Vec<(String, Kind)>,
     /// What was read of them and of the files they name, for [`Reader::given`].
     pub texts: Texts,
+    /// Those of them that [`Shortening`] can't move as they are, and why.
+    pub hindered: BTreeMap<String, Obstacle>,
 }
 
 /// Reads what `reference`, such as `refs/heads/main`, holds for agents in the repository at
@@ -336,12 +354,18 @@ fn found_in(tree: &Tree, mut fetch: impl FnMut(&[String]) -> Result<()>) -> Resu
             texts.insert(path, text);
         }
     }
+    let blobs = &tree.blobs;
+    let hindered = blobs.iter().filter_map(|(path, blob)| {
+        let shortening = Shortening::of(path)?;
+        let why = Obstacle::from(Some(blob.link), blobs.contains_key(shortening.kept()))?;
+        Some((path.clone(), why))
+    });
     Ok(Found {
-        files: tree
-            .blobs
+        files: blobs
             .keys()
             .filter_map(|path| Some((path.clone(), kind(path)?)))
             .collect(),
+        hindered: hindered.collect(),
         texts,
     })
 }
